@@ -4,6 +4,7 @@ use std::{
     net::SocketAddr,
 };
 
+use axum::serve::ListenerExt;
 use baddiecore::{AppState, headless::ApiKeys, router, serialization};
 use mysql::{Opts, Pool};
 
@@ -60,6 +61,14 @@ async fn main() {
         .unwrap_or_else(|e| {
             eprintln!("bind failed: {e}");
             std::process::exit(2)
+        })
+        // Streamed bodies such as static files are written after their headers.
+        // Without TCP_NODELAY, Nagle holds those writes for the client's delayed
+        // ACK, adding about 40 ms to every such response on a reused connection.
+        .tap_io(|tcp| {
+            if let Err(error) = tcp.set_nodelay(true) {
+                eprintln!("could not set TCP_NODELAY: {error}");
+            }
         });
     tokio::spawn(state.clone().publish_scheduled_pages());
     println!("listening on {address}");
