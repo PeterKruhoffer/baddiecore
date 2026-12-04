@@ -4,6 +4,7 @@ import type { Review, Role } from "../types";
 import { api } from "../lib/api";
 import { formatTime } from "../lib/time";
 import { common } from "../common.stylex";
+import { ErrorAlert } from "./ErrorAlert";
 import { BlockRenderer, blocksInTemplateOrder } from "../components/Renderer";
 
 const styles = stylex.create({
@@ -126,9 +127,7 @@ export function ReviewOverview(p: {
         </For>
       </div>
       <Show when={error()}>
-        <p role="alert" {...stylex.attrs(common.error)}>
-          {error()}
-        </p>
+        <ErrorAlert message={error()} screen="Reviews" />
       </Show>
       <Show when={!visible().length}>
         <p role="status">

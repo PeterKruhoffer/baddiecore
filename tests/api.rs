@@ -213,6 +213,13 @@ async fn admin_api_rejects_unauthorized_requests() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    // The admin's copied diagnostics quote these so a report matches a server log line.
+    let id = response.headers()["x-request-id"].to_str().unwrap();
+    assert!(uuid::Uuid::parse_str(id).is_ok(), "{id}");
+    assert_eq!(
+        response.headers()["x-baddiecore-version"],
+        env!("CARGO_PKG_VERSION")
+    );
     let response = call(
         &app.app,
         "POST",

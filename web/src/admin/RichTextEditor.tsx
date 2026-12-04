@@ -11,6 +11,7 @@ import {
 } from "../lib/richtext";
 import { richTextStyles } from "../components/RichText";
 import { common } from "../common.stylex";
+import { ErrorAlert } from "./ErrorAlert";
 
 const styles = stylex.create({
   frame: {
@@ -581,9 +582,7 @@ export function RichTextEditor(p: {
               </button>
             </div>
             <Show when={error()}>
-              <p {...stylex.attrs(common.error)} role="alert">
-                {error()}
-              </p>
+              <ErrorAlert message={error()} screen="Rich text editor" />
             </Show>
           </div>
         </Show>

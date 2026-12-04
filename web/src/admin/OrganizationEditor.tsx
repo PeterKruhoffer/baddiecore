@@ -4,6 +4,7 @@ import type { Group, Member, Organization, Role } from "../types";
 import { api } from "../lib/api";
 import { createRequest } from "../lib/resource";
 import { common } from "../common.stylex";
+import { ErrorAlert } from "./ErrorAlert";
 
 const styles = stylex.create({
   layout: { padding: 28, maxWidth: 1000, margin: "auto" },
@@ -253,9 +254,7 @@ export function OrganizationEditor(p: {
       </p>
       <p>Save one member or group at a time. Saving reloads the organization forms.</p>
       <Show when={error() || request.error()}>
-        <p role="alert" {...stylex.attrs(common.error)}>
-          {error() || String(request.error())}
-        </p>
+        <ErrorAlert message={error() || String(request.error())} screen="Organization" />
         <button {...stylex.attrs(common.button)} onClick={() => void request.refetch()}>
           Reload membership
         </button>

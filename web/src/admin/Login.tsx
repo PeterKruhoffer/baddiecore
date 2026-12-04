@@ -3,6 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import { api } from "../lib/api";
 import { createRequest } from "../lib/resource";
 import { common } from "../common.stylex";
+import { ErrorAlert } from "./ErrorAlert";
 const styles = stylex.create({
   login: {
     height: "100vh",
@@ -97,11 +98,7 @@ export function Login(p: { onSuccess: () => void }) {
             Retry
           </button>
         </Show>
-        {error() && (
-          <p {...stylex.attrs(common.error)} role="alert">
-            {error()}
-          </p>
-        )}
+        {error() && <ErrorAlert message={error()} screen="Sign in" />}
         <button
           {...stylex.attrs(common.button, common.primary, styles.full)}
           disabled={busy() || config.loading() || !config.value()}

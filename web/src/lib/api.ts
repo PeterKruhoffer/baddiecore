@@ -11,6 +11,7 @@ import type {
   Schedule,
   Template,
 } from "../types";
+import { recordRequest, redactPath } from "./diagnostics";
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -26,13 +27,47 @@ async function failure(response: Response) {
   } catch {}
   return new ApiError(message, response.status);
 }
+/** Fetches and records the outcome for diagnostics; throws an ApiError on a non-2xx response. */
+async function send(url: string, init?: RequestInit) {
+  const at = new Date();
+  const method = init?.method ?? "GET";
+  const path = redactPath(url);
+  try {
+    const response = await fetch(url, { credentials: "same-origin", ...init });
+    const error = response.ok ? undefined : await failure(response);
+    recordRequest(
+      {
+        at,
+        method,
+        path,
+        status: response.status,
+        ms: Date.now() - at.getTime(),
+        error: error?.message,
+        requestId: response.headers.get("X-Request-Id") ?? undefined,
+      },
+      response.headers.get("X-Baddiecore-Version"),
+    );
+    if (error) throw error;
+    return response;
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    const error = e instanceof Error ? e.message : String(e);
+    recordRequest({
+      at,
+      method,
+      path,
+      status: "network error",
+      ms: Date.now() - at.getTime(),
+      error,
+    });
+    throw e;
+  }
+}
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json", ...init?.headers },
+  const response = await send(url, {
     ...init,
+    headers: { "Content-Type": "application/json", ...init?.headers },
   });
-  if (!response.ok) throw await failure(response);
   return response.status === 204 ? (undefined as T) : response.json();
 }
 /** Resolves a media field's stored value to its library item, if any. */
@@ -131,10 +166,7 @@ export const api = {
       body: JSON.stringify(value),
     }),
   exportPackage: async (path: string) => {
-    const response = await fetch(`/api/admin/package?path=${encodeURIComponent(path)}`, {
-      credentials: "same-origin",
-    });
-    if (!response.ok) throw await failure(response);
+    const response = await send(`/api/admin/package?path=${encodeURIComponent(path)}`);
     const disposition = response.headers.get("Content-Disposition") ?? "";
     const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? "baddiecore-package.zip";
     return { blob: await response.blob(), filename };

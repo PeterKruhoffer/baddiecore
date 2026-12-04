@@ -2,6 +2,7 @@ import { createSignal, For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { api, findMedia, mediaUrl } from "../lib/api";
 import { common } from "../common.stylex";
+import { ErrorAlert } from "./ErrorAlert";
 import type { Field, Media } from "../types";
 
 const styles = stylex.create({
@@ -165,9 +166,7 @@ export function MediaLibrary(p: {
         <UploadButton busy={busy()} onFiles={(files) => void upload(files)} />
       </header>
       <Show when={error()}>
-        <p {...stylex.attrs(common.error, styles.lines)} role="alert">
-          {error()}
-        </p>
+        <ErrorAlert message={error()} screen="Media library" style={styles.lines} />
       </Show>
       <Show when={p.media.length} fallback={<p {...stylex.attrs(common.muted)}>No media yet.</p>}>
         <ul {...stylex.attrs(styles.grid)} aria-label="Media library">
@@ -293,9 +292,7 @@ export function MediaField(p: {
           <UploadButton busy={busy()} onFiles={(files) => void upload(files)} />
         </div>
         <Show when={error()}>
-          <p {...stylex.attrs(common.error, styles.lines)} role="alert">
-            {error()}
-          </p>
+          <ErrorAlert message={error()} screen="Media field picker" style={styles.lines} />
         </Show>
         <Show
           when={p.media.length}

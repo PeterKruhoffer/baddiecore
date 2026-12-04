@@ -2,6 +2,7 @@ import { createSignal } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { api } from "../lib/api";
 import { common } from "../common.stylex";
+import { ErrorAlert } from "./ErrorAlert";
 
 const styles = stylex.create({
   layout: { padding: 28, maxWidth: 560, margin: "auto" },
@@ -74,11 +75,7 @@ export function AccountEditor(p: { id: string }) {
             required
           />
         </label>
-        {error() && (
-          <p {...stylex.attrs(common.error)} role="alert">
-            {error()}
-          </p>
-        )}
+        {error() && <ErrorAlert message={error()} screen="Account: change password" />}
         {done() && (
           <p {...stylex.attrs(styles.status)} role="status">
             Password changed.

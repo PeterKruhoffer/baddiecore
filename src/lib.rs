@@ -318,6 +318,31 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         .layer(middleware::from_fn_with_state(state, redirect_alias))
         .layer(RequestBodyLimitLayer::new(1024 * 1024))
         .merge(upload)
+        .layer(middleware::from_fn(request_id))
+}
+
+/// Tags each response with a request ID and the server version, and logs failed
+/// requests with that ID, so the admin's copied diagnostics match a server log line.
+/// The log holds the method, path and status only, never the query or body.
+async fn request_id(request: Request, next: Next) -> Response {
+    let id = uuid::Uuid::new_v4().to_string();
+    let method = request.method().clone();
+    let path = request.uri().path().to_owned();
+    let mut response = next.run(request).await;
+    let status = response.status();
+    if status.is_client_error() || status.is_server_error() {
+        eprintln!("request {id}: {method} {path} -> {}", status.as_u16());
+    }
+    let headers = response.headers_mut();
+    headers.insert(
+        "x-request-id",
+        id.parse().expect("a UUID is a valid header value"),
+    );
+    headers.insert(
+        "x-baddiecore-version",
+        header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
+    );
+    response
 }
 
 async fn redirect_alias(State(state): State<AppState>, request: Request, next: Next) -> Response {

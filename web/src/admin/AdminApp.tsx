@@ -2,6 +2,7 @@ import { createSignal, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { createRequest } from "../lib/resource";
 import { api, ApiError } from "../lib/api";
+import { setDiagnosticsContext } from "../lib/diagnostics";
 import type { ComponentDef, Page, Schedule, Template } from "../types";
 import { formatTime } from "../lib/time";
 import { Login } from "./Login";
@@ -14,6 +15,7 @@ import { ReviewOverview } from "./ReviewOverview";
 import { PackageExport, PackageInstall } from "./Packages";
 import { MediaLibrary } from "./MediaLibrary";
 import { common } from "../common.stylex";
+import { ErrorAlert } from "./ErrorAlert";
 import {
   buildPageTree,
   joinPath,
@@ -238,6 +240,15 @@ export function AdminApp() {
     await refetch();
   }
   const page = () => data()?.pages.find((p) => p.id === pageId());
+  setDiagnosticsContext(() => ({
+    Role: data()?.access.role,
+    Section: section(),
+    "Page ID": page()?.id,
+    "Page path": page()?.slug,
+    "Page revision": page() && String(page()!.revision),
+    "Definition ID": definitionId(),
+    "Unsaved changes": dirty() ? "yes" : "no",
+  }));
   if (typeof window !== "undefined")
     window.onbeforeunload = () => (dirty() ? "Unsaved changes" : undefined);
   return (
@@ -368,13 +379,16 @@ export function AdminApp() {
               !(request.error() instanceof ApiError && (request.error() as ApiError).status === 401)
             }
           >
-            <div {...stylex.attrs(styles.state)} role="alert">
+            <div {...stylex.attrs(styles.state)}>
               <h1>Could not open workspace</h1>
-              <p>
-                {request.error() instanceof Error
-                  ? (request.error() as Error).message
-                  : "Request failed"}
-              </p>
+              <ErrorAlert
+                message={
+                  request.error() instanceof Error
+                    ? (request.error() as Error).message
+                    : "Request failed"
+                }
+                screen="Opening workspace"
+              />
               <button {...stylex.attrs(common.button)} onClick={() => void refetch()}>
                 Try again
               </button>
@@ -702,7 +716,7 @@ function PageHome(p: {
                 <For each={p.templates}>{(t) => <option value={t.id}>{t.name}</option>}</For>
               </select>
             </label>
-            {error() && <p {...stylex.attrs(common.error)}>{error()}</p>}
+            {error() && <ErrorAlert message={error()} screen="Pages: new page dialog" />}
             <footer {...stylex.attrs(styles.footer)}>
               <button
                 {...stylex.attrs(common.button)}

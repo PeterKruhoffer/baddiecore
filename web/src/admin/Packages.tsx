@@ -2,6 +2,7 @@ import { createSignal, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { api } from "../lib/api";
 import { common } from "../common.stylex";
+import { ErrorAlert } from "./ErrorAlert";
 import type { PackageResult } from "../types";
 
 const styles = stylex.create({
@@ -14,7 +15,9 @@ const styles = stylex.create({
 
 /** Download the page at `path` and all pages below it as a zip package. */
 export function PackageExport(p: { path: string }) {
+  let dialog!: HTMLDialogElement;
   const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal("");
   async function download() {
     setBusy(true);
     try {
@@ -25,21 +28,39 @@ export function PackageExport(p: { path: string }) {
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href));
     } catch (e) {
-      alert(e instanceof Error ? e.message : "Could not export package");
+      setError(e instanceof Error ? e.message : "Could not export package");
+      dialog.showModal();
     } finally {
       setBusy(false);
     }
   }
   return (
-    <button
-      {...stylex.attrs(common.button, styles.compact)}
-      title={`Download ${p.path} and its child pages as a zip package`}
-      aria-label={`Export ${p.path}`}
-      disabled={busy()}
-      onClick={() => void download()}
-    >
-      {busy() ? "Exporting…" : "Export"}
-    </button>
+    <>
+      <button
+        {...stylex.attrs(common.button, styles.compact)}
+        title={`Download ${p.path} and its child pages as a zip package`}
+        aria-label={`Export ${p.path}`}
+        disabled={busy()}
+        onClick={() => void download()}
+      >
+        {busy() ? "Exporting…" : "Export"}
+      </button>
+      <dialog
+        ref={(element) => {
+          dialog = element;
+        }}
+        {...stylex.attrs(common.dialog)}
+        aria-label="Export failed"
+      >
+        <h2 {...stylex.attrs(common.heading)}>Export failed</h2>
+        <ErrorAlert message={error()} screen={`Pages: export package ${p.path}`} />
+        <div {...stylex.attrs(styles.actions)}>
+          <button {...stylex.attrs(common.button)} onClick={() => dialog.close()}>
+            Close
+          </button>
+        </div>
+      </dialog>
+    </>
   );
 }
 
@@ -136,9 +157,7 @@ export function PackageInstall(p: { onInstalled: () => Promise<void> }) {
           )}
         </Show>
         <Show when={error()}>
-          <p {...stylex.attrs(common.error)} role="alert">
-            {error()}
-          </p>
+          <ErrorAlert message={error()} screen="Package install dialog" />
         </Show>
         <div {...stylex.attrs(styles.actions)}>
           <Show

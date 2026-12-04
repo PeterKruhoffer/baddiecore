@@ -13,6 +13,7 @@ import type {
 import { formatTime, localInputSeconds, localInputValue, timeZone } from "../lib/time";
 import { BlockRenderer, blocksInTemplateOrder } from "../components/Renderer";
 import { common } from "../common.stylex";
+import { ErrorAlert } from "./ErrorAlert";
 import { joinPath, pageParentPaths, parentPath, pathSegment } from "./pageTree";
 import { MediaField } from "./MediaLibrary";
 const RichTextEditor = lazy(() => import("./RichTextEditor"), { export: "RichTextEditor" });
@@ -424,11 +425,7 @@ export function PageEditor(p: Props) {
           Experience
         </button>
       </div>
-      {error() && (
-        <p {...stylex.attrs(common.error)} role="alert">
-          {error()}
-        </p>
-      )}
+      {error() && <ErrorAlert message={error()} screen="Page editor" />}
       <div {...stylex.attrs(styles.grid, !experience() && styles.contentOnly)} inert={!!busy()}>
         <aside {...stylex.attrs(styles.side)}>
           <Show when={p.schedule}>
@@ -939,9 +936,7 @@ export function PageEditor(p: Props) {
           <p>The page, template and component definitions are published together.</p>
         </div>
         <Show when={error()}>
-          <p {...stylex.attrs(common.error)} role="alert">
-            {error()}
-          </p>
+          <ErrorAlert message={error()} screen="Page editor: publish dialog" />
         </Show>
         <div {...stylex.attrs(styles.actions, styles.review)}>
           <button
@@ -992,9 +987,7 @@ export function PageEditor(p: Props) {
           <p>The draft is kept, so you can publish it again later. Child pages stay published.</p>
         </div>
         <Show when={error()}>
-          <p {...stylex.attrs(common.error)} role="alert">
-            {error()}
-          </p>
+          <ErrorAlert message={error()} screen="Page editor: unpublish dialog" />
         </Show>
         <div {...stylex.attrs(styles.actions, styles.review)}>
           <button

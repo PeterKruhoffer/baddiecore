@@ -1038,3 +1038,77 @@ test("editors upload an image from the page editor's picker, see it previewed an
   await field.getByRole("button", { name: "Remove" }).click();
   await expect(field).toContainText("No image selected");
 });
+
+test("an error copies diagnostics without passwords or file names", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openWorkspace(page);
+  await page.route("**/api/admin/media?*", (route) =>
+    route.fulfill({
+      status: 413,
+      json: { error: "file is too large" },
+      headers: { "X-Request-Id": "req-413", "X-Baddiecore-Version": "9.9.9" },
+    }),
+  );
+  await page.getByRole("button", { name: /^Media/ }).click();
+  await page.getByLabel("Image files").setInputFiles({
+    name: "casey-passport.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("\x89PNG\r\n\x1a\n"),
+  });
+  await expect(page.getByRole("alert")).toContainText("file is too large");
+
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.getByLabel("Current password").fill("wrong-password");
+  await page.getByLabel("New password", { exact: true }).fill("new-password");
+  await page.getByLabel("Repeat new password").fill("new-password");
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(page.getByRole("alert")).toHaveText("current password is incorrect");
+  await capture(page, "error-diagnostics");
+  await page.getByRole("button", { name: "Copy diagnostics" }).click();
+  await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+
+  const report = await page.evaluate(() => navigator.clipboard.readText());
+  expect(report).toContain("Error: current password is incorrect");
+  expect(report).toContain("Screen: Account: change password");
+  expect(report).toContain("Role: admin\nSection: account\nUnsaved changes: no");
+  expect(report).toMatch(/Admin version: 0\.1\.0 \(\w+ build\)/);
+  expect(report).toContain("Server version: 9.9.9");
+  expect(report).toMatch(
+    /POST \/api\/admin\/media\?filename=… -> 413 \(\d+ ms\) \[request req-413\]: file is too large/,
+  );
+  expect(report).toMatch(
+    /POST \/api\/account\/password -> 403 \(\d+ ms\): current password is incorrect\n?$/,
+  );
+  for (const secret of ["wrong-password", "new-password", "casey-passport", "test-user"])
+    expect(report).not.toContain(secret);
+});
+
+test("diagnostics name the failed export and the page being edited", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const state = await openWorkspace(page);
+  await page.route("**/api/admin/package?*", (route) =>
+    route.fulfill({ status: 500, json: { error: "export failed" } }),
+  );
+  await page.getByRole("button", { name: "Export /about/team" }).click();
+  const dialog = page.getByRole("dialog", { name: "Export failed" });
+  await expect(dialog.getByRole("alert")).toHaveText("export failed");
+  await capture(page, "export-failed");
+  await dialog.getByRole("button", { name: "Copy diagnostics" }).click();
+  let report = await page.evaluate(() => navigator.clipboard.readText());
+  expect(report).toContain("Screen: Pages: export package /about/team");
+  expect(report).toContain("GET /api/admin/package?path=… -> 500");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.getByRole("textbox", { name: "Title *", exact: true }).fill("Changed");
+  state.failures.save = true;
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await page.getByRole("button", { name: "Copy diagnostics" }).click();
+  report = await page.evaluate(() => navigator.clipboard.readText());
+  expect(report).toContain(
+    "Role: admin\nSection: pages\nPage ID: home\nPage path: /\nPage revision: 12\nUnsaved changes: yes",
+  );
+  expect(report).toContain("PUT /api/admin/pages/home -> 409");
+  expect(report).not.toContain("Changed");
+});

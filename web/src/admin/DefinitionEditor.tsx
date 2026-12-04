@@ -11,6 +11,7 @@ import type {
 } from "../types";
 import { defaultRichTextFeatures, richTextFeatures } from "../lib/richtext";
 import { common } from "../common.stylex";
+import { ErrorAlert } from "./ErrorAlert";
 const styles = stylex.create({
   definition: {
     padding: { default: "24px 28px", "@media (max-width: 720px)": "25px 16px" },
@@ -280,11 +281,7 @@ export function DefinitionEditor(p: Props) {
               />
             }
           </Show>
-          {error() && (
-            <p {...stylex.attrs(common.error)} role="alert">
-              {error()}
-            </p>
-          )}
+          {error() && <ErrorAlert message={error()} screen="Template and component editor" />}
           <footer {...stylex.attrs(styles.footer)}>
             <span {...stylex.attrs(styles.small)} role="status">
               {busy()
