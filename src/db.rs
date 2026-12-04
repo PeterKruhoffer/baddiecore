@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use mysql::{
-    Binary, Opts, Params, Pool, PooledConn, QueryResult, Statement, Text, Transaction, TxOpts,
+    Binary, Opts, OptsBuilder, Params, Pool, PoolConstraints, PooledConn, QueryResult, Statement,
+    Text, Transaction, TxOpts,
     prelude::{AsStatement, Queryable},
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -37,6 +38,21 @@ pub(crate) fn connect(
             "DATABASE_URL pool_max is {max}; it must be at least {min_connections} so every database job can get a connection"
         ));
     }
+    // Defaults for options the URL leaves out. The pool never closes a connection,
+    // and each one grows to about 8 MB of buffers once used, so open them on demand
+    // rather than 10 up front. Jobs keep no session state, and resetting a returned
+    // connection drops its prepared statements, so every query would be prepared again.
+    let given: Vec<String> = url::Url::parse(database_url)
+        .map(|url| url.query_pairs().map(|(key, _)| key.into_owned()).collect())
+        .unwrap_or_default();
+    let mut pool = opts.get_pool_opts().clone();
+    if !given.iter().any(|key| key == "pool_min") {
+        pool = pool.with_constraints(PoolConstraints::new(1, max).expect("pool_max is at least 1"));
+    }
+    if !given.iter().any(|key| key == "reset_connection") {
+        pool = pool.with_reset_connection(false);
+    }
+    let opts: Opts = OptsBuilder::from_opts(opts).pool_opts(pool).into();
     Pool::new(opts).map_err(|e| {
         db_error(e);
         "could not connect to MySQL".into()
