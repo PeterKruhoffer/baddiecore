@@ -1025,10 +1025,24 @@ async fn public_reads_and_health_do_not_wait_for_editorial_transactions() {
             assert_eq!(content.page.published_revision, Some(page.revision));
         }
     }
+    // Bootstrap only reads, from a snapshot, so a held lock does not delay it.
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        call(
+            &app.app,
+            "GET",
+            "/api/admin/bootstrap",
+            Some(&app.cookie),
+            None::<&Value>,
+        ),
+    )
+    .await
+    .expect("bootstrap waited on the CMS lock");
+    assert_eq!(response.status(), StatusCode::OK);
     let editorial = call(
         &app.app,
         "GET",
-        "/api/admin/bootstrap",
+        "/api/admin/organization",
         Some(&app.cookie),
         None::<&Value>,
     );
@@ -1094,7 +1108,7 @@ async fn editorial_lock_contention_leaves_public_site_available() {
             call(
                 &app,
                 "GET",
-                "/api/admin/bootstrap",
+                "/api/admin/organization",
                 Some(&cookie),
                 None::<&Value>,
             )
@@ -1117,7 +1131,7 @@ async fn editorial_lock_contention_leaves_public_site_available() {
     let response = call(
         &app,
         "GET",
-        "/api/admin/bootstrap",
+        "/api/admin/organization",
         Some(&cookie),
         None::<&Value>,
     )

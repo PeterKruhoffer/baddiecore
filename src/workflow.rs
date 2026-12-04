@@ -118,6 +118,21 @@ impl AppState {
             })
             .await
     }
+
+    /// Read-only editorial work on a consistent snapshot. It does not take the
+    /// `cms_lock` row, so it neither waits for writes nor blocks them.
+    pub(super) async fn read_as<T, F>(&self, editor: auth::Editor, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut mysql::Transaction<'_>, Access) -> Result<T> + Send + 'static,
+    {
+        self.db
+            .snapshot(move |db| {
+                let access = access(db, editor)?;
+                f(db, access)
+            })
+            .await
+    }
 }
 
 /// Resolves the editor's current access. Outside the lock this is only a pre-check;

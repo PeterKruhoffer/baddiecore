@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use mysql::{
-    Binary, Opts, OptsBuilder, Params, Pool, PoolConstraints, PooledConn, QueryResult, Statement,
-    Text, Transaction, TxOpts,
+    AccessMode, Binary, IsolationLevel, Opts, OptsBuilder, Params, Pool, PoolConstraints,
+    PooledConn, QueryResult, Statement, Text, Transaction, TxOpts,
     prelude::{AsStatement, Queryable},
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -94,6 +94,31 @@ impl Database {
     {
         self.blocking(slot(&self.editorial)?, move |db| {
             transaction(db, TransactionMode::Commit, f)
+        })
+        .await
+    }
+
+    /// Read-only editorial work in a consistent-snapshot transaction. All CMS writes
+    /// commit atomically under `cms_lock`, so the snapshot sees each one entirely or
+    /// not at all, without waiting for or holding that lock.
+    pub(crate) async fn snapshot<T, F>(&self, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Transaction<'_>) -> Result<T> + Send + 'static,
+    {
+        self.blocking(slot(&self.editorial)?, move |db| {
+            let mut conn = db.get_conn().map_err(db_error)?;
+            let mut tx = conn
+                .start_transaction(
+                    TxOpts::default()
+                        .set_isolation_level(Some(IsolationLevel::RepeatableRead))
+                        .set_with_consistent_snapshot(true)
+                        .set_access_mode(Some(AccessMode::ReadOnly)),
+                )
+                .map_err(db_error)?;
+            let result = f(&mut tx)?;
+            tx.commit().map_err(db_error)?;
+            Ok(result)
         })
         .await
     }

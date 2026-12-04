@@ -409,7 +409,7 @@ async fn bootstrap(
     Extension(editor): Extension<auth::Editor>,
 ) -> Result<Json<Bootstrap>> {
     state
-        .run_as(editor, |db, access| {
+        .read_as(editor, |db, access| {
             let mut data = load_data(db, true)?;
             data.pages.retain(|page| access.allows(&page.slug));
             let visible: HashSet<&str> = data.pages.iter().map(|page| page.id.as_str()).collect();
