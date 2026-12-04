@@ -9,12 +9,12 @@ use axum::{
     routing::{get, put},
 };
 use mysql::prelude::Queryable;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::{
-    ApiError, AppState, Component, Content, Json, PageId, Renderer, Result, SitePath, TemplateId,
+    ApiError, AppState, Component, Json, PageId, Renderer, Result, SitePath, TemplateId,
     db::{db_error, json, parse},
     definitions::{SchemaChange, validate_component, validate_schema_change},
     pages::content,
@@ -104,7 +104,7 @@ async fn require_key(State(state): State<AppState>, request: Request, next: Next
     response
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct PublishedPage {
     id: PageId,
     title: String,
@@ -120,19 +120,14 @@ async fn pages(State(state): State<AppState>) -> Result<Json<Vec<PublishedPage>>
             let snapshots: Vec<String> = db
                 .query("SELECT data FROM snapshots ORDER BY slug")
                 .map_err(db_error)?;
+            // Reads only these fields of each `Content`, skipping blocks and definitions.
+            #[derive(Deserialize)]
+            struct Snapshot {
+                page: PublishedPage,
+            }
             let pages = snapshots
-                .into_iter()
-                .map(|raw| {
-                    let snapshot: Content = parse(&raw)?;
-                    let page = snapshot.page;
-                    Ok(PublishedPage {
-                        id: page.id,
-                        title: page.title,
-                        slug: page.slug,
-                        template_id: page.template_id,
-                        revision: page.revision,
-                    })
-                })
+                .iter()
+                .map(|raw| Ok(parse::<Snapshot>(raw)?.page))
                 .collect::<Result<Vec<_>>>()?;
             Ok(Json(pages))
         })
