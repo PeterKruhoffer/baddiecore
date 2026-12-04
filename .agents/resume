@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# No authentication or persistent services to reconnect yet.
-exit 0
+# Setup stops MySQL cleanly before the snapshot; start it for scripts/check.
+if command -v docker >/dev/null 2>&1 && sudo docker container inspect baddiecore-mysql >/dev/null 2>&1; then
+  sudo docker start baddiecore-mysql >/dev/null
+fi

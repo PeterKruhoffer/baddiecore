@@ -24,3 +24,18 @@ rpassword = "7.5.4"
 [dev-dependencies]
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
+
+# Line tables keep file:line in panics and backtraces; dropping the rest of the
+# debug info makes a cold test build about 20% faster and target/ 40% smaller.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Tests hash passwords with Argon2id, which runs about 4x slower unoptimized.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

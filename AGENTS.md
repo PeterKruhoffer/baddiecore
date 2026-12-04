@@ -15,3 +15,5 @@ Strong combosale primitives, that allow you and the users to extend the project 
 When running locally use orbstack
 
 Run `scripts/check` and see it pass before you say a change is done.
+
+In an Amp orb, `.agents/setup` runs MySQL 8.4 in Docker for the tests: `TEST_DATABASE_URL=mysql://root:test@127.0.0.1:3306 scripts/check`.

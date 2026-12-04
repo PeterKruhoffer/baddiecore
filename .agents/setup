@@ -1,15 +1,57 @@
 #!/usr/bin/env bash
+# Prepares an orb for scripts/check. Amp snapshots the result, and reruns this
+# on top of an older snapshot after main moves, so every step skips work it
+# finds already done.
 set -euo pipefail
+cd "$(dirname "$0")/.."
 
-if [ ! -x "$HOME/.cargo/bin/cargo" ]; then
-  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-fi
-source "$HOME/.cargo/env"
-rustup component add clippy rustfmt
-cargo fetch --locked
-if ! command -v pnpm >/dev/null 2>&1; then
-  npm install --global pnpm@12.6.0
-fi
-pnpm --dir web install --frozen-lockfile
-pnpm --dir web run build
-cargo build --locked
+step() {
+  local start=$SECONDS
+  echo "== $1"
+  "${@:2}"
+  echo "== $1 took $((SECONDS - start))s"
+}
+
+# A long-lived MySQL 8.4 for TEST_DATABASE_URL=mysql://root:test@127.0.0.1:3306.
+# Tests create and drop their own databases. Durability is off for speed.
+database() {
+  sudo systemctl enable --now docker
+  sudo docker image inspect mysql:8.4 >/dev/null 2>&1 || sudo docker pull -q mysql:8.4
+  sudo docker container inspect baddiecore-mysql >/dev/null 2>&1 ||
+    sudo docker run -d --name baddiecore-mysql --restart always \
+      -p 127.0.0.1:3306:3306 -e MYSQL_ROOT_PASSWORD=test mysql:8.4 \
+      --skip-log-bin --innodb-flush-log-at-trx-commit=0 --performance-schema=OFF \
+      --innodb-buffer-pool-size=64M --skip-name-resolve
+  sudo docker start baddiecore-mysql >/dev/null
+  for _ in $(seq 60); do
+    sudo docker exec baddiecore-mysql mysqladmin -uroot -ptest --protocol=TCP -h127.0.0.1 ping >/dev/null 2>&1 &&
+      { sudo docker stop baddiecore-mysql >/dev/null; return; } # .agents/resume starts it
+    sleep 1
+  done
+  echo "mysql did not start; see sudo docker logs baddiecore-mysql" >&2
+  return 1
+}
+
+rust() {
+  if [ ! -x "$HOME/.cargo/bin/cargo" ]; then
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+  fi
+  source "$HOME/.cargo/env"
+  rustup component add clippy rustfmt
+  # Build what scripts/check builds, so a check after an edit compiles only this crate.
+  cargo clippy --all-targets --locked -- -D warnings
+  cargo test --locked --no-run
+}
+
+web() {
+  command -v pnpm >/dev/null 2>&1 || npm install --global pnpm@12.6.0
+  pnpm --dir web install --frozen-lockfile
+  pnpm --dir web run build
+}
+
+step mysql database >/tmp/setup-mysql.log 2>&1 &
+mysql_pid=$!
+step rust rust
+step web web
+wait "$mysql_pid" || { cat /tmp/setup-mysql.log; exit 1; }
+cat /tmp/setup-mysql.log
