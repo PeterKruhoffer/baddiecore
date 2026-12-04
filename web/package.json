@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vp dev",
-    "build": "tsc -b && vp build",
+    "build": "tsc -b && vp build && node scripts/precompress.mjs",
     "typecheck": "tsc -b --pretty false",
     "check": "vp check",
     "lint": "vp lint",

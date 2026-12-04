@@ -305,14 +305,31 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth))
         .layer(DefaultBodyLimit::max(media::MAX_BYTES))
         .with_state(state.clone());
-    let index = static_dir.as_ref().join("index.html");
+    let static_dir = static_dir.as_ref();
+    // Vite names each build's assets by content hash, so they never change; the
+    // build also writes .br and .gz copies. Other files, such as index.html, change
+    // with each deploy and are always sent in full.
+    let assets = ServeDir::new(static_dir.join("assets"))
+        .precompressed_br()
+        .precompressed_gzip();
+    let site = ServeDir::new(static_dir).fallback(ServeFile::new(static_dir.join("index.html")));
     Router::new()
         .route("/health", get(health))
         .route("/api/content", get(content))
         .route("/media/{id}", get(media::serve))
         .nest("/api/headless", headless::routes(state.clone()))
         .nest("/api/admin", admin)
-        .fallback_service(ServeDir::new(static_dir).fallback(ServeFile::new(index)))
+        .nest_service(
+            "/assets",
+            Router::new()
+                .fallback_service(assets)
+                .layer(middleware::map_response(cache_forever)),
+        )
+        .fallback_service(
+            Router::new()
+                .fallback_service(site)
+                .layer(middleware::from_fn(send_in_full)),
+        )
         .with_state(state.clone())
         .merge(state.auth.routes())
         .layer(middleware::from_fn_with_state(state, redirect_alias))
@@ -341,6 +358,39 @@ async fn request_id(request: Request, next: Next) -> Response {
     headers.insert(
         "x-baddiecore-version",
         header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
+    );
+    response
+}
+
+async fn cache_forever(mut response: Response) -> Response {
+    if response.status().is_success() || response.status() == StatusCode::NOT_MODIFIED {
+        let headers = response.headers_mut();
+        headers.insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("public, max-age=31536000, immutable"),
+        );
+        // Each asset may be sent as brotli, gzip or uncompressed.
+        headers.insert(
+            header::VARY,
+            header::HeaderValue::from_static("accept-encoding"),
+        );
+    }
+    response
+}
+
+/// Sends the current file every time. A deploy or rollback may replace index.html
+/// with an older file, so a modification date cannot tell a browser its copy, which
+/// names that build's assets, is still current. The shell is under 1 KB.
+async fn send_in_full(mut request: Request, next: Next) -> Response {
+    let headers = request.headers_mut();
+    headers.remove(header::IF_MODIFIED_SINCE);
+    headers.remove(header::IF_NONE_MATCH);
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.remove(header::LAST_MODIFIED);
+    headers.insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-cache"),
     );
     response
 }

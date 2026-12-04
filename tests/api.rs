@@ -72,9 +72,68 @@ async fn spa_routes_serve_html_with_success_status() {
         let response = call(&app, "GET", path, None, None::<&Value>).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[header::CONTENT_TYPE], "text/html");
+        // The shell names this deploy's assets, so browsers must not reuse an old copy.
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
+        assert!(response.headers().get(header::LAST_MODIFIED).is_none());
         let body = response.into_body().collect().await.unwrap().to_bytes();
         assert_eq!(body.as_ref(), b"<html>CMS</html>");
     }
+    // A rollback can put back an index.html older than the browser's copy; a date
+    // check would answer 304 and keep the newer shell's missing assets.
+    let request = Request::get("/admin")
+        .header(header::IF_MODIFIED_SINCE, "Fri, 01 Jan 2100 00:00:00 GMT")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(body.as_ref(), b"<html>CMS</html>");
+}
+
+#[tokio::test]
+async fn built_assets_are_precompressed_and_cached_for_good() {
+    let db = TestDatabase::new();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("index.html"), "<html>CMS</html>").unwrap();
+    std::fs::create_dir(dir.path().join("assets")).unwrap();
+    std::fs::write(dir.path().join("assets/app-1a2b.js"), "plain").unwrap();
+    std::fs::write(dir.path().join("assets/app-1a2b.js.br"), "brotli").unwrap();
+    let app = router(
+        AppState::open(&db.url, Some(PASSWORD.into()), false).unwrap(),
+        dir.path(),
+    );
+    let get = |path: &str, encoding: &str| {
+        let request = Request::get(path)
+            .header(header::ACCEPT_ENCODING, encoding)
+            .body(Body::empty())
+            .unwrap();
+        app.clone().oneshot(request)
+    };
+    for (encoding, body, content_encoding) in [
+        ("br, gzip", "brotli", Some("br")),
+        ("identity", "plain", None),
+    ] {
+        let response = get("/assets/app-1a2b.js", encoding).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "public, max-age=31536000, immutable"
+        );
+        assert_eq!(response.headers()[header::VARY], "accept-encoding");
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_ENCODING)
+                .map(|v| v.to_str().unwrap()),
+            content_encoding
+        );
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(bytes.as_ref(), body.as_bytes());
+    }
+    // A missing asset is an error, not the HTML shell cached for a year.
+    let response = get("/assets/app-old.js", "br").await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert!(response.headers().get(header::CACHE_CONTROL).is_none());
 }
 
 const PASSWORD: &str = "test-password";
