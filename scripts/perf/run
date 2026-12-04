@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# Measures the four performance pillars of this checkout, so runs are comparable:
+# build time, binary size, request speed and memory.
+#   scripts/perf/run                  build target/release/baddiecore and measure it
+#   scripts/perf/run BIN [BIN...]     measure prebuilt binaries against the same data
+#   PERF_SKIP_BUILD=1 scripts/perf/run   skip the clean build timing (about 30 s)
+# Starts an isolated MySQL and server with the verify-baddiecore launch script, seeds
+# 300 published pages with scripts/perf/seed.py, and removes both on exit. Requests
+# are driven by a pinned oha, installed with cargo on first use. Every load must get
+# only its expected status and no transport errors, or the run fails. Raw oha results
+# and server logs go to $PERF_OUT (default /tmp/baddiecore-perf/<time>). Load generator
+# and server share the machine, so compare runs on the same machine type.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+REPO=$PWD
+SKILL=.agents/skills/verify-baddiecore/scripts
+OHA_VERSION=1.17.0
+OHA=$HOME/.cache/baddiecore-perf/bin/oha
+if [ "$("$OHA" --version 2>/dev/null)" != "oha $OHA_VERSION" ]; then
+  echo "installing oha $OHA_VERSION into ~/.cache/baddiecore-perf"
+  cargo install oha --version "$OHA_VERSION" --locked --quiet --force --root "$HOME/.cache/baddiecore-perf"
+fi
+OUT=${PERF_OUT:-/tmp/baddiecore-perf/$(date +%Y%m%d-%H%M%S)}
+mkdir -p "$OUT"
+
+if [ -z "${PERF_SKIP_BUILD:-}" ]; then
+  echo "== build (release, clean target dir)"
+  target=$(mktemp -d)
+  start=$SECONDS
+  CARGO_TARGET_DIR=$target cargo build --locked --release --quiet
+  clean=$((SECONDS - start))
+  touch src/lib.rs
+  start=$SECONDS
+  CARGO_TARGET_DIR=$target cargo build --locked --release --quiet
+  echo "clean_build_s=$clean app_rebuild_s=$((SECONDS - start)) binary_bytes=$(stat -c %s "$target/release/baddiecore")"
+  rm -rf "$target"
+  start=$SECONDS
+  pnpm --dir web run build >/dev/null
+  echo "web_build_s=$((SECONDS - start)) web_dist_bytes=$(du -sb web/dist | cut -f1)"
+fi
+if [ $# -eq 0 ]; then
+  cargo build --locked --release --quiet
+  set -- "$REPO/target/release/baddiecore"
+fi
+
+RUN_ID=perf-$$
+PID=
+trap '[ -n "$PID" ] && kill "$PID" 2>/dev/null; "$SKILL/cleanup.sh" "$RUN_ID" >/dev/null' EXIT
+"$SKILL/launch.sh" "$RUN_ID" >/dev/null
+set -a
+# shellcheck disable=SC1090
+source "/tmp/verify-baddiecore/$RUN_ID/env"
+set +a
+python3 -I scripts/perf/seed.py 300
+for v in $(compgen -e | grep '^BADDIE_'); do unset "$v"; done
+
+fail() { echo "perf: $*" >&2; exit 1; }
+serve() { # binary -> sets URL and PID; fails when the server exits or is not healthy in 30 s
+  local port log
+  port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+  URL=http://127.0.0.1:$port
+  log=$OUT/server-$port.log
+  BADDIE_BIND=127.0.0.1:$port BADDIE_STATIC=$REPO/web/dist BADDIE_CONTENT_API_KEY=$CONTENT_API_KEY \
+    "$1" >"$log" 2>&1 &
+  PID=$!
+  for _ in $(seq 3000); do
+    curl -sf --max-time 1 "$URL/health" >/dev/null && return
+    jobs -rp | grep -qx "$PID" || { tail -5 "$log" >&2; PID=; fail "$1 exited before it was healthy"; }
+    sleep 0.01
+  done
+  tail -5 "$log" >&2
+  fail "$1 was not healthy after 30 s"
+}
+stop() { kill "$PID"; wait "$PID" 2>/dev/null || true; PID=; }
+kb() { awk -v k="$1" '$1 == k":" {print $2}' "/proc/$PID/status"; }
+cookie() {
+  curl -s -c "$STATE/jar" -H "Origin: $URL" -H 'content-type: application/json' \
+    -d "{\"username\":\"admin\",\"password\":\"$ADMIN_PASSWORD\"}" "$URL/api/login" >/dev/null
+  awk '$6 == "baddie_session" {print "Cookie: " $6 "=" $7}' "$STATE/jar"
+}
+drive() { # file status n c path [oha args...] -> raw result in $OUT/file; fails on any other outcome
+  local file=$OUT/$1 status=$2 n=$3 c=$4 path=$5
+  shift 5
+  "$OHA" --no-tui -n "$n" -c "$c" --output-format json "$@" "$URL$path" >"$file"
+  jq -e --arg s "$status" --argjson n "$n" \
+    '.statusCodeDistribution == {($s): $n} and (.errorDistribution | length) == 0' "$file" >/dev/null ||
+    fail "$path: expected $n x $status, got $(jq -c '{status: .statusCodeDistribution, errors: .errorDistribution}' "$file")"
+}
+load() { # name status n c path [oha args...] -> one line of throughput and latency
+  local name=$1
+  drive "$label-$name.json" "${@:2}"
+  jq -r --arg n "$name" '"\($n) rps=\(.summary.requestsPerSec|floor) p50_ms=\(.latencyPercentiles.p50*1000*100|floor/100) p99_ms=\(.latencyPercentiles.p99*1000*100|floor/100)"' "$OUT/$label-$name.json"
+}
+check() { # description, then a command that must succeed
+  local what=$1
+  shift
+  "$@" >/dev/null || fail "$label: $what"
+}
+asset=/assets/$(cd web/dist/assets && ls index-*.js | head -1)
+key=(-H "Authorization: Bearer $CONTENT_API_KEY")
+
+index=0
+for bin in "$@"; do
+  index=$((index + 1))
+  label=$index-$(basename "$bin")
+  echo "== speed: $bin ($(stat -c %s "$bin") bytes)"
+  start=$(date +%s%N)
+  serve "$bin"
+  echo "startup_ms=$((($(date +%s%N) - start) / 1000000)) idle_rss_kb=$(kb VmRSS)"
+  # Each route must return the seeded content before it is timed.
+  login=$(cookie)
+  check "content of /p5" sh -c "curl -sf '$URL/api/content?slug=/p5' | jq -e '.page.slug == \"/p5\" and (.page.blocks | length) == 8'"
+  check "headless page list" sh -c "curl -sf -H 'Authorization: Bearer $CONTENT_API_KEY' '$URL/api/headless/pages' | jq -e 'length == 301'"
+  check "bootstrap pages" sh -c "curl -sf -H '$login' '$URL/api/admin/bootstrap' | jq -e '.pages | length == 301'"
+  check "SPA shell" sh -c "curl -sf '$URL/p5' | grep -q '<html'"
+  check "alias redirect" sh -c "curl -s -o /dev/null -w '%{redirect_url}' '$URL/old5' | grep -q '/p5$'"
+  check "editor asset" sh -c "curl -sf '$URL$asset' | cmp -s - '$REPO/web/dist$asset'"
+  load health 200 20000 10 /health
+  load content 200 20000 10 "/api/content?slug=/p5"
+  load headless_content 200 20000 10 "/api/headless/content?slug=/p5" "${key[@]}"
+  load headless_pages 200 2000 8 /api/headless/pages "${key[@]}"
+  load spa_page 200 3000 10 /p5
+  load alias_redirect 301 20000 10 /old5
+  load asset_js 200 3000 10 "$asset"
+  load bootstrap 200 300 8 /api/admin/bootstrap -H "$login"
+  stop
+
+  echo "== memory: $bin (peak RSS of a fresh server after each load)"
+  serve "$bin"
+  drive "$label-mem-content-1.json" 200 6000 1 "/api/content?slug=/p5"
+  echo "content_1_client peak_kb=$(kb VmHWM)"
+  stop
+  serve "$bin"
+  drive "$label-mem-content-10.json" 200 6000 10 "/api/content?slug=/p5"
+  echo "content_10_clients peak_kb=$(kb VmHWM)"
+  stop
+  serve "$bin"
+  drive "$label-mem-headless-pages.json" 200 500 8 /api/headless/pages "${key[@]}"
+  echo "headless_pages_8_clients peak_kb=$(kb VmHWM)"
+  stop
+  serve "$bin"
+  drive "$label-mem-bootstrap.json" 200 200 8 /api/admin/bootstrap -H "$(cookie)"
+  echo "bootstrap_8_clients peak_kb=$(kb VmHWM)"
+  stop
+done
+echo "raw results: $OUT"

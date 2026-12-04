@@ -35,6 +35,10 @@ The browser tests use mock API responses and need no database. They need Chromiu
 
 The `lint` step catches mistakes that reached this repository before. Each error names its fix.
 
+## Performance
+
+`scripts/perf/run` measures build time, binary size, request speed and memory for this checkout. It builds a release binary, starts a throwaway MySQL with 300 published pages, checks that each route returns the seeded content, drives the routes with a pinned `oha` (installed on first use), and prints one line per measurement. A run fails when any request gets an unexpected status or a transport error; raw results go to `$PERF_OUT`. Pass binary paths to compare builds against the same data, for example a binary from `main` and one from your branch. Compare runs only on the same machine type.
+
 ## Frontend styles
 
 Component styles live beside their components in `stylex.create` declarations and use `stylex.attrs` for Solid's DOM attributes. Shared controls live in `web/src/common.stylex.ts`; `styles.css` contains only the document reset. Use explicit color and border properties, and compose conditional styles through `stylex.attrs`. The StyleX plugin runs before Solid and extracts production CSS. Run `pnpm --dir web run fmt` to format the frontend with Vite+.
