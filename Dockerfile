@@ -9,8 +9,12 @@ RUN pnpm run build
 FROM rust:1.98-bookworm AS backend
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
+# Compile dependencies in their own layer, which a change to src/ alone reuses.
+RUN mkdir src && echo 'fn main() {}' > src/main.rs && touch src/lib.rs \
+    && cargo build --locked --release && rm -rf src
 COPY src/ src/
-RUN cargo build --locked --release
+# COPY keeps the files' old timestamps; touch them so Cargo rebuilds over the stub.
+RUN touch src/main.rs src/lib.rs && cargo build --locked --release
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
