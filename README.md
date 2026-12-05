@@ -32,7 +32,7 @@ Use Docker Compose on Linux, or OrbStack on macOS.
 
 3. Open `http://localhost:3000/admin`, sign in, and publish Home to make `/` available.
 
-MySQL stores content in the `mysql_data` volume. **`docker compose down -v` deletes that data.** Before exposing the CMS to the Internet, follow the [TLS, cookie, and proxy setup](docs/deployment.md#run-in-a-linux-container).
+MySQL stores content in the `mysql_data` volume and uploaded images live in the `media_data` volume. **`docker compose down -v` deletes that data.** To keep images in S3, R2 or Azure Blob Storage instead, see [media storage](docs/deployment.md#media-storage). Before exposing the CMS to the Internet, follow the [TLS, cookie, and proxy setup](docs/deployment.md#run-in-a-linux-container).
 
 ## Documentation
 

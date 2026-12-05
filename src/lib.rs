@@ -143,6 +143,7 @@ pub struct AppState {
     auth: Arc<dyn auth::AuthProvider>,
     origin: auth::OriginPolicy,
     headless: headless::ApiKeys,
+    media: media::Store,
 }
 
 #[derive(Debug)]
@@ -196,10 +197,12 @@ impl<T: Serialize> IntoResponse for Json<T> {
 impl AppState {
     /// Opens the CMS with built-in local accounts. When no administrator can
     /// sign in, `admin_password` creates or repairs the `admin` account.
+    /// Uploaded image bytes go to `media`; see `media::open_store`.
     pub fn open(
         database_url: &str,
         admin_password: Option<String>,
         secure_cookie: bool,
+        media: media::Store,
     ) -> std::result::Result<Self, String> {
         let pool = db::connect(database_url, db::CONNECTIONS)?;
         prepare(&pool)?;
@@ -209,24 +212,30 @@ impl AppState {
         .map_err(|e| e.1)?;
         let db = Database::new(pool);
         let auth = auth::Auth::new(db.clone(), secure_cookie)?;
-        Self::new(db, Arc::new(auth))
+        Self::new(db, Arc::new(auth), media)
     }
 
     pub fn open_with_auth(
         database_url: &str,
         auth: Arc<dyn auth::AuthProvider>,
+        media: media::Store,
     ) -> std::result::Result<Self, String> {
         let pool = db::connect(database_url, db::CONNECTIONS)?;
         prepare(&pool)?;
-        Self::new(Database::new(pool), auth)
+        Self::new(Database::new(pool), auth, media)
     }
 
-    fn new(db: Database, auth: Arc<dyn auth::AuthProvider>) -> std::result::Result<Self, String> {
+    fn new(
+        db: Database,
+        auth: Arc<dyn auth::AuthProvider>,
+        media: media::Store,
+    ) -> std::result::Result<Self, String> {
         Ok(Self {
             db,
             origin: auth.origin_policy()?,
             auth,
             headless: headless::ApiKeys::default(),
+            media,
         })
     }
 }

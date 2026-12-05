@@ -5,7 +5,7 @@ use std::{
 };
 
 use axum::serve::ListenerExt;
-use baddiecore::{AppState, headless::ApiKeys, router, serialization};
+use baddiecore::{AppState, headless::ApiKeys, media, router, serialization};
 use mysql::{Opts, Pool};
 
 #[tokio::main]
@@ -50,7 +50,17 @@ async fn main() {
         std::process::exit(2)
     });
     let admin_password = env::var("BADDIE_ADMIN_PASSWORD").ok();
-    let state = AppState::open(&db, admin_password, secure_cookie)
+    let media = media::open_store(
+        env::var("BADDIE_MEDIA_STORE")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .as_deref(),
+    )
+    .unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2)
+    });
+    let state = AppState::open(&db, admin_password, secure_cookie, media)
         .unwrap_or_else(|e| {
             eprintln!("startup failed: {e}");
             std::process::exit(2)

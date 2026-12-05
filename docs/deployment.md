@@ -10,7 +10,7 @@ Use Docker Compose on Linux, or OrbStack on macOS. Create an untracked `.env` wi
 docker compose up --build -d
 ```
 
-Open `http://localhost:3000/admin`. Nothing is published initially. Open Home, edit its components, and publish to make `/` available. The CMS container runs as a non-root user. MySQL persists content in the `mysql_data` volume. Never run `docker compose down -v` unless you intend to delete that data. Both exposed ports bind to loopback only.
+Open `http://localhost:3000/admin`. Nothing is published initially. Open Home, edit its components, and publish to make `/` available. The CMS container runs as a non-root user. MySQL persists content in the `mysql_data` volume, and uploaded images live in the `media_data` volume. Never run `docker compose down -v` unless you intend to delete that data. Both exposed ports bind to loopback only.
 
 For an Internet-facing installation, put a TLS reverse proxy in front of the loopback-bound port, preserve the original Host header, set `BADDIE_SECURE_COOKIE=true`, and rate-limit `/api/login` at the proxy. Allow request bodies of at least 10 MiB for `/api/admin/media`, the media upload route; some proxies, such as nginx, default to 1 MB. Do not expose the admin login over plain HTTP. `BADDIE_ADMIN_PASSWORD` creates the first `admin` account; sign in as `admin` and add other members under Organization. See [authentication](authentication.md) for accounts, recovery and custom providers. Sessions are stored in MySQL, expire after 12 hours and survive restarts.
 
@@ -30,7 +30,7 @@ railway up --service baddiecore
 railway domain --service baddiecore
 ```
 
-Review the target project/environment and plan before applying, especially when linking an existing project. This creates billable services. The configuration has no GitHub source, so uploads deploy the current checkout rather than an older remote branch. Open the resulting HTTPS domain at `/admin` and sign in as `admin`. Enable database backups in Railway and test restores. The CMS needs no volume; MySQL owns persistent storage.
+Review the target project/environment and plan before applying, especially when linking an existing project. This creates billable services. The configuration has no GitHub source, so uploads deploy the current checkout rather than an older remote branch. Open the resulting HTTPS domain at `/admin` and sign in as `admin`. The configuration also creates a Railway Bucket named `media` for uploaded images and points the CMS at it through `BADDIE_MEDIA_STORE` and the `AWS_*` variables. Railway buckets are private; the CMS serves images itself at `/media/{id}`. Enable database backups in Railway and test restores. The CMS needs no volume.
 
 Railway's current [Infrastructure as Code](https://docs.railway.com/infrastructure-as-code) replaces the deprecated `railway.toml` format. See [Railway's agent setup guide](https://railway.com/agents) for CLI authentication and agent integration.
 
@@ -42,8 +42,21 @@ This version requires MySQL 8.4. It creates tables and seeds a new database on s
 
 `BADDIE_BIND` overrides the listener; otherwise `PORT` selects `0.0.0.0:$PORT`, falling back to `127.0.0.1:3000` when absent. `BADDIE_STATIC` defaults to `web/dist`, and `BADDIE_SECURE_COOKIE` to false. The Docker image sets `PORT=3000` and `BADDIE_STATIC=/app/web`. `BADDIE_DB` is no longer used. `/health` checks database access.
 
+### Media storage
+
+MySQL keeps media metadata such as filenames and alt text. The image files go to the media store that `BADDIE_MEDIA_STORE` names:
+
+| Value | Store |
+| --- | --- |
+| unset | The `media` folder in the working directory, `/app/media` in the Docker image. Mount a volume there; compose mounts `media_data`. One instance only. |
+| `file:///var/lib/baddiecore/media` | A folder at an absolute path. |
+| `s3://bucket` or `s3://bucket/prefix` | AWS S3 or any S3-compatible store, such as Cloudflare R2, Railway Buckets, Hetzner, Backblaze B2, Garage or SeaweedFS. Set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_REGION`, plus `AWS_ENDPOINT` for stores other than AWS. |
+| `az://container` or `az://container/prefix` | Azure Blob Storage. Set `AZURE_STORAGE_ACCOUNT_NAME`. On App Service, Container Apps or AKS, give the app a managed identity with the Storage Blob Data Contributor role on the container instead of a key; otherwise set `AZURE_STORAGE_ACCOUNT_KEY`. |
+
+The CMS reads every other `AWS_*` or `AZURE_*` setting its storage library supports, such as `AWS_VIRTUAL_HOSTED_STYLE_REQUEST` or `AZURE_STORAGE_USE_EMULATOR`. A bucket or container can stay private, because browsers load images through the CMS at `/media/{id}`. Those responses never change, so a CDN in front of the site, such as Azure Front Door or Cloudflare, can cache them for a year. Serving an image reads only the media store, never MySQL. On Azure App Service, the container's own disk is wiped on restart, so use Blob Storage there.
+
 ## Backups and operating limits
 
-Back up MySQL with `mysqldump --single-transaction` or Railway's database backups. MySQL also stores uploaded media, so these backups include images. Test restores before relying on backups. Tables use InnoDB. Database transactions serialize validation and writes through a lock row, including during overlapping deployments. Startup applies pending [schema migrations](development.md#change-the-database-schema) under the same lock; back up before upgrading.
+Back up MySQL with `mysqldump --single-transaction` or Railway's database backups, and back up the media store separately: the `media_data` volume or folder with a file backup tool, or the bucket with its provider's versioning, replication or backups. Database backups contain media metadata but not images. Images never change after upload, so incremental file backups stay small. Test restores of both before relying on backups. Tables use InnoDB. Database transactions serialize validation and writes through a lock row, including during overlapping deployments. Startup applies pending [schema migrations](development.md#change-the-database-schema) under the same lock; back up before upgrading.
 
 Current limits include no image resizing, video or SVG uploads, rich-text editor, localization, review audit history, revision history/rollback UI, or plugin loading. Public pages render client-side, so server-rendered SEO is not yet covered. Template/component updates do not have optimistic concurrency checks. Performance has not been benchmarked. Admin and CLI operations are serialized; public content and health checks do not take the CMS lock. The server admits at most 16 editorial and 12 public database jobs at once and returns 503 when either is full. Sign-in and session queries queue for 4 dedicated connections.

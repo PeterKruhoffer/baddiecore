@@ -1,6 +1,10 @@
-//! Uploaded images. Bytes live in MySQL beside their metadata and never change
-//! after upload, so public responses are cacheable forever.
-use std::collections::{BTreeSet, HashMap};
+//! Uploaded images. MySQL holds their metadata; the bytes live in an object
+//! store (a local folder, S3 or Azure Blob) under the media ID. Bytes never
+//! change after upload, so public responses are cacheable forever.
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+};
 
 use axum::{
     Extension,
@@ -10,7 +14,12 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use mysql::prelude::Queryable;
+use object_store::{
+    ObjectStore, ObjectStoreExt, ObjectStoreScheme, aws::AmazonS3Builder,
+    azure::MicrosoftAzureBuilder, local::LocalFileSystem, path::Path as Key, prefix::PrefixStore,
+};
 use serde::{Deserialize, Serialize};
+use url::Url;
 use uuid::Uuid;
 
 use crate::{
@@ -18,6 +27,82 @@ use crate::{
     db::{db_error, json, load_all, parse},
     schedule, workflow,
 };
+
+/// Where image bytes live, keyed by media ID.
+pub type Store = Arc<dyn ObjectStore>;
+
+/// Opens the store `BADDIE_MEDIA_STORE` names. Unset means the `media` folder in
+/// the working directory. Otherwise `file:///absolute/dir`, `s3://bucket[/prefix]`
+/// or `az://container[/prefix]`; credentials and endpoints come from the
+/// provider's own `AWS_*` or `AZURE_*` variables.
+pub fn open_store(setting: Option<&str>) -> std::result::Result<Store, String> {
+    let Some(setting) = setting else {
+        return local(std::path::Path::new("media"));
+    };
+    let invalid = || "BADDIE_MEDIA_STORE must be a file://, s3:// or az:// URL".to_owned();
+    let url = Url::parse(setting).map_err(|_| invalid())?;
+    let (scheme, prefix) = ObjectStoreScheme::parse(&url).map_err(|_| invalid())?;
+    let failed = |e: object_store::Error| format!("BADDIE_MEDIA_STORE: {e}");
+    match scheme {
+        ObjectStoreScheme::Local => local(&url.to_file_path().map_err(|_| invalid())?),
+        ObjectStoreScheme::AmazonS3 => prefixed(
+            AmazonS3Builder::from_env()
+                .with_url(setting)
+                .build()
+                .map_err(failed)?,
+            prefix,
+        ),
+        ObjectStoreScheme::MicrosoftAzure => prefixed(
+            MicrosoftAzureBuilder::from_env()
+                .with_url(setting)
+                .build()
+                .map_err(failed)?,
+            prefix,
+        ),
+        _ => Err(invalid()),
+    }
+}
+
+fn local(dir: &std::path::Path) -> std::result::Result<Store, String> {
+    std::fs::create_dir_all(dir)
+        .map_err(|e| format!("could not create media folder {}: {e}", dir.display()))?;
+    LocalFileSystem::new_with_prefix(dir)
+        .map(|store| Arc::new(store) as Store)
+        .map_err(|e| format!("could not open media folder {}: {e}", dir.display()))
+}
+
+fn prefixed(store: impl ObjectStore, prefix: Key) -> std::result::Result<Store, String> {
+    Ok(if prefix.as_ref().is_empty() {
+        Arc::new(store)
+    } else {
+        Arc::new(PrefixStore::new(store, prefix))
+    })
+}
+
+fn key(id: &MediaId) -> Key {
+    Key::from(id.as_str())
+}
+
+fn store_error(error: object_store::Error) -> ApiError {
+    store_error_message(&error.to_string())
+}
+
+fn store_error_message(message: &str) -> ApiError {
+    eprintln!("media store failed: {message}");
+    ApiError(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "media storage failed".into(),
+    )
+}
+
+/// Deletes bytes no row points at. A failure leaves an unreachable orphan, so it
+/// is logged rather than returned.
+async fn forget(store: &Store, id: &MediaId) {
+    match store.delete(&key(id)).await {
+        Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
+        Err(error) => eprintln!("could not delete media bytes {}: {error}", id.as_str()),
+    }
+}
 
 /// Largest accepted upload. The upload route has its own body limit.
 pub(crate) const MAX_BYTES: usize = 10 * 1024 * 1024;
@@ -153,25 +238,41 @@ pub(super) async fn upload(
     }
     let content_type = sniff(&bytes)
         .ok_or_else(|| ApiError::bad("only PNG, JPEG, GIF, WebP and AVIF images are supported"))?;
+    // Bytes first, then the row: a failure in between leaves an orphan, never a
+    // row without bytes.
+    let id = MediaId::new();
+    let size = bytes.len() as i64;
     state
-        .run_as(editor, move |db, access| {
-            let media = Media {
-                id: MediaId::new(),
-                filename,
-                content_type: content_type.into(),
-                size: bytes.len() as i64,
-                alt: String::new(),
-                uploaded_by: access.id,
-                created_at: schedule::now(),
-            };
-            db.exec_drop(
-                "INSERT INTO media(id,data,bytes) VALUES(?,?,?)",
-                (media.id.as_str(), json(&media)?, bytes.as_ref()),
-            )
-            .map_err(db_error)?;
-            Ok((StatusCode::CREATED, Json(media)))
-        })
+        .media
+        .put(&key(&id), bytes.into())
         .await
+        .map_err(store_error)?;
+    let created = state
+        .run_as(editor, {
+            let id = id.clone();
+            move |db, access| {
+                let media = Media {
+                    id,
+                    filename,
+                    content_type: content_type.into(),
+                    size,
+                    alt: String::new(),
+                    uploaded_by: access.id,
+                    created_at: schedule::now(),
+                };
+                db.exec_drop(
+                    "INSERT INTO media(id,data) VALUES(?,?)",
+                    (media.id.as_str(), json(&media)?),
+                )
+                .map_err(db_error)?;
+                Ok((StatusCode::CREATED, Json(media)))
+            }
+        })
+        .await;
+    if created.is_err() {
+        forget(&state.media, &id).await;
+    }
+    created
 }
 
 #[derive(Deserialize)]
@@ -208,21 +309,27 @@ pub(super) async fn delete(
 ) -> Result<StatusCode> {
     let id = MediaId::parse(&id).ok_or_else(ApiError::not_found)?;
     state
-        .run_as(editor, move |db, access| {
-            access.admin()?;
-            find(db, &id)?.ok_or_else(ApiError::not_found)?;
-            let users = users(db, &id)?;
-            if !users.is_empty() {
-                return Err(ApiError::conflict(format!(
-                    "media is still used by {}",
-                    users.into_iter().collect::<Vec<_>>().join(", ")
-                )));
+        .run_as(editor, {
+            let id = id.clone();
+            move |db, access| {
+                access.admin()?;
+                find(db, &id)?.ok_or_else(ApiError::not_found)?;
+                let users = users(db, &id)?;
+                if !users.is_empty() {
+                    return Err(ApiError::conflict(format!(
+                        "media is still used by {}",
+                        users.into_iter().collect::<Vec<_>>().join(", ")
+                    )));
+                }
+                db.exec_drop("DELETE FROM media WHERE id=?", (id.as_str(),))
+                    .map_err(db_error)?;
+                Ok(())
             }
-            db.exec_drop("DELETE FROM media WHERE id=?", (id.as_str(),))
-                .map_err(db_error)?;
-            Ok(StatusCode::NO_CONTENT)
         })
-        .await
+        .await?;
+    // The row is gone first, so no page can reference bytes that are missing.
+    forget(&state.media, &id).await;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Paths of pages whose draft, published snapshot, scheduled snapshot or review uses `id`.
@@ -257,32 +364,25 @@ fn users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<String>> {
     Ok(users)
 }
 
-/// Public and lock-free, like published content.
+/// Public, and served from the media store alone: image traffic never takes a
+/// database slot. The type comes from the bytes, the same check upload made.
 pub(super) async fn serve(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
 ) -> Result<Response> {
     let id = MediaId::parse(&id).ok_or_else(ApiError::not_found)?;
-    let (data, bytes) = state
-        .db
-        .read(move |db| {
-            db.exec_first::<(String, Vec<u8>), _, _>(
-                "SELECT data, bytes FROM media WHERE id=?",
-                (id.as_str(),),
-            )
-            .map_err(db_error)?
-            .ok_or_else(ApiError::not_found)
-        })
-        .await?;
-    let media: Media = parse(&data)?;
+    let bytes = match state.media.get(&key(&id)).await {
+        Ok(object) => object.bytes().await.map_err(store_error)?,
+        Err(object_store::Error::NotFound { .. }) => return Err(ApiError::not_found()),
+        Err(error) => return Err(store_error(error)),
+    };
+    let content_type = sniff(&bytes)
+        .ok_or_else(|| store_error_message("stored media is not a supported image"))?;
     Ok((
         [
-            (header::CONTENT_TYPE, media.content_type),
-            (
-                header::CACHE_CONTROL,
-                "public, max-age=31536000, immutable".to_owned(),
-            ),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
+            (header::CONTENT_TYPE, content_type),
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         bytes,
     )

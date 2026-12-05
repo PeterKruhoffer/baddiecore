@@ -2,6 +2,7 @@
 .amp/portals/*
 /target/
 /data/
+/media/
 /.env
 /.amp/in/
 /.railway/node_modules/

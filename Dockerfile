@@ -19,10 +19,12 @@ RUN touch src/main.rs src/lib.rs && cargo build --locked --release
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --uid 10001 --create-home cms
+    && useradd --uid 10001 --create-home cms \
+    && mkdir -p /app/media && chown cms:cms /app/media
 COPY --from=backend /build/target/release/baddiecore /usr/local/bin/baddiecore
 COPY --from=web /build/web/dist /app/web
 ENV PORT=3000 BADDIE_STATIC=/app/web
+# Uploaded images go to /app/media unless BADDIE_MEDIA_STORE names a bucket; mount a volume there.
 USER cms
 WORKDIR /app
 EXPOSE 3000

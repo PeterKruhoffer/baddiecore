@@ -294,6 +294,8 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS scheduled_publications(page_id VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY, publish_at BIGINT NOT NULL, revision BIGINT NOT NULL, scheduled_by VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, error TEXT NULL, data LONGTEXT NOT NULL, INDEX(publish_at), FOREIGN KEY(page_id) REFERENCES pages(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
     // 13: uploaded images. `data` holds the metadata; bytes never change after upload. See media.
     "CREATE TABLE IF NOT EXISTS media(id VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY, data LONGTEXT NOT NULL, bytes LONGBLOB NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+    // 14: media bytes moved to the media store; the row keeps only metadata.
+    "ALTER TABLE media DROP COLUMN bytes",
 ];
 
 pub(crate) fn migrate(db: &Pool) -> Result<()> {

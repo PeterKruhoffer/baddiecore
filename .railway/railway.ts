@@ -1,7 +1,10 @@
-import { defineRailway, mysql, project, service } from "railway/iac";
+import { bucket, defineRailway, mysql, project, ref, service } from "railway/iac";
 
 export default defineRailway((ctx) => {
   const db = mysql("MySQL");
+  // Uploaded image bytes. Railway buckets are S3-compatible and use
+  // virtual-hosted URLs, so the endpoint includes the bucket name.
+  const media = bucket("media");
   const cms = service("baddiecore", {
     // Deploy this checkout with `railway up --service baddiecore`.
     // Railway detects the root Dockerfile.
@@ -12,8 +15,14 @@ export default defineRailway((ctx) => {
       DATABASE_URL: db.env.MYSQL_URL,
       BADDIE_ADMIN_PASSWORD: ctx.shared.BADDIE_ADMIN_PASSWORD,
       BADDIE_SECURE_COOKIE: "true",
+      BADDIE_MEDIA_STORE: "s3://${{media.BUCKET}}",
+      AWS_ENDPOINT: "https://${{media.BUCKET}}.t3.storageapi.dev",
+      AWS_VIRTUAL_HOSTED_STYLE_REQUEST: "true",
+      AWS_REGION: ref(media, "REGION"),
+      AWS_ACCESS_KEY_ID: ref(media, "ACCESS_KEY_ID"),
+      AWS_SECRET_ACCESS_KEY: ref(media, "SECRET_ACCESS_KEY"),
     },
   });
 
-  return project(ctx.projectName, { resources: [db, cms] });
+  return project(ctx.projectName, { resources: [db, media, cms] });
 });

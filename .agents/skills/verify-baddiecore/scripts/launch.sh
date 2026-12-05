@@ -83,6 +83,7 @@ EOF
   cd "$REPO"
   for v in $(compgen -e | grep '^BADDIE_'); do unset "$v"; done
   BADDIE_BIND=127.0.0.1:$PORT DATABASE_URL=$DATABASE_URL BADDIE_STATIC=$REPO/web/dist \
+  BADDIE_MEDIA_STORE=file://$STATE/media \
   BADDIE_ADMIN_PASSWORD=$ADMIN_PASSWORD \
   BADDIE_CONTENT_API_KEY=$CONTENT_API_KEY BADDIE_COMPONENT_API_KEY=$COMPONENT_API_KEY \
     exec "$REPO/target/debug/baddiecore" >"$STATE/server.log" 2>&1

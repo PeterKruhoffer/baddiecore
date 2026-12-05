@@ -8,6 +8,7 @@ use baddiecore::{
 };
 use http_body_util::BodyExt;
 use mysql::{Opts, Pool, prelude::Queryable};
+use object_store::ObjectStoreExt;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -18,6 +19,7 @@ struct TestApp {
     app: Router,
     cookie: String,
     db: TestDatabase,
+    media: baddiecore::media::Store,
 }
 
 struct TestDatabase {
@@ -65,7 +67,7 @@ async fn spa_routes_serve_html_with_success_status() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("index.html"), "<html>CMS</html>").unwrap();
     let app = router(
-        AppState::open(&db.url, Some(PASSWORD.into()), false).unwrap(),
+        AppState::open(&db.url, Some(PASSWORD.into()), false, memory()).unwrap(),
         dir.path(),
     );
     for path in ["/admin", "/about/team"] {
@@ -99,7 +101,7 @@ async fn built_assets_are_precompressed_and_cached_for_good() {
     std::fs::write(dir.path().join("assets/app-1a2b.js"), "plain").unwrap();
     std::fs::write(dir.path().join("assets/app-1a2b.js.br"), "brotli").unwrap();
     let app = router(
-        AppState::open(&db.url, Some(PASSWORD.into()), false).unwrap(),
+        AppState::open(&db.url, Some(PASSWORD.into()), false, memory()).unwrap(),
         dir.path(),
     );
     let get = |path: &str, encoding: &str| {
@@ -145,8 +147,9 @@ async fn setup() -> TestApp {
 async fn setup_with_keys(keys: baddiecore::headless::ApiKeys) -> TestApp {
     let dir = tempfile::tempdir().unwrap();
     let db = TestDatabase::new();
+    let media = memory();
     let app = router(
-        AppState::open(&db.url, Some(PASSWORD.into()), false)
+        AppState::open(&db.url, Some(PASSWORD.into()), false, media.clone())
             .unwrap()
             .with_headless_keys(keys),
         dir.path(),
@@ -172,6 +175,7 @@ async fn setup_with_keys(keys: baddiecore::headless::ApiKeys) -> TestApp {
         app,
         cookie,
         db,
+        media,
     }
 }
 
@@ -534,7 +538,13 @@ async fn data_and_published_content_persist_after_reopen() {
 
     // An administrator can already sign in, so a changed bootstrap password is ignored.
     let reopened = router(
-        AppState::open(&app.db.url, Some("changed-password".into()), false).unwrap(),
+        AppState::open(
+            &app.db.url,
+            Some("changed-password".into()),
+            false,
+            memory(),
+        )
+        .unwrap(),
         app._dir.path(),
     );
     let public: Content = read(
@@ -893,7 +903,7 @@ async fn publish_conflict_rolls_back_and_delete_cascades() {
 async fn concurrent_instances_cannot_overwrite_a_revision() {
     let app = setup().await;
     let other = router(
-        AppState::open(&app.db.url, Some(PASSWORD.into()), true).unwrap(),
+        AppState::open(&app.db.url, Some(PASSWORD.into()), true, memory()).unwrap(),
         app._dir.path(),
     );
     let login = call(
@@ -960,7 +970,7 @@ fn schema(url: &str) -> Vec<(String, String)> {
 #[test]
 fn databases_from_before_versioning_upgrade_to_the_current_schema() {
     let fresh = TestDatabase::new();
-    drop(AppState::open(&fresh.url, Some(PASSWORD.into()), false).unwrap());
+    drop(AppState::open(&fresh.url, Some(PASSWORD.into()), false, memory()).unwrap());
 
     // The schema `prepare` created before migrations existed. Keep this fixture unchanged.
     let old = TestDatabase::new();
@@ -987,7 +997,9 @@ fn databases_from_before_versioning_upgrade_to_the_current_schema() {
     // Two instances upgrading at once must apply each migration exactly once.
     std::thread::scope(|scope| {
         for _ in 0..2 {
-            scope.spawn(|| drop(AppState::open(&old.url, Some(PASSWORD.into()), false).unwrap()));
+            scope.spawn(|| {
+                drop(AppState::open(&old.url, Some(PASSWORD.into()), false, memory()).unwrap())
+            });
         }
     });
     assert_eq!(schema(&old.url), schema(&fresh.url));
@@ -1013,7 +1025,7 @@ fn databases_from_before_versioning_upgrade_to_the_current_schema() {
 fn startup_requires_a_connection_for_every_database_job() {
     let db = TestDatabase::new();
     let small = db.url.replace("pool_max=32", "pool_max=31");
-    let error = AppState::open(&small, Some(PASSWORD.into()), false)
+    let error = AppState::open(&small, Some(PASSWORD.into()), false, memory())
         .err()
         .expect("pool_max=31 was accepted");
     assert!(
@@ -1022,13 +1034,13 @@ fn startup_requires_a_connection_for_every_database_job() {
     );
     // Without pool_max the driver default of 100 applies.
     let default = db.url.split('?').next().unwrap();
-    drop(AppState::open(default, Some(PASSWORD.into()), false).unwrap());
+    drop(AppState::open(default, Some(PASSWORD.into()), false, memory()).unwrap());
 }
 
 #[test]
 fn failed_seed_rolls_back_all_inserts() {
     let db = TestDatabase::new();
-    drop(AppState::open(&db.url, Some(PASSWORD.into()), false).unwrap());
+    drop(AppState::open(&db.url, Some(PASSWORD.into()), false, memory()).unwrap());
     let pool = Pool::new(Opts::from_url(&db.url).unwrap()).unwrap();
     let mut conn = pool.get_conn().unwrap();
     for statement in [
@@ -1039,7 +1051,7 @@ fn failed_seed_rolls_back_all_inserts() {
     ] {
         conn.query_drop(statement).unwrap();
     }
-    assert!(AppState::open(&db.url, Some(PASSWORD.into()), false).is_err());
+    assert!(AppState::open(&db.url, Some(PASSWORD.into()), false, memory()).is_err());
     assert_eq!(
         conn.query_first::<i64, _>("SELECT COUNT(*) FROM components")
             .unwrap(),
@@ -1121,7 +1133,7 @@ async fn editorial_lock_contention_leaves_public_site_available() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("index.html"), "<html>CMS</html>").unwrap();
     let app = router(
-        AppState::open(&db.url, Some(PASSWORD.into()), false).unwrap(),
+        AppState::open(&db.url, Some(PASSWORD.into()), false, memory()).unwrap(),
         dir.path(),
     );
     let login = call(
@@ -1313,7 +1325,7 @@ async fn custom_auth_guards_cms_without_affecting_public_content() {
         calls: AtomicUsize::new(0),
     });
     let app = router(
-        AppState::open_with_auth(&db.url, provider.clone()).unwrap(),
+        AppState::open_with_auth(&db.url, provider.clone(), memory()).unwrap(),
         dir.path(),
     );
     assert_eq!(
@@ -1449,7 +1461,7 @@ async fn aliases_redirect_only_after_publication_and_follow_the_published_path()
     )
     .await;
     let reopened = router(
-        AppState::open(&app.db.url, Some(PASSWORD.into()), false).unwrap(),
+        AppState::open(&app.db.url, Some(PASSWORD.into()), false, memory()).unwrap(),
         app._dir.path(),
     );
     for path in ["/summer-sale", "/shop/campaign-2026"] {
@@ -1699,12 +1711,12 @@ async fn opening_an_older_database_indexes_existing_draft_aliases() {
         .unwrap()
         .get_conn()
         .unwrap();
-    conn.query_drop("DROP TABLE page_paths, scheduled_publications")
+    conn.query_drop("DROP TABLE page_paths, scheduled_publications, media")
         .unwrap();
     conn.query_drop("DELETE FROM schema_migrations WHERE version>=11")
         .unwrap();
     let reopened = router(
-        AppState::open(&app.db.url, None, false).unwrap(),
+        AppState::open(&app.db.url, None, false, memory()).unwrap(),
         app._dir.path(),
     );
     let response = call(
@@ -2243,7 +2255,7 @@ async fn cms_origin_policy_uses_the_builtin_providers_transport_configuration() 
     let dir = tempfile::tempdir().unwrap();
     for secure in [false, true] {
         let app = router(
-            AppState::open(&db.url, Some(PASSWORD.into()), secure).unwrap(),
+            AppState::open(&db.url, Some(PASSWORD.into()), secure, memory()).unwrap(),
             dir.path(),
         );
         let login = call(
@@ -2311,7 +2323,12 @@ fn member_app(app: &TestApp) -> Router {
         }
     }
     router(
-        AppState::open_with_auth(&app.db.url, std::sync::Arc::new(Identity)).unwrap(),
+        AppState::open_with_auth(
+            &app.db.url,
+            std::sync::Arc::new(Identity),
+            app.media.clone(),
+        )
+        .unwrap(),
         app._dir.path(),
     )
 }
@@ -3943,11 +3960,14 @@ async fn startup_needs_an_administrator_and_reset_admin_recovers_access() {
     let db = TestDatabase::new();
     let dir = tempfile::tempdir().unwrap();
     for password in [None, Some(String::new())] {
-        assert!(AppState::open(&db.url, password, false).is_err());
+        assert!(AppState::open(&db.url, password, false, memory()).is_err());
     }
     assert!(baddiecore::reset_admin(&db.url, "alice", "short").is_err());
     baddiecore::reset_admin(&db.url, "alice", "alice-password").unwrap();
-    let app = router(AppState::open(&db.url, None, false).unwrap(), dir.path());
+    let app = router(
+        AppState::open(&db.url, None, false, memory()).unwrap(),
+        dir.path(),
+    );
     let alice = login(&app, "alice", "alice-password").await.unwrap();
     let org: Value = read(
         call(
@@ -4228,7 +4248,7 @@ async fn wait_until(publish_at: i64) {
 #[tokio::test]
 async fn scheduled_publication_releases_the_scheduled_version_and_keeps_later_drafts() {
     let app = setup().await;
-    let state = AppState::open(&app.db.url, None, false).unwrap();
+    let state = AppState::open(&app.db.url, None, false, memory()).unwrap();
     let mut home = bootstrap(&app)
         .await
         .pages
@@ -4322,7 +4342,7 @@ async fn scheduled_publication_releases_the_scheduled_version_and_keeps_later_dr
 async fn scheduled_publication_records_failures_and_review_approval_schedules() {
     let app = setup().await;
     members(&app).await;
-    let state = AppState::open(&app.db.url, None, false).unwrap();
+    let state = AppState::open(&app.db.url, None, false, memory()).unwrap();
     let scoped = member_app(&app);
     let mut page = create_test_page(&app, "/news/a").await;
     let publish_at = unix_now() + 2;
@@ -4412,7 +4432,7 @@ async fn scheduled_publication_records_failures_and_review_approval_schedules() 
 #[tokio::test]
 async fn scheduled_publication_cannot_take_an_alias_another_draft_has_claimed() {
     let app = setup().await;
-    let state = AppState::open(&app.db.url, None, false).unwrap();
+    let state = AppState::open(&app.db.url, None, false, memory()).unwrap();
     let mut page = create_test_page(&app, "/a").await;
     let url = format!("/api/admin/pages/{}", page.id);
     page.aliases = vec![path("/offer")];
@@ -4547,6 +4567,17 @@ async fn media_uploads_are_sniffed_bounded_and_served_immutably() {
     assert_eq!(response.status(), StatusCode::CREATED);
     let large: baddiecore::media::Media = read(response).await;
     assert_eq!(large.size, 2 * 1024 * 1024);
+    let response = call(
+        &app.app,
+        "GET",
+        &format!("/media/{}", large.id.as_str()),
+        None,
+        None::<&Value>,
+    )
+    .await;
+    assert_eq!(response.headers()[header::CONTENT_LENGTH], "2097152");
+    let served = body_bytes(response).await;
+    assert_eq!((served.len(), &served[..PNG.len()]), (2 * 1024 * 1024, PNG));
     let mut huge = PNG.to_vec();
     huge.resize(10 * 1024 * 1024 + 1, 0);
     assert_eq!(
@@ -4675,6 +4706,8 @@ async fn media_fields_reference_uploads_and_block_deleting_used_media() {
     assert_eq!(response.status(), StatusCode::CREATED);
     let uploaded: baddiecore::media::Media = read(response).await;
     assert_eq!(uploaded.uploaded_by, "editor");
+    let stored = object_store::path::Path::from(uploaded.id.as_str());
+    assert!(app.media.head(&stored).await.is_ok());
     let uri = format!("/api/admin/media/{}", uploaded.id.as_str());
     let response = call(
         &members,
@@ -4707,6 +4740,11 @@ async fn media_fields_reference_uploads_and_block_deleting_used_media() {
             .status(),
         StatusCode::NOT_FOUND
     );
+    // Deleting the row also deletes the bytes from the media store.
+    assert!(matches!(
+        app.media.head(&stored).await,
+        Err(object_store::Error::NotFound { .. })
+    ));
     let public = format!("/media/{}", uploaded.id.as_str());
     assert_eq!(
         call(&app.app, "GET", &public, None, None::<&Value>)
@@ -4962,4 +5000,8 @@ async fn unpublishing_a_block_removes_it_from_the_live_page_and_later_publicatio
             .iter()
             .any(|b| b.id == "welcome-hero" && b.hidden)
     );
+}
+
+fn memory() -> baddiecore::media::Store {
+    std::sync::Arc::new(object_store::memory::InMemory::new())
 }
