@@ -34,7 +34,9 @@ pub type Store = Arc<dyn ObjectStore>;
 /// Opens the store `BADDIE_MEDIA_STORE` names. Unset means the `media` folder in
 /// the working directory. Otherwise `file:///absolute/dir`, `s3://bucket[/prefix]`
 /// or `az://container[/prefix]`; credentials and endpoints come from the
-/// provider's own `AWS_*` or `AZURE_*` variables.
+/// provider's own `AWS_*` or `AZURE_*` variables. Installs ring as the process's
+/// rustls provider unless one is already installed; a host that builds its own
+/// S3 or Azure store must install a provider before building it.
 pub fn open_store(setting: Option<&str>) -> std::result::Result<Store, String> {
     let Some(setting) = setting else {
         return local(std::path::Path::new("media"));
@@ -43,6 +45,9 @@ pub fn open_store(setting: Option<&str>) -> std::result::Result<Store, String> {
     let url = Url::parse(setting).map_err(|_| invalid())?;
     let (scheme, prefix) = ObjectStoreScheme::parse(&url).map_err(|_| invalid())?;
     let failed = |e: object_store::Error| format!("BADDIE_MEDIA_STORE: {e}");
+    // The S3 and Azure clients' TLS has no built-in crypto provider. An Err means
+    // the host already installed one, which then serves.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     match scheme {
         ObjectStoreScheme::Local => local(&url.to_file_path().map_err(|_| invalid())?),
         ObjectStoreScheme::AmazonS3 => prefixed(
