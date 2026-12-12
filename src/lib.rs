@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashSet},
     path::Path,
     sync::Arc,
 };
@@ -53,8 +53,20 @@ pub struct Field {
     pub required: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub richtext: Option<richtext::Config>,
+    /// The choices of a select field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<SelectOption>,
+    /// The fields of each item in a group field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<Field>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SelectOption {
+    pub value: String,
+    pub label: String,
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum FieldKind {
     Text,
@@ -63,6 +75,65 @@ pub enum FieldKind {
     Richtext,
     /// A `MediaId`, or empty.
     Media,
+    /// `true` or `false`; missing means false.
+    Boolean,
+    /// A JSON number, or missing.
+    Number,
+    /// A `YYYY-MM-DD` calendar date, or empty.
+    Date,
+    /// One of the field's option values, or empty.
+    Select,
+    /// A `PageId`, or empty. Readers resolve it to the page's published path.
+    Page,
+    /// A list of items, each a map of the field's own `fields`.
+    Group,
+}
+/// Values by field name. Sorted, so exports and hashes are stable.
+pub type Fields = BTreeMap<String, FieldValue>;
+/// A block or group-item field value. Its JSON shape follows the field kind:
+/// a string, a boolean, a number, or an array of items. Objects are left
+/// unused so that a later version can store per-language values as one.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum FieldValue {
+    Text(String),
+    Boolean(bool),
+    Number(serde_json::Number),
+    Items(Vec<Fields>),
+}
+impl FieldValue {
+    /// The string value of a text-like field, if this is one.
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+}
+impl From<&str> for FieldValue {
+    fn from(value: &str) -> Self {
+        Self::Text(value.into())
+    }
+}
+impl From<String> for FieldValue {
+    fn from(value: String) -> Self {
+        Self::Text(value)
+    }
+}
+impl PartialEq<str> for FieldValue {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == Some(other)
+    }
+}
+impl PartialEq<&str> for FieldValue {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == Some(*other)
+    }
+}
+impl PartialEq<String> for FieldValue {
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == Some(other.as_str())
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Component {
@@ -99,7 +170,7 @@ pub struct Block {
     pub id: String,
     pub component_id: ComponentId,
     pub region: String,
-    pub fields: HashMap<String, String>,
+    pub fields: Fields,
     /// Kept in the draft but left out of every publication. See workflow::current_content.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
@@ -135,6 +206,16 @@ pub struct Content {
     /// Metadata of the media the page's blocks reference, sorted by ID.
     #[serde(default)]
     pub media: Vec<media::Media>,
+    /// The published pages that the page's page fields reference, sorted by ID,
+    /// resolved when the content is read so links follow moved pages.
+    #[serde(default)]
+    pub links: Vec<PageLink>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PageLink {
+    pub id: PageId,
+    pub slug: SitePath,
+    pub title: String,
 }
 
 #[derive(Clone)]

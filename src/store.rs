@@ -2,13 +2,15 @@
 //! page validation and path claims here, so a new write path cannot skip one.
 //! `tests/store_boundary.rs` rejects `pages` SQL writes anywhere else.
 
+use std::collections::HashMap;
+
 use mysql::prelude::Queryable;
 
 use crate::{
-    ApiError, Page, PageId, Result,
+    ApiError, Component, ComponentId, FieldKind, Page, PageId, Result,
     db::Locked,
     db::{constraint_error, db_error, json, load_all, require_page},
-    definitions::Definitions,
+    definitions::{Definitions, values_of_kind},
 };
 
 /// Validates `pages` against the stored definitions, then inserts or updates each
@@ -65,6 +67,23 @@ pub(crate) fn delete_page(db: &mut Locked<'_>, id: &PageId) -> Result<()> {
     let pages: Vec<Page> = load_all(db, "pages")?;
     if pages.iter().any(|p| p.slug.is_descendant_of(&page.slug)) {
         return Err(ApiError::conflict("move or delete child pages first"));
+    }
+    // Keep other drafts valid: their page fields must name existing pages.
+    let components: HashMap<ComponentId, Component> = load_all::<Component>(db, "components")?
+        .into_iter()
+        .map(|component| (component.id.clone(), component))
+        .collect();
+    let linking: Vec<&str> = pages
+        .iter()
+        .filter(|p| p.id != page.id)
+        .filter(|p| values_of_kind(p, &components, FieldKind::Page).contains(&page.id.as_str()))
+        .map(|p| p.slug.as_str())
+        .collect();
+    if !linking.is_empty() {
+        return Err(ApiError::conflict(format!(
+            "page is still linked from {}",
+            linking.join(", ")
+        )));
     }
     db.exec_drop("DELETE FROM pages WHERE id=?", (id,))
         .map_err(db_error)?;

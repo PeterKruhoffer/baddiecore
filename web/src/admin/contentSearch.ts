@@ -1,10 +1,28 @@
-import type { ComponentDef, Page, Template } from "../types";
+import type { ComponentDef, Field, Fields, Page, Template } from "../types";
 import { richTextPlainText } from "../lib/richtext.ts";
 
 export type ContentSearchResult =
   | { kind: "page"; pageId: string; title: string; detail: string }
   | { kind: "block"; pageId: string; blockId: string; title: string; detail: string }
   | { kind: "templates" | "components"; definitionId: string; title: string; detail: string };
+
+/** Text editors would search for: strings, rich-text text, select labels and group items. */
+function searchableText(values: Fields, fields: Field[]): string {
+  return Object.entries(values)
+    .map(([key, value]) => {
+      const field = fields.find((field) => field.name === key);
+      if (Array.isArray(value))
+        return value.map((item) => searchableText(item, field?.fields ?? [])).join(" ");
+      if (typeof value !== "string") return "";
+      if (field?.kind === "richtext") return richTextPlainText(value, field.richtext);
+      if (field?.kind === "select")
+        return field.options?.find((option) => option.value === value)?.label ?? value;
+      // Media and page IDs mean nothing to a reader.
+      if (field?.kind === "media" || field?.kind === "page") return "";
+      return value;
+    })
+    .join(" ");
+}
 
 /** Searches only the accessible content supplied by the caller. No network requests. */
 export function searchContent(
@@ -29,12 +47,7 @@ export function searchContent(
     for (const block of page.blocks) {
       const definition = definitions.get(block.component_id);
       const name = definition?.name ?? "Unknown component";
-      const text = Object.entries(block.fields)
-        .map(([key, value]) => {
-          const field = definition?.fields.find((field) => field.name === key);
-          return field?.kind === "richtext" ? richTextPlainText(value, field.richtext) : value;
-        })
-        .join(" ")
+      const text = searchableText(block.fields, definition?.fields ?? [])
         .replace(/\s+/g, " ")
         .trim();
       // Page context helps qualify content queries, but title-only matches belong to the page.

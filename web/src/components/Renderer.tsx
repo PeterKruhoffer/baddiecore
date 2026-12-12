@@ -1,11 +1,12 @@
 import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
-import type { Block, ComponentDef, Media, RendererName } from "../types";
+import type { Block, ComponentDef, Field, Fields, Media, PageLink, RendererName } from "../types";
 import { RichText, RichTextNode } from "./RichText";
 import { richTextDocument, safeHref } from "../lib/richtext";
 import { common } from "../common.stylex";
 import { findMedia, mediaUrl } from "../lib/api";
+import { formatDate, items, text } from "../lib/fields";
 const styles = stylex.create({
   render: { padding: "70px clamp(30px, 8vw, 90px)" },
   heading: {
@@ -60,12 +61,15 @@ const styles = stylex.create({
     padding: 25,
   },
 });
-/** `media` resolves alt text for the media IDs that blocks reference. */
-type Props = { block: Block; definition: ComponentDef; media: Media[] };
+/**
+ * `media` resolves alt text for the media IDs that blocks reference, and `links`
+ * resolves page fields to current paths; a page missing from `links` shows as text.
+ */
+type Props = { block: Block; definition: ComponentDef; media: Media[]; links?: PageLink[] };
 function Image(p: Props & { name: string; thumbnail?: boolean }) {
   const item = () =>
     p.definition.fields.some((f) => f.name === p.name && f.kind === "media")
-      ? findMedia(p.media, p.block.fields[p.name])
+      ? findMedia(p.media, text(p.block.fields[p.name]))
       : undefined;
   return (
     <Show when={item()}>
@@ -79,22 +83,88 @@ function Image(p: Props & { name: string; thumbnail?: boolean }) {
     </Show>
   );
 }
-function FieldValue(p: Props & { name: string; inline?: boolean; fallback?: string }) {
-  const field = () => p.definition.fields.find((field) => field.name === p.name);
-  const value = () => p.block.fields[p.name] || p.fallback || "";
-  return (
-    <Show
-      when={field()?.kind !== "media"}
-      fallback={
-        <Show when={p.block.fields[p.name]} fallback={p.fallback}>
-          <Image {...p} thumbnail />
-        </Show>
+/** One value of any field kind as reader-facing content. */
+function Value(p: {
+  field?: Field;
+  value: Fields[string] | undefined;
+  media: Media[];
+  links?: PageLink[];
+  inline?: boolean;
+  fallback?: string;
+}) {
+  const shown = (): JSX.Element => {
+    const value = p.value;
+    const field = p.field;
+    if (field?.kind === "boolean") return value === true ? "Yes" : "No";
+    if (typeof value === "number") return String(value);
+    if (field?.kind === "group") {
+      const list = items(value);
+      if (!list.length) return p.fallback;
+      return (
+        <ol>
+          <For each={list}>
+            {(item) => (
+              <li>
+                <For each={field.fields ?? []}>
+                  {(sub) => (
+                    <Show when={item[sub.name] !== undefined && item[sub.name] !== ""}>
+                      <div>
+                        <strong>{sub.label}: </strong>
+                        <Value field={sub} value={item[sub.name]} media={p.media} links={p.links} />
+                      </div>
+                    </Show>
+                  )}
+                </For>
+              </li>
+            )}
+          </For>
+        </ol>
+      );
+    }
+    const raw = text(value);
+    if (!raw) return p.fallback;
+    switch (field?.kind) {
+      case "richtext":
+        return <RichText value={raw} config={field.richtext} inline={p.inline} />;
+      case "media": {
+        const item = findMedia(p.media, raw);
+        return item ? (
+          <img {...stylex.attrs(styles.thumbnail)} src={mediaUrl(item.id)} alt={item.alt} />
+        ) : (
+          p.fallback
+        );
       }
-    >
-      <Show when={field()?.kind === "richtext"} fallback={value()}>
-        <RichText value={value()} config={field()?.richtext} inline={p.inline} />
-      </Show>
+      case "date":
+        return formatDate(raw);
+      case "select":
+        return field.options?.find((option) => option.value === raw)?.label ?? raw;
+      case "page":
+        return <PageLinkValue id={raw} links={p.links} />;
+      default:
+        return raw;
+    }
+  };
+  return <>{shown()}</>;
+}
+/** A page field as a link to the page's current path, or its ID while unpublished. */
+function PageLinkValue(p: { id: string; links?: PageLink[]; children?: JSX.Element }) {
+  const link = () => p.links?.find((link) => link.id === p.id);
+  return (
+    <Show when={link()} fallback={p.children ?? p.id}>
+      {(link) => <a href={link().slug}>{p.children ?? link().title}</a>}
     </Show>
+  );
+}
+function FieldValue(p: Props & { name: string; inline?: boolean; fallback?: string }) {
+  return (
+    <Value
+      field={p.definition.fields.find((field) => field.name === p.name)}
+      value={p.block.fields[p.name]}
+      media={p.media}
+      links={p.links}
+      inline={p.inline}
+      fallback={p.fallback}
+    />
   );
 }
 function Body(p: Props & { callout?: boolean }) {
@@ -103,7 +173,7 @@ function Body(p: Props & { callout?: boolean }) {
       when={p.definition.fields.find((f) => f.name === "body")?.kind === "richtext"}
       fallback={
         <p {...stylex.attrs(styles.paragraph, p.callout && styles.calloutParagraph)}>
-          {p.block.fields.body}
+          {text(p.block.fields.body)}
         </p>
       }
     >
@@ -144,7 +214,7 @@ export const renderers: Record<RendererName, (p: Props) => JSX.Element> = {
         <FieldValue {...p} name="title" inline fallback="Untitled hero" />
       </h1>
       <Body {...p} />
-      <Link href={p.block.fields.button_url}>
+      <Link href={text(p.block.fields.button_url)}>
         <FieldValue {...p} name="button_label" inline />
       </Link>
     </section>
@@ -167,39 +237,56 @@ export const renderers: Record<RendererName, (p: Props) => JSX.Element> = {
         </h2>
         <Body {...p} callout />
       </div>
-      <Link href={p.block.fields.button_url}>
+      <Link href={text(p.block.fields.button_url)}>
         <FieldValue {...p} name="button_label" inline />
       </Link>
     </section>
   ),
-  cards: (p) => (
-    <section {...stylex.attrs(styles.render, styles.cards)}>
-      <h2 {...stylex.attrs(styles.heading, styles.h2)}>
-        <FieldValue {...p} name="title" inline fallback="Cards" />
-      </h2>
-      <div {...stylex.attrs(styles.cardGrid)}>
-        <Show
-          when={p.definition.fields.find((f) => f.name === "body")?.kind !== "richtext"}
-          fallback={
-            <For each={richTextDocument(p.block.fields.body ?? "").content}>
-              {(node) => (
-                <article {...stylex.attrs(styles.card)}>
-                  <RichTextNode
-                    node={node}
-                    config={p.definition.fields.find((f) => f.name === "body")?.richtext}
-                  />
-                </article>
-              )}
-            </For>
-          }
-        >
-          <For each={p.block.fields.body?.split("\n").filter(Boolean) || ["Add one card per line"]}>
-            {(item) => <article {...stylex.attrs(styles.card)}>{item}</article>}
-          </For>
-        </Show>
-      </div>
-    </section>
-  ),
+  cards: (p) => {
+    const body = () => p.definition.fields.find((f) => f.name === "body");
+    const group = () => p.definition.fields.find((f) => f.kind === "group");
+    return (
+      <section {...stylex.attrs(styles.render, styles.cards)}>
+        <h2 {...stylex.attrs(styles.heading, styles.h2)}>
+          <FieldValue {...p} name="title" inline fallback="Cards" />
+        </h2>
+        <div {...stylex.attrs(styles.cardGrid)}>
+          <Show
+            when={!group()}
+            fallback={
+              <For each={items(p.block.fields[group()!.name])} fallback={<p>Add a card</p>}>
+                {(card) => <Card {...p} card={card} group={group()!} />}
+              </For>
+            }
+          >
+            {/* Definitions from before group fields keep one body line or rich-text block per card. */}
+            <Show
+              when={body()?.kind !== "richtext"}
+              fallback={
+                <For each={richTextDocument(text(p.block.fields.body)).content}>
+                  {(node) => (
+                    <article {...stylex.attrs(styles.card)}>
+                      <RichTextNode node={node} config={body()?.richtext} />
+                    </article>
+                  )}
+                </For>
+              }
+            >
+              <For
+                each={
+                  text(p.block.fields.body).split("\n").filter(Boolean).length
+                    ? text(p.block.fields.body).split("\n").filter(Boolean)
+                    : ["Add one card per line"]
+                }
+              >
+                {(item) => <article {...stylex.attrs(styles.card)}>{item}</article>}
+              </For>
+            </Show>
+          </Show>
+        </div>
+      </section>
+    );
+  },
   external: (p) => (
     <section {...stylex.attrs(styles.render, styles.cards)}>
       <p {...stylex.attrs(common.eyebrow)}>External component · {p.definition.id}</p>
@@ -224,6 +311,32 @@ export const renderers: Record<RendererName, (p: Props) => JSX.Element> = {
     </section>
   ),
 };
+/** One card from a group item: its title, then its other fields, linked when `link` names a page. */
+function Card(p: Props & { card: Fields; group: Field }) {
+  const sub = (name: string) => p.group.fields?.find((f) => f.name === name);
+  const rest = () => (p.group.fields ?? []).filter((f) => f.name !== "title" && f.name !== "link");
+  return (
+    <article {...stylex.attrs(styles.card)}>
+      <h3>
+        <Show
+          when={sub("link")?.kind === "page" && text(p.card.link)}
+          fallback={text(p.card.title)}
+        >
+          <PageLinkValue id={text(p.card.link)} links={p.links}>
+            {text(p.card.title)}
+          </PageLinkValue>
+        </Show>
+      </h3>
+      <For each={rest()}>
+        {(field) => (
+          <div {...stylex.attrs(styles.paragraph)}>
+            <Value field={field} value={p.card[field.name]} media={p.media} links={p.links} />
+          </div>
+        )}
+      </For>
+    </article>
+  );
+}
 export function BlockRenderer(p: Props) {
   return <>{renderers[p.definition.renderer](p)}</>;
 }

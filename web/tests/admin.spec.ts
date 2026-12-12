@@ -1039,6 +1039,84 @@ test("editors upload an image from the page editor's picker, see it previewed an
   await expect(field).toContainText("No image selected");
 });
 
+test("editors add, fill, reorder and remove group items with typed fields, and cards link to pages", async ({
+  page,
+}) => {
+  const data = bootstrap("editor");
+  data.components[3].fields = [
+    { name: "title", label: "Title", kind: "text", required: true },
+    { name: "featured", label: "Featured", kind: "boolean", required: false },
+    { name: "columns", label: "Columns", kind: "number", required: false },
+    {
+      name: "cards",
+      label: "Cards",
+      kind: "group",
+      required: false,
+      fields: [
+        { name: "title", label: "Title", kind: "text", required: true },
+        { name: "date", label: "Date", kind: "date", required: false },
+        {
+          name: "tone",
+          label: "Tone",
+          kind: "select",
+          required: false,
+          options: [
+            { value: "calm", label: "Calm" },
+            { value: "warm", label: "Warm" },
+          ],
+        },
+        { name: "link", label: "Link", kind: "page", required: false },
+      ],
+    },
+  ];
+  const state = await openWorkspace(page, data);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.getByLabel("Add to main").selectOption("cards");
+  await page.getByLabel("Title *").first().fill("Vores tilbud");
+  await page.getByLabel("Featured").check();
+  await page.getByLabel("Columns").fill("3");
+  const group = page.getByRole("group", { name: "Cards" });
+  await expect(group).toContainText("No items yet.");
+  await group.getByRole("button", { name: "Add cards item" }).click();
+  await group.getByRole("button", { name: "Add cards item" }).click();
+  const first = group.getByRole("group", { name: "Item 1" });
+  const second = group.getByRole("group", { name: "Item 2" });
+  await first.getByLabel("Title *").fill("Rådgivning");
+  await first.getByLabel("Tone").selectOption("warm");
+  await first.getByLabel("Link").selectOption("team");
+  await second.getByLabel("Title *").fill("Workshops");
+  await second.getByLabel("Date").fill("2027-01-15");
+  await first.getByRole("button", { name: "Move item 1 down" }).click();
+  await expect(group.getByRole("group", { name: "Item 1" }).getByLabel("Title *")).toHaveValue(
+    "Workshops",
+  );
+  // The preview renders each item as a card, linking by the page's current path.
+  const preview = page.getByRole("main").getByRole("article");
+  await expect(preview).toHaveCount(2);
+  await expect(preview.nth(1).getByRole("link", { name: "Rådgivning" })).toHaveAttribute(
+    "href",
+    "/about/team",
+  );
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect
+    .poll(
+      () => state.writes.find((w) => w.url === "/api/admin/pages/home")?.body.blocks.at(-1).fields,
+    )
+    .toEqual({
+      title: "Vores tilbud",
+      featured: true,
+      columns: 3,
+      cards: [
+        { title: "Workshops", date: "2027-01-15", tone: "", link: "" },
+        { title: "Rådgivning", date: "", tone: "warm", link: "team" },
+      ],
+    });
+  await group.getByRole("button", { name: "Remove item 1" }).click();
+  await expect(group.getByRole("group", { name: "Item 1" }).getByLabel("Title *")).toHaveValue(
+    "Rådgivning",
+  );
+});
+
 test("an error copies diagnostics without passwords or file names", async ({ page }) => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await openWorkspace(page);

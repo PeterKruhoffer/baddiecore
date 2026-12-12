@@ -1,7 +1,7 @@
 //! Page drafts and publication: the admin page handlers, `publish` and its
 //! published-path check, unpublishing a page or block, and the public content
 //! endpoint that serves snapshots.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use axum::{
     Extension,
@@ -12,10 +12,10 @@ use mysql::prelude::Queryable;
 use serde::Deserialize;
 
 use crate::{
-    ApiError, AppState, Component, ComponentId, Content, Json, Page, PageId, Result, SitePath,
-    TemplateId, auth,
+    ApiError, AppState, Component, ComponentId, Content, FieldKind, Json, Page, PageId, PageLink,
+    Result, SitePath, TemplateId, auth,
     db::{Locked, constraint_error, db_error, json, load_all, parse, require_page},
-    media, path_id, store, workflow,
+    definitions, media, path_id, store, workflow,
 };
 
 #[derive(Deserialize)]
@@ -229,7 +229,9 @@ fn remove_block(content: &mut Content, block_id: &str) {
         .filter(|c| content.page.blocks.iter().any(|b| b.component_id == c.id))
         .map(|c| (c.id.clone(), c.clone()))
         .collect();
-    let media: HashSet<media::MediaId> = media::referenced(&content.page, &components).collect();
+    let media: HashSet<media::MediaId> = media::referenced(&content.page, &components)
+        .into_iter()
+        .collect();
     content
         .components
         .retain(|c| components.contains_key(&c.id));
@@ -328,7 +330,37 @@ pub(crate) async fn content(
             let raw: Option<String> = db
                 .exec_first("SELECT data FROM snapshots WHERE slug=?", (slug,))
                 .map_err(db_error)?;
-            Ok(Json(parse(&raw.ok_or_else(ApiError::not_found)?)?))
+            let mut content: Content = parse(&raw.ok_or_else(ApiError::not_found)?)?;
+            content.links = links(db, &content)?;
+            Ok(Json(content))
         })
         .await
+}
+
+/// The current publication of each page that `content`'s page fields reference.
+/// Unpublished targets are left out, so renderers show those links as plain text.
+fn links(db: &mut impl Queryable, content: &Content) -> Result<Vec<PageLink>> {
+    let components: HashMap<ComponentId, Component> = content
+        .components
+        .iter()
+        .map(|c| (c.id.clone(), c.clone()))
+        .collect();
+    let ids: BTreeSet<&str> =
+        definitions::values_of_kind(&content.page, &components, FieldKind::Page)
+            .into_iter()
+            .collect();
+    let mut links = Vec::new();
+    for id in ids {
+        let row: Option<(String, String)> = db
+            .exec_first(
+                "SELECT slug, JSON_UNQUOTE(JSON_EXTRACT(data, '$.page.title')) FROM snapshots WHERE page_id=?",
+                (id,),
+            )
+            .map_err(db_error)?;
+        if let (Some((slug, title)), Some(id)) = (row, PageId::parse(id)) {
+            let slug = slug.parse().map_err(ApiError::bad)?;
+            links.push(PageLink { id, slug, title });
+        }
+    }
+    Ok(links)
 }

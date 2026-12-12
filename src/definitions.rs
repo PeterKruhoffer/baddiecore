@@ -11,8 +11,8 @@ use mysql::prelude::Queryable;
 use serde::Deserialize;
 
 use crate::{
-    ApiError, AppState, Block, Component, ComponentId, Field, FieldKind, Json, Page, Region,
-    Renderer, Result, Template, TemplateId, auth,
+    ApiError, AppState, Block, Component, ComponentId, Field, FieldKind, FieldValue, Fields, Json,
+    Page, Region, Renderer, Result, Template, TemplateId, auth,
     db::{Locked, db_error, json, load_all, require_component, require_template},
     media, richtext,
 };
@@ -266,6 +266,8 @@ pub(crate) struct Definitions {
     pub(crate) components: HashMap<ComponentId, Component>,
     /// Existing media that the pages' media fields reference. Missing IDs are absent.
     pub(crate) media: HashMap<media::MediaId, media::Media>,
+    /// IDs of every stored draft and of the pages being validated, for page fields.
+    pub(crate) pages: HashSet<String>,
 }
 
 impl Definitions {
@@ -288,10 +290,17 @@ impl Definitions {
                 }
             }
         }
+        let mut ids: HashSet<String> = db
+            .query("SELECT id FROM pages")
+            .map_err(db_error)?
+            .into_iter()
+            .collect();
+        ids.extend(pages.iter().map(|page| page.id.to_string()));
         let mut definitions = Self {
             templates,
             components,
             media: HashMap::new(),
+            pages: ids,
         };
         definitions.load_media(db, pages)?;
         Ok(definitions)
@@ -349,7 +358,7 @@ impl Definitions {
                 .components
                 .get(&block.component_id)
                 .ok_or_else(ApiError::not_found)?;
-            validate_block(block, component, &self.media)?;
+            validate_block(block, component, self)?;
         }
         for region in &template.regions {
             if counts.get(region.name.as_str()).copied().unwrap_or(0) > region.max_components {
@@ -363,53 +372,158 @@ impl Definitions {
     }
 }
 
-fn validate_block(
-    block: &Block,
-    component: &Component,
-    media: &HashMap<media::MediaId, media::Media>,
-) -> Result<()> {
-    for key in block.fields.keys() {
-        if !component.fields.iter().any(|f| &f.name == key) {
-            return Err(ApiError::bad(format!("unknown field: {key}")));
-        }
-    }
-    for field in &component.fields {
-        let value = block
-            .fields
-            .get(&field.name)
-            .map(|s| s.trim())
-            .unwrap_or("");
-        if field.required && value.is_empty() {
-            return Err(ApiError::bad(format!("field {} is required", field.name)));
-        }
-        if matches!(field.kind, FieldKind::Url) && !value.is_empty() {
-            validate_url(value)?;
-        }
-        if matches!(field.kind, FieldKind::Media)
-            && !value.is_empty()
-            && !media::MediaId::parse(value).is_some_and(|id| media.contains_key(&id))
-        {
-            return Err(ApiError::bad(format!(
-                "field {} must reference uploaded media",
-                field.name
-            )));
-        }
-        if matches!(field.kind, FieldKind::Richtext) {
-            let has_content = richtext::validate(value, field.richtext.as_ref())?;
-            if field.required && !has_content {
-                return Err(ApiError::bad(format!("field {} is required", field.name)));
+/// Calls `visit` with every field that has a value in `values`, including the
+/// fields of each group item, in definition order.
+pub(crate) fn visit_values<'f, 'v>(
+    fields: &'f [Field],
+    values: &'v Fields,
+    visit: &mut impl FnMut(&'f Field, &'v FieldValue),
+) {
+    for field in fields {
+        let Some(value) = values.get(&field.name) else {
+            continue;
+        };
+        visit(field, value);
+        if let FieldValue::Items(items) = value {
+            for item in items {
+                visit_values(&field.fields, item, visit);
             }
         }
     }
+}
+
+/// The string values of `kind` fields in `page`'s blocks, group items included,
+/// under `components`. Blocks of unknown components are skipped.
+pub(crate) fn values_of_kind<'v>(
+    page: &'v Page,
+    components: &HashMap<ComponentId, Component>,
+    kind: FieldKind,
+) -> Vec<&'v str> {
+    let mut found = Vec::new();
+    for block in &page.blocks {
+        if let Some(component) = components.get(&block.component_id) {
+            visit_values(&component.fields, &block.fields, &mut |field, value| {
+                if field.kind == kind
+                    && let Some(text) = value.as_str()
+                {
+                    found.push(text);
+                }
+            });
+        }
+    }
+    found
+}
+
+fn validate_block(block: &Block, component: &Component, definitions: &Definitions) -> Result<()> {
+    validate_fields(&component.fields, &block.fields, definitions, "")
+}
+
+/// `prefix` names the enclosing group item in errors, such as `faq item 2 `.
+fn validate_fields(
+    fields: &[Field],
+    values: &Fields,
+    definitions: &Definitions,
+    prefix: &str,
+) -> Result<()> {
+    for key in values.keys() {
+        if !fields.iter().any(|f| &f.name == key) {
+            return Err(ApiError::bad(format!("unknown field: {prefix}{key}")));
+        }
+    }
+    for field in fields {
+        let name = format!("{prefix}{}", field.name);
+        let wrong_type = |shape: &str| ApiError::bad(format!("field {name} must be {shape}"));
+        let empty = match (field.kind, values.get(&field.name)) {
+            (_, None) => true,
+            (FieldKind::Boolean, Some(FieldValue::Boolean(_))) => false,
+            (FieldKind::Boolean, Some(_)) => return Err(wrong_type("true or false")),
+            (FieldKind::Number, Some(FieldValue::Number(_))) => false,
+            (FieldKind::Number, Some(_)) => return Err(wrong_type("a number")),
+            (FieldKind::Group, Some(FieldValue::Items(items))) => {
+                for (index, item) in items.iter().enumerate() {
+                    let prefix = format!("{name} item {} ", index + 1);
+                    validate_fields(&field.fields, item, definitions, &prefix)?;
+                }
+                items.is_empty()
+            }
+            (FieldKind::Group, Some(_)) => return Err(wrong_type("a list of items")),
+            (_, Some(FieldValue::Text(text))) => !validate_text(field, &name, text, definitions)?,
+            (_, Some(_)) => return Err(wrong_type("a string")),
+        };
+        if field.required && empty {
+            return Err(ApiError::bad(format!("field {name} is required")));
+        }
+    }
     Ok(())
+}
+
+/// Validates the string value of a text-like field; returns whether it has content.
+fn validate_text(field: &Field, name: &str, text: &str, definitions: &Definitions) -> Result<bool> {
+    let value = text.trim();
+    if field.kind == FieldKind::Richtext {
+        return richtext::validate(text, field.richtext.as_ref());
+    }
+    if value.is_empty() {
+        return Ok(false);
+    }
+    let valid = match field.kind {
+        FieldKind::Url => return validate_url(value).map(|()| true),
+        FieldKind::Media => {
+            media::MediaId::parse(value).is_some_and(|id| definitions.media.contains_key(&id))
+        }
+        FieldKind::Date => is_date(value),
+        FieldKind::Select => field.options.iter().any(|option| option.value == text),
+        FieldKind::Page => definitions.pages.contains(text),
+        _ => true,
+    };
+    if valid {
+        return Ok(true);
+    }
+    Err(ApiError::bad(match field.kind {
+        FieldKind::Media => format!("field {name} must reference uploaded media"),
+        FieldKind::Date => format!("field {name} must be a date such as 2026-12-31"),
+        FieldKind::Select => format!("field {name} must be one of its options"),
+        _ => format!("field {name} must reference an existing page"),
+    }))
+}
+
+/// A real calendar date written `YYYY-MM-DD`.
+fn is_date(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    let number = |range: std::ops::Range<usize>| {
+        bytes[range.clone()]
+            .iter()
+            .all(u8::is_ascii_digit)
+            .then(|| value[range].parse::<u32>().ok())
+            .flatten()
+    };
+    let (Some(year), Some(month), Some(day)) = (number(0..4), number(5..7), number(8..10)) else {
+        return false;
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days).contains(&day)
 }
 
 pub(crate) fn validate_component(item: &Component) -> Result<()> {
     if item.name.trim().is_empty() {
         return Err(ApiError::bad("component name is required"));
     }
+    validate_field_definitions(&item.fields, false)
+}
+
+fn validate_field_definitions(fields: &[Field], in_group: bool) -> Result<()> {
     let mut names = HashSet::new();
-    for field in &item.fields {
+    for field in fields {
         if field.name.trim().is_empty()
             || field.label.trim().is_empty()
             || !names.insert(&field.name)
@@ -417,10 +531,39 @@ pub(crate) fn validate_component(item: &Component) -> Result<()> {
             return Err(ApiError::bad("field names must be non-empty and unique"));
         }
         if let Some(config) = &field.richtext {
-            if !matches!(field.kind, FieldKind::Richtext) {
+            if field.kind != FieldKind::Richtext {
                 return Err(ApiError::bad("richtext options require a richtext field"));
             }
             config.validate()?;
+        }
+        if field.kind == FieldKind::Boolean && field.required {
+            return Err(ApiError::bad("boolean fields cannot be required"));
+        }
+        if field.kind == FieldKind::Select {
+            let mut values = HashSet::new();
+            if field.options.is_empty()
+                || !field.options.iter().all(|option| {
+                    !option.value.trim().is_empty()
+                        && !option.label.trim().is_empty()
+                        && values.insert(&option.value)
+                })
+            {
+                return Err(ApiError::bad(
+                    "select fields need options with unique non-empty values and labels",
+                ));
+            }
+        } else if !field.options.is_empty() {
+            return Err(ApiError::bad("options require a select field"));
+        }
+        if field.kind == FieldKind::Group {
+            if in_group || field.fields.is_empty() {
+                return Err(ApiError::bad(
+                    "group fields need item fields and cannot contain other groups",
+                ));
+            }
+            validate_field_definitions(&field.fields, true)?;
+        } else if !field.fields.is_empty() {
+            return Err(ApiError::bad("item fields require a group field"));
         }
     }
     Ok(())

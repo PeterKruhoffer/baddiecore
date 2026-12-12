@@ -430,6 +430,7 @@ export function AdminApp() {
                       fallback={
                         <ReviewOverview
                           reviews={d().reviews}
+                          pages={d().pages}
                           role={d().access.role}
                           onRefresh={refresh}
                           onOpen={choose}

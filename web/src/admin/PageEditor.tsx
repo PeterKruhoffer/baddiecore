@@ -1,8 +1,9 @@
-import { createSignal, For, lazy, Show, untrack } from "solid-js";
+import { createSignal, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type {
   Block,
   ComponentDef,
+  FieldValue,
   Media,
   Page,
   Region,
@@ -15,8 +16,8 @@ import { BlockRenderer, blocksInTemplateOrder } from "../components/Renderer";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import { joinPath, pageParentPaths, parentPath, pathSegment } from "./pageTree";
-import { MediaField } from "./MediaLibrary";
-const RichTextEditor = lazy(() => import("./RichTextEditor"), { export: "RichTextEditor" });
+import { FieldInput } from "./FieldInput";
+import { draftLinks, emptyFields } from "../lib/fields";
 const styles = stylex.create({
   editor: {
     height: { default: "100%", "@media (max-width: 1050px)": "auto" },
@@ -232,7 +233,7 @@ export function PageEditor(p: Props) {
       id: crypto.randomUUID(),
       component_id: id,
       region: region.name,
-      fields: Object.fromEntries(def.fields.map((f) => [f.name, ""])),
+      fields: emptyFields(def.fields),
     };
     update({ ...draft(), blocks: [...draft().blocks, block] });
     setSelected(block.id);
@@ -333,12 +334,16 @@ export function PageEditor(p: Props) {
       setBusy("");
     }
   }
-  function changeField(id: string, name: string, value: string) {
+  function changeField(id: string, name: string, value: FieldValue | undefined) {
     update({
       ...draft(),
-      blocks: draft().blocks.map((b) =>
-        b.id === id ? { ...b, fields: { ...b.fields, [name]: value } } : b,
-      ),
+      blocks: draft().blocks.map((b) => {
+        if (b.id !== id) return b;
+        const fields = { ...b.fields };
+        if (value === undefined) delete fields[name];
+        else fields[name] = value;
+        return { ...b, fields };
+      }),
     });
   }
   return (
@@ -661,61 +666,14 @@ export function PageEditor(p: Props) {
                           <div {...stylex.attrs(styles.fields)}>
                             <For each={def?.fields}>
                               {(field) => (
-                                <Show
-                                  when={field.kind !== "media"}
-                                  fallback={
-                                    <MediaField
-                                      field={field}
-                                      value={block().fields[field.name] || ""}
-                                      media={p.media}
-                                      onChange={(value) => changeField(id, field.name, value)}
-                                      onUploaded={p.onMediaUploaded}
-                                    />
-                                  }
-                                >
-                                  <Show
-                                    when={field.kind !== "richtext"}
-                                    fallback={
-                                      <div {...stylex.attrs(common.label)}>
-                                        <span>
-                                          {field.label}
-                                          {field.required ? " *" : ""}
-                                        </span>
-                                        <RichTextEditor
-                                          field={field}
-                                          pages={p.pages}
-                                          value={block().fields[field.name] || ""}
-                                          onChange={(value) => changeField(id, field.name, value)}
-                                        />
-                                      </div>
-                                    }
-                                  >
-                                    <label {...stylex.attrs(common.label)}>
-                                      {field.label}
-                                      {field.required ? " *" : ""}
-                                      {field.kind === "textarea" ? (
-                                        <textarea
-                                          {...stylex.attrs(common.control, common.textarea)}
-                                          required={field.required}
-                                          value={block().fields[field.name] || ""}
-                                          onInput={(e) =>
-                                            changeField(id, field.name, e.currentTarget.value)
-                                          }
-                                        />
-                                      ) : (
-                                        <input
-                                          {...stylex.attrs(common.control)}
-                                          type="text"
-                                          required={field.required}
-                                          value={block().fields[field.name] || ""}
-                                          onInput={(e) =>
-                                            changeField(id, field.name, e.currentTarget.value)
-                                          }
-                                        />
-                                      )}
-                                    </label>
-                                  </Show>
-                                </Show>
+                                <FieldInput
+                                  field={field}
+                                  value={block().fields[field.name]}
+                                  pages={p.pages}
+                                  media={p.media}
+                                  onMediaUploaded={p.onMediaUploaded}
+                                  onChange={(value) => changeField(id, field.name, value)}
+                                />
                               )}
                             </For>
                             <button
@@ -823,7 +781,12 @@ export function PageEditor(p: Props) {
                         <Show when={block.hidden}>
                           <p {...stylex.attrs(styles.hiddenLabel)}>Hidden from the live site</p>
                         </Show>
-                        <BlockRenderer block={block} definition={d()} media={p.media} />
+                        <BlockRenderer
+                          block={block}
+                          definition={d()}
+                          media={p.media}
+                          links={draftLinks(p.pages)}
+                        />
                       </div>
                     )}
                   </Show>

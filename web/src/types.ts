@@ -1,4 +1,25 @@
-export type FieldKind = "text" | "textarea" | "url" | "richtext" | "media";
+export type FieldKind =
+  | "text"
+  | "textarea"
+  | "url"
+  | "richtext"
+  | "media"
+  | "boolean"
+  | "number"
+  | "date"
+  | "select"
+  | "page"
+  | "group";
+export interface SelectOption {
+  value: string;
+  label: string;
+}
+/**
+ * A field value: a string for text-like kinds (including media, date, select and page IDs),
+ * a boolean, a number, or a group's items. Objects are reserved for per-language values.
+ */
+export type FieldValue = string | boolean | number | Fields[];
+export type Fields = Record<string, FieldValue>;
 /** A server-issued media ID. Only API responses produce one; a media field stores it as its value. */
 export type MediaId = string & { readonly __brand: "MediaId" };
 export interface Media {
@@ -36,6 +57,10 @@ export interface Field {
   kind: FieldKind;
   required: boolean;
   richtext?: RichTextConfig;
+  /** Choices of a select field. */
+  options?: SelectOption[];
+  /** Fields of each item in a group field. Groups cannot nest. */
+  fields?: Field[];
 }
 export type RendererName = "hero" | "text" | "callout" | "cards" | "external";
 export interface ComponentDef {
@@ -60,7 +85,7 @@ export interface Block {
   id: string;
   component_id: string;
   region: string;
-  fields: Record<string, string>;
+  fields: Fields;
   /** Kept in the draft but left out of every publication. */
   hidden?: boolean;
 }
@@ -98,6 +123,13 @@ export interface Content {
   components: ComponentDef[];
   /** Metadata of the media the page uses. */
   media: Media[];
+  /** Published pages that page fields reference, with their current paths. */
+  links: PageLink[];
+}
+export interface PageLink {
+  id: string;
+  slug: string;
+  title: string;
 }
 export type Role = "admin" | "reviewer" | "editor";
 export interface Access {

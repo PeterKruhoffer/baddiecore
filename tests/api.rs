@@ -483,6 +483,8 @@ async fn rejects_schema_changes_that_break_drafts() {
         kind: FieldKind::Text,
         required: true,
         richtext: None,
+        options: vec![],
+        fields: vec![],
     });
     let response = call(
         &app.app,
@@ -4061,7 +4063,7 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
     ] {
         page.blocks[0]
             .fields
-            .insert("body".into(), invalid.to_string());
+            .insert("body".into(), invalid.to_string().into());
         assert_eq!(
             call(
                 &app.app,
@@ -4081,7 +4083,7 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
     ]}]}]}]}).to_string();
     page.blocks[0]
         .fields
-        .insert("body".into(), document.clone());
+        .insert("body".into(), document.clone().into());
     let saved: Page = read(
         call(
             &app.app,
@@ -5004,4 +5006,275 @@ async fn unpublishing_a_block_removes_it_from_the_live_page_and_later_publicatio
 
 fn memory() -> baddiecore::media::Store {
     std::sync::Arc::new(object_store::memory::InMemory::new())
+}
+
+/// Sets the value at a JSON pointer whose parent exists, adding a missing key.
+fn set(target: &mut Value, pointer: &str, value: Value) {
+    let (parent, key) = pointer.rsplit_once('/').unwrap();
+    match target.pointer_mut(parent).unwrap() {
+        Value::Array(items) => items[key.parse::<usize>().unwrap()] = value,
+        object => object[key] = value,
+    }
+}
+
+/// A component with every structured field kind, as a connected app would register it.
+fn faq_component() -> Value {
+    json!({"id":"faq", "name":"FAQ", "description":"", "renderer":"external", "fields":[
+        {"name":"heading", "label":"Heading", "kind":"text", "required":true},
+        {"name":"open", "label":"Open first", "kind":"boolean", "required":false},
+        {"name":"limit", "label":"Limit", "kind":"number", "required":false},
+        {"name":"updated", "label":"Updated", "kind":"date", "required":false},
+        {"name":"tone", "label":"Tone", "kind":"select", "required":false,
+            "options":[{"value":"calm", "label":"Calm"}, {"value":"warm", "label":"Warm"}]},
+        {"name":"items", "label":"Questions", "kind":"group", "required":true, "fields":[
+            {"name":"question", "label":"Question", "kind":"text", "required":true},
+            {"name":"answer", "label":"Answer", "kind":"textarea", "required":false},
+            {"name":"more", "label":"Read more", "kind":"page", "required":false}]}]})
+}
+
+#[tokio::test]
+async fn structured_fields_validate_on_every_write_path_and_page_links_follow_moves() {
+    let app = headless_setup().await;
+    let register = |component: Value| {
+        let app = app.app.clone();
+        async move {
+            key_call(
+                &app,
+                "PUT",
+                "/api/headless/components/faq",
+                COMPONENT_KEY,
+                Some(&component),
+            )
+            .await
+        }
+    };
+    let text_option = json!([{"value":"a", "label":"A"}]);
+    let nested_group = json!({"name":"sub", "label":"Sub", "kind":"group", "required":false,
+        "fields":[{"name":"x", "label":"X", "kind":"text", "required":false}]});
+    for (path, value) in [
+        ("/fields/1/required", json!(true)),
+        ("/fields/4/options", json!([])),
+        ("/fields/4/options/1/value", json!("calm")),
+        ("/fields/0/options", text_option),
+        ("/fields/5/fields", json!([])),
+        ("/fields/5/fields/2", nested_group),
+    ] {
+        let mut invalid = faq_component();
+        set(&mut invalid, path, value);
+        let response = register(invalid).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+    }
+    assert_eq!(
+        register(faq_component()).await.status(),
+        StatusCode::CREATED
+    );
+    let mut homepage = template(&app, "homepage").await.unwrap();
+    homepage.regions[0]
+        .allowed_components
+        .push("faq".parse().unwrap());
+    assert_eq!(
+        send(
+            &app,
+            "PUT",
+            "/api/admin/templates/homepage",
+            Some(&serde_json::to_value(&homepage).unwrap())
+        )
+        .await,
+        StatusCode::OK
+    );
+    let about = create_test_page(&app, "/about").await;
+    let fields = json!({"heading":"Spørgsmål", "open":true, "limit":3, "updated":"2024-02-29",
+        "tone":"warm", "items":[
+            {"question":"Hvad koster det?", "answer":"Intet.", "more":about.id.as_str()},
+            {"question":"Hvor er I?"}]});
+    let home = bootstrap(&app)
+        .await
+        .pages
+        .into_iter()
+        .find(|p| p.id == "home")
+        .unwrap();
+    let mut page = serde_json::to_value(&home).unwrap();
+    page["blocks"].as_array_mut().unwrap().push(json!({
+        "id":"faq-1", "component_id":"faq", "region":"main", "fields":fields}));
+    let save = |page: Value| {
+        let (app, cookie) = (app.app.clone(), app.cookie.clone());
+        async move {
+            call(
+                &app,
+                "PUT",
+                "/api/admin/pages/home",
+                Some(&cookie),
+                Some(&page),
+            )
+            .await
+        }
+    };
+    for (path, value, error) in [
+        ("/open", json!("true"), "field open must be true or false"),
+        ("/limit", json!("3"), "field limit must be a number"),
+        ("/heading", json!(3), "field heading must be a string"),
+        (
+            "/updated",
+            json!("2023-02-29"),
+            "field updated must be a date",
+        ),
+        (
+            "/tone",
+            json!("hot"),
+            "field tone must be one of its options",
+        ),
+        ("/items", json!([]), "field items is required"),
+        (
+            "/items",
+            json!("one per line"),
+            "field items must be a list",
+        ),
+        (
+            "/items/1/question",
+            json!(" "),
+            "field items item 2 question is required",
+        ),
+        (
+            "/items/0/more",
+            json!("no-such-page"),
+            "field items item 1 more must reference an existing page",
+        ),
+        (
+            "/items/1/extra",
+            json!("x"),
+            "unknown field: items item 2 extra",
+        ),
+    ] {
+        let mut invalid = page.clone();
+        set(&mut invalid["blocks"][2]["fields"], path, value);
+        let response = save(invalid).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+        let body: Value = read(response).await;
+        assert!(body["error"].as_str().unwrap().contains(error), "{body}");
+    }
+    // Objects are reserved for per-language values, so none parse yet.
+    let mut localized = page.clone();
+    localized["blocks"][2]["fields"]["heading"] = json!({"da":"Spørgsmål"});
+    assert_eq!(save(localized).await.status(), StatusCode::BAD_REQUEST);
+
+    let response = save(page.clone()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let saved: Value = read(response).await;
+    assert_eq!(saved["blocks"][2]["fields"], fields);
+
+    // A linked page cannot be deleted while a draft links to it.
+    let uri = format!("/api/admin/pages/{}", about.id.as_str());
+    let response = call(&app.app, "DELETE", &uri, Some(&app.cookie), None::<&Value>).await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let body: Value = read(response).await;
+    assert_eq!(body["error"], "page is still linked from /");
+
+    // Removing an option the draft uses is refused like any breaking schema change.
+    let mut narrowed = faq_component();
+    narrowed["fields"][4]["options"] = json!([{"value":"calm", "label":"Calm"}]);
+    assert_eq!(register(narrowed).await.status(), StatusCode::BAD_REQUEST);
+
+    let publish = |id: String, revision: i64| {
+        let app = &app;
+        async move {
+            let uri = format!("/api/admin/pages/{id}/publish");
+            send(app, "POST", &uri, Some(&json!({"revision": revision}))).await
+        }
+    };
+    assert_eq!(
+        publish("home".into(), saved["revision"].as_i64().unwrap()).await,
+        StatusCode::OK
+    );
+    let links = |key: Option<&'static str>| {
+        let app = app.app.clone();
+        async move {
+            let response = match key {
+                Some(key) => key_call(&app, "GET", "/api/headless/content?slug=/", key, None).await,
+                None => call(&app, "GET", "/api/content?slug=/", None, None::<&Value>).await,
+            };
+            assert_eq!(response.status(), StatusCode::OK);
+            let content: Value = read(response).await;
+            content["links"].clone()
+        }
+    };
+    // An unpublished target is left out, so renderers show plain text.
+    assert_eq!(links(None).await, json!([]));
+    assert_eq!(
+        publish(about.id.to_string(), about.revision).await,
+        StatusCode::OK
+    );
+    let link = |slug: &str| json!([{"id":about.id.as_str(), "slug":slug, "title":"/about"}]);
+    assert_eq!(links(None).await, link("/about"));
+    // Moving and republishing the target updates the link without republishing home.
+    let mut moved = bootstrap(&app)
+        .await
+        .pages
+        .into_iter()
+        .find(|p| p.id == about.id)
+        .unwrap();
+    moved.slug = path("/om-os");
+    let moved: Page = read(
+        call(
+            &app.app,
+            "PUT",
+            &uri,
+            Some(&app.cookie),
+            Some(&serde_json::to_value(&moved).unwrap()),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(links(None).await, link("/about"));
+    assert_eq!(
+        publish(about.id.to_string(), moved.revision).await,
+        StatusCode::OK
+    );
+    assert_eq!(links(None).await, link("/om-os"));
+    assert_eq!(links(Some(CONTENT_KEY)).await, link("/om-os"));
+    let content: Content =
+        read(call(&app.app, "GET", "/api/content?slug=/", None, None::<&Value>).await).await;
+    assert_eq!(content.page.blocks[2].fields["heading"], "Spørgsmål");
+
+    // Packages validate the same rules: a link to a page the target lacks fails.
+    let package = export_package(&app, "/").await;
+    let broken = repack(&package, |files| {
+        files.get_mut("pages/home.yaml").unwrap()["data"]["blocks"][2]["fields"]["items"][0]["more"] =
+            json!("no-such-page");
+    });
+    let response = raw_call(&app.app, "POST", "/api/admin/package", &app.cookie, broken).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body: Value = read(response).await;
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("items item 1 more"),
+        "{body}"
+    );
+    let response = raw_call(&app.app, "POST", "/api/admin/package", &app.cookie, package).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let result: Value = read(response).await;
+    assert_eq!(result["unchanged"], json!(["/", "/om-os"]));
+
+    // Git push validates drafts against the pushed definitions and rolls back.
+    use baddiecore::serialization::{pull, push};
+    let pool = Pool::new(Opts::from_url(&app.db.url).unwrap()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    pull(&pool, dir.path(), false).unwrap();
+    let faq_file = dir.path().join("components/faq.yaml");
+    let yaml = std::fs::read_to_string(&faq_file).unwrap();
+    assert!(yaml.contains("kind: group"), "{yaml}");
+    edit_yaml(&faq_file, |v| v["fields"][2]["kind"] = json!("text"));
+    let error = push(&pool, dir.path(), false, false).unwrap_err();
+    assert!(
+        error.to_string().contains("field limit must be a string"),
+        "{error}"
+    );
+    let faq = bootstrap(&app)
+        .await
+        .components
+        .into_iter()
+        .find(|c| c.id == "faq")
+        .unwrap();
+    assert_eq!(faq.fields[2].kind, FieldKind::Number);
 }

@@ -336,6 +336,7 @@ pub(super) fn current_content(db: &mut impl Queryable, mut page: Page) -> Result
         template,
         components,
         media,
+        links: Vec::new(),
     })
 }
 
@@ -409,6 +410,8 @@ pub(super) async fn decide(
                 template,
                 components,
                 media,
+                // Resolved when content is read, never stored.
+                links: _,
             } = &review.content;
             let same_media = current
                 .media

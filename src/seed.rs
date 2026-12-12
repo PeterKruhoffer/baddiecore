@@ -1,7 +1,7 @@
 //! Starter content for an empty database: four components, the homepage
 //! template and an unpublished Home draft. Edit this to change what a new site
 //! starts with.
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use mysql::{Pool, prelude::Queryable};
 
@@ -60,7 +60,7 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
                 Renderer::Cards,
                 vec![
                     ("title", true, FieldKind::Text),
-                    ("body", false, FieldKind::Textarea),
+                    ("cards", false, FieldKind::Group),
                 ],
             ),
         ];
@@ -73,12 +73,16 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
                 renderer,
                 fields: fields
                     .into_iter()
-                    .map(|(name, required, kind)| Field {
-                        name: name.into(),
-                        label: title_case(name),
-                        kind,
-                        required,
-                        richtext: None,
+                    .map(|(name, required, kind)| {
+                        let mut field = field(name, required, kind);
+                        if kind == FieldKind::Group {
+                            field.fields = vec![
+                                self::field("title", true, FieldKind::Text),
+                                self::field("body", false, FieldKind::Textarea),
+                                self::field("link", false, FieldKind::Page),
+                            ];
+                        }
+                        field
                     })
                     .collect(),
             };
@@ -109,7 +113,7 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
                 id: "welcome-hero".into(),
                 component_id: "hero".parse().expect("seed component id"),
                 region: "main".into(),
-                fields: HashMap::from([
+                fields: BTreeMap::from([
                     ("eyebrow".into(), "Welcome".into()),
                     ("title".into(), "Build your site".into()),
                     (
@@ -123,7 +127,7 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
                 id: "welcome-text".into(),
                 component_id: "text".parse().expect("seed component id"),
                 region: "main".into(),
-                fields: HashMap::from([
+                fields: BTreeMap::from([
                     ("title".into(), "Start publishing".into()),
                     (
                         "body".into(),
@@ -146,6 +150,18 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
         store::save_pages(tx, &[page])?;
         serialization::record_base(tx, &components, &[template])
     })
+}
+
+fn field(name: &str, required: bool, kind: FieldKind) -> Field {
+    Field {
+        name: name.into(),
+        label: title_case(name),
+        kind,
+        required,
+        richtext: None,
+        options: Vec::new(),
+        fields: Vec::new(),
+    }
 }
 
 fn title_case(value: &str) -> String {

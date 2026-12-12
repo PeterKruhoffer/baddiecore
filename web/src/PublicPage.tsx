@@ -30,7 +30,14 @@ export function PublicPage() {
               const def = data.components.find((c) => c.id === block.component_id);
               return (
                 <Show when={def}>
-                  {(d) => <BlockRenderer block={block} definition={d()} media={data.media} />}
+                  {(d) => (
+                    <BlockRenderer
+                      block={block}
+                      definition={d()}
+                      media={data.media}
+                      links={data.links}
+                    />
+                  )}
                 </Show>
               );
             }}

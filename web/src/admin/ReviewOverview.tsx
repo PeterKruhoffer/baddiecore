@@ -1,11 +1,12 @@
 import { createSignal, For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
-import type { Review, Role } from "../types";
+import type { Page, Review, Role } from "../types";
 import { api } from "../lib/api";
 import { formatTime } from "../lib/time";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import { BlockRenderer, blocksInTemplateOrder } from "../components/Renderer";
+import { draftLinks } from "../lib/fields";
 
 const styles = stylex.create({
   layout: { padding: { default: 24, "@media (max-width: 720px)": 16 } },
@@ -61,6 +62,8 @@ const styles = stylex.create({
 
 export function ReviewOverview(p: {
   reviews: Review[];
+  /** Resolves page fields in previews, since reviews are not published yet. */
+  pages: Page[];
   role: Role;
   onRefresh: () => Promise<void>;
   onOpen: (id: string) => void;
@@ -212,6 +215,7 @@ export function ReviewOverview(p: {
                                 block={block}
                                 definition={d()}
                                 media={review.content.media}
+                                links={draftLinks(p.pages)}
                               />
                             )}
                           </Show>

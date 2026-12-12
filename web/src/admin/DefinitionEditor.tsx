@@ -7,6 +7,7 @@ import type {
   Region,
   RendererName,
   RichTextConfig,
+  SelectOption,
   Template,
 } from "../types";
 import { defaultRichTextFeatures, richTextFeatures } from "../lib/richtext";
@@ -503,120 +504,198 @@ function ComponentFields(p: { value: ComponentDef; onChange: (v: ComponentDef) =
       </Show>
       <fieldset {...stylex.attrs(styles.fieldset)}>
         <legend {...stylex.attrs(styles.legend)}>Fields</legend>
-        <For each={p.value.fields.map((_, index) => index)}>
-          {(index) => {
-            const i = () => index;
-            const field = () => p.value.fields[index];
-            return (
-              <div {...stylex.attrs(styles.rule)}>
-                <div {...stylex.attrs(styles.fieldGrid)}>
-                  <label {...stylex.attrs(common.label)}>
-                    Key
-                    <input
-                      {...stylex.attrs(common.control)}
-                      required
-                      pattern="[a-z][a-z0-9_]*"
-                      value={field().name}
-                      onInput={(e) =>
-                        set(
-                          p.value.fields.map((f, n) =>
-                            n === i() ? { ...f, name: e.currentTarget.value } : f,
-                          ),
-                        )
-                      }
-                    />
-                  </label>
-                  <label {...stylex.attrs(common.label)}>
-                    Label
-                    <input
-                      {...stylex.attrs(common.control)}
-                      required
-                      value={field().label}
-                      onInput={(e) =>
-                        set(
-                          p.value.fields.map((f, n) =>
-                            n === i() ? { ...f, label: e.currentTarget.value } : f,
-                          ),
-                        )
-                      }
-                    />
-                  </label>
-                  <label {...stylex.attrs(common.label)}>
-                    Type
-                    <select
-                      {...stylex.attrs(common.control)}
-                      value={field().kind}
-                      onChange={(e) =>
-                        set(
-                          p.value.fields.map((f, n) =>
-                            n === i()
-                              ? {
-                                  ...f,
-                                  kind: e.currentTarget.value as FieldKind,
-                                  richtext:
-                                    e.currentTarget.value === "richtext" ? f.richtext : undefined,
-                                }
-                              : f,
-                          ),
-                        )
-                      }
-                    >
-                      <option>text</option>
-                      <option>textarea</option>
-                      <option>url</option>
-                      <option value="richtext">Rich text</option>
-                      <option value="media">Media</option>
-                    </select>
-                  </label>
-                  <label {...stylex.attrs(common.label, styles.check)}>
-                    <input
-                      {...stylex.attrs(common.control, styles.autoWidth)}
-                      type="checkbox"
-                      checked={field().required}
-                      onChange={(e) =>
-                        set(
-                          p.value.fields.map((f, n) =>
-                            n === i() ? { ...f, required: e.currentTarget.checked } : f,
-                          ),
-                        )
-                      }
-                    />{" "}
-                    Required
-                  </label>
-                  <button
-                    type="button"
-                    {...stylex.attrs(common.button, common.danger)}
-                    onClick={() => set(p.value.fields.filter((_, n) => n !== i()))}
-                  >
-                    Remove
-                  </button>
-                </div>
-                <Show when={field().kind === "richtext"}>
-                  <RichTextOptions
-                    field={field()}
-                    onChange={(richtext) =>
-                      set(p.value.fields.map((f, n) => (n === i() ? { ...f, richtext } : f)))
-                    }
-                  />
-                </Show>
-              </div>
-            );
-          }}
-        </For>
-        <button
-          {...stylex.attrs(common.button)}
-          type="button"
-          onClick={() =>
-            set([
-              ...p.value.fields,
-              { name: "field", label: "Field", kind: "text", required: false },
-            ])
-          }
-        >
-          Add field
-        </button>
+        <FieldList fields={p.value.fields} onChange={set} />
       </fieldset>
     </>
+  );
+}
+const fieldKinds: { kind: FieldKind; label: string }[] = [
+  { kind: "text", label: "Text" },
+  { kind: "textarea", label: "Textarea" },
+  { kind: "url", label: "URL" },
+  { kind: "richtext", label: "Rich text" },
+  { kind: "media", label: "Media" },
+  { kind: "boolean", label: "Yes/no" },
+  { kind: "number", label: "Number" },
+  { kind: "date", label: "Date" },
+  { kind: "select", label: "Select" },
+  { kind: "page", label: "Page link" },
+  { kind: "group", label: "Group" },
+];
+/** Edits a list of fields. Group items use it again for their own fields, without groups. */
+function FieldList(p: { fields: Field[]; onChange: (fields: Field[]) => void; inGroup?: boolean }) {
+  const edit = (index: number, change: Partial<Field>) =>
+    p.onChange(p.fields.map((f, n) => (n === index ? { ...f, ...change } : f)));
+  return (
+    <>
+      <For each={p.fields.map((_, index) => index)}>
+        {(index) => {
+          const field = () => p.fields[index];
+          return (
+            <div {...stylex.attrs(styles.rule)}>
+              <div {...stylex.attrs(styles.fieldGrid)}>
+                <label {...stylex.attrs(common.label)}>
+                  Key
+                  <input
+                    {...stylex.attrs(common.control)}
+                    required
+                    pattern="[a-z][a-z0-9_]*"
+                    value={field().name}
+                    onInput={(e) => edit(index, { name: e.currentTarget.value })}
+                  />
+                </label>
+                <label {...stylex.attrs(common.label)}>
+                  Label
+                  <input
+                    {...stylex.attrs(common.control)}
+                    required
+                    value={field().label}
+                    onInput={(e) => edit(index, { label: e.currentTarget.value })}
+                  />
+                </label>
+                <label {...stylex.attrs(common.label)}>
+                  Type
+                  <select
+                    {...stylex.attrs(common.control)}
+                    value={field().kind}
+                    onChange={(e) => {
+                      const kind = e.currentTarget.value as FieldKind;
+                      const f = field();
+                      edit(index, {
+                        kind,
+                        required: kind === "boolean" ? false : f.required,
+                        richtext: kind === "richtext" ? f.richtext : undefined,
+                        options:
+                          kind === "select"
+                            ? f.options?.length
+                              ? f.options
+                              : [{ value: "option", label: "Option" }]
+                            : undefined,
+                        fields:
+                          kind === "group"
+                            ? f.fields?.length
+                              ? f.fields
+                              : [{ name: "title", label: "Title", kind: "text", required: true }]
+                            : undefined,
+                      });
+                    }}
+                  >
+                    <For each={fieldKinds.filter((k) => !p.inGroup || k.kind !== "group")}>
+                      {(k) => <option value={k.kind}>{k.label}</option>}
+                    </For>
+                  </select>
+                </label>
+                <label {...stylex.attrs(common.label, styles.check)}>
+                  <input
+                    {...stylex.attrs(common.control, styles.autoWidth)}
+                    type="checkbox"
+                    checked={field().required}
+                    disabled={field().kind === "boolean"}
+                    title={field().kind === "boolean" ? "A yes/no field is always set" : undefined}
+                    onChange={(e) => edit(index, { required: e.currentTarget.checked })}
+                  />{" "}
+                  Required
+                </label>
+                <button
+                  type="button"
+                  {...stylex.attrs(common.button, common.danger)}
+                  onClick={() => p.onChange(p.fields.filter((_, n) => n !== index))}
+                >
+                  Remove
+                </button>
+              </div>
+              <Show when={field().kind === "richtext"}>
+                <RichTextOptions
+                  field={field()}
+                  onChange={(richtext) => edit(index, { richtext })}
+                />
+              </Show>
+              <Show when={field().kind === "select"}>
+                <SelectOptions
+                  options={field().options ?? []}
+                  onChange={(options) => edit(index, { options })}
+                />
+              </Show>
+              <Show when={field().kind === "group"}>
+                <fieldset {...stylex.attrs(styles.fieldset)}>
+                  <legend {...stylex.attrs(styles.small)}>Fields of each item</legend>
+                  <FieldList
+                    fields={field().fields ?? []}
+                    inGroup
+                    onChange={(fields) => edit(index, { fields })}
+                  />
+                </fieldset>
+              </Show>
+            </div>
+          );
+        }}
+      </For>
+      <button
+        {...stylex.attrs(common.button)}
+        type="button"
+        onClick={() =>
+          p.onChange([
+            ...p.fields,
+            { name: "field", label: "Field", kind: "text", required: false },
+          ])
+        }
+      >
+        {p.inGroup ? "Add item field" : "Add field"}
+      </button>
+    </>
+  );
+}
+function SelectOptions(p: {
+  options: SelectOption[];
+  onChange: (options: SelectOption[]) => void;
+}) {
+  const edit = (index: number, change: Partial<SelectOption>) =>
+    p.onChange(p.options.map((o, n) => (n === index ? { ...o, ...change } : o)));
+  return (
+    <fieldset {...stylex.attrs(styles.fieldset)}>
+      <legend {...stylex.attrs(styles.small)}>Options</legend>
+      <For each={p.options.map((_, index) => index)}>
+        {(index) => (
+          <div {...stylex.attrs(styles.row)}>
+            <label {...stylex.attrs(common.label)}>
+              Stored value
+              <input
+                {...stylex.attrs(common.control)}
+                required
+                value={p.options[index].value}
+                onInput={(e) => edit(index, { value: e.currentTarget.value })}
+              />
+            </label>
+            <label {...stylex.attrs(common.label)}>
+              Label
+              <span {...stylex.attrs(styles.check)}>
+                <input
+                  {...stylex.attrs(common.control)}
+                  required
+                  value={p.options[index].label}
+                  onInput={(e) => edit(index, { label: e.currentTarget.value })}
+                />
+                <button
+                  type="button"
+                  {...stylex.attrs(common.button, common.danger)}
+                  aria-label={`Remove option ${p.options[index].label}`}
+                  onClick={() => p.onChange(p.options.filter((_, n) => n !== index))}
+                >
+                  Remove
+                </button>
+              </span>
+            </label>
+          </div>
+        )}
+      </For>
+      <button
+        {...stylex.attrs(common.button)}
+        type="button"
+        onClick={() => p.onChange([...p.options, { value: "", label: "" }])}
+      >
+        Add option
+      </button>
+    </fieldset>
   );
 }
 function RichTextOptions(p: { field: Field; onChange: (config: RichTextConfig) => void }) {

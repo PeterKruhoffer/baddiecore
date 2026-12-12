@@ -148,6 +148,7 @@ export function bootstrap(role: Role = "admin"): Bootstrap {
         template: structuredClone(templates[0]),
         components: structuredClone(components),
         media: [],
+        links: [],
       },
     })),
   };

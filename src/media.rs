@@ -194,21 +194,16 @@ fn is_avif(bytes: &[u8]) -> bool {
         .any(|brand| brand == b"avif" || brand == b"avis")
 }
 
-/// Media IDs that `page`'s blocks reference through media fields. Values that
-/// are not media IDs are skipped; validation reports them.
-pub(crate) fn referenced<'a>(
-    page: &'a Page,
-    components: &'a HashMap<ComponentId, Component>,
-) -> impl Iterator<Item = MediaId> + 'a {
-    page.blocks.iter().flat_map(move |block| {
-        components
-            .get(&block.component_id)
-            .into_iter()
-            .flat_map(|component| &component.fields)
-            .filter(|field| matches!(field.kind, FieldKind::Media))
-            .filter_map(|field| block.fields.get(&field.name))
-            .filter_map(|value| MediaId::parse(value))
-    })
+/// Media IDs that `page`'s blocks reference through media fields, group items
+/// included. Values that are not media IDs are skipped; validation reports them.
+pub(crate) fn referenced(
+    page: &Page,
+    components: &HashMap<ComponentId, Component>,
+) -> Vec<MediaId> {
+    crate::definitions::values_of_kind(page, components, FieldKind::Media)
+        .into_iter()
+        .filter_map(MediaId::parse)
+        .collect()
 }
 
 pub(crate) fn find(db: &mut impl Queryable, id: &MediaId) -> Result<Option<Media>> {
@@ -345,7 +340,7 @@ fn users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<String>> {
         .collect();
     let mut users = BTreeSet::new();
     for page in load_all::<Page>(db, "pages")? {
-        if referenced(&page, &components).any(|used| &used == id) {
+        if referenced(&page, &components).contains(id) {
             users.insert(page.slug.into());
         }
     }

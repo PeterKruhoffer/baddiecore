@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 use crate::{
-    ApiError, Block, Component, ComponentId, Page, PageId, SitePath, Template, TemplateId,
+    ApiError, Block, Component, ComponentId, Fields, Page, PageId, SitePath, Template, TemplateId,
     db::{Locked, TransactionMode, transaction},
     db::{StoredData, json, load_data},
     definitions::{
@@ -104,7 +104,7 @@ struct BlockDraft {
     id: String,
     component_id: ComponentId,
     region: String,
-    fields: BTreeMap<String, String>,
+    fields: Fields,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     hidden: bool,
 }
@@ -124,11 +124,7 @@ impl From<&Page> for PageDraft {
                     id: b.id.clone(),
                     component_id: b.component_id.clone(),
                     region: b.region.clone(),
-                    fields: b
-                        .fields
-                        .iter()
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect(),
+                    fields: b.fields.clone(),
                     hidden: b.hidden,
                 })
                 .collect(),
@@ -151,7 +147,7 @@ impl PageDraft {
                     id: b.id,
                     component_id: b.component_id,
                     region: b.region,
-                    fields: b.fields.into_iter().collect(),
+                    fields: b.fields,
                     hidden: b.hidden,
                 })
                 .collect(),
