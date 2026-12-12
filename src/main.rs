@@ -65,7 +65,18 @@ async fn main() {
             eprintln!("startup failed: {e}");
             std::process::exit(2)
         })
-        .with_headless_keys(headless);
+        .with_headless_keys(headless)
+        .with_language(
+            env::var("BADDIE_LANG")
+                .ok()
+                .filter(|v| !v.is_empty())
+                .as_deref()
+                .unwrap_or("en"),
+        )
+        .unwrap_or_else(|e| {
+            eprintln!("{e}");
+            std::process::exit(2)
+        });
     let listener = tokio::net::TcpListener::bind(address)
         .await
         .unwrap_or_else(|e| {

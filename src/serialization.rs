@@ -27,6 +27,7 @@ use crate::{
     definitions::{
         DefinitionKind, Definitions, delete_definition, validate_component, validate_template,
     },
+    seo::Seo,
 };
 
 const SCHEMA_VERSION: u32 = 1;
@@ -96,6 +97,8 @@ struct PageDraft {
     aliases: Vec<SitePath>,
     template_id: TemplateId,
     blocks: Vec<BlockDraft>,
+    #[serde(default, skip_serializing_if = "Seo::is_empty")]
+    seo: Seo,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -128,6 +131,7 @@ impl From<&Page> for PageDraft {
                     hidden: b.hidden,
                 })
                 .collect(),
+            seo: page.seo.clone(),
         }
     }
 }
@@ -151,6 +155,7 @@ impl PageDraft {
                     hidden: b.hidden,
                 })
                 .collect(),
+            seo: self.seo,
             revision,
             published_revision,
         }
@@ -998,6 +1003,7 @@ mod tests {
                 fields: BTreeMap::from([("z".into(), "1".into()), ("a".into(), "2".into())]),
                 hidden: false,
             }],
+            seo: Seo::default(),
         };
         let text = String::from_utf8(yaml("page", &draft).unwrap()).unwrap();
         assert!(text.find("a: '2'").unwrap() < text.find("z: '1'").unwrap());

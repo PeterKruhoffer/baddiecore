@@ -5,6 +5,7 @@ import type {
   ComponentDef,
   FieldValue,
   Media,
+  MediaId,
   Page,
   Region,
   Review,
@@ -17,6 +18,7 @@ import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import { joinPath, pageParentPaths, parentPath, pathSegment } from "./pageTree";
 import { FieldInput } from "./FieldInput";
+import { MediaField } from "./MediaLibrary";
 import { draftLinks, emptyFields } from "../lib/fields";
 const styles = stylex.create({
   editor: {
@@ -222,6 +224,7 @@ export function PageEditor(p: Props) {
     setDirty(true);
     p.onDirty(true);
   };
+  const seo = () => draft().seo ?? { title: "", description: "", image: null };
   const blocks = (r: string) => draft().blocks.filter((b) => b.region === r);
   function add(region: Region, id: string) {
     if (blocks(region.name).length >= region.max_components)
@@ -568,6 +571,44 @@ export function PageEditor(p: Props) {
               publication, each alias permanently redirects (301) to this page's published path.
               Query parameters are preserved. The page path stays canonical and appears in the
               browser. Clear this field and publish to remove aliases.
+            </p>
+          </details>
+          <details {...stylex.attrs(styles.settings)}>
+            <summary {...stylex.attrs(styles.summary)}>Search and sharing</summary>
+            <label {...stylex.attrs(common.label)}>
+              SEO title
+              <input
+                {...stylex.attrs(common.control)}
+                placeholder={draft().title}
+                value={draft().seo?.title ?? ""}
+                onInput={(e) =>
+                  update({ ...draft(), seo: { ...seo(), title: e.currentTarget.value } })
+                }
+              />
+            </label>
+            <label {...stylex.attrs(common.label)}>
+              Meta description
+              <textarea
+                {...stylex.attrs(common.control)}
+                rows={3}
+                value={draft().seo?.description ?? ""}
+                onInput={(e) =>
+                  update({ ...draft(), seo: { ...seo(), description: e.currentTarget.value } })
+                }
+              />
+            </label>
+            <MediaField
+              field={{ name: "seo-image", label: "Social image", kind: "media", required: false }}
+              value={draft().seo?.image ?? ""}
+              media={p.media}
+              onChange={(value) =>
+                update({ ...draft(), seo: { ...seo(), image: (value || null) as MediaId | null } })
+              }
+              onUploaded={p.onMediaUploaded}
+            />
+            <p {...stylex.attrs(styles.pathHelp)}>
+              Search engines and link previews show these after publication. An empty title uses the
+              page title.
             </p>
           </details>
           <h3 {...stylex.attrs(styles.sideHeading)}>Page structure</h3>

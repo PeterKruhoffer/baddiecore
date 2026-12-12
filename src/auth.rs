@@ -437,6 +437,18 @@ impl OriginPolicy {
         }
     }
 
+    /// The site's browser-facing origin, such as `https://example.com`, for
+    /// absolute links. `BADDIE_ORIGIN` when set; otherwise the request's Host,
+    /// which a client controls.
+    pub(crate) fn site_origin(&self, headers: &HeaderMap) -> Option<String> {
+        if let Some(external) = &self.external {
+            return Some(external.origin().ascii_serialization());
+        }
+        let host = headers.get(header::HOST)?.to_str().ok()?;
+        let scheme = if self.secure { "https" } else { "http" };
+        parse_origin(&format!("{scheme}://{host}")).map(|url| url.origin().ascii_serialization())
+    }
+
     fn allows(&self, headers: &HeaderMap) -> bool {
         let Some(origin) = headers.get(header::ORIGIN) else {
             return true;

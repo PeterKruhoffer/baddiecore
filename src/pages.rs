@@ -39,6 +39,7 @@ pub(crate) async fn create_page(
                 aliases: vec![],
                 template_id: input.template_id,
                 blocks: vec![],
+                seo: Default::default(),
                 revision: 1,
                 published_revision: None,
             };

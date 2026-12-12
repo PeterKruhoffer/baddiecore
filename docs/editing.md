@@ -63,6 +63,12 @@ To give a page a shorter or friendlier entry URL, open Page details → Route al
 
 Alias edits stay private until publication. Moving and republishing a page updates its alias targets without redirect chains. To keep the old page URL working after a move, explicitly add it as an alias. Clear an alias and publish to remove its live redirect; deleting the page removes all its aliases. Browsers and search engines may cache permanent redirects. Aliases also travel in [content packages](#move-content-pages-between-installations). Headless consumers receive aliases in published Page JSON and must implement redirects on their own frontend host.
 
+## Search and sharing
+
+Open Search and sharing in the page editor to set the SEO title, meta description and social image. The social image comes from the media library, and its alt text becomes the preview's image description. An empty SEO title uses the page title. Like content, these fields go live only when the page is published, and they go through review.
+
+The server writes them into the page's HTML head, with a canonical link to the published path, so search engines and link previews see them without running scripts. Pages that are not published answer with a real 404. `/sitemap.xml` lists every published page and `/robots.txt` points to it. Set `BADDIE_ORIGIN` so these absolute links use your public domain.
+
 ## Membership and review
 
 Administrators manage membership and groups, edit schemas, delete pages, and publish directly. Reviewers, shown as super users in the membership form, can edit all pages and decide submissions, but cannot manage membership, change schemas, delete pages, or bypass review through direct publish. Editors can read, create, edit, move, and submit drafts only inside their individual or group path grants. All members can read component and template definitions for authoring.

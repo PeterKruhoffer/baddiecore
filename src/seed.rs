@@ -144,6 +144,7 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
             aliases: vec![],
             template_id: template.id.clone(),
             blocks,
+            seo: Default::default(),
             revision: 1,
             published_revision: None,
         };

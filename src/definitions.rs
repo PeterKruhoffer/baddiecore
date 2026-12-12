@@ -332,6 +332,11 @@ impl Definitions {
                 ));
             }
         }
+        if let Some(image) = &page.seo.image
+            && !self.media.contains_key(image)
+        {
+            return Err(ApiError::bad("social image must reference uploaded media"));
+        }
         let template = self
             .templates
             .get(&page.template_id)

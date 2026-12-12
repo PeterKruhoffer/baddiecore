@@ -287,6 +287,23 @@ test("route aliases preserve multiline editing, save with the draft, and can be 
   expect(state.writes[1].body.aliases).toEqual([]);
 });
 
+test("search and sharing fields save with the draft", async ({ page }) => {
+  const state = await openWorkspace(page);
+  await page.getByRole("button", { name: "Team", exact: true }).click();
+  await page.getByText("Search and sharing", { exact: true }).click();
+  const title = page.getByRole("textbox", { name: "SEO title", exact: true });
+  await expect(title).toHaveAttribute("placeholder", "Team");
+  await title.fill("Mød holdet");
+  await page.getByRole("textbox", { name: "Meta description", exact: true }).fill("Hvem vi er");
+  await capture(page, "seo-filled");
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  expect(state.writes[0].body.seo).toEqual({
+    title: "Mød holdet",
+    description: "Hvem vi er",
+    image: null,
+  });
+});
+
 test("alias changes save before publication and survive a rejected save", async ({ page }) => {
   const state = await openWorkspace(page);
   await page.getByRole("button", { name: "Home", exact: true }).click();

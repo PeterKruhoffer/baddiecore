@@ -15,6 +15,7 @@ export default defineRailway((ctx) => {
       DATABASE_URL: db.env.MYSQL_URL,
       BADDIE_ADMIN_PASSWORD: ctx.shared.BADDIE_ADMIN_PASSWORD,
       BADDIE_SECURE_COOKIE: "true",
+      BADDIE_LANG: "da",
       BADDIE_MEDIA_STORE: "s3://${{media.BUCKET}}",
       AWS_ENDPOINT: "https://${{media.BUCKET}}.t3.storageapi.dev",
       AWS_VIRTUAL_HOSTED_STYLE_REQUEST: "true",

@@ -14,10 +14,7 @@ use axum::{
 };
 use mysql::{Pool, prelude::Queryable};
 use serde::{Deserialize, Serialize};
-use tower_http::{
-    limit::RequestBodyLimitLayer,
-    services::{ServeDir, ServeFile},
-};
+use tower_http::{limit::RequestBodyLimitLayer, services::ServeDir};
 
 use db::{Database, TransactionMode, db_error, load_all, load_data, migrate};
 use definitions::{
@@ -41,6 +38,7 @@ mod pages;
 pub mod richtext;
 pub mod schedule;
 mod seed;
+pub mod seo;
 pub mod serialization;
 mod store;
 pub mod workflow;
@@ -184,6 +182,8 @@ pub struct Page {
     pub aliases: Vec<SitePath>,
     pub template_id: TemplateId,
     pub blocks: Vec<Block>,
+    #[serde(default)]
+    pub seo: seo::Seo,
     pub revision: i64,
     pub published_revision: Option<i64>,
 }
@@ -225,6 +225,7 @@ pub struct AppState {
     origin: auth::OriginPolicy,
     headless: headless::ApiKeys,
     media: media::Store,
+    lang: seo::Language,
 }
 
 #[derive(Debug)]
@@ -317,6 +318,7 @@ impl AppState {
             auth,
             headless: headless::ApiKeys::default(),
             media,
+            lang: seo::Language::default(),
         })
     }
 }
@@ -402,9 +404,15 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
     let assets = ServeDir::new(static_dir.join("assets"))
         .precompressed_br()
         .precompressed_gzip();
-    let site = ServeDir::new(static_dir).fallback(ServeFile::new(static_dir.join("index.html")));
+    // Files in the build are served as they are; every other path gets the shell.
+    let shell = get(seo::shell).with_state((state.clone(), static_dir.join("index.html")));
+    let site = ServeDir::new(static_dir)
+        .append_index_html_on_directories(false)
+        .fallback(shell);
     Router::new()
         .route("/health", get(health))
+        .route("/sitemap.xml", get(seo::sitemap))
+        .route("/robots.txt", get(seo::robots))
         .route("/api/content", get(content))
         .route("/media/{id}", get(media::serve))
         .nest("/api/headless", headless::routes(state.clone()))

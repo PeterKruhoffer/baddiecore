@@ -96,8 +96,15 @@ export interface Page {
   aliases: string[];
   template_id: string;
   blocks: Block[];
+  /** Search and link-preview metadata. Empty title falls back to the page title. */
+  seo: Seo;
   revision: number;
   published_revision: number | null;
+}
+export interface Seo {
+  title: string;
+  description: string;
+  image: MediaId | null;
 }
 export interface Bootstrap {
   pages: Page[];

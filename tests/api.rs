@@ -70,15 +70,20 @@ async fn spa_routes_serve_html_with_success_status() {
         AppState::open(&db.url, Some(PASSWORD.into()), false, memory()).unwrap(),
         dir.path(),
     );
-    for path in ["/admin", "/about/team"] {
+    for (path, status) in [
+        ("/admin", StatusCode::OK),
+        ("/about/team", StatusCode::NOT_FOUND),
+    ] {
         let response = call(&app, "GET", path, None, None::<&Value>).await;
-        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.status(), status, "{path}");
         assert_eq!(response.headers()[header::CONTENT_TYPE], "text/html");
         // The shell names this deploy's assets, so browsers must not reuse an old copy.
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
         assert!(response.headers().get(header::LAST_MODIFIED).is_none());
         let body = response.into_body().collect().await.unwrap().to_bytes();
-        assert_eq!(body.as_ref(), b"<html>CMS</html>");
+        if path == "/admin" {
+            assert_eq!(body.as_ref(), b"<html>CMS</html>");
+        }
     }
     // A rollback can put back an index.html older than the browser's copy; a date
     // check would answer 304 and keep the newer shell's missing assets.
@@ -1218,7 +1223,13 @@ async fn editorial_lock_contention_leaves_public_site_available() {
         )
         .await
         .expect("public request waited on the CMS lock");
-        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        // /about is unpublished, so it answers 404 without waiting either.
+        let expected = if path == "/about" {
+            StatusCode::NOT_FOUND
+        } else {
+            StatusCode::OK
+        };
+        assert_eq!(response.status(), expected, "{path}");
     }
     tx.rollback().unwrap();
     for request in queued {
@@ -5277,4 +5288,169 @@ async fn structured_fields_validate_on_every_write_path_and_page_links_follow_mo
         .find(|c| c.id == "faq")
         .unwrap();
     assert_eq!(faq.fields[2].kind, FieldKind::Number);
+}
+
+#[tokio::test]
+async fn public_pages_get_seo_head_real_404s_sitemap_and_robots() {
+    let app = setup().await;
+    std::fs::write(
+        app._dir.path().join("index.html"),
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"UTF-8\"><title>Baddiecore</title></head><body><div id=\"root\"></div></body></html>",
+    )
+    .unwrap();
+    let image: baddiecore::media::Media =
+        read(upload(&app.app, &app.cookie, "share.png", PNG.to_vec()).await).await;
+    let alt = call(
+        &app.app,
+        "PUT",
+        &format!("/api/admin/media/{}", image.id.as_str()),
+        Some(&app.cookie),
+        Some(&json!({"alt": "Sol & hav"})),
+    )
+    .await;
+    assert_eq!(alt.status(), StatusCode::OK);
+    let mut page = create_test_page(&app, "/om").await;
+    page.seo.title = "Om os <Baddie>".into();
+    page.seo.description = "Hvem vi er & \"hvorfor\"".into();
+    page.seo.image = Some(image.id.clone());
+    let saved = call(
+        &app.app,
+        "PUT",
+        &format!("/api/admin/pages/{}", page.id),
+        Some(&app.cookie),
+        Some(&page),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    let page: Page = read(saved).await;
+    // A social image must exist in the library.
+    let mut bad = page.clone();
+    bad.seo.image = baddiecore::media::MediaId::parse("00000000-0000-4000-8000-000000000000");
+    let response = call(
+        &app.app,
+        "PUT",
+        &format!("/api/admin/pages/{}", page.id),
+        Some(&app.cookie),
+        Some(&bad),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    // Unpublished: the shell with a real 404 and noindex.
+    let response = call(&app.app, "GET", "/om", None, None::<&Value>).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let html = String::from_utf8(body_bytes(response).await).unwrap();
+    assert!(
+        html.contains("<meta name=\"robots\" content=\"noindex\">"),
+        "{html}"
+    );
+    assert!(html.contains("<div id=\"root\">"), "{html}");
+
+    let published = call(
+        &app.app,
+        "POST",
+        &format!("/api/admin/pages/{}/publish", page.id),
+        Some(&app.cookie),
+        Some(&json!({"revision": page.revision})),
+    )
+    .await;
+    assert_eq!(published.status(), StatusCode::OK);
+    // Media used only as a social image is still a reference.
+    let response = call(
+        &app.app,
+        "DELETE",
+        &format!("/api/admin/media/{}", image.id.as_str()),
+        Some(&app.cookie),
+        None::<&Value>,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+
+    let response = call(&app.app, "GET", "/om", None, None::<&Value>).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
+    let html = String::from_utf8(body_bytes(response).await).unwrap();
+    let id = image.id.as_str();
+    let head = format!(
+        "<html lang=\"en\"><head><meta charset=\"UTF-8\"><title>Om os &lt;Baddie&gt;</title>\
+<meta name=\"description\" content=\"Hvem vi er &amp; &quot;hvorfor&quot;\">\
+<meta property=\"og:type\" content=\"website\">\
+<meta property=\"og:title\" content=\"Om os &lt;Baddie&gt;\">\
+<meta property=\"og:description\" content=\"Hvem vi er &amp; &quot;hvorfor&quot;\">\
+<meta name=\"twitter:card\" content=\"summary_large_image\">\
+<meta property=\"og:url\" content=\"http://example.test/om\">\
+<meta property=\"og:image\" content=\"http://example.test/media/{id}\">\
+<meta property=\"og:image:alt\" content=\"Sol &amp; hav\">\
+<link rel=\"canonical\" href=\"http://example.test/om\"></head>"
+    );
+    assert!(html.contains(&head), "{html}");
+    assert!(!html.contains("Baddiecore"), "{html}");
+
+    // Without SEO fields the page title is used and nothing else is invented.
+    let home = bootstrap(&app)
+        .await
+        .pages
+        .into_iter()
+        .find(|p| p.slug == "/")
+        .unwrap();
+    let response = call(
+        &app.app,
+        "POST",
+        &format!("/api/admin/pages/{}/publish", home.id),
+        Some(&app.cookie),
+        Some(&json!({"revision": home.revision})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let html =
+        String::from_utf8(body_bytes(call(&app.app, "GET", "/", None, None::<&Value>).await).await)
+            .unwrap();
+    assert!(html.contains("<title>Home</title>"), "{html}");
+    assert!(!html.contains("name=\"description\""), "{html}");
+    assert!(
+        html.contains("<link rel=\"canonical\" href=\"http://example.test/\">"),
+        "{html}"
+    );
+
+    // Sitemap lists published canonical paths only.
+    create_test_page(&app, "/kladde").await;
+    let response = call(&app.app, "GET", "/sitemap.xml", None, None::<&Value>).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "application/xml; charset=utf-8"
+    );
+    let xml = String::from_utf8(body_bytes(response).await).unwrap();
+    assert_eq!(
+        xml,
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n\
+<url><loc>http://example.test/</loc></url>\n<url><loc>http://example.test/om</loc></url>\n</urlset>\n"
+    );
+    let robots = String::from_utf8(
+        body_bytes(call(&app.app, "GET", "/robots.txt", None, None::<&Value>).await).await,
+    )
+    .unwrap();
+    assert_eq!(
+        robots,
+        "User-agent: *\nDisallow: /admin\n\nSitemap: http://example.test/sitemap.xml\n"
+    );
+}
+
+#[tokio::test]
+async fn site_language_is_configurable() {
+    let db = TestDatabase::new();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("index.html"),
+        "<html lang=\"en\"><head><title>x</title></head></html>",
+    )
+    .unwrap();
+    let state = AppState::open(&db.url, Some(PASSWORD.into()), false, memory()).unwrap();
+    assert!(state.clone().with_language("da\" onload=\"x").is_err());
+    let app = router(state.with_language("da").unwrap(), dir.path());
+    let html = String::from_utf8(
+        body_bytes(call(&app, "GET", "/missing", None, None::<&Value>).await).await,
+    )
+    .unwrap();
+    assert!(html.starts_with("<html lang=\"da\">"), "{html}");
 }

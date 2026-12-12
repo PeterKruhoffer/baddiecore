@@ -194,16 +194,17 @@ fn is_avif(bytes: &[u8]) -> bool {
         .any(|brand| brand == b"avif" || brand == b"avis")
 }
 
-/// Media IDs that `page`'s blocks reference through media fields, group items
-/// included. Values that are not media IDs are skipped; validation reports them.
+/// Media IDs that `page` references: its social image and its blocks' media
+/// fields, group items included. Values that are not media IDs are skipped;
+/// validation reports them.
 pub(crate) fn referenced(
     page: &Page,
     components: &HashMap<ComponentId, Component>,
 ) -> Vec<MediaId> {
-    crate::definitions::values_of_kind(page, components, FieldKind::Media)
+    let blocks = crate::definitions::values_of_kind(page, components, FieldKind::Media)
         .into_iter()
-        .filter_map(MediaId::parse)
-        .collect()
+        .filter_map(MediaId::parse);
+    page.seo.image.clone().into_iter().chain(blocks).collect()
 }
 
 pub(crate) fn find(db: &mut impl Queryable, id: &MediaId) -> Result<Option<Media>> {
