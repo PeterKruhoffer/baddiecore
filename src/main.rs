@@ -5,7 +5,7 @@ use std::{
 };
 
 use axum::serve::ListenerExt;
-use baddiecore::{AppState, headless::ApiKeys, media, router, serialization};
+use baddiecore::{AppState, headless::ApiKeys, media, router, serialization, webhooks::Webhooks};
 use mysql::{Opts, Pool};
 
 #[tokio::main]
@@ -45,8 +45,17 @@ async fn main() {
         env::var("BADDIE_CONTENT_API_KEY").ok(),
         env::var("BADDIE_COMPONENT_API_KEY").ok(),
     )
+    .and_then(|keys| keys.with_preview_url(env::var("BADDIE_PREVIEW_URL").ok()))
     .unwrap_or_else(|e| {
         eprintln!("headless configuration failed: {e}");
+        std::process::exit(2)
+    });
+    let webhooks = Webhooks::new(
+        env::var("BADDIE_WEBHOOK_URL").ok(),
+        env::var("BADDIE_WEBHOOK_SECRET").ok(),
+    )
+    .unwrap_or_else(|e| {
+        eprintln!("webhook configuration failed: {e}");
         std::process::exit(2)
     });
     let admin_password = env::var("BADDIE_ADMIN_PASSWORD").ok();
@@ -76,7 +85,8 @@ async fn main() {
         .unwrap_or_else(|e| {
             eprintln!("{e}");
             std::process::exit(2)
-        });
+        })
+        .with_webhooks(webhooks);
     let listener = tokio::net::TcpListener::bind(address)
         .await
         .unwrap_or_else(|e| {
@@ -92,6 +102,7 @@ async fn main() {
             }
         });
     tokio::spawn(state.clone().publish_scheduled_pages());
+    tokio::spawn(state.clone().deliver_webhooks());
     println!("listening on {address}");
     axum::serve(listener, router(state, static_dir))
         .with_graceful_shutdown(shutdown_signal())

@@ -197,3 +197,35 @@ export interface PackageResult {
   components_added: number;
   templates_added: number;
 }
+/** A short-lived token that lets the consuming app read one page's draft. */
+export interface PreviewLink {
+  token: string;
+  /** Unix seconds. */
+  expires_at: number;
+  /** The app's preview route with `token` and `slug`, when the server sets one. */
+  url: string | null;
+}
+export interface WebhookDelivery {
+  payload: {
+    id: string;
+    /** Unix seconds. */
+    occurred_at: number;
+    event: "page.published" | "page.unpublished" | "block.unpublished";
+    page_id: string;
+    revision: number | null;
+    slug: string | null;
+    paths: string[];
+    block_id?: string;
+  };
+  attempts: number;
+  /** Unix seconds; null once delivered or failed for good. */
+  next_attempt_at: number | null;
+  delivered_at: number | null;
+  error: string | null;
+}
+export interface WebhookLog {
+  /** Null when webhooks are off. */
+  url: string | null;
+  /** The latest 50, newest first. */
+  deliveries: WebhookDelivery[];
+}

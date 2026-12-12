@@ -67,6 +67,52 @@ async function openWorkspace(page: BrowserPage, data: Bootstrap = bootstrap()) {
       data.schedules = [];
       return route.fulfill({ status: 204 });
     }
+    if (url === "/api/admin/pages/home/preview")
+      return route.fulfill({
+        json: {
+          token: "preview-token",
+          expires_at: 1_900_000_000,
+          url: "https://app.example/api/preview?token=preview-token&slug=%2F",
+        },
+      });
+    if (url === "/api/admin/webhooks")
+      return route.fulfill({
+        json: {
+          url: "https://app.example/api/revalidate",
+          deliveries: [
+            {
+              payload: {
+                id: "b",
+                occurred_at: 1_800_000_100,
+                event: "page.unpublished",
+                page_id: "news",
+                revision: null,
+                slug: null,
+                paths: ["/news", "/old-news"],
+              },
+              attempts: 3,
+              next_attempt_at: 1_800_000_400,
+              delivered_at: null,
+              error: "HTTP 503",
+            },
+            {
+              payload: {
+                id: "a",
+                occurred_at: 1_800_000_000,
+                event: "page.published",
+                page_id: "home",
+                revision: 12,
+                slug: "/",
+                paths: ["/"],
+              },
+              attempts: 1,
+              next_attempt_at: null,
+              delivered_at: 1_800_000_001,
+              error: null,
+            },
+          ],
+        },
+      });
     if (url === "/api/admin/pages/home/submit") {
       data.reviews[0] = {
         ...data.reviews[0],
@@ -607,6 +653,7 @@ test("editors cannot publish, decide reviews or edit schemas; submission saves t
   const state = await openWorkspace(page, bootstrap("editor"));
   await expect(page.getByRole("region", { name: "System", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Organization", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Webhooks", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Home", exact: true }).click();
   await expect(page.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
   await page.getByRole("textbox", { name: "Title *", exact: true }).fill("Ready for review");
@@ -1281,4 +1328,35 @@ test("diagnostics name the failed export and the page being edited", async ({ pa
   );
   expect(report).toContain("PUT /api/admin/pages/home -> 409");
   expect(report).not.toContain("Changed");
+});
+
+test("preview saves pending edits, then links to the app's preview route", async ({ page }) => {
+  const state = await openWorkspace(page);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.getByRole("textbox", { name: "Page title" }).fill("Draft for preview");
+  await page.getByRole("button", { name: "Preview in app", exact: true }).click();
+  const link = page.getByRole("link", { name: "Open preview ↗" });
+  await expect(link).toHaveAttribute(
+    "href",
+    "https://app.example/api/preview?token=preview-token&slug=%2F",
+  );
+  expect(state.writes.map((w) => w.url)).toEqual(["/api/admin/pages/home"]);
+  expect(state.writes[0].body.title).toBe("Draft for preview");
+  await expect(page.getByText("Saved draft · Revision 13", { exact: true })).toBeVisible();
+  await capture(page, "preview-link");
+  await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await expect(link).toHaveCount(0);
+});
+
+test("admins see recent webhook deliveries and which ones are failing", async ({ page }) => {
+  await openWorkspace(page);
+  await page.getByRole("button", { name: "Webhooks", exact: true }).click();
+  await expect(page.getByText("https://app.example/api/revalidate")).toBeVisible();
+  const rows = page.getByRole("list", { name: "Recent deliveries" }).getByRole("listitem");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText("page.unpublished");
+  await expect(rows.nth(0)).toContainText("/news, /old-news");
+  await expect(rows.nth(0)).toContainText("HTTP 503 after 3 attempts. Retrying");
+  await expect(rows.nth(1)).toContainText("Delivered");
+  await capture(page, "webhook-log");
 });

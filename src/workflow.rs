@@ -112,12 +112,18 @@ impl AppState {
         T: Send + 'static,
         F: FnOnce(&mut Locked<'_>, Access) -> Result<T> + Send + 'static,
     {
-        self.db
+        let result = self
+            .db
             .run(move |db| {
                 let access = access(db, editor)?;
                 f(db, access)
             })
-            .await
+            .await;
+        // Any committed write may have recorded a webhook delivery.
+        if result.is_ok() {
+            self.webhooks.wake();
+        }
+        result
     }
 
     /// Read-only editorial work on a consistent snapshot. It does not take the
@@ -394,6 +400,7 @@ pub(super) async fn decide(
     AxumPath(id): AxumPath<String>,
     Json(input): Json<Decision>,
 ) -> Result<Json<Review>> {
+    let hooks = state.webhooks.clone();
     state
         .run_as(editor, move |db, access| {
             access.reviewer()?;
@@ -456,7 +463,7 @@ pub(super) async fn decide(
                         schedule::store(db, &current, at, &access.id)?;
                     }
                     None => {
-                        publish(db, current, &access.id, Via::Review)?;
+                        publish(db, &hooks, current, &access.id, Via::Review)?;
                     }
                 }
                 review.status = ReviewStatus::Approved;

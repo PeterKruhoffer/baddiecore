@@ -8,10 +8,12 @@ import type {
   Organization,
   PackageResult,
   Page,
+  PreviewLink,
   Review,
   Schedule,
   Template,
   Version,
+  WebhookLog,
 } from "../types";
 import { recordRequest, redactPath } from "./diagnostics";
 export class ApiError extends Error {
@@ -144,6 +146,11 @@ export const api = {
       `/api/admin/pages/${encodeURIComponent(page.id)}/blocks/${encodeURIComponent(blockId)}/unpublish`,
       { method: "POST", body: JSON.stringify({ revision: page.revision }) },
     ),
+  preview: (id: string) =>
+    request<PreviewLink>(`/api/admin/pages/${encodeURIComponent(id)}/preview`, {
+      method: "POST",
+    }),
+  webhooks: () => request<WebhookLog>("/api/admin/webhooks"),
   schedule: (page: Page, publish_at: number) =>
     request<Schedule>(`/api/admin/pages/${encodeURIComponent(page.id)}/schedule`, {
       method: "PUT",

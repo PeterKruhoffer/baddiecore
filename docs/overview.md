@@ -10,7 +10,7 @@ Baddiecore is one Rust binary and one MySQL database. The binary serves the edit
 
 - **Four ways in.** Visitors use the public routes. Your app uses the headless API with a Bearer key. Editors use the admin API with a session cookie. Operators run the CLI, which connects straight to MySQL with `DATABASE_URL`.
 - **One write path.** Admin requests, CLI imports, component registration, and the scheduled publisher all call the domain core in `src/`. It validates drafts against templates and components and writes inside a transaction that holds the `cms_lock` row. `src/store.rs` is the only module that writes `pages` rows.
-- **Reads skip the lock.** The public site and headless API read published snapshots, not drafts, so editing never changes the live site until someone publishes.
+- **Reads skip the lock.** The public site and headless API read published snapshots, not drafts, so editing never changes the live site until someone publishes. The one exception is headless preview, which reads a single draft for a holder of the content key and a signed preview token.
 - **Publishing makes a snapshot.** A snapshot stores the page together with its template and component definitions. Later edits to drafts or definitions leave it unchanged.
 
 ## Feature map

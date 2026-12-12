@@ -17,7 +17,9 @@ use crate::{
     db::{Locked, constraint_error, db_error, json, load_all, parse, require_page},
     definitions,
     history::{self, Via},
-    media, path_id, store, workflow,
+    media, path_id, store,
+    webhooks::{Event, Webhooks, live_paths},
+    workflow,
 };
 
 #[derive(Deserialize)]
@@ -120,6 +122,7 @@ pub(crate) async fn publish_page(
     AxumPath(id): AxumPath<String>,
     Json(input): Json<Revision>,
 ) -> Result<Json<Page>> {
+    let hooks = state.webhooks.clone();
     state
         .run_as(editor, move |db, access| {
             access.admin()?;
@@ -128,7 +131,13 @@ pub(crate) async fn publish_page(
                 return Err(ApiError::conflict("stale revision"));
             }
             let snapshot = workflow::current_content(db, page)?;
-            Ok(Json(publish(db, snapshot, &access.id, Via::Publish)?))
+            Ok(Json(publish(
+                db,
+                &hooks,
+                snapshot,
+                &access.id,
+                Via::Publish,
+            )?))
         })
         .await
 }
@@ -139,6 +148,7 @@ pub(crate) async fn unpublish_page(
     Extension(editor): Extension<auth::Editor>,
     AxumPath(id): AxumPath<String>,
 ) -> Result<Json<Page>> {
+    let hooks = state.webhooks.clone();
     state
         .run_as(editor, move |db, access| {
             let id: PageId = path_id(&id)?;
@@ -149,6 +159,8 @@ pub(crate) async fn unpublish_page(
                 .map_err(db_error)?;
             if let Some(live) = live {
                 access.page(&parse::<Content>(&live)?.page.slug)?;
+                let paths = live_paths(db, &id)?;
+                hooks.enqueue(db, Event::new("page.unpublished", &id, paths))?;
             }
             for table in ["snapshots", "route_aliases", "scheduled_publications"] {
                 db.exec_drop(format!("DELETE FROM {table} WHERE page_id=?"), (&id,))
@@ -165,6 +177,7 @@ pub(crate) async fn unpublish_block(
     AxumPath((id, block_id)): AxumPath<(String, String)>,
     Json(input): Json<Revision>,
 ) -> Result<Json<Page>> {
+    let hooks = state.webhooks.clone();
     state
         .run_as(editor, move |db, access| {
             let id: PageId = path_id(&id)?;
@@ -193,6 +206,7 @@ pub(crate) async fn unpublish_block(
             }
             store::save_pages(db, std::slice::from_ref(&page))?;
             if let Some(mut live) = live {
+                let was_live = live.page.blocks.iter().any(|block| block.id == block_id);
                 remove_block(&mut live, &block_id);
                 if in_sync {
                     live.page.revision = page.revision;
@@ -203,6 +217,13 @@ pub(crate) async fn unpublish_block(
                     (json(&live)?, &id),
                 )
                 .map_err(db_error)?;
+                if was_live {
+                    let mut event = Event::new("block.unpublished", &id, live_paths(db, &id)?);
+                    event.revision = Some(live.page.revision);
+                    event.slug = Some(live.page.slug.to_string());
+                    event.block_id = Some(block_id.clone());
+                    hooks.enqueue(db, event)?;
+                }
             }
             let scheduled: Option<String> = db
                 .exec_first(
@@ -273,10 +294,11 @@ pub(crate) fn check_published_paths(db: &mut impl Queryable, page: &Page) -> Res
     Ok(())
 }
 // Callers build and validate the snapshot within this same locked transaction.
-// Records the publication in the page history as `by`. Returns the current
-// draft, which a scheduled snapshot may predate.
+// Records the publication in the page history as `by`, and queues its webhook
+// delivery. Returns the current draft, which a scheduled snapshot may predate.
 pub(crate) fn publish(
     db: &mut Locked<'_>,
+    hooks: &Webhooks,
     mut snapshot: Content,
     by: &str,
     via: Via,
@@ -284,6 +306,13 @@ pub(crate) fn publish(
     snapshot.page.published_revision = Some(snapshot.page.revision);
     let page = &snapshot.page;
     check_published_paths(db, page)?;
+    let mut paths = live_paths(db, &page.id)?;
+    paths.push(page.slug.to_string());
+    paths.extend(page.aliases.iter().map(ToString::to_string));
+    let mut event = Event::new("page.published", &page.id, paths);
+    event.revision = Some(page.revision);
+    event.slug = Some(page.slug.to_string());
+    hooks.enqueue(db, event)?;
     let draft = store::mark_published(db, &page.id, Some(page.revision))?;
     // A newer publication supersedes any pending schedule for this page.
     db.exec_drop(
@@ -318,10 +347,17 @@ pub(crate) async fn delete_page(
     Extension(editor): Extension<auth::Editor>,
     AxumPath(id): AxumPath<String>,
 ) -> Result<StatusCode> {
+    let hooks = state.webhooks.clone();
     state
         .run_as(editor, move |db, access| {
             access.admin()?;
-            store::delete_page(db, &path_id(&id)?)?;
+            let id: PageId = path_id(&id)?;
+            // Deleting a published page takes it off the live site.
+            let paths = live_paths(db, &id)?;
+            store::delete_page(db, &id)?;
+            if !paths.is_empty() {
+                hooks.enqueue(db, Event::new("page.unpublished", &id, paths))?;
+            }
             Ok(StatusCode::NO_CONTENT)
         })
         .await

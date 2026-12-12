@@ -2,7 +2,7 @@
 
 [Back to README](../README.md)
 
-The CMS supports headless delivery alongside its built-in site. Your app needs the CMS's HTTPS URL and a server-side content API key. It gets published pages as JSON and renders them with its own components. Editors still author pages, place components in template regions, and publish or submit for review in `/admin`.
+The CMS supports headless delivery alongside its built-in site. Your app needs the CMS's HTTPS URL and a server-side content API key. It gets published pages as JSON and renders them with its own components. Editors still author pages, place components in template regions, and publish or submit for review in `/admin`. Editors can preview drafts in your app before they go live, and webhooks tell your app when published content changes.
 
 ## Configure API keys
 
@@ -21,6 +21,61 @@ curl --fail --silent --show-error "$CMS_URL/api/headless/content?slug=%2Fabout" 
 ```
 
 `GET /api/headless/pages` lists published `{id, title, slug, template_id, revision}` records ordered by published path. Use it to discover routes or build navigation. `GET /api/headless/content?slug=/about` returns `{page, template, components, media, links}` from the published snapshot. The page contains ordered blocks with `id`, `component_id`, `region`, and `fields`. Render regions in `template.regions` order and preserve block order within each region. Resolve each block's definition through `component_id`. A `media` field holds a media ID, or is empty; find its `{id, filename, content_type, size, alt}` in `media` and load the image from the public `GET /media/{id}`, which needs no key and may be cached forever. A `page` field holds a page ID; find its current `{id, slug, title}` in `links`, which lists only targets that are published now, and render it as text when it is missing. `page.seo` holds `{title, description, image}` for your own `<head>`; an empty title means use `page.title`, and `image` is a media ID found in `media`. Unpublished paths return 404. Draft changes and definition updates stay invisible until publication. See [CONTRACT.md](../CONTRACT.md#headless-integration) for the API contract.
+
+## Preview drafts in your app
+
+Editors choose **Preview in app** in the page editor. The CMS saves pending edits and issues a token that lets your app read that page's current draft for one hour. Set `BADDIE_PREVIEW_URL` to your app's preview route, such as `https://app.example/api/preview`, and the editor gets an **Open preview** link to it with `token` and `slug` query parameters added. Without it, the editor sees the token to paste into your app. Preview needs `BADDIE_CONTENT_API_KEY`.
+
+Your preview route fetches the draft from its server with the content key, then renders it like published content:
+
+```sh
+curl --fail --silent --show-error --get "$CMS_URL/api/headless/preview" \
+  --data-urlencode "token=$TOKEN" \
+  -H "Authorization: Bearer $BADDIE_CONTENT_API_KEY"
+```
+
+The response is the same Content JSON as `/api/headless/content`, built from the saved draft the way publishing will build it, with hidden blocks left out and `links` pointing at the current publications of linked pages. Fetching again with the same token shows later saves. Expired or altered tokens return 403. A token alone reads nothing: the request also needs the content key, so a token that leaks through browser history or a shared link is useless without your app's server. Each token names one page and cannot be revoked early, except by rotating the content key, which revokes all of them. Keep preview responses out of shared caches, and show editors that they are looking at a draft. A frontend framework's draft mode, such as Next.js `draftMode()`, can hold the token in a cookie while the editor browses.
+
+## Refresh your app when content changes
+
+Set `BADDIE_WEBHOOK_URL` to an endpoint in your app and `BADDIE_WEBHOOK_SECRET` to a random value of at least 32 characters, such as `openssl rand -hex 32`, on the CMS, and give the same secret to your app. Set both or neither. The CMS then POSTs JSON whenever a page's live content changes: on publish, approval, scheduled publication, unpublishing a page or a block, and deleting a published page.
+
+```json
+{
+  "id": "2f6c0b9e-1d3a-4c55-9f0e-6a1b2c3d4e5f",
+  "occurred_at": 1765450000,
+  "event": "page.published",
+  "page_id": "about",
+  "revision": 7,
+  "slug": "/about-us",
+  "paths": ["/about", "/about-us"]
+}
+```
+
+`event` is `page.published`, `page.unpublished` or `block.unpublished`; the last adds `block_id`. `paths` lists every path whose content changed, including the old path after a move and any aliases, so purge or rebuild each of them. After unpublishing, `slug` and `revision` are null.
+
+Verify every request before acting on it. The signature is HMAC-SHA256 of `{timestamp}.{body}` with your secret, sent as `X-Baddiecore-Signature: sha256=<hex>` next to `X-Baddiecore-Timestamp`. Hash the raw body bytes before parsing them, and reject old timestamps to stop replays:
+
+```js
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+export async function POST(request) {
+  const body = await request.text();
+  const timestamp = request.headers.get("x-baddiecore-timestamp") ?? "";
+  const signature = request.headers.get("x-baddiecore-signature") ?? "";
+  const expected = "sha256=" + createHmac("sha256", process.env.BADDIE_WEBHOOK_SECRET)
+    .update(`${timestamp}.${body}`).digest("hex");
+  const fresh = Math.abs(Date.now() / 1000 - Number(timestamp)) < 300;
+  if (!fresh || signature.length !== expected.length ||
+      !timingSafeEqual(Buffer.from(signature), Buffer.from(expected)))
+    return new Response("invalid signature", { status: 401 });
+  const event = JSON.parse(body);
+  for (const path of event.paths) await revalidate(path);
+  return new Response(null, { status: 204 });
+}
+```
+
+Answer with any 2xx status within 10 seconds; do slow work such as a full rebuild after responding. Redirects count as failures. Failed deliveries retry for about three hours with growing gaps, keeping the same `id`. Deliveries can repeat, arrive late, or arrive out of order after a retry, so treat each one as a signal to refetch the listed paths from the API, and use `id` to skip duplicates. Administrators see the latest 50 deliveries, with failures and the next retry, under **Webhooks** in `/admin`; the server log also records each failed attempt. Sending never holds up editors: the CMS records each event with its change and sends it afterwards, from whichever server instance claims it first.
 
 ## Register your app's components
 
@@ -49,6 +104,6 @@ An administrator then opens System → Templates and allows the component in the
 
 ## Limits
 
-This first headless version delivers published content only. It does not provide remote draft preview, embedded external renderers, an SDK, or publication webhooks. Build-time consumers must fetch again and rebuild after publishing; server-rendered consumers can fetch on requests. Published content is not private. The existing `/api/content` endpoint and built-in public site remain unauthenticated. Headless API keys control the integration endpoints, not confidentiality of published pages.
+The headless API does not provide embedded external renderers or an SDK. There is one webhook endpoint per installation, with no per-event filtering or manual redelivery; a delivery that exhausts its retries stays failed in the log, so rebuild by hand if one shows there. Published content is not private. The existing `/api/content` endpoint and built-in public site remain unauthenticated. Headless API keys control the integration endpoints, not confidentiality of published pages.
 
 Headless consumers receive [route aliases](editing.md#route-aliases) in published Page JSON and must implement redirects on their own frontend host.

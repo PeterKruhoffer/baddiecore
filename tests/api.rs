@@ -150,13 +150,15 @@ async fn setup() -> TestApp {
 }
 
 async fn setup_with_keys(keys: baddiecore::headless::ApiKeys) -> TestApp {
+    setup_with(|state| state.with_headless_keys(keys)).await
+}
+
+async fn setup_with(configure: impl FnOnce(AppState) -> AppState) -> TestApp {
     let dir = tempfile::tempdir().unwrap();
     let db = TestDatabase::new();
     let media = memory();
     let app = router(
-        AppState::open(&db.url, Some(PASSWORD.into()), false, media.clone())
-            .unwrap()
-            .with_headless_keys(keys),
+        configure(AppState::open(&db.url, Some(PASSWORD.into()), false, media.clone()).unwrap()),
         dir.path(),
     );
     let response = call(
@@ -5813,4 +5815,476 @@ async fn history_versions_keep_typed_fields_and_seo_resolve_links_now_and_read_l
         version["content"]["page"]["blocks"],
         legacy["page"]["blocks"]
     );
+}
+
+const WEBHOOK_SECRET: &str = "test-webhook-secret-0123456789abcdef";
+
+/// A consuming app's webhook endpoint. It records each request, answers with
+/// `status` (200 when 0) and waits while a test holds `hold`.
+#[derive(Clone, Default)]
+struct Receiver {
+    requests: std::sync::Arc<std::sync::Mutex<Vec<(axum::http::HeaderMap, String)>>>,
+    arrived: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    status: std::sync::Arc<std::sync::atomic::AtomicU16>,
+    hold: std::sync::Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Receiver {
+    async fn start() -> (Self, String) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let receiver = Self::default();
+        let state = receiver.clone();
+        let app = Router::new().route(
+            "/hook",
+            axum::routing::post(move |headers: axum::http::HeaderMap, body: String| {
+                let state = state.clone();
+                async move {
+                    state.arrived.fetch_add(1, SeqCst);
+                    let _held = state.hold.lock().await;
+                    state.requests.lock().unwrap().push((headers, body));
+                    match state.status.load(SeqCst) {
+                        0 => StatusCode::OK,
+                        code => StatusCode::from_u16(code).unwrap(),
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/hook?app=test", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (receiver, url)
+    }
+
+    /// Checks each recorded request's signature, then returns its payloads
+    /// without the per-delivery `id` and `occurred_at`.
+    fn take(&self) -> Vec<Value> {
+        use hmac::Mac;
+        let requests = std::mem::take(&mut *self.requests.lock().unwrap());
+        requests
+            .into_iter()
+            .map(|(headers, body)| {
+                assert_eq!(headers[header::CONTENT_TYPE], "application/json");
+                let timestamp = headers["x-baddiecore-timestamp"].to_str().unwrap();
+                assert!((unix_now() - timestamp.parse::<i64>().unwrap()).abs() < 60);
+                let mut mac =
+                    hmac::Hmac::<sha2::Sha256>::new_from_slice(WEBHOOK_SECRET.as_bytes()).unwrap();
+                mac.update(format!("{timestamp}.{body}").as_bytes());
+                let expected: String = mac
+                    .finalize()
+                    .into_bytes()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                assert_eq!(
+                    headers["x-baddiecore-signature"],
+                    format!("sha256={expected}").as_str()
+                );
+                let mut payload: Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(
+                    headers["x-baddiecore-delivery"],
+                    payload["id"].as_str().unwrap()
+                );
+                assert!(payload["occurred_at"].as_i64().unwrap() <= unix_now());
+                let object = payload.as_object_mut().unwrap();
+                object.remove("id");
+                object.remove("occurred_at");
+                payload
+            })
+            .collect()
+    }
+}
+
+async fn admin_call(app: &TestApp, method: &str, uri: &str, body: Option<Value>) -> Value {
+    let response = call(&app.app, method, uri, Some(&app.cookie), body.as_ref()).await;
+    assert!(
+        response.status().is_success(),
+        "{method} {uri}: {}",
+        response.status()
+    );
+    read(response).await
+}
+
+async fn find_page(app: &TestApp, id: &str) -> Page {
+    bootstrap(app)
+        .await
+        .pages
+        .into_iter()
+        .find(|p| p.id == id)
+        .unwrap()
+}
+
+#[tokio::test]
+async fn webhooks_sign_each_live_change_and_deliver_without_blocking_editors() {
+    let (receiver, url) = Receiver::start().await;
+    let hooks = || {
+        baddiecore::webhooks::Webhooks::new(Some(url.clone()), Some(WEBHOOK_SECRET.into())).unwrap()
+    };
+    let app = setup_with(|state| state.with_webhooks(hooks())).await;
+    // Another instance on the same database delivers and runs scheduled publishing.
+    let worker = AppState::open(&app.db.url, None, false, memory())
+        .unwrap()
+        .with_webhooks(hooks());
+
+    // Draft saves change nothing live, so they send nothing.
+    let mut home = find_page(&app, "home").await;
+    home.title = "Welcome".into();
+    let home: Page = serde_json::from_value(
+        admin_call(&app, "PUT", "/api/admin/pages/home", Some(json!(home))).await,
+    )
+    .unwrap();
+    assert_eq!(worker.deliver_due_webhooks().await, Ok(0));
+    admin_call(
+        &app,
+        "POST",
+        "/api/admin/pages/home/publish",
+        Some(json!({"revision": home.revision})),
+    )
+    .await;
+
+    // While the app is slow to answer, editors keep saving and publishing.
+    let held = receiver.hold.lock().await;
+    let delivery = tokio::spawn({
+        let worker = worker.clone();
+        async move { worker.deliver_due_webhooks().await }
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while receiver.arrived.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let news = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let news = create_test_page(&app, "/news").await;
+        admin_call(
+            &app,
+            "POST",
+            &format!("/api/admin/pages/{}/publish", news.id),
+            Some(json!({"revision": 1})),
+        )
+        .await;
+        news
+    })
+    .await
+    .expect("editorial writes waited for a webhook delivery");
+    drop(held);
+    assert_eq!(delivery.await.unwrap(), Ok(1));
+    assert_eq!(worker.deliver_due_webhooks().await, Ok(1));
+    assert_eq!(
+        receiver.take(),
+        [
+            json!({"event":"page.published","page_id":"home","revision":home.revision,"slug":"/","paths":["/"]}),
+            json!({"event":"page.published","page_id":news.id,"revision":1,"slug":"/news","paths":["/news"]}),
+        ]
+    );
+
+    // A move reports the old and new paths so caches drop both.
+    let mut moved = find_page(&app, news.id.as_str()).await;
+    moved.slug = path("/latest");
+    let moved: Page = serde_json::from_value(
+        admin_call(
+            &app,
+            "PUT",
+            &format!("/api/admin/pages/{}", news.id),
+            Some(json!(moved)),
+        )
+        .await,
+    )
+    .unwrap();
+    admin_call(
+        &app,
+        "POST",
+        &format!("/api/admin/pages/{}/publish", news.id),
+        Some(json!({"revision": moved.revision})),
+    )
+    .await;
+    let block = home.blocks[0].id.clone();
+    admin_call(
+        &app,
+        "POST",
+        &format!("/api/admin/pages/home/blocks/{block}/unpublish"),
+        Some(json!({"revision": home.revision})),
+    )
+    .await;
+    for _ in 0..2 {
+        admin_call(
+            &app,
+            "POST",
+            &format!("/api/admin/pages/{}/unpublish", news.id),
+            None,
+        )
+        .await;
+    }
+    assert_eq!(worker.deliver_due_webhooks().await, Ok(3));
+    assert_eq!(
+        receiver.take(),
+        [
+            json!({"event":"page.published","page_id":news.id,"revision":moved.revision,"slug":"/latest","paths":["/latest","/news"]}),
+            json!({"event":"block.unpublished","page_id":"home","revision":home.revision + 1,"slug":"/","paths":["/"],"block_id":block}),
+            json!({"event":"page.unpublished","page_id":news.id,"revision":null,"slug":null,"paths":["/latest"]}),
+        ]
+    );
+
+    // Scheduled publication reports from whichever instance publishes it.
+    let home = find_page(&app, "home").await;
+    assert_eq!(home.title, "Welcome");
+    let publish_at = unix_now() + 1;
+    admin_call(
+        &app,
+        "PUT",
+        "/api/admin/pages/home/schedule",
+        Some(json!({"revision": home.revision, "publish_at": publish_at})),
+    )
+    .await;
+    wait_until(publish_at).await;
+    assert_eq!(worker.publish_due().await, Ok(1));
+    assert_eq!(worker.deliver_due_webhooks().await, Ok(1));
+    assert_eq!(
+        receiver.take(),
+        [
+            json!({"event":"page.published","page_id":"home","revision":home.revision,"slug":"/","paths":["/"]})
+        ]
+    );
+
+    // A failure stays in the admin's delivery log and is retried later.
+    receiver
+        .status
+        .store(500, std::sync::atomic::Ordering::SeqCst);
+    admin_call(
+        &app,
+        "POST",
+        &format!("/api/admin/pages/{}/publish", news.id),
+        Some(json!({"revision": moved.revision})),
+    )
+    .await;
+    assert_eq!(worker.deliver_due_webhooks().await, Ok(0));
+    receiver.take();
+    let log: baddiecore::webhooks::DeliveryLog =
+        serde_json::from_value(admin_call(&app, "GET", "/api/admin/webhooks", None).await).unwrap();
+    assert_eq!(
+        log.url.as_deref(),
+        Some(url.strip_suffix("?app=test").unwrap())
+    );
+    assert_eq!(log.deliveries.len(), 7);
+    let failed = &log.deliveries[0];
+    assert_eq!(
+        (
+            failed.attempts,
+            failed.error.as_deref(),
+            failed.delivered_at
+        ),
+        (1, Some("HTTP 500"), None)
+    );
+    assert!(failed.next_attempt_at.unwrap() >= unix_now() + 25);
+    assert!(
+        log.deliveries[1..]
+            .iter()
+            .all(|d| d.delivered_at.is_some() && d.error.is_none() && d.next_attempt_at.is_none())
+    );
+    // Not due yet, so nothing is sent.
+    assert_eq!(worker.deliver_due_webhooks().await, Ok(0));
+    assert!(receiver.take().is_empty());
+    Pool::new(Opts::from_url(&app.db.url).unwrap())
+        .unwrap()
+        .get_conn()
+        .unwrap()
+        .query_drop("UPDATE webhook_deliveries SET next_attempt_at=0 WHERE error IS NOT NULL")
+        .unwrap();
+    receiver
+        .status
+        .store(0, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(worker.deliver_due_webhooks().await, Ok(1));
+    assert_eq!(receiver.take().len(), 1);
+    let log: baddiecore::webhooks::DeliveryLog =
+        serde_json::from_value(admin_call(&app, "GET", "/api/admin/webhooks", None).await).unwrap();
+    let retried = &log.deliveries[0];
+    assert_eq!(retried.payload.id, failed.payload.id);
+    assert_eq!(
+        (
+            retried.attempts,
+            retried.error.as_deref(),
+            retried.next_attempt_at
+        ),
+        (2, None, None)
+    );
+
+    members(&app).await;
+    let response = call(
+        &member_app(&app),
+        "GET",
+        "/api/admin/webhooks",
+        Some("editor"),
+        None::<&Value>,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn webhooks_are_off_without_configuration() {
+    let app = setup().await;
+    admin_call(
+        &app,
+        "POST",
+        "/api/admin/pages/home/publish",
+        Some(json!({"revision": 1})),
+    )
+    .await;
+    let log: Value = admin_call(&app, "GET", "/api/admin/webhooks", None).await;
+    assert_eq!(log, json!({"url": null, "deliveries": []}));
+}
+
+#[tokio::test]
+async fn preview_tokens_let_the_app_read_one_current_draft() {
+    let keys =
+        baddiecore::headless::ApiKeys::new(Some(CONTENT_KEY.into()), Some(COMPONENT_KEY.into()))
+            .unwrap()
+            .with_preview_url(Some("https://app.example/api/preview?mode=draft".into()))
+            .unwrap();
+    let app = setup_with(|state| state.with_headless_keys(keys)).await;
+    let mut home = find_page(&app, "home").await;
+    home.title = "Unpublished title".into();
+    home.blocks[1].hidden = true;
+    let hidden = home.blocks[1].id.clone();
+    admin_call(&app, "PUT", "/api/admin/pages/home", Some(json!(home))).await;
+
+    let link = admin_call(&app, "POST", "/api/admin/pages/home/preview", None).await;
+    let expires_at = link["expires_at"].as_i64().unwrap();
+    assert!((expires_at - unix_now() - 3600).abs() < 5);
+    let token = link["token"].as_str().unwrap();
+    let url = url::Url::parse(link["url"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        (url.origin().ascii_serialization(), url.path()),
+        ("https://app.example".into(), "/api/preview")
+    );
+    let query: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+    assert_eq!(
+        query,
+        [
+            ("mode".into(), "draft".into()),
+            ("token".into(), token.into()),
+            ("slug".into(), "/".into())
+        ]
+    );
+
+    let uri = |token: &str| {
+        format!(
+            "/api/headless/preview?token={}",
+            url::form_urlencoded::byte_serialize(token.as_bytes()).collect::<String>()
+        )
+    };
+    let response = key_call(&app.app, "GET", &uri(token), CONTENT_KEY, None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let preview: Content = read(response).await;
+    assert_eq!(preview.page.title, "Unpublished title");
+    assert_eq!(preview.page.published_revision, None);
+    assert!(!preview.page.blocks.is_empty());
+    assert!(preview.page.blocks.iter().all(|b| b.id != hidden));
+    assert_eq!(preview.template.id, "homepage");
+    // The draft is still not live.
+    let response = key_call(
+        &app.app,
+        "GET",
+        "/api/headless/content?slug=/",
+        CONTENT_KEY,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    // Later saves show up under the same token.
+    let mut home = find_page(&app, "home").await;
+    home.title = "Second draft".into();
+    admin_call(&app, "PUT", "/api/admin/pages/home", Some(json!(home))).await;
+    let preview: Content =
+        read(key_call(&app.app, "GET", &uri(token), CONTENT_KEY, None).await).await;
+    assert_eq!(preview.page.title, "Second draft");
+
+    // Preview is the Content publication will serve: SEO, group values, and
+    // page links resolved from current publications like `/api/content`.
+    let about = create_test_page(&app, "/about").await;
+    admin_call(
+        &app,
+        "POST",
+        &format!("/api/admin/pages/{}/publish", about.id),
+        Some(json!({"revision": 1})),
+    )
+    .await;
+    let mut page = serde_json::to_value(find_page(&app, "home").await).unwrap();
+    page["seo"] =
+        json!({"title":"Draft SEO title", "description":"Draft description", "image":null});
+    page["blocks"].as_array_mut().unwrap().push(json!({
+        "id":"preview-cards", "component_id":"cards", "region":"main",
+        "fields":{"title":"Cards", "cards":[{"title":"About us", "link":about.id.as_str()}]}}));
+    let saved: Page =
+        serde_json::from_value(admin_call(&app, "PUT", "/api/admin/pages/home", Some(page)).await)
+            .unwrap();
+    let preview: Value =
+        read(key_call(&app.app, "GET", &uri(token), CONTENT_KEY, None).await).await;
+    assert_eq!(preview["page"]["seo"]["title"], "Draft SEO title");
+    assert_eq!(
+        preview["links"],
+        json!([{"id":about.id.as_str(), "slug":"/about", "title":"/about"}])
+    );
+    admin_call(
+        &app,
+        "POST",
+        "/api/admin/pages/home/publish",
+        Some(json!({"revision": saved.revision})),
+    )
+    .await;
+    let mut live: Value =
+        read(call(&app.app, "GET", "/api/content?slug=/", None, None::<&Value>).await).await;
+    assert_eq!(live["page"]["published_revision"], saved.revision);
+    live["page"]["published_revision"] = Value::Null;
+    assert_eq!(preview, live);
+
+    // The token works only with the content key, and only unchanged.
+    for key in ["", COMPONENT_KEY] {
+        let response = key_call(&app.app, "GET", &uri(token), key, None).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+    let (rest, signature) = token.rsplit_once('.').unwrap();
+    let forged = format!("{rest}.{}", signature.chars().rev().collect::<String>());
+    for bad in [forged.as_str(), "", "1.2.3"] {
+        let response = key_call(&app.app, "GET", &uri(bad), CONTENT_KEY, None).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{bad}");
+    }
+
+    // Editors can preview only pages they may read.
+    members(&app).await;
+    let scoped = member_app(&app);
+    let response = call(
+        &scoped,
+        "POST",
+        "/api/admin/pages/home/preview",
+        Some("editor"),
+        None::<&Value>,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let response = call(
+        &scoped,
+        "POST",
+        "/api/admin/pages/missing/preview",
+        Some("editor"),
+        None::<&Value>,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn preview_needs_the_content_key() {
+    let app = setup().await;
+    let response = call(
+        &app.app,
+        "POST",
+        "/api/admin/pages/home/preview",
+        Some(&app.cookie),
+        None::<&Value>,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
 }

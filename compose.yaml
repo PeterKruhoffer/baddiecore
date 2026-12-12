@@ -10,6 +10,9 @@ services:
       BADDIE_ORIGIN: ${BADDIE_ORIGIN:-}
       BADDIE_CONTENT_API_KEY: ${BADDIE_CONTENT_API_KEY:-}
       BADDIE_COMPONENT_API_KEY: ${BADDIE_COMPONENT_API_KEY:-}
+      BADDIE_PREVIEW_URL: ${BADDIE_PREVIEW_URL:-}
+      BADDIE_WEBHOOK_URL: ${BADDIE_WEBHOOK_URL:-}
+      BADDIE_WEBHOOK_SECRET: ${BADDIE_WEBHOOK_SECRET:-}
       DATABASE_URL: mysql://baddiecore:${MYSQL_PASSWORD:?Set a URL-safe MYSQL_PASSWORD in .env}@mysql:3306/baddiecore
     volumes:
       - media_data:/app/media

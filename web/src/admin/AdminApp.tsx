@@ -14,6 +14,7 @@ import { AccountEditor } from "./AccountEditor";
 import { ReviewOverview } from "./ReviewOverview";
 import { PackageExport, PackageInstall } from "./Packages";
 import { MediaLibrary } from "./MediaLibrary";
+import { Webhooks } from "./Webhooks";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import {
@@ -205,6 +206,7 @@ export function AdminApp() {
     | "components"
     | "reviews"
     | "organization"
+    | "webhooks"
     | "account";
   const [section, setSection] = createSignal<Section>("pages");
   const [pageId, setPageId] = createSignal<string>();
@@ -333,6 +335,16 @@ export function AdminApp() {
               >
                 Organization
               </button>
+              <button
+                {...stylex.attrs(
+                  common.button,
+                  styles.navButton,
+                  section() === "webhooks" && styles.active,
+                )}
+                onClick={() => changeSection("webhooks")}
+              >
+                Webhooks
+              </button>
             </Show>
           </ContentSidebar>
           <div {...stylex.attrs(styles.sidebarFoot)}>
@@ -399,18 +411,31 @@ export function AdminApp() {
               const d = () => dataAccessor();
               return (
                 <Show
-                  when={section() !== "organization" && section() !== "account"}
+                  when={
+                    section() !== "organization" &&
+                    section() !== "account" &&
+                    section() !== "webhooks"
+                  }
                   fallback={
                     <Show
-                      when={section() === "organization"}
-                      fallback={<AccountEditor id={d().access.id} />}
+                      when={section() !== "webhooks"}
+                      fallback={
+                        <Show when={d().access.role === "admin"}>
+                          <Webhooks />
+                        </Show>
+                      }
                     >
-                      <Show when={d().access.role === "admin"}>
-                        <OrganizationEditor
-                          passwords={passwords()}
-                          onDirty={setDirty}
-                          onRefresh={refresh}
-                        />
+                      <Show
+                        when={section() === "organization"}
+                        fallback={<AccountEditor id={d().access.id} />}
+                      >
+                        <Show when={d().access.role === "admin"}>
+                          <OrganizationEditor
+                            passwords={passwords()}
+                            onDirty={setDirty}
+                            onRefresh={refresh}
+                          />
+                        </Show>
                       </Show>
                     </Show>
                   }
@@ -524,6 +549,7 @@ export function AdminApp() {
                                     await refresh();
                                     return value;
                                   }}
+                                  onPreview={(value) => api.preview(value.id)}
                                   onDirty={setDirty}
                                   onSave={async (value) => {
                                     const result = await api.savePage(value);

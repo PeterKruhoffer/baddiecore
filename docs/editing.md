@@ -93,6 +93,10 @@ Choose **View** on a publication to preview exactly what went live, with the tem
 
 The history keeps every entry for as long as the page exists; deleting a page deletes its history. Unpublishing and hiding a block are not recorded. Members see entries only for paths they can access, so an editor whose page moved into their grants does not see publications from paths outside them.
 
+## Preview in your app
+
+If your site is rendered by a separate app, choose **Preview in app** in the page editor to see the draft there before it goes live. The CMS saves your changes first. When your app is set up for it, **Open preview** opens the page in your app; otherwise copy the token into your app's preview screen. The link works for one hour and shows each later save when you reload. See [Preview drafts in your app](headless.md#preview-drafts-in-your-app) to set it up.
+
 ## Unpublishing
 
 Any member who can edit a page can take it offline. Choose **Unpublish** in the page editor and confirm. The page and its aliases stop working at once, and any scheduled publication is cancelled. The draft stays, including unsaved edits, so you can publish it again later. Child pages stay published.

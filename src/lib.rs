@@ -42,6 +42,7 @@ mod seed;
 pub mod seo;
 pub mod serialization;
 mod store;
+pub mod webhooks;
 pub mod workflow;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -225,6 +226,7 @@ pub struct AppState {
     auth: Arc<dyn auth::AuthProvider>,
     origin: auth::OriginPolicy,
     headless: headless::ApiKeys,
+    webhooks: webhooks::Webhooks,
     media: media::Store,
     lang: seo::Language,
 }
@@ -318,6 +320,7 @@ impl AppState {
             origin: auth.origin_policy()?,
             auth,
             headless: headless::ApiKeys::default(),
+            webhooks: webhooks::Webhooks::default(),
             media,
             lang: seo::Language::default(),
         })
@@ -374,6 +377,7 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         )
         .route("/pages/{id}/history", get(history::list))
         .route("/pages/{id}/history/{entry_id}", get(history::version))
+        .route("/pages/{id}/preview", post(headless::issue_preview))
         .route("/pages/{id}/submit", post(workflow::submit))
         .route("/reviews/{id}", post(workflow::decide))
         .route(
@@ -392,6 +396,7 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
             put(update_component).delete(delete_component),
         )
         .route("/package", get(package::export).post(package::install))
+        .route("/webhooks", get(webhooks::log))
         .route("/media/{id}", put(media::update).delete(media::delete))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
     // Merged after the 1 MiB layer below, which would otherwise cap uploads too.

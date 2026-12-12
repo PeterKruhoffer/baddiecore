@@ -38,7 +38,7 @@ This version requires MySQL 8.4. It creates tables and seeds a new database on s
 
 ## Server configuration
 
-`DATABASE_URL` is required. Unless its query string sets them, the server opens database connections on demand (`pool_min=1`) and reuses them without a reset (`reset_connection=false`); `pool_max` must stay at least 32. `BADDIE_ADMIN_PASSWORD` is required until an administrator has a password. See [authentication](authentication.md) for account settings, and [headless integration](headless.md) for API keys.
+`DATABASE_URL` is required. Unless its query string sets them, the server opens database connections on demand (`pool_min=1`) and reuses them without a reset (`reset_connection=false`); `pool_max` must stay at least 32. `BADDIE_ADMIN_PASSWORD` is required until an administrator has a password. See [authentication](authentication.md) for account settings, and [headless integration](headless.md) for API keys, `BADDIE_PREVIEW_URL`, and the `BADDIE_WEBHOOK_URL` and `BADDIE_WEBHOOK_SECRET` webhook settings.
 
 `BADDIE_BIND` overrides the listener; otherwise `PORT` selects `0.0.0.0:$PORT`, falling back to `127.0.0.1:3000` when absent. `BADDIE_STATIC` defaults to `web/dist`, and `BADDIE_SECURE_COOKIE` to false. The Docker image sets `PORT=3000` and `BADDIE_STATIC=/app/web`. `BADDIE_DB` is no longer used. `/health` checks database access.
 

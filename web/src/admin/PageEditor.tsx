@@ -9,6 +9,7 @@ import type {
   Page,
   Region,
   Review,
+  PreviewLink,
   Schedule,
   Template,
 } from "../types";
@@ -49,6 +50,14 @@ const styles = stylex.create({
   },
   title: { fontSize: 24, fontWeight: 650, width: "min(320px, 100%)" },
   slug: { fontSize: 12, color: "#64748b", display: "block", overflowWrap: "anywhere" },
+  previewNotice: {
+    margin: "12px 20px 0",
+    display: "flex",
+    gap: 12,
+    alignItems: "center",
+    flexWrap: "wrap",
+  },
+  previewToken: { flex: "1 1 260px", fontFamily: "monospace", fontSize: 12 },
   actions: {
     display: "flex",
     gap: { default: 8, "@media (max-width: 720px)": 10 },
@@ -182,6 +191,7 @@ type Props = {
   onSchedule: (p: Page, publishAt: number) => Promise<Page>;
   onCancelSchedule: (p: Page) => Promise<void>;
   onSubmit: (p: Page, publishAt?: number) => Promise<Page>;
+  onPreview: (p: Page) => Promise<PreviewLink>;
   onDelete: (p: Page) => Promise<void>;
   onDirty: (dirty: boolean) => void;
 };
@@ -200,6 +210,7 @@ export function PageEditor(p: Props) {
   const [busy, setBusy] = createSignal("");
   const [error, setError] = createSignal("");
   const [dirty, setDirty] = createSignal(false);
+  const [preview, setPreview] = createSignal<PreviewLink>();
   const [mode, setMode] = createSignal<"publish" | "submit">("publish");
   const [later, setLater] = createSignal(false);
   const [publishAt, setPublishAt] = createSignal("");
@@ -307,6 +318,23 @@ export function PageEditor(p: Props) {
       setBusy("");
     }
   }
+  /** Saves pending edits, since the app previews the saved draft. */
+  async function openPreview() {
+    setBusy("preview");
+    setError("");
+    try {
+      if (dirty()) {
+        setDraft(structuredClone(await p.onSave(draft())));
+        setDirty(false);
+        p.onDirty(false);
+      }
+      setPreview(await p.onPreview(draft()));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Request failed");
+    } finally {
+      setBusy("");
+    }
+  }
   async function unpublish() {
     setBusy("unpublish");
     setError("");
@@ -381,6 +409,14 @@ export function PageEditor(p: Props) {
             {busy() === "save" ? "Saving…" : "Save draft"}
           </button>
           <button
+            {...stylex.attrs(common.button)}
+            disabled={!!busy() || !validPath()}
+            title="Let your app show this draft before it goes live"
+            onClick={() => void openPreview()}
+          >
+            {busy() === "preview" ? "Preparing…" : "Preview in app"}
+          </button>
+          <button
             {...stylex.attrs(common.button, !p.isAdmin && common.primary)}
             disabled={!!busy() || !validPath()}
             onClick={() => openDialog("submit")}
@@ -435,6 +471,48 @@ export function PageEditor(p: Props) {
         </button>
       </div>
       {error() && <ErrorAlert message={error()} screen="Page editor" />}
+      <Show when={preview()}>
+        {(link) => (
+          <div {...stylex.attrs(common.notice, styles.previewNotice)} role="status">
+            <Show
+              when={link().url}
+              fallback={
+                <>
+                  <span>
+                    Preview token for your app, valid until {formatTime(link().expires_at)}:
+                  </span>
+                  <input
+                    {...stylex.attrs(common.control, styles.previewToken)}
+                    aria-label="Preview token"
+                    readonly
+                    value={link().token}
+                    onFocus={(e) => e.currentTarget.select()}
+                  />
+                </>
+              }
+            >
+              {(url) => (
+                <>
+                  <a
+                    {...stylex.attrs(common.button, common.primary)}
+                    href={url()}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Open preview ↗
+                  </a>
+                  <span>
+                    Shows saved changes. The link works until {formatTime(link().expires_at)}.
+                  </span>
+                </>
+              )}
+            </Show>
+            <button {...stylex.attrs(common.button)} onClick={() => setPreview()}>
+              Dismiss
+            </button>
+          </div>
+        )}
+      </Show>
       <div {...stylex.attrs(styles.grid, !experience() && styles.contentOnly)} inert={!!busy()}>
         <aside {...stylex.attrs(styles.side)}>
           <Show when={p.schedule}>

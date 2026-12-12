@@ -17,7 +17,9 @@ use crate::{
     db::{db_error, json, parse, require_page},
     history::Via,
     pages::{check_published_paths, publish},
-    path_id, workflow,
+    path_id,
+    webhooks::Webhooks,
+    workflow,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -149,7 +151,7 @@ pub(super) async fn cancel(
 }
 
 /// Publishes the page's scheduled snapshot if it is still due and has not failed.
-fn publish_if_due(db: &mut Locked<'_>, page_id: &str, now: i64) -> Result<bool> {
+fn publish_if_due(db: &mut Locked<'_>, hooks: &Webhooks, page_id: &str, now: i64) -> Result<bool> {
     let row: Option<(String, String)> = db
         .exec_first(
             "SELECT scheduled_by,data FROM scheduled_publications WHERE page_id=? AND publish_at<=? AND error IS NULL",
@@ -157,7 +159,7 @@ fn publish_if_due(db: &mut Locked<'_>, page_id: &str, now: i64) -> Result<bool> 
         )
         .map_err(db_error)?;
     match row {
-        Some((by, data)) => publish(db, parse(&data)?, &by, Via::Schedule).map(|_| true),
+        Some((by, data)) => publish(db, hooks, parse(&data)?, &by, Via::Schedule).map(|_| true),
         None => Ok(false),
     }
 }
@@ -183,12 +185,16 @@ impl AppState {
         let mut published = 0;
         for id in due {
             let page_id = id.clone();
+            let hooks = self.webhooks.clone();
             match self
                 .db
-                .run(move |db| publish_if_due(db, &page_id, now))
+                .run(move |db| publish_if_due(db, &hooks, &page_id, now))
                 .await
             {
-                Ok(done) => published += usize::from(done),
+                Ok(done) => {
+                    published += usize::from(done);
+                    self.webhooks.wake();
+                }
                 Err(ApiError(status, message)) if status.is_client_error() => {
                     self.db.run(move |db| {
                         db.exec_drop(
