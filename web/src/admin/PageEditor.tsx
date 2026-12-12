@@ -20,6 +20,7 @@ import { joinPath, pageParentPaths, parentPath, pathSegment } from "./pageTree";
 import { FieldInput } from "./FieldInput";
 import { MediaField } from "./MediaLibrary";
 import { draftLinks, emptyFields } from "../lib/fields";
+import { PageHistory } from "./PageHistory";
 const styles = stylex.create({
   editor: {
     height: { default: "100%", "@media (max-width: 1050px)": "auto" },
@@ -778,6 +779,21 @@ export function PageEditor(p: Props) {
               </div>
             )}
           </Show>
+          <PageHistory
+            page={draft()}
+            onRestore={({ content }) => {
+              // Keep the current path and aliases; saving checks the blocks against today's definitions.
+              update({
+                ...draft(),
+                title: content.page.title,
+                template_id: content.page.template_id,
+                blocks: structuredClone(content.page.blocks),
+                seo: structuredClone(content.page.seo),
+              });
+              setSelected(content.page.blocks[0]?.id);
+              setError("");
+            }}
+          />
         </aside>
         <main {...stylex.attrs(styles.canvasWrap, !experience() && styles.hidden)}>
           <div {...stylex.attrs(styles.tools)}>

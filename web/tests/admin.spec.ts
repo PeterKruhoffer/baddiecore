@@ -83,6 +83,19 @@ async function openWorkspace(page: BrowserPage, data: Bootstrap = bootstrap()) {
       review.feedback = body.feedback;
       return route.fulfill({ json: review });
     }
+    if (url === "/api/admin/pages/home/history") return route.fulfill({ json: history });
+    if (url === "/api/admin/pages/home/history/7") {
+      const old = structuredClone(data.pages[0]);
+      old.title = "Old home";
+      old.revision = 9;
+      old.blocks = [{ ...old.blocks[0], fields: { title: "Last spring's headline" } }];
+      return route.fulfill({
+        json: {
+          entry: history[1],
+          content: { ...data.reviews[0].content, page: old },
+        },
+      });
+    }
     if (url === "/api/admin/templates" && req.method() === "POST") {
       const template = { ...body, id: "campaign" } as Template;
       data.templates.push(template);
@@ -102,6 +115,35 @@ async function openWorkspace(page: BrowserPage, data: Bootstrap = bootstrap()) {
   await expect(page.getByRole("heading", { name: "Pages", exact: true })).toBeVisible();
   return { data, writes, failures };
 }
+
+const history = [
+  {
+    id: 8,
+    page_id: "home",
+    event: "changes_requested",
+    revision: 12,
+    title: "Home",
+    slug: "/",
+    by: "reviewer",
+    at: 1_765_400_000,
+    via: null,
+    feedback: "Shorten the intro",
+    publish_at: null,
+  },
+  {
+    id: 7,
+    page_id: "home",
+    event: "published",
+    revision: 9,
+    title: "Old home",
+    slug: "/",
+    by: "admin",
+    at: 1_765_300_000,
+    via: "schedule",
+    feedback: "",
+    publish_at: null,
+  },
+];
 
 async function capture(page: BrowserPage, name: string) {
   if (process.env.UI_SCREENSHOTS_DIR) {
@@ -200,6 +242,39 @@ test("confirmation cancels without writes; publishing saves first and uses the n
   expect(state.writes[1].body).toEqual({ revision: 13 });
   expect(state.data.pages[1].published_revision).toBeNull();
   await expect(page.getByText("Saved draft · Revision 13", { exact: true })).toBeVisible();
+});
+
+test("history lists publications and review decisions, previews a version and restores it into the draft", async ({
+  page,
+}) => {
+  const state = await openWorkspace(page);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.getByText("History", { exact: true }).click();
+  const list = page.getByRole("list", { name: "Page history" });
+  await expect(list).toContainText("Changes requested");
+  await expect(list).toContainText("Shorten the intro");
+  await expect(list).toContainText("Published on schedule");
+  await expect(list.getByRole("button", { name: "View" })).toHaveCount(1);
+  if (process.env.UI_SCREENSHOTS_DIR)
+    await page.locator("details", { has: list }).screenshot({
+      path: `${process.env.UI_SCREENSHOTS_DIR}/history-list.png`,
+    });
+  await list.getByRole("button", { name: /View revision 9/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Old home" })).toBeVisible();
+  await expect(dialog).toContainText("Last spring's headline");
+  await capture(page, "history-version");
+  await dialog.getByRole("button", { name: "Restore into draft" }).click();
+  await expect(dialog).not.toBeVisible();
+  // Restoring only changes the draft; nothing is written until the editor saves.
+  expect(state.writes).toEqual([]);
+  await expect(page.getByLabel("Page title")).toHaveValue("Old home");
+  await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Saved draft · Revision 13", { exact: true })).toBeVisible();
+  expect(state.writes.map((w) => w.url)).toEqual(["/api/admin/pages/home"]);
+  expect(state.writes[0].body).toMatchObject({ title: "Old home", slug: "/", revision: 12 });
+  expect(state.writes[0].body.blocks.map((b: { id: string }) => b.id)).toEqual(["intro"]);
 });
 
 test("editors hide a block from the live site and unpublish a page without losing unsaved edits", async ({

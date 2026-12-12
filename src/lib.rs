@@ -31,6 +31,7 @@ pub mod auth;
 mod db;
 mod definitions;
 pub mod headless;
+pub mod history;
 pub mod ids;
 pub mod media;
 mod package;
@@ -371,6 +372,8 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
             "/pages/{id}/schedule",
             put(schedule::schedule_page).delete(schedule::cancel),
         )
+        .route("/pages/{id}/history", get(history::list))
+        .route("/pages/{id}/history/{entry_id}", get(history::version))
         .route("/pages/{id}/submit", post(workflow::submit))
         .route("/reviews/{id}", post(workflow::decide))
         .route(

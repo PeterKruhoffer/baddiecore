@@ -15,7 +15,9 @@ use crate::{
     ApiError, AppState, Component, ComponentId, Content, FieldKind, Json, Page, PageId, PageLink,
     Result, SitePath, TemplateId, auth,
     db::{Locked, constraint_error, db_error, json, load_all, parse, require_page},
-    definitions, media, path_id, store, workflow,
+    definitions,
+    history::{self, Via},
+    media, path_id, store, workflow,
 };
 
 #[derive(Deserialize)]
@@ -126,7 +128,7 @@ pub(crate) async fn publish_page(
                 return Err(ApiError::conflict("stale revision"));
             }
             let snapshot = workflow::current_content(db, page)?;
-            Ok(Json(publish(db, snapshot)?))
+            Ok(Json(publish(db, snapshot, &access.id, Via::Publish)?))
         })
         .await
 }
@@ -271,8 +273,14 @@ pub(crate) fn check_published_paths(db: &mut impl Queryable, page: &Page) -> Res
     Ok(())
 }
 // Callers build and validate the snapshot within this same locked transaction.
-// Returns the current draft, which a scheduled snapshot may predate.
-pub(crate) fn publish(db: &mut Locked<'_>, mut snapshot: Content) -> Result<Page> {
+// Records the publication in the page history as `by`. Returns the current
+// draft, which a scheduled snapshot may predate.
+pub(crate) fn publish(
+    db: &mut Locked<'_>,
+    mut snapshot: Content,
+    by: &str,
+    via: Via,
+) -> Result<Page> {
     snapshot.page.published_revision = Some(snapshot.page.revision);
     let page = &snapshot.page;
     check_published_paths(db, page)?;
@@ -300,6 +308,9 @@ pub(crate) fn publish(db: &mut Locked<'_>, mut snapshot: Content) -> Result<Page
         )
         .map_err(constraint_error)?;
     }
+    let mut entry = history::Entry::new(&snapshot, history::Event::Published, by);
+    entry.via = Some(via);
+    history::record(db, &entry, Some(&snapshot))?;
     Ok(draft)
 }
 pub(crate) async fn delete_page(
@@ -340,7 +351,7 @@ pub(crate) async fn content(
 
 /// The current publication of each page that `content`'s page fields reference.
 /// Unpublished targets are left out, so renderers show those links as plain text.
-fn links(db: &mut impl Queryable, content: &Content) -> Result<Vec<PageLink>> {
+pub(crate) fn links(db: &mut impl Queryable, content: &Content) -> Result<Vec<PageLink>> {
     let components: HashMap<ComponentId, Component> = content
         .components
         .iter()

@@ -15,6 +15,7 @@ use crate::{
     ApiError, AppState, Content, Json, PageId, Result, auth,
     db::Locked,
     db::{db_error, json, parse, require_page},
+    history::Via,
     pages::{check_published_paths, publish},
     path_id, workflow,
 };
@@ -149,14 +150,14 @@ pub(super) async fn cancel(
 
 /// Publishes the page's scheduled snapshot if it is still due and has not failed.
 fn publish_if_due(db: &mut Locked<'_>, page_id: &str, now: i64) -> Result<bool> {
-    let data: Option<String> = db
+    let row: Option<(String, String)> = db
         .exec_first(
-            "SELECT data FROM scheduled_publications WHERE page_id=? AND publish_at<=? AND error IS NULL",
+            "SELECT scheduled_by,data FROM scheduled_publications WHERE page_id=? AND publish_at<=? AND error IS NULL",
             (page_id, now),
         )
         .map_err(db_error)?;
-    match data {
-        Some(data) => publish(db, parse(&data)?).map(|_| true),
+    match row {
+        Some((by, data)) => publish(db, parse(&data)?, &by, Via::Schedule).map(|_| true),
         None => Ok(false),
     }
 }

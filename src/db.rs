@@ -296,6 +296,8 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS media(id VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY, data LONGTEXT NOT NULL, bytes LONGBLOB NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
     // 14: media bytes moved to the media store; the row keeps only metadata.
     "ALTER TABLE media DROP COLUMN bytes",
+    // 15: every publication and review event per page. `content` holds the snapshot of each publication. See history.
+    "CREATE TABLE IF NOT EXISTS page_history(id BIGINT AUTO_INCREMENT PRIMARY KEY, page_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, data LONGTEXT NOT NULL, content LONGTEXT NULL, INDEX(page_id, id), FOREIGN KEY(page_id) REFERENCES pages(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
 ];
 
 pub(crate) fn migrate(db: &Pool) -> Result<()> {

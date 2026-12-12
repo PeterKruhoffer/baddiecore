@@ -2,6 +2,7 @@ import type {
   Bootstrap,
   ComponentDef,
   Content,
+  HistoryEntry,
   Media,
   MediaId,
   Organization,
@@ -10,6 +11,7 @@ import type {
   Review,
   Schedule,
   Template,
+  Version,
 } from "../types";
 import { recordRequest, redactPath } from "./diagnostics";
 export class ApiError extends Error {
@@ -115,6 +117,10 @@ export const api = {
         feedback,
       }),
     }),
+  history: (id: string) =>
+    request<HistoryEntry[]>(`/api/admin/pages/${encodeURIComponent(id)}/history`),
+  version: (id: string, entryId: number) =>
+    request<Version>(`/api/admin/pages/${encodeURIComponent(id)}/history/${entryId}`),
   content: (slug: string) => request<Content>(`/api/content?slug=${encodeURIComponent(slug)}`),
   createPage: (value: Pick<Page, "title" | "slug" | "template_id">) =>
     request<Page>("/api/admin/pages", {

@@ -169,6 +169,27 @@ export interface Review {
   /** Requested publication time in Unix seconds. */
   publish_at?: number | null;
 }
+/** One publication or review event in a page's history. */
+export interface HistoryEntry {
+  id: number;
+  page_id: string;
+  event: "published" | "submitted" | "approved" | "changes_requested";
+  revision: number;
+  title: string;
+  slug: string;
+  by: string;
+  /** Unix seconds. */
+  at: number;
+  /** How a publication went live; null for review events. */
+  via: "publish" | "schedule" | "review" | null;
+  feedback: string;
+  publish_at: number | null;
+}
+/** A published version: its history entry and the snapshot that went live. */
+export interface Version {
+  entry: HistoryEntry;
+  content: Content;
+}
 export interface PackageResult {
   created: string[];
   updated: string[];

@@ -1,0 +1,151 @@
+//! Page history: every publication, with its snapshot, and every review event.
+//! Rows are only ever added, inside the same locked transaction as the change
+//! they record, and deleting a page deletes its history.
+use axum::{
+    Extension,
+    extract::{Path as AxumPath, State},
+};
+use mysql::prelude::Queryable;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    ApiError, AppState, Content, Json, PageId, Result, SitePath, auth,
+    db::{Locked, db_error, json, parse, require_page},
+    pages, path_id, schedule,
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Event {
+    Published,
+    Submitted,
+    Approved,
+    ChangesRequested,
+}
+
+/// How a publication went live.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Via {
+    Publish,
+    Schedule,
+    Review,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Entry {
+    /// Increases with every entry; newer entries have larger IDs.
+    #[serde(default)]
+    pub id: i64,
+    pub page_id: PageId,
+    pub event: Event,
+    /// The page revision published, submitted or decided on.
+    pub revision: i64,
+    pub title: String,
+    pub slug: SitePath,
+    pub by: String,
+    /// Unix seconds.
+    pub at: i64,
+    /// Set on publications only.
+    pub via: Option<Via>,
+    pub feedback: String,
+    /// The requested publication time of a submission, or the scheduled time of an approval.
+    pub publish_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Version {
+    pub entry: Entry,
+    pub content: Content,
+}
+
+impl Entry {
+    pub(crate) fn new(content: &Content, event: Event, by: &str) -> Self {
+        Self {
+            id: 0,
+            page_id: content.page.id.clone(),
+            event,
+            revision: content.page.revision,
+            title: content.page.title.clone(),
+            slug: content.page.slug.clone(),
+            by: by.into(),
+            at: schedule::now(),
+            via: None,
+            feedback: String::new(),
+            publish_at: None,
+        }
+    }
+}
+
+/// Appends an entry. A publication stores its snapshot so it can be viewed and restored.
+pub(crate) fn record(db: &mut Locked<'_>, entry: &Entry, snapshot: Option<&Content>) -> Result<()> {
+    db.exec_drop(
+        "INSERT INTO page_history(page_id,data,content) VALUES(?,?,?)",
+        (
+            &entry.page_id,
+            json(entry)?,
+            snapshot.map(json).transpose()?,
+        ),
+    )
+    .map_err(db_error)
+}
+
+/// The page's history, newest first, without snapshots. Entries recorded at
+/// paths outside the member's grants are left out.
+pub(super) async fn list(
+    State(state): State<AppState>,
+    Extension(editor): Extension<auth::Editor>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<Vec<Entry>>> {
+    state
+        .read_as(editor, move |db, access| {
+            let page = require_page(db, &path_id(&id)?)?;
+            access.page(&page.slug)?;
+            let rows: Vec<(i64, String)> = db
+                .exec(
+                    "SELECT id,data FROM page_history WHERE page_id=? ORDER BY id DESC",
+                    (&page.id,),
+                )
+                .map_err(db_error)?;
+            let mut entries = Vec::with_capacity(rows.len());
+            for (id, data) in rows {
+                let mut entry: Entry = parse(&data)?;
+                entry.id = id;
+                if access.allows(&entry.slug) {
+                    entries.push(entry);
+                }
+            }
+            Ok(Json(entries))
+        })
+        .await
+}
+
+/// One publication with its snapshot. Requires access to both the current and the published path.
+pub(super) async fn version(
+    State(state): State<AppState>,
+    Extension(editor): Extension<auth::Editor>,
+    AxumPath((id, entry_id)): AxumPath<(String, String)>,
+) -> Result<Json<Version>> {
+    state
+        .read_as(editor, move |db, access| {
+            let page = require_page(db, &path_id(&id)?)?;
+            access.page(&page.slug)?;
+            let entry_id: i64 = path_id(&entry_id)?;
+            let row: Option<(String, Option<String>)> = db
+                .exec_first(
+                    "SELECT data,content FROM page_history WHERE id=? AND page_id=?",
+                    (entry_id, &page.id),
+                )
+                .map_err(db_error)?;
+            let (data, content) = row.ok_or_else(ApiError::not_found)?;
+            let content = content.ok_or_else(ApiError::not_found)?;
+            let mut entry: Entry = parse(&data)?;
+            entry.id = entry_id;
+            access.page(&entry.slug)?;
+            // Like public reads, page links resolve to today's publications.
+            let mut content: Content = parse(&content)?;
+            content.links = pages::links(db, &content)?;
+            Ok(Json(Version { entry, content }))
+        })
+        .await
+}

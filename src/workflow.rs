@@ -14,6 +14,7 @@ use crate::{
     db::Locked,
     db::{db_error, json, load_one, require_page},
     definitions::Definitions,
+    history::{self, Event, Via},
     media,
     pages::publish,
     path_id, schedule,
@@ -371,6 +372,9 @@ pub(super) async fn submit(
                 (&id, json(&review)?),
             )
             .map_err(db_error)?;
+            let mut entry = history::Entry::new(&review.content, Event::Submitted, &review.submitted_by);
+            entry.publish_at = review.publish_at;
+            history::record(db, &entry, None)?;
             Ok(Json(review))
         })
         .await
@@ -427,22 +431,36 @@ pub(super) async fn decide(
                     "draft or schema changed; submit again before reviewing",
                 ));
             }
+            if !input.approve && input.feedback.trim().is_empty() {
+                return Err(ApiError::bad(
+                    "feedback is required when requesting changes",
+                ));
+            }
+            let scheduled_at = review.publish_at.filter(|&at| at > schedule::now());
+            // Record the decision before the publication it causes.
+            let mut entry = history::Entry::new(
+                &review.content,
+                if input.approve {
+                    Event::Approved
+                } else {
+                    Event::ChangesRequested
+                },
+                &access.id,
+            );
+            entry.feedback = input.feedback.clone();
+            entry.publish_at = scheduled_at.filter(|_| input.approve);
+            history::record(db, &entry, None)?;
             if input.approve {
-                match review.publish_at.filter(|&at| at > schedule::now()) {
+                match scheduled_at {
                     Some(at) => {
                         schedule::store(db, &current, at, &access.id)?;
                     }
                     None => {
-                        publish(db, current)?;
+                        publish(db, current, &access.id, Via::Review)?;
                     }
                 }
                 review.status = ReviewStatus::Approved;
             } else {
-                if input.feedback.trim().is_empty() {
-                    return Err(ApiError::bad(
-                        "feedback is required when requesting changes",
-                    ));
-                }
                 review.status = ReviewStatus::ChangesRequested;
             }
             review.feedback = input.feedback;
