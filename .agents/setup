@@ -43,15 +43,22 @@ rust() {
   cargo test --locked --no-run
 }
 
+# Runs beside the Rust build at low priority: cargo is the longest step and
+# often leaves a core idle while it compiles this crate's targets one by one.
 web() {
   command -v pnpm >/dev/null 2>&1 || npm install --global pnpm@12.6.0
-  pnpm --dir web install --frozen-lockfile
-  pnpm --dir web run build
+  nice pnpm --dir web install --frozen-lockfile
+  nice pnpm --dir web run build
 }
 
 step mysql database >/tmp/setup-mysql.log 2>&1 &
 mysql_pid=$!
+step web web >/tmp/setup-web.log 2>&1 &
+web_pid=$!
 step rust rust
-step web web
-wait "$mysql_pid" || { cat /tmp/setup-mysql.log; exit 1; }
+status=0
+wait "$web_pid" || status=1
+cat /tmp/setup-web.log
+wait "$mysql_pid" || status=1
 cat /tmp/setup-mysql.log
+exit "$status"
