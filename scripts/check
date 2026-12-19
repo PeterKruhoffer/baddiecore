@@ -37,6 +37,21 @@ lint() {
     { fail "take path parameters as String and convert with path_id in src/lib.rs; a typed Path extractor answers a bad ID with axum's plain-text 400 instead of a JSON 404"; status=1; }
   perl -0777 -ne 'print "$ARGV: imports axum Json\n" if /use axum::(\{[^;]*\bJson\b|(extract::)?Json\b)/ || /\baxum::(extract::)?Json</' $(find src -name '*.rs') | grep . &&
     { fail "use crate::Json from src/lib.rs, not axum::Json; axum's rejection is a plain-text 422, not the contract's {error} 400"; status=1; }
+  [ -e web/vite.config.js ] &&
+    { fail "delete web/vite.config.js; Vite loads it before vite.config.ts, so the dev server and UI tests run a stale config"; status=1; }
+  local node rust
+  node=$(cat .node-version)
+  rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+  grep -q "^FROM node:$node-" Dockerfile ||
+    { fail "build the Dockerfile's web stage FROM node:$node-..., the version in .node-version that CI and local checks use"; status=1; }
+  grep -q "^FROM rust:$rust-" Dockerfile ||
+    { fail "build the Dockerfile's backend stage FROM rust:$rust-..., the channel in rust-toolchain.toml that CI and local checks use"; status=1; }
+  local pnpm
+  pnpm=$(sed -n 's/.*"packageManager": "pnpm@\([^"]*\)".*/\1/p' web/package.json)
+  grep -q "^COPY --from=ghcr.io/pnpm/pnpm:$pnpm " Dockerfile ||
+    { fail "copy pnpm into the Dockerfile with COPY --from=ghcr.io/pnpm/pnpm:$pnpm, the packageManager version in web/package.json"; status=1; }
+  grep -rniE --exclude-dir=node_modules 'corepack' Dockerfile .github .agents web/package.json docs &&
+    { fail "install pnpm without Corepack: pnpm/action-setup in CI, ghcr.io/pnpm/pnpm in the Dockerfile, npm install --global in orbs; pnpm advises against Corepack and Node 25+ no longer ships it"; status=1; }
   local route contract
   contract=$(sed 's/{[^}]*}/{}/g' CONTRACT.md)
   for route in $(cat src/*.rs | tr '\n' ' ' | grep -oE '\.route\( *"[^"]+"' | grep -oE '"[^"]+"' | tr -d '"' | sed 's/{[^}]*}/{}/g' | sort -u); do

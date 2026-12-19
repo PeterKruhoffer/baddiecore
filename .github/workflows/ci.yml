@@ -7,6 +7,8 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    # A wedged step should fail the run, not hold a runner for GitHub's 6-hour default.
+    timeout-minutes: 30
     services:
       mysql:
         image: mysql:8.4
@@ -24,18 +26,32 @@ jobs:
       CI: true
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
+      # Installs the toolchain rust-toolchain.toml pins, the same one local runs use.
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+      # Node and pnpm come from the files local runs read: .node-version and packageManager.
       - uses: pnpm/action-setup@v4
         with:
-          version: 12.6.0
+          package_json_file: web/package.json
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version-file: .node-version
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm --dir web install --frozen-lockfile
       - run: pnpm --dir web exec playwright install --with-deps chromium
       - run: scripts/check
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: web/test-results/
+          if-no-files-found: ignore
+
+  # Railway deploys this image, so a Dockerfile that stops building should fail here first.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build .

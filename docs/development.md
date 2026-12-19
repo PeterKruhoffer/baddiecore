@@ -4,7 +4,7 @@
 
 ## Run locally
 
-Install Rust 1.98 or later, Node 24.11 or later, and pnpm. The frontend pins its pnpm version in `web/package.json`. Start MySQL with `docker compose up -d mysql` using the `.env` from [container setup](deployment.md#run-in-a-linux-container). In two terminals:
+Install rustup, Node, and pnpm. CI, the Dockerfile, and local checks use the same versions: `rust-toolchain.toml` pins Rust (rustup installs it on first use), `.node-version` pins Node, and `web/package.json` pins pnpm. `scripts/check` fails when the Dockerfile drifts from these pins. Start MySQL with `docker compose up -d mysql` using the `.env` from [container setup](deployment.md#run-in-a-linux-container). In two terminals:
 
 ```sh
 # Export BADDIE_ADMIN_PASSWORD and DATABASE_URL securely first. Sign in as admin.

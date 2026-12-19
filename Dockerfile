@@ -1,12 +1,15 @@
-FROM node:24-bookworm-slim AS web
+FROM node:26.15.1-bookworm-slim AS web
 WORKDIR /build/web
-RUN corepack enable
+# pnpm's documented way to add it to another image: copy it from the official image at the
+# version web/package.json's packageManager names. scripts/check keeps the two in step.
+COPY --from=ghcr.io/pnpm/pnpm:12.6.0 /opt/pnpm /opt/pnpm
+RUN for bin in pnpm pn pnpx pnx; do ln -s "/opt/pnpm/$bin" "/usr/local/bin/$bin"; done
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm run build
 
-FROM rust:1.98-bookworm AS backend
+FROM rust:1.100.1-bookworm AS backend
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 # Compile dependencies in their own layer, which a change to src/ alone reuses.

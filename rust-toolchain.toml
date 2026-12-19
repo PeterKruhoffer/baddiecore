@@ -1,0 +1,6 @@
+# CI and local runs use this exact toolchain. A new stable release can add clippy lints that
+# fail `-D warnings` with no code change, so bump this on purpose and fix what it reports.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

@@ -39,6 +39,18 @@ impl TestDatabase {
         // AppState requires room for 32 concurrent jobs.
         let admin =
             Pool::new(Opts::from_url(&format!("{base}?pool_min=0&pool_max=4")).unwrap()).unwrap();
+        // MariaDB and other MySQL versions accept SQL that MySQL 8.4 rejects, and the reverse,
+        // so a pass against them says nothing about CI or production.
+        let version: String = admin
+            .get_conn()
+            .unwrap()
+            .query_first("SELECT VERSION()")
+            .unwrap()
+            .unwrap();
+        assert!(
+            version.starts_with("8.4.") && !version.contains("MariaDB"),
+            "TEST_DATABASE_URL must point at MySQL 8.4, as CI does, not {version}; rerun with CHECK_MYSQL=docker"
+        );
         let pool_query = "pool_min=0&pool_max=32";
         let name = format!("baddie_test_{}", uuid::Uuid::new_v4().simple());
         admin
