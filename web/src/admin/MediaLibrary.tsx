@@ -7,12 +7,14 @@ import type { Field, Media } from "../types";
 
 const styles = stylex.create({
   page: {
-    padding: { default: "28px 32px", "@media (max-width: 720px)": "25px 16px" },
-    maxWidth: 1200,
-    margin: "auto",
     minHeight: "100%",
   },
-  dropping: { outlineWidth: 2, outlineStyle: "dashed", outlineColor: "#2563eb", outlineOffset: -8 },
+  dropping: {
+    outlineWidth: 2,
+    outlineStyle: "dashed",
+    outlineColor: "var(--accent)",
+    outlineOffset: -8,
+  },
   header: {
     display: "flex",
     justifyContent: "space-between",
@@ -29,22 +31,16 @@ const styles = stylex.create({
     listStyleType: "none",
   },
   card: {
-    backgroundColor: "#fff",
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: "#dce2ea",
-    borderRadius: 4,
-    padding: 10,
+    padding: 12,
     display: "grid",
     gap: 6,
-    minWidth: 0,
   },
   thumb: {
     width: "100%",
     aspectRatio: "4 / 3",
     objectFit: "contain",
-    backgroundColor: "#f1f5f9",
-    borderRadius: 4,
+    backgroundColor: "var(--surface)",
+    borderRadius: 8,
     display: "block",
   },
   name: { fontSize: 13, fontWeight: 600, overflowWrap: "anywhere" },
@@ -57,9 +53,9 @@ const styles = stylex.create({
     gap: 6,
     width: "100%",
     padding: 8,
-    borderColor: { default: "#dce2ea", ":hover": "#2563eb" },
+    borderColor: { default: "var(--line)", ":hover": "var(--accent)" },
   },
-  chosen: { borderColor: "#2563eb", backgroundColor: "#eff6ff" },
+  chosen: { borderColor: "var(--accent)", backgroundColor: "var(--wash)" },
   wideDialog: { width: "min(820px, calc(100vw - 32px))" },
   pickerGrid: { maxHeight: "55vh", overflowY: "auto", marginBlock: 16 },
   selected: { display: "flex", gap: 12, alignItems: "center" },
@@ -143,7 +139,7 @@ export function MediaLibrary(p: {
   }
   return (
     <section
-      {...stylex.attrs(styles.page, dropping() && styles.dropping)}
+      {...stylex.attrs(common.screen, styles.page, dropping() && styles.dropping)}
       onDragOver={(e) => {
         e.preventDefault();
         setDropping(true);
@@ -172,8 +168,13 @@ export function MediaLibrary(p: {
         <ul {...stylex.attrs(styles.grid)} aria-label="Media library">
           <For each={p.media}>
             {(item) => (
-              <li {...stylex.attrs(styles.card)}>
-                <img {...stylex.attrs(styles.thumb)} src={mediaUrl(item.id)} alt={item.alt} />
+              <li {...stylex.attrs(common.panel, styles.card)}>
+                <img
+                  loading="lazy"
+                  {...stylex.attrs(styles.thumb)}
+                  src={mediaUrl(item.id)}
+                  alt={item.alt}
+                />
                 <span {...stylex.attrs(styles.name)}>{item.filename}</span>
                 <span {...stylex.attrs(common.muted, styles.meta)}>{kilobytes(item.size)}</span>
                 <label {...stylex.attrs(common.label)}>

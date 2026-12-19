@@ -10,7 +10,7 @@ const styles = stylex.create({
   file: { marginTop: 18 },
   summary: { margin: "14px 0 0", paddingLeft: 18, lineHeight: 1.7 },
   paths: { fontFamily: "monospace", overflowWrap: "anywhere" },
-  actions: { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 22 },
+  actions: { display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: 8, marginTop: 22 },
 });
 
 /** Download the page at `path` and all pages below it as a zip package. */
@@ -112,6 +112,7 @@ export function PackageInstall(p: { onInstalled: () => Promise<void> }) {
           if (busy()) e.preventDefault();
         }}
       >
+        <p {...stylex.attrs(common.eyebrow)}>Content</p>
         <h2 id="package-heading" {...stylex.attrs(common.heading)}>
           Import a content package
         </h2>

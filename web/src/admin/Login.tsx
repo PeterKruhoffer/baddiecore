@@ -4,24 +4,23 @@ import { api } from "../lib/api";
 import { createRequest } from "../lib/resource";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
+import { Icon } from "./Icon";
 const styles = stylex.create({
   login: {
-    height: "100vh",
+    minHeight: "100dvh",
     display: "grid",
     placeItems: "center",
-    backgroundColor: "#f5f7fa",
+    backgroundColor: "var(--rail)",
   },
   card: {
-    width: "min(390px, 90vw)",
-    padding: 38,
-    backgroundColor: "#fff",
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: "#dce2ea",
-    borderRadius: 6,
+    width: "min(426px, 92vw)",
+    padding: "clamp(24px, 5vw, 40px)",
   },
-  heading: { fontSize: 30, fontWeight: 650 },
+  heading: { fontSize: 30, letterSpacing: "-0.04em", margin: "30px 0 0", fontWeight: 650 },
   full: {
+    marginTop: 14,
+    fontWeight: 600,
+    paddingBlock: 12,
     width: "100%",
     opacity: { default: 1, ":disabled": 0.5 },
     cursor: { default: "pointer", ":disabled": "not-allowed" },
@@ -56,10 +55,12 @@ export function Login(p: { onSuccess: () => void }) {
     }
   }
   return (
-    <main {...stylex.attrs(styles.login)}>
-      <form {...stylex.attrs(styles.card)} onSubmit={submit}>
-        <span {...stylex.attrs(common.brandMark)}>B</span>
-        <p {...stylex.attrs(common.eyebrow)}>Baddiecore</p>
+    <main id="sign-in" {...stylex.attrs(styles.login)}>
+      <form {...stylex.attrs(common.panel, styles.card)} onSubmit={submit}>
+        <div class="wordmark">
+          <Icon name="brand" />
+          Baddiecore
+        </div>
         <h1 {...stylex.attrs(styles.heading)}>Welcome back.</h1>
         <p {...stylex.attrs(common.muted)}>Sign in to shape your site.</p>
         <Show when={config.value()?.method === "password"}>

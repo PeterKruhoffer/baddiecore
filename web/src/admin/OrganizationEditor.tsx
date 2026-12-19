@@ -7,22 +7,17 @@ import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 
 const styles = stylex.create({
-  layout: { padding: 28, maxWidth: 1000, margin: "auto" },
-  card: {
-    padding: 20,
-    marginBottom: 18,
-    backgroundColor: "#fff",
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: "#dce2ea",
-    borderRadius: 4,
+  card: { marginBottom: 18 },
+  row: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit,minmax(min(190px,100%),1fr))",
+    columnGap: 12,
   },
-  row: { display: "flex", gap: 12, flexWrap: "wrap" },
   groups: {
     borderWidth: 1,
     borderStyle: "solid",
-    borderColor: "#dce2ea",
-    borderRadius: 4,
+    borderColor: "var(--line)",
+    borderRadius: 8,
     padding: 12,
     marginBottom: 14,
   },
@@ -60,7 +55,7 @@ export function OrganizationEditor(p: {
   function memberForm(member?: Member) {
     return (
       <form
-        {...stylex.attrs(styles.card)}
+        {...stylex.attrs(common.panel, styles.card)}
         onInput={() => p.onDirty(true)}
         onSubmit={(e) => {
           e.preventDefault();
@@ -138,22 +133,24 @@ export function OrganizationEditor(p: {
             value={member?.paths.join(", ") || ""}
           />
         </label>
-        <fieldset {...stylex.attrs(styles.groups)}>
-          <legend>Groups</legend>
-          <For each={request.value()?.groups}>
-            {(group) => (
-              <label>
-                <input
-                  type="checkbox"
-                  name="groups"
-                  value={group.id}
-                  checked={member?.groups.includes(group.id) || false}
-                />{" "}
-                {group.name}{" "}
-              </label>
-            )}
-          </For>
-        </fieldset>
+        <Show when={request.value()?.groups.length}>
+          <fieldset {...stylex.attrs(styles.groups)}>
+            <legend>Groups</legend>
+            <For each={request.value()?.groups}>
+              {(group) => (
+                <label>
+                  <input
+                    type="checkbox"
+                    name="groups"
+                    value={group.id}
+                    checked={member?.groups.includes(group.id) || false}
+                  />{" "}
+                  {group.name}{" "}
+                </label>
+              )}
+            </For>
+          </fieldset>
+        </Show>
         <button {...stylex.attrs(common.button, common.primary)} disabled={busy()}>
           Save member
         </button>
@@ -178,7 +175,7 @@ export function OrganizationEditor(p: {
   function groupForm(group?: Group) {
     return (
       <form
-        {...stylex.attrs(styles.card)}
+        {...stylex.attrs(common.panel, styles.card)}
         onInput={() => p.onDirty(true)}
         onSubmit={(e) => {
           e.preventDefault();
@@ -241,18 +238,28 @@ export function OrganizationEditor(p: {
     );
   }
   return (
-    <section {...stylex.attrs(styles.layout)}>
-      <h1>Organization</h1>
-      <p>
-        One CMS installation is one organization. Members sign in with their username. Setting a
-        password signs that member out everywhere. Removing a member deletes their password.
-      </p>
-      <p>
-        Administrators have full access. Reviewers edit all pages and approve submissions. Editors
-        can edit and submit only within their individual or group paths. A grant includes its
-        descendants, and stays at that path when pages move. Use / for all paths.
-      </p>
-      <p>Save one member or group at a time. Saving reloads the organization forms.</p>
+    <section {...stylex.attrs(common.screen)}>
+      <header>
+        <p {...stylex.attrs(common.eyebrow)}>Settings</p>
+        <h1>Organization</h1>
+        <p {...stylex.attrs(common.muted)}>
+          Save one member or group at a time. Saving reloads all forms.
+        </p>
+      </header>
+      <details {...stylex.attrs(common.notice)}>
+        <summary>How roles and path grants work</summary>
+        <p>
+          Administrators have full access. Reviewers edit all pages and approve submissions. Editors
+          can edit and submit only within their individual or group paths. A grant includes its
+          descendants, and stays at that path when pages move. Use / for all paths.
+        </p>
+      </details>
+      <Show when={p.passwords}>
+        <p {...stylex.attrs(common.muted)}>
+          Setting a password signs that member out everywhere. Removing a member deletes their
+          password.
+        </p>
+      </Show>
       <Show when={error() || request.error()}>
         <ErrorAlert message={error() || String(request.error())} screen="Organization" />
         <button {...stylex.attrs(common.button)} onClick={() => void request.refetch()}>

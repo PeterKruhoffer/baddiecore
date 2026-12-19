@@ -7,18 +7,18 @@ import { BlockRenderer, blocksInTemplateOrder } from "../components/Renderer";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 const styles = stylex.create({
-  panel: { backgroundColor: "#fff", padding: 14, borderRadius: 4, marginTop: 20 },
+  panel: { backgroundColor: "#fff", padding: 14, borderRadius: 8, marginTop: 20 },
   summary: { cursor: "pointer", fontWeight: 600 },
   list: { listStyle: "none", padding: 0, margin: "12px 0 0", display: "grid", gap: 10 },
   entry: { fontSize: 13, lineHeight: 1.5, display: "grid", gap: 4 },
-  meta: { color: "#64748b", fontSize: 12 },
+  meta: { color: "var(--muted)", fontSize: 12 },
   feedback: { margin: 0, fontStyle: "italic" },
   row: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 },
   dialog: { width: "min(960px, calc(100vw - 32px))" },
   preview: {
     borderWidth: 1,
     borderStyle: "solid",
-    borderColor: "#dce2ea",
+    borderColor: "var(--line)",
     maxHeight: "55vh",
     overflow: "auto",
     margin: "16px 0",

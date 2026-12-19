@@ -5,7 +5,7 @@ import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 
 const styles = stylex.create({
-  layout: { padding: 28, maxWidth: 560, margin: "auto" },
+  form: { maxWidth: 540 },
   status: { color: "#166534" },
 });
 
@@ -36,12 +36,19 @@ export function AccountEditor(p: { id: string }) {
     }
   }
   return (
-    <section {...stylex.attrs(styles.layout)}>
-      <h1>Account</h1>
-      <p>
-        Signed in as <strong>{p.id}</strong>. Changing your password signs you out on other devices.
-      </p>
-      <form onSubmit={submit}>
+    <section {...stylex.attrs(common.screen)}>
+      <header>
+        <p {...stylex.attrs(common.eyebrow)}>Settings</p>
+        <h1>Account</h1>
+        <p {...stylex.attrs(common.muted)}>
+          Signed in as <strong>{p.id}</strong>.
+        </p>
+      </header>
+      <form {...stylex.attrs(common.panel, styles.form)} onSubmit={submit}>
+        <h2>Password</h2>
+        <p {...stylex.attrs(common.muted)}>
+          Changing your password signs you out on other devices.
+        </p>
         <input type="hidden" name="username" autocomplete="username" value={p.id} />
         <label {...stylex.attrs(common.label)}>
           Current password

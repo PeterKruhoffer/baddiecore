@@ -23,8 +23,8 @@ export interface ContentSidebarProps {
 }
 
 const styles = stylex.create({
-  nav: { backgroundColor: "#fff", color: "#182235", minWidth: 0, fontSize: 13 },
-  label: { display: "block", color: "#64748b", fontSize: 11, marginBottom: 6 },
+  nav: { backgroundColor: "#fff", color: "var(--ink)", minWidth: 0, fontSize: 13 },
+  label: { display: "block", color: "var(--muted)", fontSize: 11, marginBottom: 6 },
   search: {
     boxSizing: "border-box",
     width: "100%",
@@ -32,19 +32,19 @@ const styles = stylex.create({
     font: "inherit",
     padding: "9px 8px",
     backgroundColor: "#fff",
-    color: "#182235",
+    color: "var(--ink)",
     borderWidth: 1,
     borderStyle: "solid",
-    borderColor: "#dce2ea",
-    borderRadius: 4,
-    outlineColor: "#2563eb",
+    borderColor: "var(--line)",
+    borderRadius: 8,
+    outlineColor: "var(--accent)",
     outlineOffset: 2,
   },
   section: { marginTop: 20 },
   heading: {
     margin: "0 0 6px",
     padding: "0 8px",
-    color: "#64748b",
+    color: "var(--muted)",
     fontSize: 11,
     fontWeight: 600,
     textTransform: "uppercase",
@@ -55,37 +55,30 @@ const styles = stylex.create({
     paddingLeft: 10,
     borderLeftWidth: 1,
     borderLeftStyle: "solid",
-    borderLeftColor: "#e2e8f0",
+    borderLeftColor: "var(--line)",
     marginLeft: 8,
   },
   row: { display: "flex", alignItems: "center", minWidth: 0 },
   button: {
     font: "inherit",
     borderWidth: 0,
-    borderRadius: 4,
+    borderRadius: 8,
     padding: "8px",
     width: "100%",
     minWidth: 0,
     textAlign: "left",
     cursor: "pointer",
     overflowWrap: "anywhere",
-    backgroundColor: { default: "transparent", ":hover": "#f1f5f9" },
-    color: { default: "#334155", ":hover": "#1d4ed8" },
-    outlineColor: "#2563eb",
+    backgroundColor: { default: "transparent", ":hover": "var(--surface)" },
+    color: { default: "#334155", ":hover": "var(--accent)" },
+    outlineColor: "var(--accent)",
     outlineOffset: -2,
   },
-  active: { backgroundColor: "#eff6ff", color: "#1d4ed8", fontWeight: 600 },
+  active: { backgroundColor: "var(--wash)", color: "var(--accent)", fontWeight: 600 },
   toggle: { width: 26, flexShrink: 0, padding: "8px 3px", textAlign: "center" },
-  folder: { color: "#64748b", fontStyle: "italic" },
-  detail: { display: "block", color: "#64748b", fontSize: 11, lineHeight: 1.5, marginTop: 3 },
-  hint: { padding: "4px 8px", fontSize: 12, color: "#64748b", overflowWrap: "anywhere" },
-  extra: {
-    borderTopWidth: 1,
-    borderTopStyle: "solid",
-    borderTopColor: "#dce2ea",
-    marginTop: 20,
-    paddingTop: 12,
-  },
+  folder: { color: "var(--muted)", fontStyle: "italic" },
+  detail: { display: "block", color: "var(--muted)", fontSize: 11, lineHeight: 1.5, marginTop: 3 },
+  hint: { padding: "4px 8px", fontSize: 12, color: "var(--muted)", overflowWrap: "anywhere" },
 });
 
 export function ContentSidebar(props: ContentSidebarProps) {
@@ -229,9 +222,9 @@ export function ContentSidebar(props: ContentSidebarProps) {
   return (
     <nav {...stylex.attrs(styles.nav)} aria-label="Content navigation">
       <label {...stylex.attrs(styles.label)}>
-        Search pages and content
         <input
           {...stylex.attrs(styles.search)}
+          aria-label="Search pages and content"
           type="search"
           placeholder="Search content…"
           value={query()}
@@ -241,20 +234,13 @@ export function ContentSidebar(props: ContentSidebarProps) {
           }}
         />
       </label>
+      <div class="desk-links">{props.children}</div>
       <Show
         when={query().trim()}
         fallback={
           <>
             <section {...stylex.attrs(styles.section)} aria-label="Site">
-              <h2 {...stylex.attrs(styles.heading)}>Site</h2>
-              <button
-                type="button"
-                {...stylex.attrs(styles.button, pageSelected() && styles.active)}
-                aria-current={pageSelected() ? "page" : undefined}
-                onClick={() => props.onNavigatePage()}
-              >
-                All pages <span>({props.pages.length})</span>
-              </button>
+              <h2 {...stylex.attrs(styles.heading)}>Page tree</h2>
               <ul {...stylex.attrs(styles.list)}>
                 <Show when={tree().page}>
                   {(page) => (
@@ -322,9 +308,6 @@ export function ContentSidebar(props: ContentSidebarProps) {
             </For>
           </ul>
         </section>
-      </Show>
-      <Show when={props.children}>
-        <div {...stylex.attrs(styles.extra)}>{props.children}</div>
       </Show>
     </nav>
   );

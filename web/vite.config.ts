@@ -9,6 +9,7 @@ export default defineConfig(({ mode }) => ({
     stylex.vite({
       devMode: "full",
       runtimeInjection: false,
+      useCSSLayers: true,
     }),
     solid(),
   ],

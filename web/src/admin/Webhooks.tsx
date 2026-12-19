@@ -8,11 +8,6 @@ import { ErrorAlert } from "./ErrorAlert";
 import type { WebhookDelivery } from "../types";
 
 const styles = stylex.create({
-  page: {
-    padding: { default: "28px 32px", "@media (max-width: 720px)": "25px 16px" },
-    maxWidth: 1200,
-    margin: "auto",
-  },
   header: {
     display: "flex",
     justifyContent: "space-between",
@@ -27,8 +22,8 @@ const styles = stylex.create({
     listStyleType: "none",
     borderWidth: 1,
     borderStyle: "solid",
-    borderColor: "#dce2ea",
-    borderRadius: 4,
+    borderColor: "var(--line)",
+    borderRadius: 14,
     backgroundColor: "#fff",
   },
   row: {
@@ -38,15 +33,24 @@ const styles = stylex.create({
       "@media (max-width: 720px)": "1fr",
     },
     gap: 12,
-    padding: "12px 18px",
+    padding: "18px 20px",
+    lineHeight: 1.5,
+    alignItems: "center",
+    overflowWrap: "anywhere",
     fontSize: 13,
     borderTopWidth: { default: 1, ":first-child": 0 },
     borderTopStyle: "solid",
-    borderTopColor: "#dce2ea",
+    borderTopColor: "var(--line)",
   },
   event: { fontWeight: 600 },
-  paths: { fontFamily: "monospace", fontSize: 12, overflowWrap: "anywhere" },
-  failed: { color: "#92352f" },
+  paths: {
+    display: "block",
+    color: "var(--muted)",
+    fontFamily: "monospace",
+    fontSize: 12,
+    overflowWrap: "anywhere",
+  },
+  failed: { color: "#92352f", backgroundColor: "#fff2ec", borderRadius: 8, padding: "8px 12px" },
 });
 
 function status(d: WebhookDelivery) {
@@ -61,7 +65,7 @@ function status(d: WebhookDelivery) {
 export function Webhooks() {
   const log = createRequest(api.webhooks);
   return (
-    <section {...stylex.attrs(styles.page)}>
+    <section {...stylex.attrs(common.screen)}>
       <header {...stylex.attrs(styles.header)}>
         <div>
           <p {...stylex.attrs(common.eyebrow)}>System</p>
@@ -100,9 +104,10 @@ export function Webhooks() {
           >
             {(url) => (
               <>
-                <p>
+                <p {...stylex.attrs(common.notice)}>
                   Sending to <code {...stylex.attrs(styles.url)}>{url()}</code>
                 </p>
+                <h2>Recent deliveries</h2>
                 <Show
                   when={value().deliveries.length}
                   fallback={<p {...stylex.attrs(common.muted)}>Nothing has been sent yet.</p>}

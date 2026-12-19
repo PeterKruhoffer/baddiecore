@@ -2422,6 +2422,15 @@ async fn membership_scopes_and_admin_routes_cannot_be_bypassed() {
     assert!(
         slugs.contains(&"/news") && slugs.contains(&"/news/child") && slugs.contains(&"/other")
     );
+    assert_eq!(visible.recent_edits.len(), 3);
+    for page in &visible.pages {
+        assert!(
+            visible
+                .recent_edits
+                .iter()
+                .any(|(id, _)| id == page.id.as_str())
+        );
+    }
     for role in ["editor", "reviewer"] {
         for (method, url, body) in [
             (

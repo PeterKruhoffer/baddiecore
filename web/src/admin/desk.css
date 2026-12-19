@@ -1,0 +1,642 @@
+#desk,
+#sign-in {
+  --ink: #242330;
+  --accent: #6546ce;
+  --wash: #f0ecff;
+  --surface: #f6f5fa;
+  --tint: #ded8f5;
+  --line: #e5e3e9;
+  --muted: #706e80;
+  --rail: #23222f;
+  color: var(--ink);
+  accent-color: var(--accent);
+}
+#desk {
+  background: #f8f8fa;
+  font-family: Inter, system-ui, sans-serif;
+  grid-template-columns: 238px minmax(0, 1fr);
+  grid-template-rows: 76px minmax(0, 1fr);
+  min-height: 100dvh;
+}
+#desk > header {
+  grid-column: 1;
+  background: var(--rail);
+  padding: 18px 23px;
+}
+#desk > header a,
+.wordmark {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 20px;
+  letter-spacing: -0.7px;
+  font-weight: 680;
+}
+#desk > header svg,
+.wordmark svg {
+  color: #b7a1ff;
+  fill: currentColor;
+  stroke: var(--rail);
+  width: 31px;
+  height: 31px;
+  transform: skew(-9deg);
+}
+.wordmark svg {
+  color: var(--accent);
+  stroke: white;
+}
+#sign-in form {
+  box-shadow: 0 24px 70px #10101e55;
+}
+#sign-in form > p {
+  margin: 6px 0 24px;
+}
+#desk input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+#workspace-navigation {
+  background: var(--rail);
+  border: none;
+  padding: 0 14px 20px;
+  scrollbar-width: thin;
+  scrollbar-color: #504d62 transparent;
+}
+#workspace-navigation nav {
+  background: transparent;
+  color: #eceaf6;
+}
+#workspace-navigation input {
+  background: #343341;
+  border: 1px solid #474656;
+  border-radius: 8px;
+  font-size: 13px;
+  color: white;
+  padding: 10px 12px;
+}
+#workspace-navigation input::placeholder {
+  color: #bdbacd;
+}
+#workspace-navigation :is(button, a) {
+  color: #d6d4e1;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+  border-radius: 7px;
+}
+#workspace-navigation :is(button, a):hover {
+  background: #373645;
+  color: white;
+}
+#workspace-navigation .desk-links {
+  display: grid;
+  gap: 3px;
+  margin: 20px 0 24px;
+}
+#workspace-navigation .desk-links button,
+#workspace-navigation > div :is(button, a, span) {
+  display: flex;
+  align-items: center;
+  justify-content: start;
+  gap: 11px;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 10px 12px;
+}
+#workspace-navigation .desk-links button span {
+  margin-left: auto;
+  font-size: 11px;
+  color: #c3bfd6;
+}
+#workspace-navigation button[aria-current="page"] {
+  background: #453b64;
+  color: #e1d7ff;
+  font-weight: 650;
+}
+#workspace-navigation h2,
+#workspace-navigation :is(small, p) {
+  color: #aaa8c1;
+}
+#workspace-navigation h2 {
+  font-size: 10px;
+  margin-bottom: 9px;
+}
+#workspace-navigation ul ul {
+  border-color: #494657;
+}
+#workspace-navigation li button {
+  padding-block: 6px;
+  font-size: 12px;
+}
+#workspace-navigation > div {
+  gap: 0;
+  border-color: #454354;
+  margin-top: 22px;
+  padding-top: 10px;
+}
+#workspace-navigation b {
+  background: #d7caff;
+  color: #453b64;
+  border-radius: 50%;
+  padding: 4px 8px;
+}
+#canvas {
+  grid-column: 2;
+  grid-row: 1/3;
+  scrollbar-width: thin;
+}
+#canvas > section > header {
+  flex-wrap: wrap;
+}
+#canvas > section > header:has(h1) {
+  margin-bottom: 24px;
+  align-items: center;
+}
+#canvas > section > header h1 + p {
+  margin: 7px 0 0;
+  line-height: 1.5;
+  max-width: 65ch;
+}
+#canvas > section > h2,
+#canvas form > h2,
+#canvas form > h3,
+#canvas form + aside > h3,
+#canvas > section > div > h2 {
+  font-size: 18px;
+  letter-spacing: -0.45px;
+  font-weight: 650;
+}
+#canvas form > h3:first-child,
+#canvas form > h2:first-child,
+#canvas form + aside > h3:first-child {
+  margin-top: 0;
+}
+#canvas summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+#canvas input[readonly] {
+  background: var(--surface);
+  color: var(--muted);
+}
+#canvas input[type="file"] {
+  padding: 14px;
+  border: 1px dashed var(--accent);
+  background: var(--surface);
+}
+#canvas input::file-selector-button {
+  border: 0;
+  padding: 8px 12px;
+  color: var(--accent);
+  background: var(--wash);
+  border-radius: 6px;
+  font-weight: 600;
+  margin-right: 10px;
+  cursor: pointer;
+}
+#canvas [aria-label="Page history"] > li {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+#canvas [aria-label="Page tree"] code {
+  display: block;
+  color: var(--muted);
+  font: 12px system-ui;
+  margin-top: 4px;
+}
+#canvas [aria-label="Page tree"] li > div {
+  font-size: 13px;
+}
+#canvas [aria-label="Page tree"] button:hover {
+  color: var(--accent);
+}
+#canvas > section > header h1,
+#canvas > section > h1,
+.work-head h1 {
+  font-size: 34px;
+  font-weight: 680;
+  letter-spacing: -1.4px;
+  margin: 0;
+}
+#canvas :is(button, details) {
+  border-radius: 8px;
+}
+#canvas button:not(:disabled):hover {
+  filter: brightness(0.96);
+  box-shadow: inset 0 0 0 1px #64539242;
+}
+#canvas button:focus-visible,
+#workspace-navigation button:focus-visible {
+  outline: 2px solid #ac94fa;
+  outline-offset: -2px;
+}
+#canvas :is(header, footer) button {
+  font-weight: 550;
+  font-size: 13px;
+}
+#canvas [aria-label="Media library"] li:focus-within {
+  border-color: var(--accent);
+}
+#canvas [aria-label="Media library"] img {
+  margin-bottom: 7px;
+}
+#canvas [aria-label="Media library"] label {
+  margin: 6px 0;
+}
+#canvas [aria-label="Media library"] button {
+  justify-self: start;
+  font-size: 12px;
+  padding: 6px 0;
+}
+#canvas [aria-label="Page tree"] li > div:hover {
+  background: #faf9ff;
+}
+#desk[data-screen="pages"] #canvas > section > div:has(> ul) {
+  border-radius: 12px;
+  border-color: var(--line);
+}
+#desk[data-screen="editor"] #canvas > section > header {
+  padding: 20px 22px;
+  gap: 12px;
+  border: 0;
+}
+#desk[data-screen="editor"] #canvas > section > header > div {
+  flex-wrap: wrap;
+}
+#canvas [aria-label="Editing mode"] {
+  padding: 0 22px 14px;
+  border-bottom: 1px solid var(--line);
+}
+#canvas [aria-label="Editing mode"] button {
+  font-size: 13px;
+  padding: 7px 12px;
+}
+#canvas [inert] > aside,
+#desk[data-screen="editor"] #canvas > section > div > aside {
+  background: #f4f3f8;
+}
+#canvas aside details {
+  border: 1px solid var(--line);
+}
+#canvas nav[aria-label="Submissions"] button[aria-pressed="true"] {
+  background: var(--wash);
+  border-color: var(--accent);
+  color: #462c98;
+}
+#canvas article:has([aria-label="Review decision"]) {
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+#canvas :is([aria-label="Submitted preview"], [aria-label="Review decision"]) {
+  min-width: 0;
+}
+#canvas [aria-label="Submitted preview"] h1 {
+  font-size: clamp(30px, 3.6vw, 52px);
+}
+.work-head,
+.work-grid :is(button, summary, h2),
+.task-tabs,
+.event,
+.task b,
+.delivery button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.work-head {
+  margin-bottom: 32px;
+}
+.work-head div {
+  margin-right: auto;
+}
+.work-head p {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0 0 5px;
+  font-weight: 500;
+}
+.work-head h1 {
+  font-size: 40px;
+  letter-spacing: -1.9px;
+}
+.work :is(.work-head, .work-grid) button,
+.inspect .close {
+  font: inherit;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+  color: inherit;
+  text-align: left;
+}
+#canvas .work-head button,
+.inspect .close {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 11px;
+  background: white;
+  border: 1px solid var(--line);
+  height: 40px;
+  font-size: 13px;
+  font-weight: 600;
+}
+#canvas .work-head .new-page {
+  background: var(--accent);
+  color: white;
+  padding: 0 17px;
+  border-color: var(--accent);
+  box-shadow: 0 2px 4px #34227222;
+}
+.work-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(304px, 32%);
+  gap: clamp(20px, 2.6vw, 44px);
+  overflow-wrap: anywhere;
+}
+.work-grid h2 {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.35px;
+  margin: 26px 0 13px;
+}
+.work-grid small,
+.empty {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.work-grid h2 i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.violet {
+  background: #906eee;
+}
+.gold {
+  background: #e7a045;
+}
+.task-tabs {
+  border-bottom: 1px solid var(--line);
+  gap: clamp(12px, 1.9vw, 30px);
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+#canvas .task-tabs button {
+  font-size: 13px;
+  gap: 7px;
+  font-weight: 550;
+  color: var(--muted);
+  border-radius: 0;
+  padding: 9px 0 14px;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+#canvas .task-tabs button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.task-tabs span {
+  background: #ebeaef;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+.task-tabs [aria-pressed="true"] span {
+  background: #e7e0ff;
+}
+.delivery {
+  background: #fff2ec;
+  border: 1px solid #f4d7ca;
+  color: #993e24;
+  margin: 9px 0;
+  font-size: 13px;
+  padding: 13px 16px;
+}
+.delivery summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.delivery summary span {
+  margin-left: auto;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.task-list,
+.recent,
+.agenda {
+  overflow: hidden;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 2px 4px #30274104;
+}
+#canvas .task {
+  width: 100%;
+  padding: 14px 17px;
+  gap: 15px;
+  border-radius: 0;
+}
+#canvas .task + .task,
+.recent button + button {
+  border-top: 1px solid var(--line);
+}
+.cover {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 62px;
+  height: 49px;
+  object-fit: cover;
+  border-radius: 7px;
+  background: var(--wash);
+  color: var(--accent);
+}
+.work-grid strong {
+  font-size: 14px;
+  font-weight: 620;
+  letter-spacing: -0.15px;
+  display: block;
+  margin-bottom: 4px;
+}
+.task b {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--accent);
+  gap: 6px;
+}
+.task b svg {
+  width: 15px;
+}
+#canvas .task:hover,
+.recent button:hover,
+.event button:hover {
+  background: var(--wash);
+  box-shadow: none;
+  filter: none;
+}
+.work-grid aside section {
+  padding: 20px 21px;
+}
+.work-grid aside h2 {
+  margin: 0 0 13px;
+}
+.work-grid aside h2 small {
+  margin-left: auto;
+  font-size: 11px;
+}
+.agenda {
+  background: #eeebfb;
+  border-color: #e4dff6;
+}
+.event {
+  border-top: 1px solid #ded9ee;
+  padding: 13px 0;
+  justify-content: space-between;
+}
+.event:last-child {
+  padding-bottom: 0;
+}
+.event button:first-child {
+  gap: 13px;
+  flex: 1;
+}
+.event time {
+  color: #6449ac;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  background: white;
+  min-width: 43px;
+  padding: 5px;
+  text-align: center;
+  border-radius: 8px;
+  font-weight: 650;
+}
+.event time b {
+  display: block;
+  font-size: 18px;
+  letter-spacing: -0.5px;
+  color: var(--ink);
+}
+.event .cancel {
+  color: var(--muted);
+  font-size: 18px;
+  padding: 5px;
+}
+.recent {
+  margin-top: 22px;
+}
+#canvas .recent button {
+  width: 100%;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 12px 0;
+  border-radius: 0;
+  justify-content: space-between;
+}
+.recent small {
+  white-space: nowrap;
+  font-size: 11px;
+}
+.inspect {
+  width: min(1060px, 95vw);
+  min-height: 80px;
+  border-radius: 16px;
+  border: 0;
+  padding: 0;
+  color: inherit;
+}
+.inspect::backdrop {
+  background: #17152b88;
+}
+.inspect .close {
+  position: absolute;
+  right: 20px;
+  top: 16px;
+  z-index: 1;
+}
+.inspect > section {
+  padding: 24px;
+}
+#canvas .inspect article {
+  padding: 0;
+  border: 0;
+}
+.inspect article > h2 {
+  padding-right: 94px;
+}
+@media (max-width: 1050px) {
+  .work-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .work-grid > aside {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+    gap: 15px;
+    align-items: start;
+  }
+  .recent {
+    margin: 0;
+  }
+}
+@media (max-width: 720px) {
+  #desk {
+    height: auto;
+  }
+  #desk > header {
+    padding: 12px 16px;
+  }
+  #desk > header button {
+    font-size: 12px;
+  }
+  .inspect > section {
+    padding: 16px;
+  }
+  #canvas > section > header h1 {
+    font-size: 28px;
+  }
+  .work-head {
+    gap: 5px;
+    margin-bottom: 18px;
+  }
+  .work-head h1 {
+    font-size: 26px;
+    letter-spacing: -1px;
+  }
+  .work-head p {
+    font-size: 11px;
+  }
+  #canvas .work-head button,
+  #canvas .work-head .new-page {
+    font-size: 12px;
+    padding: 0 8px;
+    height: 35px;
+    gap: 4px;
+  }
+  #canvas .task {
+    padding: 12px;
+    gap: 9px;
+  }
+  .cover {
+    width: 44px;
+    height: 44px;
+  }
+  .task b svg {
+    display: none;
+  }
+  .task-tabs {
+    gap: 10px;
+  }
+  #canvas .task-tabs button {
+    font-size: 12px;
+    gap: 3px;
+  }
+  .task-tabs span {
+    padding: 2px 4px;
+  }
+}

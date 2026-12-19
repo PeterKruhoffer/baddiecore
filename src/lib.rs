@@ -192,6 +192,7 @@ pub struct Page {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bootstrap {
     pub pages: Vec<Page>,
+    pub recent_edits: Vec<(String, i64)>,
     pub templates: Vec<Template>,
     pub components: Vec<Component>,
     pub access: workflow::Access,
@@ -580,8 +581,17 @@ async fn bootstrap(
                 .into_iter()
                 .filter(|schedule| visible.contains(schedule.page_id.as_str()))
                 .collect();
+            let edits: Vec<(String, i64)> = db
+                .query("SELECT page_id,edited_at FROM draft_edits ORDER BY edited_at DESC,page_id")
+                .map_err(db_error)?;
+            let recent_edits = edits
+                .into_iter()
+                .filter(|(id, _)| visible.contains(id.as_str()))
+                .take(5)
+                .collect();
             Ok(Json(Bootstrap {
                 pages: data.pages,
+                recent_edits,
                 templates: data.templates,
                 components: data.components,
                 access,

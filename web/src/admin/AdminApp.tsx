@@ -3,7 +3,10 @@ import * as stylex from "@stylexjs/stylex";
 import { createRequest } from "../lib/resource";
 import { api, ApiError } from "../lib/api";
 import { setDiagnosticsContext } from "../lib/diagnostics";
-import type { ComponentDef, Page, Schedule, Template } from "../types";
+import type { Bootstrap, ComponentDef, Page, Schedule, Template } from "../types";
+import { Icon } from "./Icon";
+import { WorkQueue } from "./WorkQueue";
+import "./desk.css";
 import { formatTime } from "../lib/time";
 import { Login } from "./Login";
 import { PageEditor } from "./PageEditor";
@@ -27,45 +30,30 @@ import {
 const styles = stylex.create({
   shell: {
     display: { default: "grid", "@media (max-width: 720px)": "block" },
-    gridTemplateColumns: {
-      default: "250px 1fr",
-      "@media (max-width: 1050px)": "210px 1fr",
-    },
-    gridTemplateRows: "60px minmax(0, 1fr)",
     height: "100vh",
   },
   topbar: {
-    gridColumn: "1 / -1",
-    backgroundColor: "#282d35",
     color: "#fff",
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
-    padding: "14px 22px",
     gap: 16,
   },
   role: {
-    color: "#dce2ea",
+    color: "var(--line)",
     fontSize: 13,
     textTransform: "capitalize",
     display: { default: "block", "@media (max-width: 720px)": "none" },
   },
   navigationToggle: {
     display: { default: "none", "@media (max-width: 720px)": "block" },
-    color: "#182235",
+    color: "var(--ink)",
   },
   navigationClosed: { display: { default: "flex", "@media (max-width: 720px)": "none" } },
   sidebar: {
-    backgroundColor: "#fff",
-    color: "#182235",
-    padding: "22px 14px",
     display: "flex",
     flexDirection: "column",
     overflowY: "auto",
-    borderRightWidth: 1,
-    borderRightStyle: "solid",
-    borderRightColor: "#dce2ea",
-    height: { default: null, "@media (max-width: 720px)": "auto" },
   },
   brand: {
     display: "flex",
@@ -76,32 +64,17 @@ const styles = stylex.create({
     padding: 0,
     fontWeight: 600,
   },
-  navButton: {
-    width: "100%",
-    borderWidth: 0,
-    backgroundColor: { default: "transparent", ":hover": "#f1f5f9" },
-    color: { default: "#334155", ":hover": "#1d4ed8" },
-    textAlign: "left",
-    display: "flex",
-    justifyContent: "space-between",
-  },
-  active: { backgroundColor: "#eff6ff", color: "#1d4ed8" },
   sidebarFoot: {
     marginTop: "auto",
     display: "grid",
     gap: 8,
     borderTopWidth: 1,
     borderTopStyle: "solid",
-    borderTopColor: "#dce2ea",
+    borderTopColor: "var(--line)",
     paddingTop: 15,
   },
-  footLink: { color: "#64748b", textDecoration: "none", padding: 7 },
+  footLink: { color: "var(--muted)", textDecoration: "none", padding: 7 },
   workspace: { minWidth: 0, overflow: "auto" },
-  home: {
-    padding: { default: "28px 32px", "@media (max-width: 720px)": "25px 16px" },
-    maxWidth: 1200,
-    margin: "auto",
-  },
   homeHeader: {
     display: "flex",
     justifyContent: "space-between",
@@ -110,36 +83,36 @@ const styles = stylex.create({
     marginBottom: 30,
   },
   newPage: { flexShrink: 0, whiteSpace: "nowrap" },
-  headerActions: { display: "flex", gap: 8, flexShrink: 0 },
+  headerActions: { display: "flex", gap: 8, flexWrap: "wrap" },
   rowActions: { display: "flex", gap: 6 },
   pageHeading: { fontSize: 28, fontWeight: 650, margin: 0 },
   table: {
     borderWidth: 1,
     borderStyle: "solid",
-    borderColor: "#dce2ea",
-    borderRadius: 4,
+    borderColor: "var(--line)",
+    borderRadius: 8,
     overflow: "hidden",
     backgroundColor: "#fff",
   },
   tableHead: {
     fontSize: 11,
     textTransform: "uppercase",
-    color: "#64748b",
-    backgroundColor: "#f1f5f9",
-    display: { default: "grid", "@media (max-width: 720px)": "none" },
+    color: "var(--muted)",
+    backgroundColor: "var(--surface)",
+    display: { default: "grid", "@media (max-width: 960px)": "none" },
   },
   treeRow: {
     display: "grid",
     gridTemplateColumns: {
-      default: "minmax(220px, 2fr) 1fr 1fr auto",
-      "@media (max-width: 720px)": "minmax(0, 1fr) auto",
+      default: "minmax(180px, 2fr) minmax(120px,1fr) 90px 140px",
+      "@media (max-width: 960px)": "minmax(0, 1fr) 136px",
     },
     alignItems: "center",
     gap: 12,
     padding: "10px 18px",
     borderTopWidth: 1,
     borderTopStyle: "solid",
-    borderTopColor: "#e2e8f0",
+    borderTopColor: "var(--line)",
   },
   treeList: { margin: 0, padding: 0, listStyleType: "none" },
   treeName: { display: "flex", alignItems: "center", gap: 6, minWidth: 0 },
@@ -150,41 +123,30 @@ const styles = stylex.create({
     backgroundColor: "transparent",
   },
   treePage: {
+    cursor: "pointer",
+    color: "inherit",
+    font: "inherit",
+    minWidth: 0,
     padding: 4,
     borderWidth: 0,
     backgroundColor: "transparent",
     textAlign: "left",
     overflowWrap: "anywhere",
   },
-  virtualFolder: { color: "#64748b", fontStyle: "italic" },
+  virtualFolder: { color: "var(--muted)", fontStyle: "italic" },
   addChild: { padding: "5px 8px", whiteSpace: "nowrap" },
-  preview: { fontFamily: "monospace", color: "#2563eb", overflowWrap: "anywhere" },
+  preview: { fontFamily: "monospace", color: "var(--accent)", overflowWrap: "anywhere" },
   pill: {
     fontSize: 12,
     backgroundColor: "#fef3c7",
     color: "#92400e",
-    width: "max-content",
+    maxWidth: "100%",
     padding: "4px 8px",
     borderRadius: 20,
   },
   live: { backgroundColor: "#dcfce7", color: "#166534" },
-  scheduled: { backgroundColor: "#eff6ff", color: "#1d4ed8" },
+  scheduled: { backgroundColor: "var(--wash)", color: "var(--accent)" },
   statusCell: { display: "flex", flexWrap: "wrap", gap: 6 },
-  backdrop: {
-    position: "fixed",
-    inset: 0,
-    backgroundColor: "#0f172a66",
-    display: "grid",
-    placeItems: "center",
-    zIndex: 10,
-  },
-  modal: {
-    backgroundColor: "#fff",
-    width: "min(430px, 90vw)",
-    borderRadius: 6,
-    padding: 26,
-  },
-  modalHeading: { fontSize: 24, fontWeight: 650 },
   footer: {
     display: "flex",
     justifyContent: "flex-end",
@@ -200,6 +162,7 @@ export function AdminApp() {
   const data = () => (request.error() ? undefined : request.value());
   const refetch = request.refetch;
   type Section =
+    | "queue"
     | "pages"
     | "media"
     | "templates"
@@ -208,7 +171,7 @@ export function AdminApp() {
     | "organization"
     | "webhooks"
     | "account";
-  const [section, setSection] = createSignal<Section>("pages");
+  const [section, setSection] = createSignal<Section>("queue");
   const [pageId, setPageId] = createSignal<string>();
   const [blockId, setBlockId] = createSignal<string>();
   const [definitionId, setDefinitionId] = createSignal<string>();
@@ -261,7 +224,7 @@ export function AdminApp() {
       }
       fallback={<Login onSuccess={() => window.location.reload()} />}
     >
-      <div {...stylex.attrs(styles.shell)}>
+      <div {...stylex.attrs(styles.shell)} id="desk" data-screen={pageId() ? "editor" : section()}>
         <header {...stylex.attrs(styles.topbar)}>
           <a
             {...stylex.attrs(styles.brand)}
@@ -270,7 +233,7 @@ export function AdminApp() {
               if (!guard()) e.preventDefault();
             }}
           >
-            <span {...stylex.attrs(common.brandMark)}>B</span>
+            <Icon name="brand" />
             <span>Baddiecore</span>
           </a>
           <button
@@ -281,9 +244,6 @@ export function AdminApp() {
           >
             {navigationOpen() ? "Close navigation" : "Navigation"}
           </button>
-          <span {...stylex.attrs(styles.role)}>
-            {data()?.access.role === "admin" ? "Administrator" : data()?.access.role}
-          </span>
         </header>
         <aside
           id="workspace-navigation"
@@ -302,69 +262,72 @@ export function AdminApp() {
             onNavigateDefinition={changeSection}
           >
             <button
-              {...stylex.attrs(
-                common.button,
-                styles.navButton,
-                section() === "reviews" && styles.active,
-              )}
+              aria-current={section() === "queue" ? "page" : undefined}
+              onClick={() => changeSection("queue")}
+            >
+              <Icon name="queue" />
+              Work queue
+            </button>
+            <button
+              aria-current={section() === "pages" && !pageId() ? "page" : undefined}
+              onClick={() => choose()}
+            >
+              <Icon name="pages" />
+              All pages <span>{data()?.pages.length}</span>
+            </button>
+            <button
+              aria-current={section() === "reviews" ? "page" : undefined}
               onClick={() => changeSection("reviews")}
             >
+              <Icon name="review" />
               Reviews{" "}
               <span>
                 {data()?.reviews.filter((r) => r.status === "submitted").length || 0} pending
               </span>
             </button>
             <button
-              {...stylex.attrs(
-                common.button,
-                styles.navButton,
-                section() === "media" && styles.active,
-              )}
+              aria-current={section() === "media" ? "page" : undefined}
               onClick={() => changeSection("media")}
             >
+              <Icon name="media" />
               Media <span>{data()?.media.length ?? 0}</span>
             </button>
             <Show when={data()?.access.role === "admin"}>
               <button
-                {...stylex.attrs(
-                  common.button,
-                  styles.navButton,
-                  section() === "organization" && styles.active,
-                )}
+                aria-current={section() === "organization" ? "page" : undefined}
                 onClick={() => changeSection("organization")}
               >
+                <Icon name="people" />
                 Organization
               </button>
               <button
-                {...stylex.attrs(
-                  common.button,
-                  styles.navButton,
-                  section() === "webhooks" && styles.active,
-                )}
+                aria-current={section() === "webhooks" ? "page" : undefined}
                 onClick={() => changeSection("webhooks")}
               >
+                <Icon name="hook" />
                 Webhooks
               </button>
             </Show>
           </ContentSidebar>
           <div {...stylex.attrs(styles.sidebarFoot)}>
+            <span {...stylex.attrs(styles.role)}>
+              <b>{data()?.access.id.slice(0, 1).toUpperCase()}</b>
+              {data()?.access.role === "admin" ? "Administrator" : data()?.access.role}
+            </span>
             <a {...stylex.attrs(styles.footLink)} href="/" target="_blank">
+              <Icon name="globe" />
               View site ↗
             </a>
             <Show when={passwords()}>
               <button
-                {...stylex.attrs(
-                  common.button,
-                  styles.navButton,
-                  section() === "account" && styles.active,
-                )}
+                aria-current={section() === "account" ? "page" : undefined}
                 onClick={() => changeSection("account")}
               >
+                <Icon name="account" />
                 Account
               </button>
             </Show>
             <button
-              {...stylex.attrs(common.button, styles.navButton)}
               onClick={async () => {
                 if (!guard()) return;
                 try {
@@ -377,11 +340,12 @@ export function AdminApp() {
                 }
               }}
             >
+              <Icon name="out" />
               Sign out
             </button>
           </div>
         </aside>
-        <div {...stylex.attrs(styles.workspace)}>
+        <div {...stylex.attrs(styles.workspace)} id="canvas">
           <Show when={request.loading()}>
             <div>Opening workspace…</div>
           </Show>
@@ -463,7 +427,7 @@ export function AdminApp() {
                       }
                     >
                       <Show
-                        when={section() === "pages"}
+                        when={section() === "pages" || section() === "queue"}
                         fallback={
                           <Show when={d().access.role === "admin"}>
                             <For each={[navigation()]}>
@@ -504,6 +468,8 @@ export function AdminApp() {
                           when={page() && pageId()}
                           fallback={
                             <PageHome
+                              queue={section() === "queue" ? d() : undefined}
+                              onWebhooks={() => changeSection("webhooks")}
                               pages={d().pages}
                               schedules={d().schedules}
                               templates={d().templates}
@@ -514,7 +480,7 @@ export function AdminApp() {
                               onCreate={async (value) => {
                                 const created = await api.createPage(value);
                                 await refresh();
-                                setPageId(created.id);
+                                choose(created.id);
                               }}
                             />
                           }
@@ -595,6 +561,8 @@ export function AdminApp() {
   );
 }
 function PageHome(p: {
+  queue?: Bootstrap;
+  onWebhooks: () => void;
   pages: Page[];
   schedules: Schedule[];
   templates: Template[];
@@ -604,7 +572,7 @@ function PageHome(p: {
   onChoose: (id: string) => void;
   onCreate: (v: Pick<Page, "title" | "slug" | "template_id">) => Promise<void>;
 }) {
-  const [creating, setCreating] = createSignal(false);
+  let createDialog!: HTMLDialogElement;
   const [parent, setParent] = createSignal("/");
   const [segment, setSegment] = createSignal("");
   const [error, setError] = createSignal("");
@@ -615,7 +583,7 @@ function PageHome(p: {
     setParent(path);
     setSegment("");
     setError("");
-    setCreating(true);
+    createDialog.showModal();
   };
   async function submit(e: SubmitEvent) {
     e.preventDefault();
@@ -629,7 +597,7 @@ function PageHome(p: {
         slug: joinPath(String(form.get("parent")), String(form.get("segment"))),
         template_id: String(form.get("template_id")),
       });
-      setCreating(false);
+      createDialog.close();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not create page");
     } finally {
@@ -637,128 +605,155 @@ function PageHome(p: {
     }
   }
   return (
-    <section {...stylex.attrs(styles.home)}>
-      <header {...stylex.attrs(styles.homeHeader)}>
-        <div>
-          <p {...stylex.attrs(common.eyebrow)}>Content</p>
-          <h1 {...stylex.attrs(styles.pageHeading)}>Pages</h1>
-          <p {...stylex.attrs(common.muted)}>Draft, preview and publish the pages on your site.</p>
-        </div>
-        <div {...stylex.attrs(styles.headerActions)}>
-          <Show when={p.isAdmin}>
-            <PackageInstall onInstalled={p.onInstalled} />
-          </Show>
-          <button
-            {...stylex.attrs(common.button, common.primary, styles.newPage)}
-            disabled={!p.paths.length}
-            onClick={() => openCreate()}
-          >
-            New page
-          </button>
-        </div>
-      </header>
-      <div {...stylex.attrs(styles.table)}>
-        <div {...stylex.attrs(styles.treeRow, styles.tableHead)}>
-          <span>Page</span>
-          <span>Status</span>
-          <span>Revision</span>
-          <span>Actions</span>
-        </div>
-        <ul {...stylex.attrs(styles.treeList)} aria-label="Page tree">
-          <PageTreeRows
-            node={tree()}
-            level={0}
-            isAdmin={p.isAdmin}
-            schedules={p.schedules}
-            expanded={expanded()}
-            onToggle={(path) => {
-              const next = new Set(expanded());
-              if (next.has(path)) next.delete(path);
-              else next.add(path);
-              setExpanded(next);
-            }}
-            onChoose={p.onChoose}
-            onAdd={openCreate}
-          />
-        </ul>
-      </div>
-      <Show when={creating()}>
-        <div {...stylex.attrs(styles.backdrop)} onClick={() => setCreating(false)}>
-          <form
-            {...stylex.attrs(styles.modal)}
-            onSubmit={submit}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <p {...stylex.attrs(common.eyebrow)}>New page</p>
-            <h2 {...stylex.attrs(styles.modalHeading)}>Start with the basics</h2>
-            <label {...stylex.attrs(common.label)}>
-              Title
-              <input {...stylex.attrs(common.control)} name="title" required autofocus />
-            </label>
-            <label {...stylex.attrs(common.label)}>
-              Parent
-              <select
-                {...stylex.attrs(common.control)}
-                name="parent"
-                value={parent()}
-                onChange={(e) => setParent(e.currentTarget.value)}
-              >
-                <For
-                  each={[
-                    ...new Set([
-                      ...pageParentPaths(p.pages),
-                      ...p.paths,
-                      ...p.paths.map(parentPath),
-                    ]),
-                  ].sort()}
+    <section {...stylex.attrs(common.screen)}>
+      <Show
+        when={p.queue}
+        fallback={
+          <>
+            <header {...stylex.attrs(styles.homeHeader)}>
+              <div>
+                <p {...stylex.attrs(common.eyebrow)}>Content</p>
+                <h1 {...stylex.attrs(styles.pageHeading)}>Pages</h1>
+                <p {...stylex.attrs(common.muted)}>
+                  Draft, preview and publish the pages on your site.
+                </p>
+              </div>
+              <div {...stylex.attrs(styles.headerActions)}>
+                <Show when={p.isAdmin}>
+                  <PackageInstall onInstalled={p.onInstalled} />
+                </Show>
+                <button
+                  {...stylex.attrs(common.button, common.primary, styles.newPage)}
+                  disabled={!p.paths.length}
+                  onClick={() => openCreate()}
                 >
-                  {(path) => <option value={path}>{path}</option>}
-                </For>
-              </select>
-            </label>
-            <label {...stylex.attrs(common.label)}>
-              URL segment
-              <input
-                {...stylex.attrs(common.control)}
-                name="segment"
-                required={parent() !== "/" || p.pages.some((page) => page.slug === "/")}
-                pattern="[A-Za-z0-9_\-]+"
-                placeholder="about"
-                value={segment()}
-                onInput={(e) => setSegment(e.currentTarget.value)}
-              />
-            </label>
-            <p>
-              Path preview:{" "}
-              <code {...stylex.attrs(styles.preview)}>{joinPath(parent(), segment())}</code>
-            </p>
-            <Show when={!p.pages.some((page) => page.slug === "/")}>
-              <p {...stylex.attrs(common.muted)}>
-                For a homepage, choose / and leave the segment empty.
-              </p>
-            </Show>
-            <label {...stylex.attrs(common.label)}>
-              Template
-              <select {...stylex.attrs(common.control)} name="template_id" required>
-                <For each={p.templates}>{(t) => <option value={t.id}>{t.name}</option>}</For>
-              </select>
-            </label>
-            {error() && <ErrorAlert message={error()} screen="Pages: new page dialog" />}
-            <footer {...stylex.attrs(styles.footer)}>
-              <button
-                {...stylex.attrs(common.button)}
-                type="button"
-                onClick={() => setCreating(false)}
-              >
-                Cancel
-              </button>
-              <button {...stylex.attrs(common.button, common.primary)} disabled={busy()}>
-                {busy() ? "Creating…" : "Create page"}
-              </button>
-            </footer>
-          </form>
-        </div>
+                  New page
+                </button>
+              </div>
+            </header>
+            <div {...stylex.attrs(styles.table)}>
+              <div {...stylex.attrs(styles.treeRow, styles.tableHead)}>
+                <span>Page</span>
+                <span>Status</span>
+                <span>Revision</span>
+                <span>Actions</span>
+              </div>
+              <ul {...stylex.attrs(styles.treeList)} aria-label="Page tree">
+                <PageTreeRows
+                  node={tree()}
+                  level={0}
+                  isAdmin={p.isAdmin}
+                  schedules={p.schedules}
+                  expanded={expanded()}
+                  onToggle={(path) => {
+                    const next = new Set(expanded());
+                    if (next.has(path)) next.delete(path);
+                    else next.add(path);
+                    setExpanded(next);
+                  }}
+                  onChoose={p.onChoose}
+                  onAdd={openCreate}
+                />
+              </ul>
+            </div>
+          </>
+        }
+      >
+        {(data) => (
+          <WorkQueue
+            data={data()}
+            onChoose={p.onChoose}
+            onWebhooks={p.onWebhooks}
+            onRefresh={p.onInstalled}
+            onCreate={() => openCreate()}
+            canCreate={!!p.paths.length}
+          />
+        )}
       </Show>
+      <dialog
+        {...stylex.attrs(common.dialog)}
+        aria-labelledby="new-page-heading"
+        ref={(element) => {
+          createDialog = element;
+        }}
+        onCancel={(e) => {
+          if (busy()) e.preventDefault();
+        }}
+        onClose={() => {
+          createDialog.querySelector("form")?.reset();
+          setSegment("");
+          setParent("/");
+        }}
+      >
+        <form onSubmit={submit}>
+          <p {...stylex.attrs(common.eyebrow)}>New page</p>
+          <h2 id="new-page-heading" {...stylex.attrs(common.heading)}>
+            Start with the basics
+          </h2>
+          <label {...stylex.attrs(common.label)}>
+            Title
+            <input {...stylex.attrs(common.control)} name="title" required autofocus />
+          </label>
+          <label {...stylex.attrs(common.label)}>
+            Parent
+            <select
+              {...stylex.attrs(common.control)}
+              name="parent"
+              value={parent()}
+              onChange={(e) => setParent(e.currentTarget.value)}
+            >
+              <For
+                each={[
+                  ...new Set([...pageParentPaths(p.pages), ...p.paths, ...p.paths.map(parentPath)]),
+                ].sort()}
+              >
+                {(path) => <option value={path}>{path}</option>}
+              </For>
+            </select>
+          </label>
+          <label {...stylex.attrs(common.label)}>
+            URL segment
+            <input
+              {...stylex.attrs(common.control)}
+              name="segment"
+              required={parent() !== "/" || p.pages.some((page) => page.slug === "/")}
+              pattern="[A-Za-z0-9_\-]+"
+              placeholder="about"
+              value={segment()}
+              onInput={(e) => setSegment(e.currentTarget.value)}
+            />
+          </label>
+          <p>
+            Path preview:{" "}
+            <code {...stylex.attrs(styles.preview)}>{joinPath(parent(), segment())}</code>
+          </p>
+          <Show when={!p.pages.some((page) => page.slug === "/")}>
+            <p {...stylex.attrs(common.muted)}>
+              For a homepage, choose / and leave the segment empty.
+            </p>
+          </Show>
+          <label {...stylex.attrs(common.label)}>
+            Template
+            <select {...stylex.attrs(common.control)} name="template_id" required>
+              <For each={p.templates}>{(t) => <option value={t.id}>{t.name}</option>}</For>
+            </select>
+          </label>
+          {error() && <ErrorAlert message={error()} screen="Pages: new page dialog" />}
+          <footer {...stylex.attrs(styles.footer)}>
+            <button
+              {...stylex.attrs(common.button)}
+              type="button"
+              disabled={busy()}
+              onClick={() => createDialog.close()}
+            >
+              Cancel
+            </button>
+            <button {...stylex.attrs(common.button, common.primary)} disabled={busy()}>
+              {busy() ? "Creating…" : "Create page"}
+            </button>
+          </footer>
+        </form>
+      </dialog>
     </section>
   );
 }

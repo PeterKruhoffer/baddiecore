@@ -9,7 +9,6 @@ import { BlockRenderer, blocksInTemplateOrder } from "../components/Renderer";
 import { draftLinks } from "../lib/fields";
 
 const styles = stylex.create({
-  layout: { padding: { default: 24, "@media (max-width: 720px)": 16 } },
   header: {
     display: "flex",
     alignItems: "center",
@@ -24,7 +23,6 @@ const styles = stylex.create({
   },
   queue: { display: "grid", alignContent: "start", gap: 8 },
   item: { display: "grid", gap: 8, textAlign: "left", padding: 16 },
-  selected: { backgroundColor: "#eff6ff", borderColor: "#2563eb", color: "#1d4ed8" },
   detail: {
     display: "grid",
     gridTemplateColumns: { default: "minmax(0, 1fr) 280px", "@media (max-width: 1200px)": "1fr" },
@@ -33,19 +31,10 @@ const styles = stylex.create({
   decision: {
     borderTopWidth: 1,
     borderTopStyle: "solid",
-    borderTopColor: "#dce2ea",
+    borderTopColor: "var(--line)",
     paddingTop: 20,
   },
-  meta: { fontSize: 12, color: "#64748b", overflowWrap: "anywhere" },
-  card: {
-    padding: 20,
-    minWidth: 0,
-    backgroundColor: "#fff",
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: "#dce2ea",
-    borderRadius: 4,
-  },
+  meta: { fontSize: 12, color: "var(--muted)", overflowWrap: "anywhere" },
   actions: { display: "flex", gap: 10, flexWrap: "wrap", marginTop: 14 },
   filters: { display: "flex", gap: 8, flexWrap: "wrap", marginBlock: 20 },
   heading: { fontSize: 26, fontWeight: 650, margin: "0 0 8px" },
@@ -54,7 +43,7 @@ const styles = stylex.create({
     marginTop: 15,
     borderWidth: 1,
     borderStyle: "solid",
-    borderColor: "#e2e8f0",
+    borderColor: "var(--line)",
     overflow: "hidden",
   },
   data: { overflow: "auto", maxHeight: 400 },
@@ -62,6 +51,7 @@ const styles = stylex.create({
 
 export function ReviewOverview(p: {
   reviews: Review[];
+  single?: boolean;
   /** Resolves page fields in previews, since reviews are not published yet. */
   pages: Page[];
   role: Role;
@@ -94,41 +84,44 @@ export function ReviewOverview(p: {
     }
   }
   return (
-    <section {...stylex.attrs(styles.layout)}>
-      <header {...stylex.attrs(styles.header)}>
-        <div>
-          <h1 {...stylex.attrs(styles.heading)}>Reviews</h1>
-          <p {...stylex.attrs(common.muted)}>
-            Review the submitted snapshot. Approval publishes that exact revision, immediately or at
-            the time the submitter requested.
-          </p>
+    <section {...stylex.attrs(common.screen)}>
+      <Show when={!p.single}>
+        <header {...stylex.attrs(styles.header)}>
+          <div>
+            <p {...stylex.attrs(common.eyebrow)}>Content</p>
+            <h1 {...stylex.attrs(styles.heading)}>Reviews</h1>
+            <p {...stylex.attrs(common.muted)}>
+              Review the submitted snapshot. Approval publishes that exact revision, immediately or
+              at the time the submitter requested.
+            </p>
+          </div>
+          <button
+            {...stylex.attrs(common.button)}
+            disabled={busy()}
+            onClick={() => void p.onRefresh()}
+          >
+            Refresh reviews
+          </button>
+        </header>
+        <div {...stylex.attrs(styles.filters)} role="group" aria-label="Review status">
+          <For each={filters}>
+            {(item) => (
+              <button
+                {...stylex.attrs(common.button, filter() === item.value && common.primary)}
+                aria-pressed={filter() === item.value ? "true" : "false"}
+                disabled={busy()}
+                onClick={() => {
+                  setFilter(item.value);
+                  setError("");
+                }}
+              >
+                {item.label} (
+                {p.reviews.filter((r) => item.value === "all" || r.status === item.value).length})
+              </button>
+            )}
+          </For>
         </div>
-        <button
-          {...stylex.attrs(common.button)}
-          disabled={busy()}
-          onClick={() => void p.onRefresh()}
-        >
-          Refresh reviews
-        </button>
-      </header>
-      <div {...stylex.attrs(styles.filters)} role="group" aria-label="Review status">
-        <For each={filters}>
-          {(item) => (
-            <button
-              {...stylex.attrs(common.button, filter() === item.value && common.primary)}
-              aria-pressed={filter() === item.value ? "true" : "false"}
-              disabled={busy()}
-              onClick={() => {
-                setFilter(item.value);
-                setError("");
-              }}
-            >
-              {item.label} (
-              {p.reviews.filter((r) => item.value === "all" || r.status === item.value).length})
-            </button>
-          )}
-        </For>
-      </div>
+      </Show>
       <Show when={error()}>
         <ErrorAlert message={error()} screen="Reviews" />
       </Show>
@@ -139,36 +132,38 @@ export function ReviewOverview(p: {
             : "No submissions yet. Open a page and choose Submit for review."}
         </p>
       </Show>
-      <div {...stylex.attrs(styles.workspace)}>
-        <nav {...stylex.attrs(styles.queue)} aria-label="Submissions">
-          <For each={visible()}>
-            {(review) => (
-              <button
-                {...stylex.attrs(
-                  common.button,
-                  styles.item,
-                  current()?.id === review.id && styles.selected,
-                )}
-                aria-pressed={current()?.id === review.id ? "true" : "false"}
-                disabled={busy()}
-                onClick={() => {
-                  setSelected(review.id);
-                  setError("");
-                }}
-              >
-                <strong>{review.content.page.title}</strong>
-                <code>{review.content.page.slug}</code>
-                <small {...stylex.attrs(styles.meta)}>
-                  Revision {review.content.page.revision} · Submitted by {review.submitted_by}
-                  {review.publish_at ? ` · Publish ${formatTime(review.publish_at)}` : ""}
-                </small>
-              </button>
-            )}
-          </For>
-        </nav>
+      <div {...stylex.attrs(!p.single && styles.workspace)}>
+        <Show when={!p.single}>
+          <nav {...stylex.attrs(styles.queue)} aria-label="Submissions">
+            <For each={visible()}>
+              {(review) => (
+                <button
+                  {...stylex.attrs(
+                    common.button,
+                    styles.item,
+                    current()?.id === review.id && common.selected,
+                  )}
+                  aria-pressed={current()?.id === review.id ? "true" : "false"}
+                  disabled={busy()}
+                  onClick={() => {
+                    setSelected(review.id);
+                    setError("");
+                  }}
+                >
+                  <strong>{review.content.page.title}</strong>
+                  <code>{review.content.page.slug}</code>
+                  <small {...stylex.attrs(styles.meta)}>
+                    Revision {review.content.page.revision} · Submitted by {review.submitted_by}
+                    {review.publish_at ? ` · Publish ${formatTime(review.publish_at)}` : ""}
+                  </small>
+                </button>
+              )}
+            </For>
+          </nav>
+        </Show>
         <For each={current() ? [current()!] : []}>
           {(review) => (
-            <article {...stylex.attrs(styles.card)}>
+            <article {...stylex.attrs(common.panel)}>
               <h2 {...stylex.attrs(common.heading)}>{review.content.page.title}</h2>
               <p>
                 <code>{review.content.page.slug}</code> · Revision {review.content.page.revision} ·{" "}

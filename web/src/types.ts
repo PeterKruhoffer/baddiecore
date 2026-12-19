@@ -108,6 +108,7 @@ export interface Seo {
 }
 export interface Bootstrap {
   pages: Page[];
+  recent_edits: [pageId: string, editedAt: number][];
   templates: Template[];
   components: ComponentDef[];
   access: Access;

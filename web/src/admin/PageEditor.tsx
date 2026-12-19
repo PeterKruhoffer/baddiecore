@@ -14,13 +14,13 @@ import type {
   Template,
 } from "../types";
 import { formatTime, localInputSeconds, localInputValue, timeZone } from "../lib/time";
-import { BlockRenderer, blocksInTemplateOrder } from "../components/Renderer";
+import { PagePreview } from "./PagePreview";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import { joinPath, pageParentPaths, parentPath, pathSegment } from "./pageTree";
 import { FieldInput } from "./FieldInput";
 import { MediaField } from "./MediaLibrary";
-import { draftLinks, emptyFields } from "../lib/fields";
+import { emptyFields } from "../lib/fields";
 import { PageHistory } from "./PageHistory";
 const styles = stylex.create({
   editor: {
@@ -34,7 +34,7 @@ const styles = stylex.create({
     backgroundColor: "#fff",
     borderBottomWidth: 1,
     borderBottomStyle: "solid",
-    borderBottomColor: "#dce2ea",
+    borderBottomColor: "var(--line)",
     display: "flex",
     justifyContent: "space-between",
     alignItems: "center",
@@ -49,7 +49,7 @@ const styles = stylex.create({
     boxShadow: { default: "none", ":focus": "none" },
   },
   title: { fontSize: 24, fontWeight: 650, width: "min(320px, 100%)" },
-  slug: { fontSize: 12, color: "#64748b", display: "block", overflowWrap: "anywhere" },
+  slug: { fontSize: 12, color: "var(--muted)", display: "block", overflowWrap: "anywhere" },
   previewNotice: {
     margin: "12px 20px 0",
     display: "flex",
@@ -75,40 +75,38 @@ const styles = stylex.create({
     flex: 1,
   },
   side: {
-    backgroundColor: "#f5f7fa",
+    backgroundColor: "var(--surface)",
     padding: 20,
     borderRightWidth: 1,
     borderRightStyle: "solid",
-    borderRightColor: "#dce2ea",
+    borderRightColor: "var(--line)",
     overflow: { default: "auto", "@media (max-width: 1050px)": "visible" },
   },
   sideHeading: { fontSize: 16, fontWeight: 650, margin: "0 0 12px" },
   region: {
     borderTopWidth: 1,
     borderTopStyle: "solid",
-    borderTopColor: "#dce2ea",
+    borderTopColor: "var(--line)",
     padding: "15px 0",
   },
   between: { display: "flex", justifyContent: "space-between" },
-  small: { color: "#64748b" },
-  blockRow: { display: "flex", backgroundColor: "#f8fafc", gap: 4 },
+  small: { color: "var(--muted)" },
+  blockRow: { display: "flex", backgroundColor: "var(--surface)", gap: 4 },
   blockMain: { flex: 1, textAlign: "left" },
-  selectedButton: { backgroundColor: "#eff6ff", color: "#1d4ed8", borderColor: "#2563eb" },
   block: {
     margin: "10px 0",
     backgroundColor: "#fff",
     borderWidth: 1,
     borderStyle: "solid",
-    borderColor: "#dce2ea",
-    borderRadius: 4,
+    borderColor: "var(--line)",
+    borderRadius: 8,
     overflow: "hidden",
   },
-  selectedBlock: { borderColor: "#2563eb" },
+  selectedBlock: { borderColor: "var(--accent)" },
   fields: { padding: "4px 16px 14px" },
-  settings: { backgroundColor: "#fff", padding: 14, borderRadius: 4, marginBottom: 20 },
+  settings: { backgroundColor: "#fff", padding: 14, borderRadius: 8, marginBottom: 20 },
   summary: { cursor: "pointer", fontWeight: 600 },
   contentOnly: { gridTemplateColumns: "1fr" },
-  hidden: { display: "none" },
   tabs: { display: "flex", gap: 6, backgroundColor: "#fff", padding: "8px 20px" },
   footer: {
     display: "flex",
@@ -118,54 +116,17 @@ const styles = stylex.create({
     padding: "12px 20px",
     backgroundColor: "#fff",
     fontSize: 12,
-    color: "#64748b",
+    color: "var(--muted)",
     borderTopWidth: 1,
     borderTopStyle: "solid",
-    borderTopColor: "#dce2ea",
+    borderTopColor: "var(--line)",
   },
   metadata: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, margin: "24px 0" },
   metadataValue: { margin: 0, overflowWrap: "anywhere" },
   review: { marginTop: 16 },
-  canvasWrap: {
-    overflow: { default: "auto", "@media (max-width: 1050px)": "visible" },
-    backgroundColor: "#f1f5f9",
-    padding: "0 20px 30px",
-  },
-  tools: {
-    height: 48,
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    fontSize: 12,
-  },
-  activeTool: { backgroundColor: "#eff6ff", color: "#1d4ed8", borderColor: "#2563eb" },
-  canvas: {
-    maxWidth: 920,
-    minHeight: "calc(100% - 40px)",
-    margin: "auto",
-    backgroundColor: "#fff",
-    boxShadow: "0 2px 10px #0f172a0d",
-  },
-  mobile: { maxWidth: 390 },
-  preview: {
-    outlineWidth: 2,
-    outlineStyle: "solid",
-    cursor: "pointer",
-    outlineColor: { default: "transparent", ":hover": "#2563eb" },
-    outlineOffset: -2,
-  },
-  previewSelected: { outlineColor: "#2563eb" },
-  previewHidden: { opacity: 0.5 },
-  hiddenLabel: {
-    margin: 0,
-    padding: "4px 8px",
-    fontSize: 12,
-    backgroundColor: "#fef3c7",
-    color: "#92400e",
-  },
   blockStatus: { display: "flex", alignItems: "center", gap: 6, padding: "6px 8px" },
-  pathHelp: { fontSize: 12, lineHeight: 1.45, color: "#64748b" },
-  pathPreview: { overflowWrap: "anywhere", color: "#2563eb" },
+  pathHelp: { fontSize: 12, lineHeight: 1.45, color: "var(--muted)" },
+  pathPreview: { overflowWrap: "anywhere", color: "var(--accent)" },
   when: { borderWidth: 0, padding: 0, margin: "0 0 16px", display: "grid", gap: 8 },
   choice: { display: "flex", gap: 8, alignItems: "center", fontSize: 13 },
   hint: { fontWeight: 400 },
@@ -206,7 +167,6 @@ export function PageEditor(p: Props) {
     untrack(() => p.initialBlockId) ?? page.blocks[0]?.id,
   );
   const [experience, setExperience] = createSignal(true);
-  const [mobile, setMobile] = createSignal(false);
   const [busy, setBusy] = createSignal("");
   const [error, setError] = createSignal("");
   const [dirty, setDirty] = createSignal(false);
@@ -456,14 +416,14 @@ export function PageEditor(p: Props) {
       </header>
       <div {...stylex.attrs(styles.tabs)} role="group" aria-label="Editing mode">
         <button
-          {...stylex.attrs(common.button, !experience() && styles.activeTool)}
+          {...stylex.attrs(common.button, !experience() && common.selected)}
           aria-pressed={!experience() ? "true" : "false"}
           onClick={() => setExperience(false)}
         >
           Content
         </button>
         <button
-          {...stylex.attrs(common.button, experience() && styles.activeTool)}
+          {...stylex.attrs(common.button, experience() && common.selected)}
           aria-pressed={experience() ? "true" : "false"}
           onClick={() => setExperience(true)}
         >
@@ -715,7 +675,7 @@ export function PageEditor(p: Props) {
                             {...stylex.attrs(
                               common.button,
                               styles.blockMain,
-                              selected() === id && styles.selectedButton,
+                              selected() === id && common.selected,
                             )}
                             draggable="true"
                             onDragStart={() => (dragged = id)}
@@ -873,70 +833,16 @@ export function PageEditor(p: Props) {
             }}
           />
         </aside>
-        <main {...stylex.attrs(styles.canvasWrap, !experience() && styles.hidden)}>
-          <div {...stylex.attrs(styles.tools)}>
-            <span>Live preview</span>
-            <div>
-              <button
-                {...stylex.attrs(common.button, !mobile() && styles.activeTool)}
-                aria-pressed={!mobile() ? "true" : "false"}
-                onClick={() => setMobile(false)}
-              >
-                Desktop
-              </button>
-              <button
-                {...stylex.attrs(common.button, mobile() && styles.activeTool)}
-                aria-pressed={mobile() ? "true" : "false"}
-                onClick={() => setMobile(true)}
-              >
-                Mobile
-              </button>
-            </div>
-          </div>
-          <div
-            {...stylex.attrs(styles.canvas, mobile() && styles.mobile)}
-            onClick={(e) => {
-              if ((e.target as HTMLElement).closest("a")) e.preventDefault();
-            }}
-          >
-            <For each={blocksInTemplateOrder(draft().blocks, template()?.regions ?? [])}>
-              {(block) => {
-                const def = untrack(() => p.components.find((c) => c.id === block.component_id));
-                return (
-                  <Show when={def}>
-                    {(d) => (
-                      <div
-                        {...stylex.attrs(
-                          styles.preview,
-                          selected() === block.id && styles.previewSelected,
-                          block.hidden && styles.previewHidden,
-                        )}
-                        onClick={() => setSelected(block.id)}
-                      >
-                        <Show when={block.hidden}>
-                          <p {...stylex.attrs(styles.hiddenLabel)}>Hidden from the live site</p>
-                        </Show>
-                        <BlockRenderer
-                          block={block}
-                          definition={d()}
-                          media={p.media}
-                          links={draftLinks(p.pages)}
-                        />
-                      </div>
-                    )}
-                  </Show>
-                );
-              }}
-            </For>
-            <Show when={!draft().blocks.length}>
-              <div>
-                <p {...stylex.attrs(common.eyebrow)}>Empty canvas</p>
-                <h2>Add your first component</h2>
-                <p>Use a region on the left to begin.</p>
-              </div>
-            </Show>
-          </div>
-        </main>
+        <PagePreview
+          page={draft()}
+          template={template()}
+          pages={p.pages}
+          components={p.components}
+          media={p.media}
+          selected={selected()}
+          onSelect={setSelected}
+          visible={experience()}
+        />
       </div>
       <footer {...stylex.attrs(styles.footer)}>
         <span role="status">

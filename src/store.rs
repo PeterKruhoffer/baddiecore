@@ -45,6 +45,11 @@ pub(crate) fn save_pages(db: &mut Locked<'_>, pages: &[Page]) -> Result<()> {
         };
         db.exec_drop(statement, (&page.slug, json(page)?, &page.id))
             .map_err(constraint_error)?;
+        db.exec_drop(
+            "INSERT INTO draft_edits(page_id,edited_at) VALUES(?,UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE edited_at=UNIX_TIMESTAMP()",
+            (&page.id,),
+        )
+        .map_err(db_error)?;
     }
     claim_paths(db, pages)
 }

@@ -133,6 +133,7 @@ export function bootstrap(role: Role = "admin"): Bootstrap {
   ];
   return {
     pages,
+    recent_edits: [],
     templates,
     components,
     access: { id: "test-user", role, paths: ["/"] },

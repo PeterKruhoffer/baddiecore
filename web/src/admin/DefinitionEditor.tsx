@@ -14,9 +14,6 @@ import { defaultRichTextFeatures, richTextFeatures } from "../lib/richtext";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 const styles = stylex.create({
-  definition: {
-    padding: { default: "24px 28px", "@media (max-width: 720px)": "25px 16px" },
-  },
   header: {
     display: "flex",
     justifyContent: "space-between",
@@ -35,20 +32,17 @@ const styles = stylex.create({
     gap: 20,
   },
   preview: {
-    backgroundColor: "#fff",
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: "#dce2ea",
-    borderRadius: 4,
-    padding: 20,
+    backgroundColor: "var(--wash)",
+    borderColor: "var(--tint)",
+    overflowWrap: "anywhere",
     alignSelf: "start",
   },
   regionPreview: {
-    backgroundColor: "#eff6ff",
+    backgroundColor: "var(--wash)",
     borderWidth: 1,
     borderStyle: "solid",
-    borderColor: "#bfdbfe",
-    borderRadius: 4,
+    borderColor: "var(--tint)",
+    borderRadius: 8,
     padding: 14,
     margin: "14px 0",
   },
@@ -57,17 +51,9 @@ const styles = stylex.create({
     backgroundColor: "#fff",
     padding: 8,
     marginTop: 6,
-    borderRadius: 4,
+    borderRadius: 8,
   },
-  small: { color: "#64748b", fontSize: 12, lineHeight: 1.6 },
-  panel: {
-    backgroundColor: "#fff",
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: "#dce2ea",
-    borderRadius: 4,
-    padding: 24,
-  },
+  small: { color: "var(--muted)", fontSize: 12, lineHeight: 1.6 },
   row: {
     display: "grid",
     gridTemplateColumns: {
@@ -86,16 +72,16 @@ const styles = stylex.create({
     borderWidth: 0,
     borderTopWidth: 1,
     borderTopStyle: "solid",
-    borderTopColor: "#dce2ea",
+    borderTopColor: "var(--line)",
     marginTop: 25,
   },
   legend: { fontSize: 18, fontWeight: 650 },
   rule: {
-    backgroundColor: "#f8fafc",
+    backgroundColor: "var(--surface)",
     borderWidth: 1,
     borderStyle: "solid",
-    borderColor: "#dce2ea",
-    borderRadius: 4,
+    borderColor: "var(--line)",
+    borderRadius: 8,
     padding: 16,
     margin: "14px 0",
   },
@@ -207,7 +193,7 @@ export function DefinitionEditor(p: Props) {
     }
   }
   return (
-    <section {...stylex.attrs(styles.definition)}>
+    <section {...stylex.attrs(common.screen)}>
       <header {...stylex.attrs(styles.header)}>
         <div>
           <p {...stylex.attrs(common.eyebrow)}>Site model</p>
@@ -250,7 +236,7 @@ export function DefinitionEditor(p: Props) {
         </div>
       </header>
       <div {...stylex.attrs(styles.layout)}>
-        <form id="definition-form" {...stylex.attrs(styles.panel)} onSubmit={submit} inert={busy()}>
+        <form id="definition-form" {...stylex.attrs(common.panel)} onSubmit={submit} inert={busy()}>
           <div {...stylex.attrs(styles.row)}>
             <label {...stylex.attrs(common.label)}>
               Name
@@ -299,7 +285,7 @@ export function DefinitionEditor(p: Props) {
           </footer>
         </form>
         <aside
-          {...stylex.attrs(styles.preview)}
+          {...stylex.attrs(common.panel, styles.preview)}
           aria-label={p.kind === "templates" ? "Structure preview" : "Component summary"}
         >
           <Show

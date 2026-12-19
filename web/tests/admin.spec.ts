@@ -158,9 +158,34 @@ async function openWorkspace(page: BrowserPage, data: Bootstrap = bootstrap()) {
     return route.fulfill({ status: 500, json: { error: `Unexpected test request: ${url}` } });
   });
   await page.goto("/admin");
+  await expect(page.getByRole("heading", { name: "Work queue" })).toBeVisible();
+  if (!(await page.getByRole("navigation", { name: "Content navigation" }).isVisible())) {
+    await page.getByRole("button", { name: "Navigation", exact: true }).click();
+  }
+  await page.getByRole("button", { name: /^All pages/ }).click();
   await expect(page.getByRole("heading", { name: "Pages", exact: true })).toBeVisible();
   return { data, writes, failures };
 }
+
+test("queue decisions return the submitted page to drafts without hiding newer edits", async ({
+  page,
+}) => {
+  const data = bootstrap();
+  data.pages[1].revision++;
+  await openWorkspace(page, data);
+  await page.getByRole("button", { name: "Work queue" }).click();
+  const queue = page.getByRole("main");
+  await expect(queue.getByRole("button", { name: /Drafts 1/ })).toBeVisible();
+  await expect(queue.getByRole("button", { name: /Team .*Edit$/ })).toBeVisible();
+  await queue.getByRole("button", { name: /Home .*Review$/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: /Feedback/ }).fill("Please shorten the title");
+  await dialog.getByRole("button", { name: "Request changes" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(queue.getByRole("button", { name: /Drafts 2/ })).toBeVisible();
+  await queue.getByRole("button", { name: /Home .*Changes requested/ }).click();
+  await expect(page.getByLabel("Page title")).toHaveValue("Home");
+});
 
 const history = [
   {
