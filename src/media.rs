@@ -23,7 +23,8 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::{
-    ApiError, AppState, Component, ComponentId, Content, FieldKind, Json, Page, Result, auth,
+    ApiError, AppState, Component, ComponentId, Content, FieldKind, Json, Page, Result, Template,
+    TemplateId, auth,
     db::{db_error, json, load_all, parse},
     schedule, workflow,
 };
@@ -194,16 +195,18 @@ fn is_avif(bytes: &[u8]) -> bool {
         .any(|brand| brand == b"avif" || brand == b"avis")
 }
 
-/// Media IDs that `page` references: its social image and its blocks' media
-/// fields, group items included. Values that are not media IDs are skipped;
+/// Media IDs that `page` references: its social image, and the media fields of
+/// its blocks and of `page_fields`, its template's page fields, group items included. Values that are not media IDs are skipped;
 /// validation reports them.
 pub(crate) fn referenced(
     page: &Page,
+    page_fields: &[crate::Field],
     components: &HashMap<ComponentId, Component>,
 ) -> Vec<MediaId> {
-    let blocks = crate::definitions::values_of_kind(page, components, FieldKind::Media)
-        .into_iter()
-        .filter_map(MediaId::parse);
+    let blocks =
+        crate::definitions::values_of_kind(page, page_fields, components, FieldKind::Media)
+            .into_iter()
+            .filter_map(MediaId::parse);
     page.seo.image.clone().into_iter().chain(blocks).collect()
 }
 
@@ -339,9 +342,16 @@ fn users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<String>> {
         .into_iter()
         .map(|component| (component.id.clone(), component))
         .collect();
+    let templates: HashMap<TemplateId, Template> = load_all::<Template>(db, "templates")?
+        .into_iter()
+        .map(|template| (template.id.clone(), template))
+        .collect();
     let mut users = BTreeSet::new();
     for page in load_all::<Page>(db, "pages")? {
-        if referenced(&page, &components).contains(id) {
+        let page_fields = templates
+            .get(&page.template_id)
+            .map_or(&[][..], |t| &t.fields);
+        if referenced(&page, page_fields, &components).contains(id) {
             users.insert(page.slug.into());
         }
     }

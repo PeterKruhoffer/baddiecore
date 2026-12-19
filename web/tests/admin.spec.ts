@@ -142,6 +142,19 @@ async function openWorkspace(page: BrowserPage, data: Bootstrap = bootstrap()) {
         },
       });
     }
+    if (url === "/api/admin/pages" && req.method() === "POST") {
+      const created = {
+        ...body,
+        id: "new",
+        aliases: [],
+        blocks: [],
+        seo: { title: "", description: "", image: null },
+        revision: 1,
+        published_revision: null,
+      } as Page;
+      data.pages.push(created);
+      return route.fulfill({ status: 201, json: created });
+    }
     if (url === "/api/admin/templates" && req.method() === "POST") {
       const template = { ...body, id: "campaign" } as Template;
       data.templates.push(template);
@@ -1384,4 +1397,60 @@ test("admins see recent webhook deliveries and which ones are failing", async ({
   await expect(rows.nth(0)).toContainText("HTTP 503 after 3 attempts. Retrying");
   await expect(rows.nth(1)).toContainText("Delivered");
   await capture(page, "webhook-log");
+});
+
+test("templates define page fields that editors fill in and save with the draft", async ({
+  page,
+}) => {
+  const data = bootstrap();
+  data.templates[0].fields = [
+    { name: "date", label: "Date", kind: "date", required: true },
+    { name: "teaser", label: "Teaser", kind: "textarea", required: false },
+    { name: "sort_order", label: "Sort order", kind: "number", required: false },
+  ];
+  const state = await openWorkspace(page, data);
+  // A new page asks only for the template's required page fields.
+  await page.getByRole("button", { name: "New page", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Title", exact: true }).fill("Nyheder");
+  await dialog.getByRole("textbox", { name: "URL segment", exact: true }).fill("news");
+  await expect(dialog.getByRole("textbox", { name: "Teaser" })).toHaveCount(0);
+  await dialog.getByLabel("Date *").fill("2026-12-19");
+  await capture(page, "new-page-required-fields");
+  await dialog.getByRole("button", { name: "Create page", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(state.writes.find((w) => w.url === "/api/admin/pages")?.body).toEqual({
+    title: "Nyheder",
+    slug: "/news",
+    template_id: "landing",
+    fields: { date: "2026-12-19" },
+  });
+
+  await page.getByRole("button", { name: "Team", exact: true }).click();
+  await page.getByRole("textbox", { name: "Teaser", exact: true }).fill("Mød holdet bag sitet");
+  await page.getByRole("spinbutton", { name: "Sort order", exact: true }).fill("3");
+  await capture(page, "page-fields");
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(page.getByText("Saved draft · Revision 5", { exact: true })).toBeVisible();
+  expect(state.writes.find((w) => w.url === "/api/admin/pages/team")?.body.fields).toEqual({
+    teaser: "Mød holdet bag sitet",
+    sort_order: 3,
+  });
+
+  await page.getByRole("button", { name: "Templates", exact: true }).click();
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("Article");
+  const pageFields = page.getByRole("group", { name: "Page fields", exact: true });
+  await pageFields.getByRole("button", { name: "Add field", exact: true }).click();
+  await pageFields.getByRole("textbox", { name: "Key", exact: true }).fill("date");
+  await pageFields.getByRole("textbox", { name: "Label", exact: true }).fill("Date");
+  await pageFields.getByRole("combobox", { name: "Type", exact: true }).selectOption("date");
+  await expect(page.getByRole("complementary", { name: "Structure preview" })).toContainText(
+    "Date · date",
+  );
+  await capture(page, "template-page-fields");
+  await page.getByRole("button", { name: "Save template", exact: true }).first().click();
+  const saved = state.writes.find((w) => w.url === "/api/admin/templates");
+  expect(saved?.body.fields).toEqual([
+    { name: "date", label: "Date", kind: "date", required: false },
+  ]);
 });

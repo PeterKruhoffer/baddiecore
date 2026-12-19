@@ -3,7 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import { createRequest } from "../lib/resource";
 import { api, ApiError } from "../lib/api";
 import { setDiagnosticsContext } from "../lib/diagnostics";
-import type { Bootstrap, ComponentDef, Page, Schedule, Template } from "../types";
+import type { Bootstrap, ComponentDef, Fields, Media, Page, Schedule, Template } from "../types";
 import { Icon } from "./Icon";
 import { WorkQueue } from "./WorkQueue";
 import "./desk.css";
@@ -20,6 +20,7 @@ import { MediaLibrary } from "./MediaLibrary";
 import { Webhooks } from "./Webhooks";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
+import { FieldInput } from "./FieldInput";
 import {
   buildPageTree,
   joinPath,
@@ -473,6 +474,8 @@ export function AdminApp() {
                               pages={d().pages}
                               schedules={d().schedules}
                               templates={d().templates}
+                              media={d().media}
+                              onMediaUploaded={refresh}
                               paths={d().access.role === "editor" ? d().access.paths : ["/"]}
                               isAdmin={d().access.role === "admin"}
                               onInstalled={refresh}
@@ -566,15 +569,22 @@ function PageHome(p: {
   pages: Page[];
   schedules: Schedule[];
   templates: Template[];
+  media: Media[];
+  onMediaUploaded: () => Promise<void>;
   paths: string[];
   isAdmin: boolean;
   onInstalled: () => Promise<void>;
   onChoose: (id: string) => void;
-  onCreate: (v: Pick<Page, "title" | "slug" | "template_id">) => Promise<void>;
+  onCreate: (v: Pick<Page, "title" | "slug" | "template_id" | "fields">) => Promise<void>;
 }) {
   let createDialog!: HTMLDialogElement;
   const [parent, setParent] = createSignal("/");
   const [segment, setSegment] = createSignal("");
+  const [templateId, setTemplateId] = createSignal("");
+  const [fields, setFields] = createSignal<Fields>({});
+  const chosenTemplate = () => p.templates.find((t) => t.id === templateId()) ?? p.templates[0];
+  // A page cannot be saved without its required page fields, so the dialog asks for them.
+  const requiredFields = () => chosenTemplate()?.fields?.filter((f) => f.required) ?? [];
   const [error, setError] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [expanded, setExpanded] = createSignal(untrack(() => new Set(pageParentPaths(p.pages))));
@@ -582,6 +592,8 @@ function PageHome(p: {
   const openCreate = (path = p.paths[0] || "/") => {
     setParent(path);
     setSegment("");
+    setTemplateId("");
+    setFields({});
     setError("");
     createDialog.showModal();
   };
@@ -596,6 +608,7 @@ function PageHome(p: {
         title: String(form.get("title")),
         slug: joinPath(String(form.get("parent")), String(form.get("segment"))),
         template_id: String(form.get("template_id")),
+        fields: fields(),
       });
       createDialog.close();
     } catch (e) {
@@ -734,10 +747,39 @@ function PageHome(p: {
           </Show>
           <label {...stylex.attrs(common.label)}>
             Template
-            <select {...stylex.attrs(common.control)} name="template_id" required>
+            <select
+              {...stylex.attrs(common.control)}
+              name="template_id"
+              required
+              value={chosenTemplate()?.id ?? ""}
+              onChange={(e) => {
+                setTemplateId(e.currentTarget.value);
+                setFields({});
+              }}
+            >
               <For each={p.templates}>{(t) => <option value={t.id}>{t.name}</option>}</For>
             </select>
           </label>
+          <For each={requiredFields().map((field) => field.name)}>
+            {(name) => {
+              const field = untrack(() => requiredFields().find((f) => f.name === name)!);
+              return (
+                <FieldInput
+                  field={field}
+                  value={fields()[name]}
+                  pages={p.pages}
+                  media={p.media}
+                  onMediaUploaded={p.onMediaUploaded}
+                  onChange={(value) => {
+                    const next = { ...fields() };
+                    if (value === undefined) delete next[name];
+                    else next[name] = value;
+                    setFields(next);
+                  }}
+                />
+              );
+            }}
+          </For>
           {error() && <ErrorAlert message={error()} screen="Pages: new page dialog" />}
           <footer {...stylex.attrs(styles.footer)}>
             <button

@@ -99,6 +99,8 @@ struct PageDraft {
     blocks: Vec<BlockDraft>,
     #[serde(default, skip_serializing_if = "Seo::is_empty")]
     seo: Seo,
+    #[serde(default, skip_serializing_if = "Fields::is_empty")]
+    fields: Fields,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -132,6 +134,7 @@ impl From<&Page> for PageDraft {
                 })
                 .collect(),
             seo: page.seo.clone(),
+            fields: page.fields.clone(),
         }
     }
 }
@@ -156,6 +159,7 @@ impl PageDraft {
                 })
                 .collect(),
             seo: self.seo,
+            fields: self.fields,
             revision,
             published_revision,
         }
@@ -1004,6 +1008,7 @@ mod tests {
                 hidden: false,
             }],
             seo: Seo::default(),
+            fields: BTreeMap::new(),
         };
         let text = String::from_utf8(yaml("page", &draft).unwrap()).unwrap();
         assert!(text.find("a: '2'").unwrap() < text.find("z: '1'").unwrap());

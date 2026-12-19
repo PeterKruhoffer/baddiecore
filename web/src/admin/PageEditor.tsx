@@ -326,6 +326,20 @@ export function PageEditor(p: Props) {
       setBusy("");
     }
   }
+  function changePageField(name: string, value: FieldValue | undefined) {
+    const fields = { ...draft().fields };
+    if (value === undefined) delete fields[name];
+    else fields[name] = value;
+    update({ ...draft(), fields });
+  }
+  function changeTemplate(id: string) {
+    // Values of page fields the new template lacks would fail validation on save.
+    const names = new Set(p.templates.find((t) => t.id === id)?.fields?.map((f) => f.name));
+    const fields = Object.fromEntries(
+      Object.entries(draft().fields ?? {}).filter(([name]) => names.has(name)),
+    );
+    update({ ...draft(), template_id: id, fields });
+  }
   function changeField(id: string, name: string, value: FieldValue | undefined) {
     update({
       ...draft(),
@@ -519,6 +533,30 @@ export function PageEditor(p: Props) {
               </div>
             )}
           </Show>
+          <Show when={template()?.fields?.length}>
+            <details {...stylex.attrs(styles.settings)} open>
+              <summary {...stylex.attrs(styles.summary)}>Page fields</summary>
+              {/* Rows follow field names, which keep their identity when bootstrap reloads. */}
+              <For each={template()?.fields?.map((field) => field.name)}>
+                {(name) => {
+                  const field = untrack(() => template()!.fields!.find((f) => f.name === name)!);
+                  return (
+                    <FieldInput
+                      field={field}
+                      value={draft().fields?.[name]}
+                      pages={p.pages}
+                      media={p.media}
+                      onMediaUploaded={p.onMediaUploaded}
+                      onChange={(value) => changePageField(name, value)}
+                    />
+                  );
+                }}
+              </For>
+              <p {...stylex.attrs(styles.pathHelp)}>
+                Listings and menus on the site filter and sort pages by these fields.
+              </p>
+            </details>
+          </Show>
           <details {...stylex.attrs(styles.settings)}>
             <summary {...stylex.attrs(styles.summary)}>Page details · {template()?.name}</summary>
             <label {...stylex.attrs(common.label)}>
@@ -526,7 +564,7 @@ export function PageEditor(p: Props) {
               <select
                 {...stylex.attrs(common.control)}
                 value={draft().template_id}
-                onChange={(e) => update({ ...draft(), template_id: e.currentTarget.value })}
+                onChange={(e) => changeTemplate(e.currentTarget.value)}
               >
                 <For each={p.templates}>{(t) => <option value={t.id}>{t.name}</option>}</For>
               </select>
@@ -827,6 +865,7 @@ export function PageEditor(p: Props) {
                 template_id: content.page.template_id,
                 blocks: structuredClone(content.page.blocks),
                 seo: structuredClone(content.page.seo),
+                fields: structuredClone(content.page.fields ?? {}),
               });
               setSelected(content.page.blocks[0]?.id);
               setError("");

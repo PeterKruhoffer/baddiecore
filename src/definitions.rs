@@ -52,6 +52,8 @@ pub(crate) struct NewTemplate {
     name: String,
     description: String,
     regions: Vec<Region>,
+    #[serde(default)]
+    fields: Vec<Field>,
 }
 
 pub(crate) async fn create_template(
@@ -67,6 +69,7 @@ pub(crate) async fn create_template(
                 name: input.name,
                 description: input.description,
                 regions: input.regions,
+                fields: input.fields,
             };
             validate_template(db, &item)?;
             db.exec_drop(
@@ -309,7 +312,11 @@ impl Definitions {
     /// Loads media referenced under the current component definitions.
     pub(crate) fn load_media(&mut self, db: &mut impl Queryable, pages: &[Page]) -> Result<()> {
         for page in pages {
-            for id in media::referenced(page, &self.components) {
+            let page_fields = self
+                .templates
+                .get(&page.template_id)
+                .map_or(&[][..], |t| &t.fields);
+            for id in media::referenced(page, page_fields, &self.components) {
                 if !self.media.contains_key(&id)
                     && let Some(item) = media::find(db, &id)?
                 {
@@ -341,6 +348,7 @@ impl Definitions {
             .templates
             .get(&page.template_id)
             .ok_or_else(ApiError::not_found)?;
+        validate_fields(&template.fields, &page.fields, self, "")?;
         let mut block_ids = HashSet::new();
         let mut counts: HashMap<&str, usize> = HashMap::new();
         for block in &page.blocks {
@@ -397,23 +405,27 @@ pub(crate) fn visit_values<'f, 'v>(
     }
 }
 
-/// The string values of `kind` fields in `page`'s blocks, group items included,
-/// under `components`. Blocks of unknown components are skipped.
+/// The string values of `kind` fields in `page`'s page fields, defined by
+/// `page_fields`, and in its blocks under `components`, group items included.
+/// Blocks of unknown components are skipped.
 pub(crate) fn values_of_kind<'v>(
     page: &'v Page,
+    page_fields: &[Field],
     components: &HashMap<ComponentId, Component>,
     kind: FieldKind,
 ) -> Vec<&'v str> {
     let mut found = Vec::new();
+    let mut collect = |field: &Field, value: &'v FieldValue| {
+        if field.kind == kind
+            && let Some(text) = value.as_str()
+        {
+            found.push(text);
+        }
+    };
+    visit_values(page_fields, &page.fields, &mut collect);
     for block in &page.blocks {
         if let Some(component) = components.get(&block.component_id) {
-            visit_values(&component.fields, &block.fields, &mut |field, value| {
-                if field.kind == kind
-                    && let Some(text) = value.as_str()
-                {
-                    found.push(text);
-                }
-            });
+            visit_values(&component.fields, &block.fields, &mut collect);
         }
     }
     found
@@ -590,7 +602,26 @@ pub(crate) fn validate_template(db: &mut impl Queryable, item: &Template) -> Res
             require_component(db, id)?;
         }
     }
+    validate_field_definitions(&item.fields, false)?;
+    for field in &item.fields {
+        if !is_page_field_name(&field.name) {
+            return Err(ApiError::bad(format!(
+                "page field {} must be 1–64 lowercase letters, numbers or underscores, starting with a letter",
+                field.name
+            )));
+        }
+    }
     Ok(())
+}
+
+/// Page field names appear in query parameters such as `field.date.gte`, so they
+/// avoid dots and anything that needs escaping.
+fn is_page_field_name(name: &str) -> bool {
+    name.len() <= 64
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
 pub(crate) fn validate_url(value: &str) -> Result<()> {

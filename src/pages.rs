@@ -12,8 +12,8 @@ use mysql::prelude::Queryable;
 use serde::Deserialize;
 
 use crate::{
-    ApiError, AppState, Component, ComponentId, Content, FieldKind, Json, Page, PageId, PageLink,
-    Result, SitePath, TemplateId, auth,
+    ApiError, AppState, Component, ComponentId, Content, FieldKind, Fields, Json, Page, PageId,
+    PageLink, Result, SitePath, TemplateId, auth,
     db::{Locked, constraint_error, db_error, json, load_all, parse, require_page},
     definitions,
     history::{self, Via},
@@ -27,6 +27,9 @@ pub(crate) struct NewPage {
     title: String,
     slug: SitePath,
     template_id: TemplateId,
+    /// Page field values, needed when the template has required page fields.
+    #[serde(default)]
+    fields: Fields,
 }
 pub(crate) async fn create_page(
     State(state): State<AppState>,
@@ -44,6 +47,7 @@ pub(crate) async fn create_page(
                 template_id: input.template_id,
                 blocks: vec![],
                 seo: Default::default(),
+                fields: input.fields,
                 revision: 1,
                 published_revision: None,
             };
@@ -253,9 +257,10 @@ fn remove_block(content: &mut Content, block_id: &str) {
         .filter(|c| content.page.blocks.iter().any(|b| b.component_id == c.id))
         .map(|c| (c.id.clone(), c.clone()))
         .collect();
-    let media: HashSet<media::MediaId> = media::referenced(&content.page, &components)
-        .into_iter()
-        .collect();
+    let media: HashSet<media::MediaId> =
+        media::referenced(&content.page, &content.template.fields, &components)
+            .into_iter()
+            .collect();
     content
         .components
         .retain(|c| components.contains_key(&c.id));
@@ -393,10 +398,14 @@ pub(crate) fn links(db: &mut impl Queryable, content: &Content) -> Result<Vec<Pa
         .iter()
         .map(|c| (c.id.clone(), c.clone()))
         .collect();
-    let ids: BTreeSet<&str> =
-        definitions::values_of_kind(&content.page, &components, FieldKind::Page)
-            .into_iter()
-            .collect();
+    let ids: BTreeSet<&str> = definitions::values_of_kind(
+        &content.page,
+        &content.template.fields,
+        &components,
+        FieldKind::Page,
+    )
+    .into_iter()
+    .collect();
     let mut links = Vec::new();
     for id in ids {
         let row: Option<(String, String)> = db

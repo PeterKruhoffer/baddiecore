@@ -260,13 +260,22 @@ export function DefinitionEditor(p: Props) {
             when={p.kind === "templates"}
             fallback={<ComponentFields value={draft() as ComponentDef} onChange={change} />}
           >
-            {
-              <TemplateRegions
-                value={draft() as Template}
-                components={p.components}
-                onChange={change}
+            <TemplateRegions
+              value={draft() as Template}
+              components={p.components}
+              onChange={change}
+            />
+            <fieldset {...stylex.attrs(styles.fieldset)}>
+              <legend {...stylex.attrs(styles.legend)}>Page fields</legend>
+              <p {...stylex.attrs(styles.small)}>
+                Fields on the page itself, such as a teaser, date, category or sort order. Headless
+                sites filter and sort listings by them, as <code>field.key</code>.
+              </p>
+              <FieldList
+                fields={(draft() as Template).fields ?? []}
+                onChange={(fields) => change({ ...(draft() as Template), fields })}
               />
-            }
+            </fieldset>
           </Show>
           {error() && <ErrorAlert message={error()} screen="Template and component editor" />}
           <footer {...stylex.attrs(styles.footer)}>
@@ -330,9 +339,20 @@ export function DefinitionEditor(p: Props) {
                 </section>
               )}
             </For>
+            <Show when={(draft() as Template).fields?.length}>
+              <h3>Page fields</h3>
+              <For each={(draft() as Template).fields}>
+                {(field) => (
+                  <p {...stylex.attrs(styles.previewType)}>
+                    {field.label || field.name} · {field.kind}
+                    {field.required ? " · Required" : ""}
+                  </p>
+                )}
+              </For>
+            </Show>
             <div {...stylex.attrs(common.notice)}>
-              <strong>Fields live on components</strong>
-              <p>Edit component definitions to define their fields.</p>
+              <strong>Block fields live on components</strong>
+              <p>Page fields belong to the page; edit component definitions for block fields.</p>
             </div>
           </Show>
         </aside>

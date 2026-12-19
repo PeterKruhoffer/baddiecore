@@ -124,7 +124,7 @@ export const api = {
   version: (id: string, entryId: number) =>
     request<Version>(`/api/admin/pages/${encodeURIComponent(id)}/history/${entryId}`),
   content: (slug: string) => request<Content>(`/api/content?slug=${encodeURIComponent(slug)}`),
-  createPage: (value: Pick<Page, "title" | "slug" | "template_id">) =>
+  createPage: (value: Pick<Page, "title" | "slug" | "template_id" | "fields">) =>
     request<Page>("/api/admin/pages", {
       method: "POST",
       body: JSON.stringify(value),

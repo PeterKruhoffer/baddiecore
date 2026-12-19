@@ -16,8 +16,8 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::{
-    ApiError, AppState, Component, Content, Json, PageId, Renderer, Result, SitePath, TemplateId,
-    auth,
+    ApiError, AppState, Component, Content, Fields, Json, PageId, Renderer, Result, SitePath,
+    TemplateId, auth,
     db::{db_error, json, parse, require_page},
     definitions::{SchemaChange, validate_component, validate_schema_change},
     pages::{content, links},
@@ -133,6 +133,7 @@ pub(crate) fn routes(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/content", get(content))
         .route("/pages", get(pages))
+        .route("/query", get(crate::query::query))
         .route("/preview", get(preview))
         .route("/components/{id}", put(register_component))
         .route_layer(middleware::from_fn_with_state(state, require_key))
@@ -173,12 +174,15 @@ async fn require_key(State(state): State<AppState>, request: Request, next: Next
 }
 
 #[derive(Serialize, Deserialize)]
-struct PublishedPage {
-    id: PageId,
-    title: String,
-    slug: SitePath,
-    template_id: TemplateId,
-    revision: i64,
+pub(crate) struct PublishedPage {
+    pub(crate) id: PageId,
+    pub(crate) title: String,
+    pub(crate) slug: SitePath,
+    pub(crate) template_id: TemplateId,
+    pub(crate) revision: i64,
+    /// Page field values; missing in snapshots from before page fields.
+    #[serde(default)]
+    pub(crate) fields: Fields,
 }
 
 async fn pages(State(state): State<AppState>) -> Result<Json<Vec<PublishedPage>>> {

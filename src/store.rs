@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use mysql::prelude::Queryable;
 
 use crate::{
-    ApiError, Component, ComponentId, FieldKind, Page, PageId, Result,
+    ApiError, Component, ComponentId, FieldKind, Page, PageId, Result, Template, TemplateId,
     db::Locked,
     db::{constraint_error, db_error, json, load_all, require_page},
     definitions::{Definitions, values_of_kind},
@@ -78,10 +78,17 @@ pub(crate) fn delete_page(db: &mut Locked<'_>, id: &PageId) -> Result<()> {
         .into_iter()
         .map(|component| (component.id.clone(), component))
         .collect();
+    let templates: HashMap<TemplateId, Template> = load_all::<Template>(db, "templates")?
+        .into_iter()
+        .map(|template| (template.id.clone(), template))
+        .collect();
     let linking: Vec<&str> = pages
         .iter()
         .filter(|p| p.id != page.id)
-        .filter(|p| values_of_kind(p, &components, FieldKind::Page).contains(&page.id.as_str()))
+        .filter(|p| {
+            let page_fields = templates.get(&p.template_id).map_or(&[][..], |t| &t.fields);
+            values_of_kind(p, page_fields, &components, FieldKind::Page).contains(&page.id.as_str())
+        })
         .map(|p| p.slug.as_str())
         .collect();
     if !linking.is_empty() {

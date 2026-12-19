@@ -3185,7 +3185,7 @@ async fn headless_external_components_are_editor_definitions_and_delivery_is_sna
         read(key_call(&app.app, "GET", "/api/headless/pages", CONTENT_KEY, None).await).await;
     assert_eq!(
         listing,
-        json!([{"id":"home", "title":"Home", "slug":"/", "template_id":"homepage", "revision":2}])
+        json!([{"id":"home", "title":"Home", "slug":"/", "template_id":"homepage", "revision":2, "fields":{}}])
     );
     assert_eq!(
         key_call(
@@ -6308,4 +6308,200 @@ async fn preview_needs_the_content_key() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn page_fields_drive_headless_listings() {
+    let app = headless_setup().await;
+    let fields = json!([
+        {"name":"date", "label":"Date", "kind":"date", "required":true},
+        {"name":"category", "label":"Category", "kind":"select", "required":false,
+         "options":[{"value":"jobs", "label":"Jobs"}, {"value":"law", "label":"Law"}]},
+        {"name":"teaser", "label":"Teaser", "kind":"textarea", "required":false},
+        {"name":"hide_in_nav", "label":"Hide in navigation", "kind":"boolean", "required":false},
+        {"name":"related", "label":"Related", "kind":"page", "required":false},
+    ]);
+    let mut article = json!({"name":"Article", "description":"", "fields":fields,
+        "regions":[{"name":"main", "allowed_components":["text"], "max_components":5}]});
+    article["fields"][1]["name"] = json!("nav-title");
+    assert_eq!(
+        send(&app, "POST", "/api/admin/templates", Some(&article)).await,
+        StatusCode::BAD_REQUEST
+    );
+    article["fields"] = fields;
+    let article: Value = read(
+        call(
+            &app.app,
+            "POST",
+            "/api/admin/templates",
+            Some(&app.cookie),
+            Some(&article),
+        )
+        .await,
+    )
+    .await;
+    let template = article["id"].as_str().unwrap();
+
+    let create = |slug: &str, fields: Value| json!({"title":format!("Title {slug}"), "slug":slug, "template_id":template, "fields":fields});
+    // Required page fields are checked on create, and unknown ones are rejected.
+    for fields in [json!({}), json!({"date":"2026-01-01", "author":"x"})] {
+        assert_eq!(
+            send(
+                &app,
+                "POST",
+                "/api/admin/pages",
+                Some(&create("/news", fields))
+            )
+            .await,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let mut ids = std::collections::HashMap::new();
+    for (slug, fields) in [
+        ("/news", json!({"date":"2026-01-01"})),
+        (
+            "/news/a",
+            json!({"date":"2026-03-01", "category":"jobs", "teaser":"A teaser"}),
+        ),
+        (
+            "/news/c",
+            json!({"date":"2025-12-01", "category":"jobs", "hide_in_nav":true}),
+        ),
+        ("/news/d", json!({"date":"2026-04-01", "category":"jobs"})),
+    ] {
+        let page: Page = read(
+            call(
+                &app.app,
+                "POST",
+                "/api/admin/pages",
+                Some(&app.cookie),
+                Some(&create(slug, fields)),
+            )
+            .await,
+        )
+        .await;
+        ids.insert(slug, page.id.to_string());
+    }
+    let b: Page = read(
+        call(
+            &app.app,
+            "POST",
+            "/api/admin/pages",
+            Some(&app.cookie),
+            Some(&create(
+                "/news/b",
+                json!({"date":"2026-01-15", "category":"law", "related":ids["/news/a"]}),
+            )),
+        )
+        .await,
+    )
+    .await;
+    ids.insert("/news/b", b.id.to_string());
+    // /news/d stays a draft, so listings never show it.
+    for slug in ["/news", "/news/a", "/news/b", "/news/c"] {
+        assert_eq!(
+            send(
+                &app,
+                "POST",
+                &format!("/api/admin/pages/{}/publish", ids[slug]),
+                Some(&json!({"revision":1}))
+            )
+            .await,
+            StatusCode::OK
+        );
+    }
+
+    let query = |q: &str| {
+        let uri = format!("/api/headless/query?{q}");
+        let app = app.app.clone();
+        async move {
+            let response = key_call(&app, "GET", &uri, CONTENT_KEY, None).await;
+            assert_eq!(response.status(), StatusCode::OK, "{uri}");
+            read::<Value>(response).await
+        }
+    };
+    let slugs = |listing: &Value| -> Vec<String> {
+        listing["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["slug"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let jobs = query(&format!(
+        "parent=/news&template={template}&field.category=jobs&sort=-field.date"
+    ))
+    .await;
+    assert_eq!(slugs(&jobs), ["/news/a", "/news/c"]);
+    assert_eq!(jobs["total"], 2);
+    assert_eq!(jobs["pages"][0]["fields"]["teaser"], "A teaser");
+
+    let second = query("under=/news&sort=field.date&limit=1&offset=1&fields=date,related").await;
+    assert_eq!(slugs(&second), ["/news/b"]);
+    assert_eq!(
+        (&second["total"], &second["limit"], &second["offset"]),
+        (&json!(3), &json!(1), &json!(1))
+    );
+    assert_eq!(
+        second["pages"][0]["fields"],
+        json!({"date":"2026-01-15", "related":ids["/news/a"]})
+    );
+    assert_eq!(
+        second["links"],
+        json!([{"id":ids["/news/a"], "slug":"/news/a", "title":"Title /news/a"}])
+    );
+    let visible = query("under=/news&field.hide_in_nav=false&field.date.gte=2026-01-01").await;
+    assert_eq!(slugs(&visible), ["/news/a", "/news/b"]);
+    let response = key_call(
+        &app.app,
+        "GET",
+        "/api/headless/query?sort=date",
+        CONTENT_KEY,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    // The route list carries page fields for navigation.
+    let pages: Value =
+        read(key_call(&app.app, "GET", "/api/headless/pages", CONTENT_KEY, None).await).await;
+    let c = pages
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["slug"] == "/news/c")
+        .unwrap();
+    assert_eq!(c["fields"]["hide_in_nav"], true);
+
+    // Page fields count as references and travel in packages.
+    assert_eq!(
+        send(
+            &app,
+            "DELETE",
+            &format!("/api/admin/pages/{}", ids["/news/a"]),
+            None
+        )
+        .await,
+        StatusCode::CONFLICT
+    );
+    let entries = package_entries(&export_package(&app, "/news").await);
+    let page = entries
+        .values()
+        .find(|entry| entry["data"]["slug"] == "/news/b")
+        .unwrap();
+    assert_eq!(page["data"]["fields"]["category"], "law");
+
+    // A new required page field would invalidate existing drafts.
+    let mut changed = article.clone();
+    changed["fields"][2]["required"] = json!(true);
+    assert_eq!(
+        send(
+            &app,
+            "PUT",
+            &format!("/api/admin/templates/{template}"),
+            Some(&changed)
+        )
+        .await,
+        StatusCode::BAD_REQUEST
+    );
 }

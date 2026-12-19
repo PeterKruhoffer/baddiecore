@@ -20,7 +20,39 @@ curl --fail --silent --show-error "$CMS_URL/api/headless/content?slug=%2Fabout" 
   -H "Authorization: Bearer $BADDIE_CONTENT_API_KEY"
 ```
 
-`GET /api/headless/pages` lists published `{id, title, slug, template_id, revision}` records ordered by published path. Use it to discover routes or build navigation. `GET /api/headless/content?slug=/about` returns `{page, template, components, media, links}` from the published snapshot. The page contains ordered blocks with `id`, `component_id`, `region`, and `fields`. Render regions in `template.regions` order and preserve block order within each region. Resolve each block's definition through `component_id`. A `media` field holds a media ID, or is empty; find its `{id, filename, content_type, size, alt}` in `media` and load the image from the public `GET /media/{id}`, which needs no key and may be cached forever. A `page` field holds a page ID; find its current `{id, slug, title}` in `links`, which lists only targets that are published now, and render it as text when it is missing. `page.seo` holds `{title, description, image}` for your own `<head>`; an empty title means use `page.title`, and `image` is a media ID found in `media`. Unpublished paths return 404. Draft changes and definition updates stay invisible until publication. See [CONTRACT.md](../CONTRACT.md#headless-integration) for the API contract.
+`GET /api/headless/pages` lists published `{id, title, slug, template_id, revision, fields}` records ordered by published path. Use it to discover routes or build navigation; `fields` holds the page fields described below, such as a nav title or sort order. `GET /api/headless/content?slug=/about` returns `{page, template, components, media, links}` from the published snapshot. The page contains ordered blocks with `id`, `component_id`, `region`, and `fields`. Render regions in `template.regions` order and preserve block order within each region. Resolve each block's definition through `component_id`. A `media` field holds a media ID, or is empty; find its `{id, filename, content_type, size, alt}` in `media` and load the image from the public `GET /media/{id}`, which needs no key and may be cached forever. A `page` field holds a page ID; find its current `{id, slug, title}` in `links`, which lists only targets that are published now, and render it as text when it is missing. `page.seo` holds `{title, description, image}` for your own `<head>`; an empty title means use `page.title`, and `image` is a media ID found in `media`. Unpublished paths return 404. Draft changes and definition updates stay invisible until publication. See [CONTRACT.md](../CONTRACT.md#headless-integration) for the API contract.
+
+## List pages by their page fields
+
+Templates can define page fields: fields on the page itself rather than in a block, such as a teaser, date, category, nav title, sort order or hide-in-navigation flag. Administrators add them under System → Templates, and editors fill them in under **Page fields** in the page editor. They use the same field kinds and value shapes as component fields, and appear as `page.fields` in Content.
+
+`GET /api/headless/query` lists published pages filtered, sorted and paged by path, template and page fields, for article lists, teaser grids and menus:
+
+```sh
+curl --fail --silent --show-error --get "$CMS_URL/api/headless/query" \
+  --data-urlencode "parent=/news" \
+  --data-urlencode "field.category=jobs" \
+  --data-urlencode "field.date.gte=2026-01-01" \
+  --data-urlencode "sort=-field.date" \
+  --data-urlencode "fields=teaser,date,image" \
+  --data-urlencode "limit=10" \
+  -H "Authorization: Bearer $BADDIE_CONTENT_API_KEY"
+```
+
+```json
+{
+  "pages": [
+    {"id": "…", "title": "New rules for remote work", "slug": "/news/remote-work",
+     "template_id": "article", "revision": 4,
+     "fields": {"teaser": "What changes in 2027", "date": "2026-11-30", "image": "…"}}
+  ],
+  "total": 37, "offset": 0, "limit": 10,
+  "media": [{"id": "…", "filename": "office.jpg", "alt": "An open office", "…": "…"}],
+  "links": []
+}
+```
+
+`parent` keeps direct children and `under` keeps descendants at any depth. `template` and `field.<name>` filters may repeat to allow several values; different parameters must all match. Add `.gt`, `.gte`, `.lt` or `.lte` to a field name for ranges, which suits numbers and `YYYY-MM-DD` dates. `sort` takes `title`, `slug` or `field.<name>`, comma-separated, with `-` for descending; unset values sort last. `fields` picks which page fields to return. `limit` (up to 100, default 20) and `offset` page through `total` matches. Media and page links named by the returned fields come back in `media` and `links`, as in Content. A page that leaves a field unset, or whose template lacks it, counts as an empty value or `false`, so `field.hide_in_nav=false` also keeps pages without that field. The [contract](../CONTRACT.md#headless-integration) lists every rule.
 
 ## Preview drafts in your app
 
@@ -104,6 +136,6 @@ An administrator then opens System → Templates and allows the component in the
 
 ## Limits
 
-The headless API does not provide embedded external renderers or an SDK. There is one webhook endpoint per installation, with no per-event filtering or manual redelivery; a delivery that exhausts its retries stays failed in the log, so rebuild by hand if one shows there. Published content is not private. The existing `/api/content` endpoint and built-in public site remain unauthenticated. Headless API keys control the integration endpoints, not confidentiality of published pages.
+The headless API does not provide embedded external renderers or an SDK. Listings sort strings by code point, not by language, so Danish titles starting with Æ, Ø or Å sort in code point order (Å before Æ); sort by a number field when order matters. There is one webhook endpoint per installation, with no per-event filtering or manual redelivery; a delivery that exhausts its retries stays failed in the log, so rebuild by hand if one shows there. Published content is not private. The existing `/api/content` endpoint and built-in public site remain unauthenticated. Headless API keys control the integration endpoints, not confidentiality of published pages.
 
 Headless consumers receive [route aliases](editing.md#route-aliases) in published Page JSON and must implement redirects on their own frontend host.

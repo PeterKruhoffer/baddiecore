@@ -80,6 +80,8 @@ export interface Template {
   name: string;
   description: string;
   regions: Region[];
+  /** Fields on the page itself, such as a teaser or date, that headless listings filter and sort by. */
+  fields?: Field[];
 }
 export interface Block {
   id: string;
@@ -98,6 +100,8 @@ export interface Page {
   blocks: Block[];
   /** Search and link-preview metadata. Empty title falls back to the page title. */
   seo: Seo;
+  /** Values of the template's page fields. */
+  fields: Fields;
   revision: number;
   published_revision: number | null;
 }

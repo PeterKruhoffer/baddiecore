@@ -102,6 +102,7 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
                 allowed_components: components.iter().map(|c| c.id.clone()).collect(),
                 max_components: 20,
             }],
+            fields: vec![],
         };
         tx.exec_drop(
             "INSERT INTO templates(id,data) VALUES(?,?)",
@@ -145,6 +146,7 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
             template_id: template.id.clone(),
             blocks,
             seo: Default::default(),
+            fields: Default::default(),
             revision: 1,
             published_revision: None,
         };

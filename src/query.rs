@@ -1,0 +1,486 @@
+//! `GET /api/headless/query`: published pages filtered by path, template and
+//! page fields, sorted, paged, and returned with the page fields a listing asks for.
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet, HashMap},
+};
+
+use axum::extract::{RawQuery, State};
+use mysql::prelude::Queryable;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    ApiError, AppState, Field, FieldKind, FieldValue, Json, PageLink, Result, SitePath, TemplateId,
+    db::{db_error, parse},
+    definitions::visit_values,
+    headless::PublishedPage,
+    media::Media,
+};
+
+const DEFAULT_LIMIT: usize = 20;
+const MAX_LIMIT: usize = 100;
+
+/// One published snapshot, read without its blocks and components.
+#[derive(Deserialize)]
+struct Snapshot {
+    page: PublishedPage,
+    template: SnapshotTemplate,
+    #[serde(default)]
+    media: Vec<Media>,
+}
+
+#[derive(Deserialize)]
+struct SnapshotTemplate {
+    #[serde(default)]
+    fields: Vec<Field>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Listing {
+    pages: Vec<PublishedPage>,
+    /// Matching pages before paging.
+    total: usize,
+    offset: usize,
+    limit: usize,
+    /// Metadata of the media the returned fields reference, sorted by ID.
+    media: Vec<Media>,
+    /// Published pages the returned page fields reference, sorted by ID.
+    links: Vec<PageLink>,
+}
+
+pub(crate) async fn query(
+    State(state): State<AppState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Listing>> {
+    let query = Query::parse(raw.as_deref().unwrap_or(""))?;
+    state
+        .db
+        .read(move |db| {
+            // Parses each row as it arrives, skipping blocks and definitions.
+            let snapshots = db
+                .query_map("SELECT data FROM snapshots", |raw: String| {
+                    parse::<Snapshot>(&raw)
+                })
+                .map_err(db_error)?
+                .into_iter()
+                .collect::<Result<Vec<_>>>()?;
+            Ok(Json(query.run(snapshots)))
+        })
+        .await
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Op {
+    Gt,
+    Gte,
+    Lt,
+    Lte,
+}
+
+impl Op {
+    fn accepts(self, ordering: Ordering) -> bool {
+        match self {
+            Self::Gt => ordering.is_gt(),
+            Self::Gte => ordering.is_ge(),
+            Self::Lt => ordering.is_lt(),
+            Self::Lte => ordering.is_le(),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum SortBy {
+    Title,
+    Slug,
+    Field(String),
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct Query {
+    parent: Option<SitePath>,
+    under: Option<SitePath>,
+    /// Any of these templates; empty means every template.
+    templates: Vec<TemplateId>,
+    /// Field name to accepted values: a page matches any value of each field.
+    equals: BTreeMap<String, Vec<String>>,
+    ranges: Vec<(String, Op, String)>,
+    /// Keys with `true` for descending; the slug breaks ties.
+    sort: Vec<(SortBy, bool)>,
+    /// The page fields to return; `None` returns them all.
+    fields: Option<Vec<String>>,
+    limit: usize,
+    offset: usize,
+}
+
+impl Query {
+    fn parse(raw: &str) -> Result<Self> {
+        let mut query = Self {
+            limit: DEFAULT_LIMIT,
+            ..Self::default()
+        };
+        let mut seen = BTreeSet::new();
+        for (key, value) in url::form_urlencoded::parse(raw.as_bytes()) {
+            let bad = |what: &str| ApiError::bad(format!("{key} must be {what}"));
+            let single = matches!(
+                key.as_ref(),
+                "parent" | "under" | "sort" | "fields" | "limit" | "offset"
+            );
+            if single && !seen.insert(key.to_string()) {
+                return Err(ApiError::bad(format!("{key} can appear only once")));
+            }
+            match key.as_ref() {
+                "parent" => {
+                    query.parent = Some(SitePath::parse(&value).ok_or_else(|| bad("a page path"))?)
+                }
+                "under" => {
+                    query.under = Some(SitePath::parse(&value).ok_or_else(|| bad("a page path"))?)
+                }
+                "template" => query
+                    .templates
+                    .push(value.parse().map_err(|_| bad("a template ID"))?),
+                "limit" => {
+                    query.limit = value
+                        .parse()
+                        .ok()
+                        .filter(|limit| (1..=MAX_LIMIT).contains(limit))
+                        .ok_or_else(|| bad("a number from 1 to 100"))?
+                }
+                "offset" => query.offset = value.parse().map_err(|_| bad("a whole number"))?,
+                "fields" => {
+                    query.fields = Some(
+                        value
+                            .split(',')
+                            .filter(|name| !name.is_empty())
+                            .map(String::from)
+                            .collect(),
+                    )
+                }
+                "sort" => {
+                    for key in value.split(',') {
+                        let (name, descending) = match key.strip_prefix('-') {
+                            Some(name) => (name, true),
+                            None => (key, false),
+                        };
+                        let by = match name {
+                            "title" => SortBy::Title,
+                            "slug" => SortBy::Slug,
+                            _ => SortBy::Field(
+                                name.strip_prefix("field.")
+                                    .filter(|name| !name.is_empty())
+                                    .ok_or_else(|| bad("title, slug or field.<name>, each optionally prefixed with -"))?
+                                    .into(),
+                            ),
+                        };
+                        query.sort.push((by, descending));
+                    }
+                }
+                _ => {
+                    let Some(filter) = key.strip_prefix("field.") else {
+                        return Err(ApiError::bad(format!("unknown query parameter: {key}")));
+                    };
+                    let (name, op) = match filter.rsplit_once('.') {
+                        None => (filter, None),
+                        Some((name, op)) => {
+                            let op = match op {
+                                "gt" => Op::Gt,
+                                "gte" => Op::Gte,
+                                "lt" => Op::Lt,
+                                "lte" => Op::Lte,
+                                _ => {
+                                    return Err(ApiError::bad(format!(
+                                        "unknown filter operator in {key}; use gt, gte, lt or lte"
+                                    )));
+                                }
+                            };
+                            (name, Some(op))
+                        }
+                    };
+                    if name.is_empty() {
+                        return Err(ApiError::bad(format!("{key} needs a field name")));
+                    }
+                    match op {
+                        None => query
+                            .equals
+                            .entry(name.into())
+                            .or_default()
+                            .push(value.into()),
+                        Some(op) => query.ranges.push((name.into(), op, value.into())),
+                    }
+                }
+            }
+        }
+        Ok(query)
+    }
+
+    fn matches(&self, page: &PublishedPage) -> bool {
+        let in_parent = |parent: &SitePath| {
+            page.slug.is_descendant_of(parent)
+                && !page.slug.as_str()[parent.as_str().len()..]
+                    .trim_start_matches('/')
+                    .contains('/')
+        };
+        self.parent.as_ref().is_none_or(in_parent)
+            && self
+                .under
+                .as_ref()
+                .is_none_or(|path| page.slug.is_descendant_of(path))
+            && (self.templates.is_empty() || self.templates.contains(&page.template_id))
+            && self.equals.iter().all(|(name, wanted)| {
+                wanted
+                    .iter()
+                    .any(|wanted| equals(page.fields.get(name), wanted))
+            })
+            && self.ranges.iter().all(|(name, op, bound)| {
+                compare(page.fields.get(name), bound).is_some_and(|o| op.accepts(o))
+            })
+    }
+
+    fn order(&self, a: &PublishedPage, b: &PublishedPage) -> Ordering {
+        self.sort
+            .iter()
+            .map(|(by, descending)| {
+                let ordering = match by {
+                    SortBy::Title => a.title.cmp(&b.title),
+                    SortBy::Slug => a.slug.cmp(&b.slug),
+                    // Unset values go last in either direction.
+                    SortBy::Field(name) => {
+                        match (sort_key(a.fields.get(name)), sort_key(b.fields.get(name))) {
+                            (None, None) => Ordering::Equal,
+                            (None, Some(_)) => return Ordering::Greater,
+                            (Some(_), None) => return Ordering::Less,
+                            (Some(a), Some(b)) => a.cmp(&b),
+                        }
+                    }
+                };
+                if *descending {
+                    ordering.reverse()
+                } else {
+                    ordering
+                }
+            })
+            .find(|ordering| ordering.is_ne())
+            .unwrap_or_else(|| a.slug.cmp(&b.slug))
+    }
+
+    fn run(&self, snapshots: Vec<Snapshot>) -> Listing {
+        let published: HashMap<String, PageLink> = snapshots
+            .iter()
+            .map(|s| {
+                let link = PageLink {
+                    id: s.page.id.clone(),
+                    slug: s.page.slug.clone(),
+                    title: s.page.title.clone(),
+                };
+                (s.page.id.to_string(), link)
+            })
+            .collect();
+        let mut matching: Vec<Snapshot> = snapshots
+            .into_iter()
+            .filter(|s| self.matches(&s.page))
+            .collect();
+        matching.sort_by(|a, b| self.order(&a.page, &b.page));
+        let total = matching.len();
+        let mut media = BTreeMap::new();
+        let mut links = BTreeMap::new();
+        let pages = matching
+            .into_iter()
+            .skip(self.offset)
+            .take(self.limit)
+            .map(|snapshot| {
+                let mut page = snapshot.page;
+                if let Some(names) = &self.fields {
+                    page.fields.retain(|name, _| names.contains(name));
+                }
+                visit_values(
+                    &snapshot.template.fields,
+                    &page.fields,
+                    &mut |field, value| match (field.kind, value.as_str()) {
+                        (FieldKind::Media, Some(id)) => {
+                            if let Some(item) = snapshot.media.iter().find(|m| m.id.as_str() == id)
+                            {
+                                media.insert(id.to_owned(), item.clone());
+                            }
+                        }
+                        (FieldKind::Page, Some(id)) => {
+                            if let Some(link) = published.get(id) {
+                                links.insert(id.to_owned(), link.clone());
+                            }
+                        }
+                        _ => {}
+                    },
+                );
+                page
+            })
+            .collect();
+        Listing {
+            pages,
+            total,
+            offset: self.offset,
+            limit: self.limit,
+            media: media.into_values().collect(),
+            links: links.into_values().collect(),
+        }
+    }
+}
+
+/// An unset value, or a field the page's template lacks, equals only `""` or `false`.
+fn equals(value: Option<&FieldValue>, wanted: &str) -> bool {
+    match value {
+        None => wanted.is_empty() || wanted == "false",
+        Some(FieldValue::Text(text)) => text == wanted,
+        Some(FieldValue::Boolean(value)) => wanted == if *value { "true" } else { "false" },
+        Some(FieldValue::Number(number)) => number
+            .as_f64()
+            .zip(wanted.parse::<f64>().ok())
+            .is_some_and(|(number, wanted)| number == wanted),
+        Some(FieldValue::Items(_)) => false,
+    }
+}
+
+/// Orders a set number or nonempty string against `bound`; unset values never match a range.
+fn compare(value: Option<&FieldValue>, bound: &str) -> Option<Ordering> {
+    match value? {
+        FieldValue::Text(text) if !text.is_empty() => Some(text.as_str().cmp(bound)),
+        FieldValue::Number(number) => number.as_f64()?.partial_cmp(&bound.parse::<f64>().ok()?),
+        _ => None,
+    }
+}
+
+#[derive(PartialEq, PartialOrd)]
+enum SortKey<'a> {
+    Number(f64),
+    Text(&'a str),
+    Boolean(bool),
+}
+
+impl Eq for SortKey<'_> {}
+
+impl Ord for SortKey<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Self::Number(a), Self::Number(b)) => a.total_cmp(b),
+            _ => self.partial_cmp(other).unwrap_or(Ordering::Equal),
+        }
+    }
+}
+
+/// `None` for unset values, which sort last. Missing booleans are false.
+fn sort_key(value: Option<&FieldValue>) -> Option<SortKey<'_>> {
+    match value {
+        None => None,
+        Some(FieldValue::Text(text)) => (!text.is_empty()).then_some(SortKey::Text(text)),
+        Some(FieldValue::Number(number)) => number.as_f64().map(SortKey::Number),
+        Some(FieldValue::Boolean(value)) => Some(SortKey::Boolean(*value)),
+        Some(FieldValue::Items(_)) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(slug: &str, template: &str, fields: serde_json::Value) -> PublishedPage {
+        serde_json::from_value(serde_json::json!({
+            "id": slug.trim_matches('/').replace('/', "."),
+            "title": slug,
+            "slug": slug,
+            "template_id": template,
+            "revision": 1,
+            "fields": fields,
+        }))
+        .unwrap()
+    }
+
+    fn slugs(query: &str, pages: &[PublishedPage]) -> Vec<String> {
+        let query = Query::parse(query).unwrap();
+        let mut found: Vec<&PublishedPage> = pages.iter().filter(|p| query.matches(p)).collect();
+        found.sort_by(|a, b| query.order(a, b));
+        found.iter().map(|p| p.slug.to_string()).collect()
+    }
+
+    #[test]
+    fn filters_by_path_template_and_field_values() {
+        let pages = [
+            page("/news", "section", serde_json::json!({})),
+            page(
+                "/news/a",
+                "article",
+                serde_json::json!({"category": "jobs", "date": "2026-03-01", "hide": true}),
+            ),
+            page(
+                "/news/b",
+                "article",
+                serde_json::json!({"category": "law", "date": "2026-01-15"}),
+            ),
+            page(
+                "/news/2025/c",
+                "article",
+                serde_json::json!({"category": "jobs", "date": "2025-12-31", "hide": false}),
+            ),
+            page(
+                "/newspaper",
+                "article",
+                serde_json::json!({"category": "jobs"}),
+            ),
+        ];
+        // Segment-aware: /newspaper is neither a child of nor under /news.
+        assert_eq!(slugs("parent=/news", &pages), ["/news/a", "/news/b"]);
+        assert_eq!(
+            slugs("under=/news", &pages),
+            ["/news/2025/c", "/news/a", "/news/b"]
+        );
+        assert_eq!(slugs("parent=/", &pages), ["/news", "/newspaper"]);
+        assert_eq!(slugs("template=section", &pages), ["/news"]);
+        // Repeating a field ORs its values; different fields AND.
+        assert_eq!(
+            slugs(
+                "under=/news&field.category=jobs&field.category=law&field.date.gte=2026-01-01",
+                &pages
+            ),
+            ["/news/a", "/news/b"]
+        );
+        // A missing boolean is false; ranges skip pages without the field.
+        assert_eq!(
+            slugs("under=/news&field.hide=false", &pages),
+            ["/news/2025/c", "/news/b"]
+        );
+        assert_eq!(
+            slugs("field.date.lt=2026-02-01", &pages),
+            ["/news/2025/c", "/news/b"]
+        );
+    }
+
+    #[test]
+    fn sorts_numbers_numerically_with_unset_values_last() {
+        let pages = [
+            page("/a", "t", serde_json::json!({"order": 10})),
+            page("/b", "t", serde_json::json!({"order": 9})),
+            page("/c", "t", serde_json::json!({})),
+            page("/d", "t", serde_json::json!({"order": 9})),
+        ];
+        assert_eq!(slugs("sort=field.order", &pages), ["/b", "/d", "/a", "/c"]);
+        assert_eq!(
+            slugs("sort=-field.order,-slug", &pages),
+            ["/a", "/d", "/b", "/c"]
+        );
+        assert_eq!(slugs("field.order.gt=9.5", &pages), ["/a"]);
+        assert_eq!(slugs("field.order=9", &pages), ["/b", "/d"]);
+    }
+
+    #[test]
+    fn rejects_unknown_and_malformed_parameters() {
+        for bad in [
+            "tempalte=article",
+            "limit=0",
+            "limit=101",
+            "offset=-1",
+            "parent=news",
+            "sort=date",
+            "field.date.after=2026-01-01",
+            "field.=x",
+            "limit=5&limit=6",
+        ] {
+            assert!(Query::parse(bad).is_err(), "{bad}");
+        }
+    }
+}

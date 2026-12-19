@@ -36,6 +36,7 @@ pub mod ids;
 pub mod media;
 mod package;
 mod pages;
+mod query;
 pub mod richtext;
 pub mod schedule;
 mod seed;
@@ -164,6 +165,9 @@ pub struct Template {
     pub name: String,
     pub description: String,
     pub regions: Vec<Region>,
+    /// Fields on the page itself, such as a teaser or date, that listings filter and sort by.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<Field>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Block {
@@ -186,6 +190,9 @@ pub struct Page {
     pub blocks: Vec<Block>,
     #[serde(default)]
     pub seo: seo::Seo,
+    /// Values of the template's page fields.
+    #[serde(default)]
+    pub fields: Fields,
     pub revision: i64,
     pub published_revision: Option<i64>,
 }
