@@ -1203,6 +1203,7 @@ async fn editorial_lock_contention_leaves_public_site_available() {
         .await,
     )
     .await;
+    assert!(!boot.app_preview, "no BADDIE_PREVIEW_URL, so no app canvas");
     let page = boot.pages.remove(0);
     let publish = format!("/api/admin/pages/{}/publish", page.id);
     let body = json!({"revision":page.revision});
@@ -6190,6 +6191,7 @@ async fn preview_tokens_let_the_app_read_one_current_draft() {
             .with_preview_url(Some("https://app.example/api/preview?mode=draft".into()))
             .unwrap();
     let app = setup_with(|state| state.with_headless_keys(keys)).await;
+    assert!(bootstrap(&app).await.app_preview);
     let mut home = find_page(&app, "home").await;
     home.title = "Unpublished title".into();
     home.blocks[1].hidden = true;

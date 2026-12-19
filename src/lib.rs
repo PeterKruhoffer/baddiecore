@@ -206,6 +206,8 @@ pub struct Bootstrap {
     pub reviews: Vec<workflow::Review>,
     pub schedules: Vec<schedule::Schedule>,
     pub media: Vec<media::Media>,
+    /// Whether `BADDIE_PREVIEW_URL` is set, so the editor frames the app as its canvas.
+    pub app_preview: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -572,8 +574,9 @@ async fn bootstrap(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
 ) -> Result<Json<Bootstrap>> {
+    let app_preview = state.headless.has_preview_url();
     state
-        .read_as(editor, |db, access| {
+        .read_as(editor, move |db, access| {
             let mut data = load_data(db, true)?;
             data.pages.retain(|page| access.allows(&page.slug));
             let visible: HashSet<&str> = data.pages.iter().map(|page| page.id.as_str()).collect();
@@ -605,6 +608,7 @@ async fn bootstrap(
                 reviews,
                 schedules,
                 media: media::list(db)?,
+                app_preview,
             }))
         })
         .await

@@ -15,6 +15,7 @@ import type {
 } from "../types";
 import { formatTime, localInputSeconds, localInputValue, timeZone } from "../lib/time";
 import { PagePreview } from "./PagePreview";
+import { AppPreview } from "./AppPreview";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import { joinPath, pageParentPaths, parentPath, pathSegment } from "./pageTree";
@@ -153,6 +154,8 @@ type Props = {
   onCancelSchedule: (p: Page) => Promise<void>;
   onSubmit: (p: Page, publishAt?: number) => Promise<Page>;
   onPreview: (p: Page) => Promise<PreviewLink>;
+  /** Frame the app's preview route as the canvas instead of the built-in renderer. */
+  appPreview: boolean;
   onDelete: (p: Page) => Promise<void>;
   onDirty: (dirty: boolean) => void;
 };
@@ -227,6 +230,15 @@ export function PageEditor(p: Props) {
       own = indexes[at];
     [copy[own], copy[swap]] = [copy[swap], copy[own]];
     update({ ...draft(), blocks: copy });
+  }
+  /** Selects a block clicked on the canvas and brings its fields into view. */
+  function selectOnCanvas(id: string) {
+    setSelected(id);
+    requestAnimationFrame(() =>
+      document
+        .querySelector(`[data-block-id="${CSS.escape(id)}"]`)
+        ?.scrollIntoView({ block: "nearest" }),
+    );
   }
   function remove(id: string) {
     update({ ...draft(), blocks: draft().blocks.filter((b) => b.id !== id) });
@@ -707,6 +719,7 @@ export function PageEditor(p: Props) {
                     return (
                       <div
                         {...stylex.attrs(styles.block, selected() === id && styles.selectedBlock)}
+                        data-block-id={id}
                       >
                         <div {...stylex.attrs(styles.blockRow)}>
                           <button
@@ -872,16 +885,30 @@ export function PageEditor(p: Props) {
             }}
           />
         </aside>
-        <PagePreview
-          page={draft()}
-          template={template()}
-          pages={p.pages}
-          components={p.components}
-          media={p.media}
-          selected={selected()}
-          onSelect={setSelected}
-          visible={experience()}
-        />
+        <Show
+          when={p.appPreview}
+          fallback={
+            <PagePreview
+              page={draft()}
+              template={template()}
+              pages={p.pages}
+              components={p.components}
+              media={p.media}
+              selected={selected()}
+              onSelect={selectOnCanvas}
+              visible={experience()}
+            />
+          }
+        >
+          <AppPreview
+            page={draft()}
+            dirty={dirty()}
+            selected={selected()}
+            onSelect={selectOnCanvas}
+            onPreview={p.onPreview}
+            visible={experience()}
+          />
+        </Show>
       </div>
       <footer {...stylex.attrs(styles.footer)}>
         <span role="status">

@@ -85,6 +85,11 @@ impl ApiKeys {
         Ok(self)
     }
 
+    /// Whether the admin can frame the app's preview route as its editing canvas.
+    pub(crate) fn has_preview_url(&self) -> bool {
+        self.preview_url.is_some()
+    }
+
     /// HMAC-SHA256 of the page ID and expiry, keyed by the content key's digest,
     /// so rotating the content key revokes every preview token.
     fn preview_mac(&self, page_id: &str, expires_at: i64) -> Option<Hmac<Sha256>> {

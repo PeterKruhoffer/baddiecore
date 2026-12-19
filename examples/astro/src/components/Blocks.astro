@@ -1,0 +1,33 @@
+---
+// Renders a page's blocks region by region. Use it on published pages too.
+import BaddieBlock from "@baddiecore/kit/BaddieBlock.astro";
+
+const { content } = Astro.props;
+---
+
+{
+  content.template.regions.map((region) => (
+    <div>
+      {content.page.blocks
+        .filter((block) => block.region === region.name)
+        .map((block) => (
+          <BaddieBlock block={block}>
+            {/* Map each component ID to your own component. Unknown IDs render visibly. */}
+            {block.component_id === "hero" ? (
+              <header>
+                <h1>{block.fields.title}</h1>
+                <p>{block.fields.body}</p>
+              </header>
+            ) : block.component_id === "text" ? (
+              <section>
+                <h2>{block.fields.title}</h2>
+                <p>{block.fields.body}</p>
+              </section>
+            ) : (
+              <p>No renderer for {block.component_id}</p>
+            )}
+          </BaddieBlock>
+        ))}
+    </div>
+  ))
+}

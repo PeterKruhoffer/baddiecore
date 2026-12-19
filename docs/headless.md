@@ -68,6 +68,35 @@ curl --fail --silent --show-error --get "$CMS_URL/api/headless/preview" \
 
 The response is the same Content JSON as `/api/headless/content`, built from the saved draft the way publishing will build it, with hidden blocks left out and `links` pointing at the current publications of linked pages. Fetching again with the same token shows later saves. Expired or altered tokens return 403. A token alone reads nothing: the request also needs the content key, so a token that leaks through browser history or a shared link is useless without your app's server. Each token names one page and cannot be revoked early, except by rotating the content key, which revokes all of them. Keep preview responses out of shared caches, and show editors that they are looking at a draft. A frontend framework's draft mode, such as Next.js `draftMode()`, can hold the token in a cookie while the editor browses.
 
+## Edit blocks in your app
+
+When `BADDIE_PREVIEW_URL` is set, the page editor shows your app's preview of the saved draft in a frame, instead of the CMS's own renderer. Editors click a block in your app to open its fields, and selecting a block in the editor outlines it in your app. Saving reloads the frame with a fresh token. Changes show after saving; live updates while typing come later.
+
+Your app needs two things, whatever framework it uses:
+
+1. A **preview route**, such as `/cms-preview`, set as `BADDIE_PREVIEW_URL`. On the server it reads the `token` query parameter, fetches the draft as above, and renders the page with your usual components. Its response must let the CMS frame it, with `Content-Security-Policy: frame-ancestors <CMS origin>`, and stay out of caches. The route keeps the token in its own URL, so it works even when the CMS and your app are on different sites and browsers block cookies in frames.
+2. A **wrapper around each block** that marks its root element with `data-baddie-block="<block id>"`, and the bridge script started once on the preview route. The bridge is plain browser JavaScript built on `postMessage`. It talks only to the CMS origin you give it and ignores other windows. It outlines blocks on hover, and stops links inside blocks from navigating away from the preview.
+
+The [`kit`](../kit) folder holds the bridge and thin adapters. Install it into your app, for example with `npm install --install-links <path to this repository>/kit`, or copy the folder:
+
+| Module | Use |
+| --- | --- |
+| `@baddiecore/kit/server` | `fetchPreview({cmsUrl, key, token})` returns the draft, or null for an invalid or expired token. `previewHeaders(cmsUrl)` returns the framing and cache headers. Server code only. |
+| `@baddiecore/kit/react` | `<BaddieBlock block={block}>` and `<BaddieBridge cmsOrigin={cmsUrl} />` for Next.js and TanStack Start. |
+| `@baddiecore/kit/BaddieBlock.astro`, `@baddiecore/kit/BaddieBridge.astro` | The same pair for Astro. |
+| `@baddiecore/kit/bridge` | `startBridge({cmsOrigin})` for any other framework. |
+
+Each reference app in [`examples`](../examples) is a preview route plus a `Blocks` component that renders regions in order and wraps each block:
+
+| Framework | Preview route | Where the headers are set |
+| --- | --- | --- |
+| [Next.js Pages Router](../examples/next-pages) | `pages/cms-preview.jsx` with `getServerSideProps` | `res.setHeader` |
+| [Next.js App Router](../examples/next-app) | `app/cms-preview/page.jsx`, a server component | `headers()` in `next.config.mjs` |
+| [TanStack Start](../examples/tanstack-start) | `src/routes/cms-preview.tsx` with a server function | the route's `headers` |
+| [Astro](../examples/astro) | `src/pages/cms-preview.astro`, rendered on demand | `Astro.response.headers` |
+
+Run one with `CMS_URL` and `BADDIE_CONTENT_API_KEY` set, then set `BADDIE_PREVIEW_URL=http://localhost:3000/cms-preview` (or the app's port) on the CMS. Reuse the `Blocks` component on your published routes; the wrapper's attribute does nothing there. If a wrapping `div` breaks your layout, put `data-baddie-block` on the block's own root element instead.
+
 ## Refresh your app when content changes
 
 Set `BADDIE_WEBHOOK_URL` to an endpoint in your app and `BADDIE_WEBHOOK_SECRET` to a random value of at least 32 characters, such as `openssl rand -hex 32`, on the CMS, and give the same secret to your app. Set both or neither. The CMS then POSTs JSON whenever a page's live content changes: on publish, approval, scheduled publication, unpublishing a page or a block, and deleting a published page.
@@ -136,6 +165,6 @@ An administrator then opens System → Templates and allows the component in the
 
 ## Limits
 
-The headless API does not provide embedded external renderers or an SDK. Listings sort strings by code point, not by language, so Danish titles starting with Æ, Ø or Å sort in code point order (Å before Æ); sort by a number field when order matters. There is one webhook endpoint per installation, with no per-event filtering or manual redelivery; a delivery that exhausts its retries stays failed in the log, so rebuild by hand if one shows there. Published content is not private. The existing `/api/content` endpoint and built-in public site remain unauthenticated. Headless API keys control the integration endpoints, not confidentiality of published pages.
+The headless API does not provide embedded external renderers or a full SDK; the kit covers fetching drafts and selecting blocks in your app. Listings sort strings by code point, not by language, so Danish titles starting with Æ, Ø or Å sort in code point order (Å before Æ); sort by a number field when order matters. There is one webhook endpoint per installation, with no per-event filtering or manual redelivery; a delivery that exhausts its retries stays failed in the log, so rebuild by hand if one shows there. Published content is not private. The existing `/api/content` endpoint and built-in public site remain unauthenticated. Headless API keys control the integration endpoints, not confidentiality of published pages.
 
 Headless consumers receive [route aliases](editing.md#route-aliases) in published Page JSON and must implement redirects on their own frontend host.

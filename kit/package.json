@@ -1,0 +1,16 @@
+{
+  "name": "@baddiecore/kit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Edit Baddiecore blocks inside your own frontend",
+  "type": "module",
+  "exports": {
+    "./bridge": { "types": "./bridge.d.ts", "default": "./bridge.js" },
+    "./server": { "types": "./server.d.ts", "default": "./server.js" },
+    "./react": { "types": "./react.d.ts", "default": "./react.js" },
+    "./BaddieBlock.astro": "./BaddieBlock.astro",
+    "./BaddieBridge.astro": "./BaddieBridge.astro"
+  },
+  "peerDependencies": { "react": ">=18" },
+  "peerDependenciesMeta": { "react": { "optional": true } }
+}

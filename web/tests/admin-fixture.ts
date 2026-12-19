@@ -141,6 +141,7 @@ export function bootstrap(role: Role = "admin"): Bootstrap {
     access: { id: "test-user", role, paths: ["/"] },
     schedules: [],
     media: [],
+    app_preview: false,
     reviews: pages.map((page) => ({
       id: page.id,
       submission_id: `submission-${page.id}`,

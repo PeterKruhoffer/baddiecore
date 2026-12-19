@@ -519,6 +519,7 @@ export function AdminApp() {
                                     return value;
                                   }}
                                   onPreview={(value) => api.preview(value.id)}
+                                  appPreview={d().app_preview}
                                   onDirty={setDirty}
                                   onSave={async (value) => {
                                     const result = await api.savePage(value);

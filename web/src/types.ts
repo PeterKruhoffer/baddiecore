@@ -120,6 +120,8 @@ export interface Bootstrap {
   schedules: Schedule[];
   /** Newest first. */
   media: Media[];
+  /** Whether BADDIE_PREVIEW_URL is set, so the editor frames the app as its canvas. */
+  app_preview: boolean;
 }
 export interface Schedule {
   page_id: string;

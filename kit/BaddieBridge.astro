@@ -1,0 +1,12 @@
+---
+// Starts the bridge. Render it once on preview pages only.
+const { cmsOrigin } = Astro.props;
+---
+
+<baddie-bridge data-cms-origin={cmsOrigin} hidden></baddie-bridge>
+<script>
+  import { startBridge } from "./bridge.js";
+
+  const element = document.querySelector<HTMLElement>("baddie-bridge");
+  if (element?.dataset.cmsOrigin) startBridge({ cmsOrigin: element.dataset.cmsOrigin });
+</script>

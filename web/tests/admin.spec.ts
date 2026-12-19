@@ -1386,6 +1386,89 @@ test("preview saves pending edits, then links to the app's preview route", async
   await expect(link).toHaveCount(0);
 });
 
+test("the app's own preview is the canvas: clicking a block selects it, saving reloads it", async ({
+  page,
+}) => {
+  const state = await openWorkspace(page, { ...bootstrap(), app_preview: true });
+  // Each saved revision gets a fresh token.
+  let tokens = 0;
+  await page.route("**/api/admin/pages/home/preview", (route) =>
+    route.fulfill({
+      json: {
+        token: `token-${++tokens}`,
+        expires_at: 1_900_000_000,
+        url: `https://app.example/api/preview?token=token-${tokens}&slug=%2F`,
+      },
+    }),
+  );
+  const requested: string[] = [];
+  await page.route("https://app.example/**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/kit/bridge.js")
+      return route.fulfill({ path: "../kit/bridge.js", contentType: "text/javascript" });
+    requested.push(url.search);
+    return route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><title>App</title>
+        <section data-baddie-block="intro"><h1>Headline</h1><a href="/services">Explore</a></section>
+        <section data-baddie-block="copy"><h2>Copy</h2></section>
+        <section data-baddie-block="unknown"><h2>Not on this page</h2></section>
+        <script type="module">
+          import { startBridge } from "/kit/bridge.js";
+          startBridge({ cmsOrigin: "http://127.0.0.1:5173/admin" });
+        </script>`,
+    });
+  });
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  const app = page.frameLocator('iframe[title="Your app\'s preview of this draft"]');
+  const hero = page.locator('[data-block-id="intro"] [draggable]');
+  const text = page.locator('[data-block-id="copy"] [draggable]');
+
+  // A link inside a block selects the block instead of navigating the preview.
+  await app.getByRole("link", { name: "Explore" }).click();
+  await expect(hero).toHaveAttribute("aria-expanded", "true");
+  await expect(app.getByRole("heading", { name: "Headline" })).toBeVisible();
+  await app.getByRole("heading", { name: "Copy" }).click();
+  await expect(text).toHaveAttribute("aria-expanded", "true");
+  await expect(app.locator('[data-baddie-block="copy"]')).toHaveAttribute(
+    "data-baddie-selected",
+    "",
+  );
+
+  // Selecting in the outline outlines the block in the app.
+  await hero.click();
+  await expect(app.locator('[data-baddie-block="intro"]')).toHaveAttribute(
+    "data-baddie-selected",
+    "",
+  );
+  await expect(app.locator("[data-baddie-selected]")).toHaveCount(1);
+  await capture(page, "app-preview");
+
+  // Blocks the page lacks, and messages from anyone but the app, select nothing.
+  await app.getByRole("heading", { name: "Not on this page" }).click();
+  await page.evaluate(() =>
+    window.postMessage({ source: "baddiecore", type: "select", block: "copy" }, "*"),
+  );
+  await expect(hero).toHaveAttribute("aria-expanded", "true");
+
+  await page
+    .locator('[data-block-id="intro"]')
+    .getByRole("textbox", { name: /^Title/ })
+    .fill("Edited in the inspector");
+  await expect(page.getByText("Save to see your changes here")).toBeVisible();
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(page.getByText("Save to see your changes here")).toHaveCount(0);
+  await expect
+    .poll(() => requested)
+    .toEqual(["?token=token-1&slug=%2F", "?token=token-2&slug=%2F"]);
+  // The reloaded app outlines the block that was selected before the save.
+  await expect(app.locator('[data-baddie-block="intro"]')).toHaveAttribute(
+    "data-baddie-selected",
+    "",
+  );
+  expect(state.writes.map((w) => w.url)).toEqual(["/api/admin/pages/home"]);
+});
+
 test("admins see recent webhook deliveries and which ones are failing", async ({ page }) => {
   await openWorkspace(page);
   await page.getByRole("button", { name: "Webhooks", exact: true }).click();
