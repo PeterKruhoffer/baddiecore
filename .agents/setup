@@ -46,6 +46,14 @@ rust() {
 # Runs beside the Rust build at low priority: cargo is the longest step and
 # often leaves a core idle while it compiles this crate's targets one by one.
 web() {
+  # The orb image's Node can lag .node-version, and pnpm then refuses the engines range.
+  local want
+  want=$(cat .node-version)
+  if [ "$(node -v 2>/dev/null)" != "v$want" ]; then
+    curl -fsSL "https://nodejs.org/dist/v$want/node-v$want-linux-x64.tar.xz" |
+      sudo tar -xJ -C /usr/local --strip-components=1 --exclude=CHANGELOG.md --exclude=LICENSE --exclude=README.md
+    hash -r
+  fi
   command -v pnpm >/dev/null 2>&1 ||
     npm install --global "$(node -p 'require("./web/package.json").packageManager')"
   nice pnpm --dir web install --frozen-lockfile
