@@ -189,16 +189,16 @@ async fn pages(State(state): State<AppState>) -> Result<Json<Vec<PublishedPage>>
     state
         .db
         .read(|db| {
-            // Reads only these fields of each `Content`, skipping blocks and definitions.
             #[derive(Deserialize)]
             struct Snapshot {
                 page: PublishedPage,
             }
-            // Parses each row as it arrives, so the full snapshots are never all in memory.
+            // Parses each row as it arrives, so the snapshots are never all in memory.
             let pages = db
-                .query_map("SELECT data FROM snapshots ORDER BY slug", |raw: String| {
-                    Ok(parse::<Snapshot>(&raw)?.page)
-                })
+                .query_map(
+                    "SELECT summary FROM snapshots ORDER BY slug",
+                    |raw: String| Ok(parse::<Snapshot>(&raw)?.page),
+                )
                 .map_err(db_error)?
                 .into_iter()
                 .collect::<Result<Vec<_>>>()?;

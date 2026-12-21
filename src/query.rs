@@ -20,7 +20,7 @@ use crate::{
 const DEFAULT_LIMIT: usize = 20;
 const MAX_LIMIT: usize = 100;
 
-/// One published snapshot, read without its blocks and components.
+/// One published snapshot summary, which has no blocks or components.
 #[derive(Deserialize)]
 struct Snapshot {
     page: PublishedPage,
@@ -56,9 +56,9 @@ pub(crate) async fn query(
     state
         .db
         .read(move |db| {
-            // Parses each row as it arrives, skipping blocks and definitions.
+            // Parses each row as it arrives.
             let snapshots = db
-                .query_map("SELECT data FROM snapshots", |raw: String| {
+                .query_map("SELECT summary FROM snapshots", |raw: String| {
                     parse::<Snapshot>(&raw)
                 })
                 .map_err(db_error)?

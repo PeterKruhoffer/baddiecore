@@ -2,7 +2,14 @@
 //! request-time connection is counted against one of its slot limits.
 //! Writes to CMS data take `&mut Locked`, which only a `cms_lock` transaction
 //! hands out. Also owns schema migrations and the JSON row helpers.
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
 use axum::http::StatusCode;
 use mysql::{
@@ -42,6 +49,8 @@ pub(crate) fn connect(
     // and each one grows to about 8 MB of buffers once used, so open them on demand
     // rather than 10 up front. Jobs keep no session state, and resetting a returned
     // connection drops its prepared statements, so every query would be prepared again.
+    // The pool's health check pings on every checkout; `checkout` pings only
+    // connections that sat idle, which saves a round trip on each busy request.
     let given: Vec<String> = url::Url::parse(database_url)
         .map(|url| url.query_pairs().map(|(key, _)| key.into_owned()).collect())
         .unwrap_or_default();
@@ -51,6 +60,9 @@ pub(crate) fn connect(
     }
     if !given.iter().any(|key| key == "reset_connection") {
         pool = pool.with_reset_connection(false);
+    }
+    if !given.iter().any(|key| key == "check_health") {
+        pool = pool.with_check_health(false);
     }
     let opts: Opts = OptsBuilder::from_opts(opts).pool_opts(pool).into();
     Pool::new(opts).map_err(|e| {
@@ -69,6 +81,18 @@ pub(crate) struct Database {
     /// Sign-in and session queries, which run before any editorial job.
     sessions: Arc<Semaphore>,
 }
+
+/// A connection checked out this recently is trusted without a ping, like
+/// HikariCP's 500 ms bypass. MySQL's shortest wait_timeout is 1 s.
+const TRUST_RECENT: Duration = Duration::from_millis(500);
+
+/// Count of MySQL errors other than server replies, such as a closed socket.
+/// Each one stops trusting every connection until it is pinged again.
+static LOST: AtomicU64 = AtomicU64::new(0);
+
+/// When each connection was last checked out, and `LOST` then. Keyed by MySQL's
+/// connection ID, which is unique per server, so every pool can share it.
+static CHECKOUTS: Mutex<BTreeMap<u32, (Instant, u64)>> = Mutex::new(BTreeMap::new());
 
 impl Database {
     pub(crate) fn new(pool: Pool) -> Self {
@@ -92,8 +116,8 @@ impl Database {
         T: Send + 'static,
         F: FnOnce(&mut Locked<'_>) -> Result<T> + Send + 'static,
     {
-        self.blocking(slot(&self.editorial)?, move |db| {
-            transaction(db, TransactionMode::Commit, f)
+        self.job(slot(&self.editorial)?, move |conn| {
+            locked(conn, TransactionMode::Commit, f)
         })
         .await
     }
@@ -106,8 +130,7 @@ impl Database {
         T: Send + 'static,
         F: FnOnce(&mut Transaction<'_>) -> Result<T> + Send + 'static,
     {
-        self.blocking(slot(&self.editorial)?, move |db| {
-            let mut conn = db.get_conn().map_err(db_error)?;
+        self.job(slot(&self.editorial)?, move |conn| {
             let mut tx = conn
                 .start_transaction(
                     TxOpts::default()
@@ -129,10 +152,7 @@ impl Database {
         T: Send + 'static,
         F: FnOnce(&mut PooledConn) -> Result<T> + Send + 'static,
     {
-        self.blocking(slot(&self.editorial)?, move |db| {
-            f(&mut db.get_conn().map_err(db_error)?)
-        })
-        .await
+        self.job(slot(&self.editorial)?, f).await
     }
 
     /// Sign-in and session queries. These wait for a slot instead of failing,
@@ -143,8 +163,7 @@ impl Database {
         F: FnOnce(&mut PooledConn) -> Result<T> + Send + 'static,
     {
         let permit = self.sessions.clone().acquire_owned().await.unwrap();
-        self.blocking(permit, move |db| f(&mut db.get_conn().map_err(db_error)?))
-            .await
+        self.job(permit, f).await
     }
 
     /// Public, lock-free reads.
@@ -153,10 +172,20 @@ impl Database {
         T: Send + 'static,
         F: FnOnce(&mut PooledConn) -> Result<T> + Send + 'static,
     {
-        self.blocking(slot(&self.public)?, move |db| {
-            f(&mut db.get_conn().map_err(db_error)?)
-        })
-        .await
+        self.job(slot(&self.public)?, f).await
+    }
+
+    /// Runs `f` on a live pooled connection. See `checkout`.
+    fn job<T, F>(
+        &self,
+        permit: OwnedSemaphorePermit,
+        f: F,
+    ) -> impl Future<Output = Result<T>> + use<'_, T, F>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut PooledConn) -> Result<T> + Send + 'static,
+    {
+        self.blocking(permit, move |db| f(&mut checkout(db)?))
     }
 
     async fn blocking<T, F>(&self, permit: OwnedSemaphorePermit, f: F) -> Result<T>
@@ -177,6 +206,25 @@ impl Database {
                 "database task failed".into(),
             )
         })?
+    }
+}
+
+/// Checks out a connection, pinging it unless it was checked out within
+/// `TRUST_RECENT` and no connection was lost since. One that fails the ping is
+/// discarded: resetting a closed connection fails, so the pool drops it.
+fn checkout(db: &Pool) -> Result<PooledConn> {
+    loop {
+        let mut conn = db.get_conn().map_err(db_error)?;
+        let id = conn.connection_id();
+        let lost = LOST.load(Ordering::Relaxed);
+        let last = CHECKOUTS.lock().unwrap().get(&id).copied();
+        if last.is_some_and(|(at, then)| then == lost && at.elapsed() < TRUST_RECENT)
+            || conn.as_mut().ping().is_ok()
+        {
+            CHECKOUTS.lock().unwrap().insert(id, (Instant::now(), lost));
+            return Ok(conn);
+        }
+        conn.reset_connection(true);
     }
 }
 
@@ -248,7 +296,14 @@ pub(crate) fn transaction<T>(
     mode: TransactionMode,
     f: impl FnOnce(&mut Locked<'_>) -> Result<T>,
 ) -> Result<T> {
-    let mut conn = db.get_conn().map_err(db_error)?;
+    locked(&mut db.get_conn().map_err(db_error)?, mode, f)
+}
+
+fn locked<T>(
+    conn: &mut PooledConn,
+    mode: TransactionMode,
+    f: impl FnOnce(&mut Locked<'_>) -> Result<T>,
+) -> Result<T> {
     let tx = conn
         .start_transaction(TxOpts::default())
         .map_err(db_error)?;
@@ -302,6 +357,9 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS webhook_deliveries(seq BIGINT AUTO_INCREMENT PRIMARY KEY, id CHAR(36) NOT NULL UNIQUE, created_at BIGINT NOT NULL, body LONGTEXT NOT NULL, attempts INT NOT NULL, next_attempt_at BIGINT NULL, delivered_at BIGINT NULL, error TEXT NULL, INDEX(next_attempt_at), INDEX(created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
     // 17: last draft save, independent of publication and review events.
     "CREATE TABLE IF NOT EXISTS draft_edits(page_id VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY, edited_at BIGINT NOT NULL, FOREIGN KEY(page_id) REFERENCES pages(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+    // 18: each snapshot without blocks, regions and components, kept by MySQL on write,
+    // so page listings read a few hundred bytes per page instead of the whole snapshot.
+    "ALTER TABLE snapshots ADD COLUMN summary JSON AS (JSON_REMOVE(data, '$.page.blocks', '$.template.regions', '$.components')) STORED",
 ];
 
 pub(crate) fn migrate(db: &Pool) -> Result<()> {
@@ -401,7 +459,7 @@ pub(crate) fn parse<T: serde::de::DeserializeOwned>(value: &str) -> Result<T> {
 
 pub(crate) fn db_error(error: mysql::Error) -> ApiError {
     // Server messages can contain submitted content. Log codes, never SQL or values.
-    match error {
+    match &error {
         mysql::Error::MySqlError(error) => eprintln!(
             "MySQL operation failed: code={}, state={}",
             error.code, error.state
@@ -412,6 +470,9 @@ pub(crate) fn db_error(error: mysql::Error) -> ApiError {
             error.raw_os_error()
         ),
         _ => eprintln!("MySQL operation failed: driver or protocol error"),
+    }
+    if !matches!(error, mysql::Error::MySqlError(_)) {
+        LOST.fetch_add(1, Ordering::Relaxed);
     }
     ApiError(StatusCode::INTERNAL_SERVER_ERROR, "database error".into())
 }

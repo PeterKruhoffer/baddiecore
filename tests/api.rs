@@ -1058,6 +1058,31 @@ fn startup_requires_a_connection_for_every_database_job() {
     drop(AppState::open(default, Some(PASSWORD.into()), false, memory()).unwrap());
 }
 
+#[tokio::test]
+async fn connections_mysql_closed_while_idle_are_replaced() {
+    let db = TestDatabase::new();
+    let app = router(
+        AppState::open(&db.url, Some(PASSWORD.into()), false, memory()).unwrap(),
+        tempfile::tempdir().unwrap().path(),
+    );
+    let health = || call(&app, "GET", "/health", None, None::<&Value>);
+    assert_eq!(health().await.status(), StatusCode::OK);
+    // As MySQL does after wait_timeout or a restart.
+    let mut admin = db.admin.get_conn().unwrap();
+    let ids: Vec<u64> = admin
+        .exec(
+            "SELECT id FROM information_schema.processlist WHERE db=?",
+            (&db.name,),
+        )
+        .unwrap();
+    assert!(!ids.is_empty());
+    for id in ids {
+        admin.query_drop(format!("KILL {id}")).unwrap();
+    }
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!(health().await.status(), StatusCode::OK);
+}
+
 #[test]
 fn failed_seed_rolls_back_all_inserts() {
     let db = TestDatabase::new();
@@ -1733,12 +1758,14 @@ async fn opening_an_older_database_indexes_existing_draft_aliases() {
     let url = format!("/api/admin/pages/{}", page.id);
     read::<Page>(call(&app.app, "PUT", &url, Some(&app.cookie), Some(&page)).await).await;
     // Databases from before the page_paths migration have neither that table, nor
-    // any later table, nor their versions.
+    // any later table or column, nor their versions.
     let mut conn = Pool::new(Opts::from_url(&app.db.url).unwrap())
         .unwrap()
         .get_conn()
         .unwrap();
     conn.query_drop("DROP TABLE page_paths, scheduled_publications, media")
+        .unwrap();
+    conn.query_drop("ALTER TABLE snapshots DROP COLUMN summary")
         .unwrap();
     conn.query_drop("DELETE FROM schema_migrations WHERE version>=11")
         .unwrap();
