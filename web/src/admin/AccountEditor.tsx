@@ -1,12 +1,21 @@
-import { createSignal, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { api } from "../lib/api";
+import { chooseTheme, currentTheme, type Theme } from "../lib/theme";
 import { common } from "../common.stylex";
 import { Agents } from "./Agents";
 import { ErrorAlert } from "./ErrorAlert";
 
+const themes: { value: Theme; label: string }[] = [
+  { value: "", label: "Match device" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+];
 const styles = stylex.create({
   form: { maxWidth: 540 },
+  appearance: { marginBottom: 20 },
+  heading: { marginTop: 0 },
+  themes: { display: "flex", flexWrap: "wrap", gap: 6 },
   status: { color: "var(--live-ink)" },
 });
 
@@ -45,6 +54,7 @@ export function AccountEditor(p: { id: string; isAdmin: boolean; passwords: bool
           Signed in as <strong>{p.id}</strong>.
         </p>
       </header>
+      <Appearance />
       <Show when={p.passwords}>
         <form {...stylex.attrs(common.panel, styles.form)} onSubmit={submit}>
           <h2>Password</h2>
@@ -97,5 +107,37 @@ export function AccountEditor(p: { id: string; isAdmin: boolean; passwords: bool
       </Show>
       <Agents id={p.id} isAdmin={p.isAdmin} />
     </section>
+  );
+}
+
+function Appearance() {
+  const [theme, setTheme] = createSignal(currentTheme());
+  const [saved, setSaved] = createSignal(true);
+  return (
+    <div {...stylex.attrs(common.panel, styles.form, styles.appearance)}>
+      <h2 {...stylex.attrs(styles.heading)}>Appearance</h2>
+      <p {...stylex.attrs(common.muted)}>
+        {saved()
+          ? "Applies to the admin in this browser."
+          : "This browser blocks storage, so the choice lasts until you reload."}
+      </p>
+      <div {...stylex.attrs(styles.themes)} role="group" aria-label="Appearance">
+        <For each={themes}>
+          {(option) => (
+            <button
+              type="button"
+              {...stylex.attrs(common.button, theme() === option.value && common.selected)}
+              aria-pressed={theme() === option.value ? "true" : "false"}
+              onClick={() => {
+                setSaved(chooseTheme(option.value));
+                setTheme(option.value);
+              }}
+            >
+              {option.label}
+            </button>
+          )}
+        </For>
+      </div>
+    </div>
   );
 }

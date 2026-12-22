@@ -14,6 +14,10 @@
 
 The sidebar keeps the page tree under Site available while editing. Administrators also see templates and components under System. Search finds accessible saved pages by title or path, individual blocks by component name or field text, and administrator-only definitions by name or description. Multiple search words must all match the same result. A block result opens that page with its properties selected; navigation asks before discarding unsaved edits. Search does not include unsaved changes or older published snapshots.
 
+## Light and dark
+
+The admin follows your device's light or dark setting. To override it, open **Account** and choose **Light** or **Dark** under **Appearance**. The choice is saved in that browser, applies to the sign-in screen too, and does not change the public site.
+
 ## Media
 
 Open **Media** in the sidebar to see every uploaded image. Choose **Upload images**, or drop files on the screen, to add PNG, JPEG, GIF, WebP or AVIF images up to 10 MB each. The server checks each file's contents, not its name or type, and rejects other files such as SVG or video. Type a description in **Alt text** for screen readers and for when images do not load; it saves when you leave the field. Every member can upload and describe media. Only administrators can delete it, and only while no page draft, published page, scheduled publication or pending review uses it. Otherwise the error names the page paths that still use it. Uploaded files never change; upload a new file to replace an image.

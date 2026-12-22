@@ -352,7 +352,7 @@
   border-radius: var(--radius);
 }
 #canvas button:not(:disabled):hover {
-  filter: brightness(var(--hover-brightness));
+  filter: brightness(0.94);
   box-shadow: var(--hover-shadow, inset 0 0 0 1px var(--hover-ring));
 }
 #canvas button:focus-visible,

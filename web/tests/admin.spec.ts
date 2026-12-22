@@ -766,6 +766,36 @@ test("narrow editor keeps navigation, fields and publish confirmation usable wit
   await expect(page.getByRole("dialog")).not.toBeVisible();
 });
 
+test("the Account appearance choice overrides the device and survives a reload", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openWorkspace(page);
+  const background = () =>
+    page.locator("#desk").evaluate((desk) => getComputedStyle(desk).backgroundColor);
+  const dark = await background();
+  await page.emulateMedia({ colorScheme: "light" });
+  const light = await background();
+  expect(light).not.toBe(dark);
+
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.getByRole("button", { name: "Dark", exact: true }).click();
+  expect(await background()).toBe(dark);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.getByRole("button", { name: "Light", exact: true }).click();
+  await page.reload();
+  await expect(page.locator("#desk")).toBeVisible();
+  expect(await background()).toBe(light);
+
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Light", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.getByRole("button", { name: "Match device" }).click();
+  expect(await background()).toBe(dark);
+});
+
 test("members change their own password and admins add members with passwords", async ({
   page,
 }) => {

@@ -1,4 +1,4 @@
-/* The admin's look: near-black, bone and hot pink, dark or light by the device's setting.
+/* The admin's look: near-black, bone and hot pink, each color as light-dark(light, dark).
    desk.css and the StyleX files read these tokens. --cut marks where you are: the selected
    item, open tab, focus ring and logo. */
 html {
@@ -7,128 +7,76 @@ html {
   --accent: var(--site-accent);
 }
 :is(#desk, #sign-in) {
-  color-scheme: dark;
-  --canvas: #151313;
-  --paper: #1e1b1b;
-  --surface: #191616;
-  --surface-editor: #151313;
-  --field: #0c0b0b;
-  --ink: #ece5dc;
-  --muted: #b8ada4;
-  --line: #3b3535;
-  --field-line: #8a7e78;
-  --accent: #f4eee6;
-  --accent-strong: #f4eee6;
-  --wash: #2d2727;
-  --tint: #544a4a;
-  --fill: #f4eee6;
-  --on-fill: #110f0f;
-  --notice-ink: #ebe2d8;
-  --on-mark: #110f0f;
-  --rail: #0c0b0b;
-  --rail-ink: #ece4db;
-  --rail-muted: #aca199;
-  --rail-line: #3b3535;
-  --rail-field: #151313;
-  --rail-field-line: #8a7e78;
-  --rail-hover: #211d1d;
-  --rail-on-ink: #fff;
-  --row-hover: #221e1e;
-  --hover-brightness: 1.12;
-  --hover-ring: #f4eee640;
-  --count: #2d2727;
-  --count-on: #f4eee6;
-  --agenda: #1e1b1b;
-  --agenda-line: #3b3535;
-  --error-wash: #351c10;
-  --error-edge: #7a4426;
-  --error-line: #ff9a62;
-  --error-ink: #ffb68d;
-  --danger: #ffa67a;
-  --warn-wash: #352a0c;
-  --warn-ink: #ffd36e;
-  --live-wash: #10301f;
-  --live-ink: #83e5ab;
-  --info-wash: #12293b;
-  --info-ink: #93cdfb;
-  --quiet-wash: #393333;
-  --quiet-ink: #e0d7ce;
-  --review-wash: #f4eee6;
-  --review-ink: #110f0f;
-  --dot-review: #f4eee6;
-  --dot-draft: #ffd36e;
+  color-scheme: light dark;
+  --canvas: light-dark(#f3efe9, #151313);
+  --paper: light-dark(#fffdfa, #1e1b1b);
+  --surface: light-dark(#f7f3ed, #191616);
+  --surface-editor: light-dark(#ebe5dc, #151313);
+  --field: light-dark(#fffdfa, #0c0b0b);
+  --ink: light-dark(#171313, #ece5dc);
+  --muted: light-dark(#5f5650, #b8ada4);
+  --line: light-dark(#d6cdc2, #3b3535);
+  --field-line: light-dark(#7d7269, #8a7e78);
+  --accent: light-dark(#171313, #f4eee6);
+  --accent-strong: light-dark(#171313, #f4eee6);
+  --wash: light-dark(#ece5db, #2d2727);
+  --tint: light-dark(#c9beb1, #544a4a);
+  --fill: light-dark(#171313, #f4eee6);
+  --on-fill: light-dark(#fffdfa, #110f0f);
+  --notice-ink: light-dark(#2b2421, #ebe2d8);
+  --on-mark: light-dark(#fffdfa, #110f0f);
+  --rail: light-dark(#e5ddd2, #0c0b0b);
+  --rail-ink: light-dark(#231d1a, #ece4db);
+  --rail-muted: light-dark(#564c46, #aca199);
+  --rail-line: light-dark(#c3b8aa, #3b3535);
+  --rail-field: light-dark(#fffdfa, #151313);
+  --rail-field-line: light-dark(#7d7269, #8a7e78);
+  --rail-hover: light-dark(#d8cec1, #211d1d);
+  --rail-on-ink: light-dark(#171313, #fff);
+  --row-hover: light-dark(#f5f0e9, #221e1e);
+  --hover-ring: light-dark(#8f837a, #f4eee640);
+  --count: light-dark(#e6dfd5, #2d2727);
+  --count-on: light-dark(#171313, #f4eee6);
+  --agenda: light-dark(#fffdfa, #1e1b1b);
+  --agenda-line: light-dark(#d6cdc2, #3b3535);
+  --error-wash: light-dark(#ffe3d6, #351c10);
+  --error-edge: light-dark(#efb79d, #7a4426);
+  --error-line: light-dark(#c2410c, #ff9a62);
+  --error-ink: light-dark(#8a2c08, #ffb68d);
+  --danger: light-dark(#98330b, #ffa67a);
+  --warn-wash: light-dark(#ffe9ad, #352a0c);
+  --warn-ink: light-dark(#6b4000, #ffd36e);
+  --live-wash: light-dark(#cdeed9, #10301f);
+  --live-ink: light-dark(#0b5230, #83e5ab);
+  --info-wash: light-dark(#d3e8fa, #12293b);
+  --info-ink: light-dark(#0c4672, #93cdfb);
+  --quiet-wash: light-dark(#e2dad0, #393333);
+  --quiet-ink: light-dark(#463d38, #e0d7ce);
+  --review-wash: light-dark(#171313, #f4eee6);
+  --review-ink: light-dark(#fffdfa, #110f0f);
+  --dot-review: light-dark(#171313, #f4eee6);
+  --dot-draft: light-dark(#d18a00, #ffd36e);
   --shadow-card: none;
-  --shadow-dialog: 0 0 0 1px #544a4a, 0 30px 90px #000;
+  --shadow-dialog: 0 0 0 1px light-dark(#171313, #544a4a), 0 30px 90px light-dark(#17131359, #000);
   --fill-shadow: none;
-  --scrim: #000000b8;
+  --scrim: light-dark(#17131399, #000000b8);
   --radius: 0px;
   --radius-button: 0px;
   --radius-sm: 0px;
   --radius-lg: 0px;
   --radius-xl: 0px;
   --radius-pill: 0px;
-  --cut: #ff5c9e;
+  --cut: light-dark(#d4006f, #ff5c9e);
   --focus: var(--cut);
   --mark: var(--cut);
-  --rail-on: #34131f;
+  --rail-on: light-dark(#ffd3e3, #34131f);
 }
-@media (prefers-color-scheme: light) {
-  :is(#desk, #sign-in) {
-    color-scheme: light;
-    --canvas: #f3efe9;
-    --paper: #fffdfa;
-    --surface: #f7f3ed;
-    --surface-editor: #ebe5dc;
-    --field: #fffdfa;
-    --ink: #171313;
-    --muted: #5f5650;
-    --line: #d6cdc2;
-    --field-line: #7d7269;
-    --accent: #171313;
-    --accent-strong: #171313;
-    --wash: #ece5db;
-    --tint: #c9beb1;
-    --fill: #171313;
-    --on-fill: #fffdfa;
-    --notice-ink: #2b2421;
-    --on-mark: #fffdfa;
-    --rail: #e5ddd2;
-    --rail-ink: #231d1a;
-    --rail-muted: #564c46;
-    --rail-line: #c3b8aa;
-    --rail-field: #fffdfa;
-    --rail-field-line: #7d7269;
-    --rail-hover: #d8cec1;
-    --rail-on-ink: #171313;
-    --row-hover: #f5f0e9;
-    --hover-brightness: 0.97;
-    --hover-ring: #8f837a;
-    --count: #e6dfd5;
-    --count-on: #171313;
-    --agenda: #fffdfa;
-    --agenda-line: #d6cdc2;
-    --error-wash: #ffe3d6;
-    --error-edge: #efb79d;
-    --error-line: #c2410c;
-    --error-ink: #8a2c08;
-    --danger: #98330b;
-    --warn-wash: #ffe9ad;
-    --warn-ink: #6b4000;
-    --live-wash: #cdeed9;
-    --live-ink: #0b5230;
-    --info-wash: #d3e8fa;
-    --info-ink: #0c4672;
-    --quiet-wash: #e2dad0;
-    --quiet-ink: #463d38;
-    --review-wash: #171313;
-    --review-ink: #fffdfa;
-    --dot-review: #171313;
-    --dot-draft: #d18a00;
-    --shadow-dialog: 0 0 0 1px #171313, 0 30px 90px #17131359;
-    --scrim: #17131399;
-    --cut: #d4006f;
-    --rail-on: #ffd3e3;
-  }
+/* The Account screen's choice; without one, the device's setting applies. */
+html[data-theme="light"] :is(#desk, #sign-in) {
+  color-scheme: light;
+}
+html[data-theme="dark"] :is(#desk, #sign-in) {
+  color-scheme: dark;
 }
 html :is(#desk, #sign-in) svg {
   stroke-width: 2;
