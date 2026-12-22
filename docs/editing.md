@@ -99,7 +99,7 @@ The history keeps every entry for as long as the page exists; deleting a page de
 
 ## Preview in your app
 
-If your site is rendered by a separate app, choose **Preview in app** in the page editor to see the draft there before it goes live. The CMS saves your changes first. When your app is set up for it, **Open preview** opens the page in your app; otherwise copy the token into your app's preview screen. The link works for one hour and shows each later save when you reload. See [Preview drafts in your app](headless.md#preview-drafts-in-your-app) to set it up. When your app has a preview route, the Experience tab shows your app itself: click a block there to edit its fields, then save to see the change. See [Edit blocks in your app](headless.md#edit-blocks-in-your-app).
+If your site is rendered by a separate app, choose **Preview in app** in the page editor to see the draft there before it goes live. The CMS saves your changes first. When your app is set up for it, **Open preview** opens the page in your app; otherwise copy the token into your app's preview screen. The link works for one hour and shows each later save when you reload. See [Preview drafts in your app](headless.md#preview-drafts-in-your-app) to set it up. When your app has a preview route, the page editor opens on your app itself: click text to type in it, and use the toolbar on a block to change its image, move it, add or remove one, or open its settings. These edits save to the draft by themselves, and nothing goes live until you publish. Undo works until you leave the page. **Form** shows the same draft as fields. See [Edit on the page](headless.md#edit-on-the-page).
 
 ## Unpublishing
 

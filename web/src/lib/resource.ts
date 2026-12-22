@@ -15,9 +15,12 @@ export function createRequest<T>(load: () => Promise<T>) {
       setLoading(false);
     }
   }
+  /** Changes the loaded value in place, when a full reload would tell nothing new. */
+  const update = (change: (value: T) => T) =>
+    setValue((current) => (current === undefined ? current : change(current)));
   createEffect(
     () => true,
     () => void refetch(),
   );
-  return { value, error, loading, refetch };
+  return { value, error, loading, refetch, update };
 }

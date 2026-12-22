@@ -2,14 +2,20 @@
   "name": "@baddiecore/kit",
   "version": "0.1.0",
   "private": true,
-  "description": "Edit Baddiecore blocks inside your own frontend",
+  "description": "Edit Baddiecore pages inside your own frontend",
   "type": "module",
   "exports": {
     "./bridge": { "types": "./bridge.d.ts", "default": "./bridge.js" },
     "./server": { "types": "./server.d.ts", "default": "./server.js" },
+    "./rich-text": { "types": "./rich-text.d.ts", "default": "./rich-text.js" },
     "./react": { "types": "./react.d.ts", "default": "./react.js" },
     "./BaddieBlock.astro": "./BaddieBlock.astro",
     "./BaddieBridge.astro": "./BaddieBridge.astro"
+  },
+  "dependencies": {
+    "@tiptap/core": "^3.31.4",
+    "@tiptap/pm": "^3.31.4",
+    "@tiptap/starter-kit": "^3.31.4"
   },
   "peerDependencies": { "react": ">=18" },
   "peerDependenciesMeta": { "react": { "optional": true } }

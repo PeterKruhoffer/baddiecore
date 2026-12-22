@@ -1,0 +1,73 @@
+// Turns a rich-text field's stored value into HTML. Plain JavaScript with no
+// dependencies, so it runs on the server, in any framework and in the browser.
+// See docs/headless.md#rich-text.
+
+const escape = (text) =>
+  String(text).replace(
+    /[&<>"]/g,
+    (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[character],
+  );
+
+/** The CMS accepts site paths and http(s) URLs; check again before writing HTML. */
+export const safeHref = (href) =>
+  typeof href === "string" && /^(\/(?!\/)|https?:\/\/)[^\s\\]*$/i.test(href) ? href : undefined;
+
+/** The stored value as a Tiptap document. Text saved before the field was rich text is literal. */
+export function richTextDocument(value) {
+  if (value.trimStart().startsWith("{")) {
+    try {
+      const doc = JSON.parse(value);
+      if (doc.type === "doc" && Array.isArray(doc.content)) return doc;
+    } catch {}
+  }
+  return {
+    type: "doc",
+    content: value
+      .split("\n")
+      .map((text) => ({ type: "paragraph", ...(text && { content: [{ type: "text", text }] }) })),
+  };
+}
+
+const marks = { bold: "strong", italic: "em", underline: "u", strike: "s" };
+const blocks = {
+  paragraph: "p",
+  bulletList: "ul",
+  orderedList: "ol",
+  listItem: "li",
+  blockquote: "blockquote",
+};
+
+/**
+ * HTML for a rich-text value, with all text escaped.
+ * @param {string | undefined} value
+ * @param {{ icons?: { id: string, label: string, src: string }[] }} [options] The field's site icons.
+ */
+export function richTextHtml(value, { icons = [] } = {}) {
+  if (!value) return "";
+  function html(node) {
+    const children = () => (node.content ?? []).map(html).join("");
+    if (node.type === "doc") return children();
+    if (node.type === "hardBreak") return "<br>";
+    if (node.type === "heading") {
+      const tag = node.attrs?.level === 3 ? "h3" : "h2";
+      return `<${tag}>${children()}</${tag}>`;
+    }
+    if (node.type === "text" || node.type === "icon") {
+      const icon = node.type === "icon" && icons.find((icon) => icon.id === node.attrs?.id);
+      if (node.type === "icon" && !safeHref(icon?.src)) return "";
+      let inline = icon
+        ? `<img data-site-icon="${escape(icon.id)}" src="${escape(icon.src)}" alt="${escape(icon.label)}">`
+        : escape(node.text);
+      for (const { type, attrs } of node.marks ?? []) {
+        const href = type === "link" && safeHref(attrs?.href);
+        if (href) inline = `<a href="${escape(href)}">${inline}</a>`;
+        else if (Object.hasOwn(marks, type)) inline = `<${marks[type]}>${inline}</${marks[type]}>`;
+      }
+      return inline;
+    }
+    if (!Object.hasOwn(blocks, node.type)) return "";
+    const start = node.type === "orderedList" && Number(node.attrs?.start);
+    return `<${blocks[node.type]}${start > 1 ? ` start="${start}"` : ""}>${children()}</${blocks[node.type]}>`;
+  }
+  return html(richTextDocument(value));
+}

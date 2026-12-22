@@ -1,22 +1,24 @@
 import type { ComponentType } from "react";
 import { BaddieBlock } from "@baddiecore/kit/react";
+import { richTextHtml } from "@baddiecore/kit/rich-text";
 import type { Content } from "@baddiecore/kit/server";
 
 type Fields = { title?: string; body?: string };
 
 // Map each component ID to your own component. Unknown IDs render visibly, so
-// a missing renderer never hides content silently.
+// a missing renderer never hides content silently. data-baddie-field names the
+// field an element shows, so editors can type in it on the page.
 const components: Record<string, ComponentType<Fields>> = {
   hero: ({ title, body }) => (
     <header>
-      <h1>{title}</h1>
-      <p>{body}</p>
+      <h1 data-baddie-field="title">{title}</h1>
+      <div data-baddie-field="body" dangerouslySetInnerHTML={{ __html: richTextHtml(body) }} />
     </header>
   ),
   text: ({ title, body }) => (
     <section>
-      <h2>{title}</h2>
-      <p>{body}</p>
+      <h2 data-baddie-field="title">{title}</h2>
+      <div data-baddie-field="body" dangerouslySetInnerHTML={{ __html: richTextHtml(body) }} />
     </section>
   ),
 };

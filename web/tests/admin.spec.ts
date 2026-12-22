@@ -1,6 +1,6 @@
 import { type Page as BrowserPage } from "@playwright/test";
 import { bootstrap, expect, test } from "./admin-fixture";
-import type { Bootstrap, ComponentDef, Media, Page, Schedule, Template } from "../src/types";
+import type { Block, Bootstrap, ComponentDef, Media, Page, Schedule, Template } from "../src/types";
 
 const organization = {
   revision: 1,
@@ -1515,11 +1515,11 @@ test("preview saves pending edits, then links to the app's preview route", async
   await expect(link).toHaveCount(0);
 });
 
-test("the app's own preview is the canvas: clicking a block selects it, saving reloads it", async ({
+test("editors change the app's own page by working on it, and each change saves itself", async ({
   page,
 }) => {
-  const state = await openWorkspace(page, { ...bootstrap(), app_preview: true });
-  // Each saved revision gets a fresh token.
+  const data = { ...bootstrap(), app_preview: true };
+  const state = await openWorkspace(page, data);
   let tokens = 0;
   await page.route("**/api/admin/pages/home/preview", (route) =>
     route.fulfill({
@@ -1530,17 +1530,18 @@ test("the app's own preview is the canvas: clicking a block selects it, saving r
       },
     }),
   );
-  const requested: string[] = [];
+  // A small app that renders the saved draft, as a real one would.
   await page.route("https://app.example/**", (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname === "/kit/bridge.js")
-      return route.fulfill({ path: "../kit/bridge.js", contentType: "text/javascript" });
-    requested.push(url.search);
+    if (url.pathname.startsWith("/kit/"))
+      return route.fulfill({ path: `..${url.pathname}`, contentType: "text/javascript" });
+    const blocks = data.pages[0].blocks.map(
+      ({ id, fields }) =>
+        `<section data-baddie-block="${id}"><h2><a href="/services" data-baddie-field="title">${fields.title}</a></h2></section>`,
+    );
     return route.fulfill({
       contentType: "text/html",
-      body: `<!doctype html><title>App</title>
-        <section data-baddie-block="intro"><h1>Headline</h1><a href="/services">Explore</a></section>
-        <section data-baddie-block="copy"><h2>Copy</h2></section>
+      body: `<!doctype html><title>App</title>${blocks.join("")}
         <section data-baddie-block="unknown"><h2>Not on this page</h2></section>
         <script type="module">
           import { startBridge } from "/kit/bridge.js";
@@ -1548,61 +1549,55 @@ test("the app's own preview is the canvas: clicking a block selects it, saving r
         </script>`,
     });
   });
-  await page.getByRole("button", { name: "Home", exact: true }).click();
+  const saved = () => state.writes.at(-1)?.body.blocks as Block[];
   const app = page.frameLocator('iframe[title="Your app\'s preview of this draft"]');
-  const hero = page.locator('[data-block-id="intro"] [draggable]');
-  const text = page.locator('[data-block-id="copy"] [draggable]');
+  const tools = app.getByRole("toolbar", { name: "Block" });
 
-  // A link inside a block selects the block instead of navigating the preview.
-  await showPreview(page);
-  await expect(app.locator("[data-baddie-selected]")).toHaveCount(1);
-  await app.getByRole("link", { name: "Explore" }).click();
-  await expect(hero).toBeVisible();
-  await expect(hero).toHaveAttribute("aria-expanded", "true");
-  await showPreview(page);
-  await expect(app.getByRole("heading", { name: "Headline" })).toBeVisible();
-  await app.getByRole("heading", { name: "Copy" }).click();
-  await expect(text).toHaveAttribute("aria-expanded", "true");
-  await expect(app.locator('[data-baddie-block="copy"]')).toHaveAttribute(
-    "data-baddie-selected",
-    "",
-  );
+  // The page opens on the app. A link's text is edited instead of followed.
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await app.getByRole("link", { name: "A home for your next idea." }).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Typed on the page");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => saved()?.[0].fields.title).toBe("Typed on the page");
+  await expect(page.getByText("Draft saved")).toBeVisible();
+  await expect.poll(() => tokens).toBe(2);
+  await expect(app.getByRole("link", { name: "Typed on the page" })).toBeVisible();
+  await capture(page, "edit-on-page");
 
-  // Selecting in the outline outlines the block in the app.
-  await hero.click();
-  await showPreview(page);
-  await expect(app.locator('[data-baddie-block="intro"]')).toHaveAttribute(
-    "data-baddie-selected",
-    "",
+  // Blocks move within their region, and undo puts them back.
+  await tools.getByRole("button", { name: "Move Hero down" }).click();
+  await expect.poll(() => saved().map((b) => b.id)).toEqual(["copy", "intro", "note"]);
+  await expect(app.locator("[data-baddie-block]").first()).toHaveAttribute(
+    "data-baddie-block",
+    "copy",
   );
-  await expect(app.locator("[data-baddie-selected]")).toHaveCount(1);
-  await capture(page, "app-preview");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(() => saved().map((b) => b.id)).toEqual(["intro", "copy", "note"]);
+  await expect(page.getByText("Draft saved")).toBeVisible();
 
-  // Blocks the page lacks, and messages from anyone but the app, select nothing.
-  await app.getByRole("heading", { name: "Not on this page" }).click();
-  await page.evaluate(() =>
-    window.postMessage({ source: "baddiecore", type: "select", block: "copy" }, "*"),
-  );
-  await expect(hero).toHaveAttribute("aria-expanded", "true");
+  // An empty required field is not saved, and the editor names it.
+  const writes = state.writes.length;
+  await app.getByRole("link", { name: "Typed on the page" }).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  await expect(page.getByRole("button", { name: /Not saved.*Title/ })).toBeVisible();
+  await page.keyboard.type("Back again");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => saved()[0].fields.title).toBe("Back again");
+  expect(state.writes.slice(writes).map((w) => w.body.blocks[0].fields.title)).not.toContain("");
 
-  await showContent(page);
-  await page
-    .locator('[data-block-id="intro"]')
-    .getByRole("textbox", { name: /^Title/ })
-    .fill("Edited in the inspector");
-  await showPreview(page);
-  await expect(page.getByText("Save to see your changes here")).toBeVisible();
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
-  await expect(page.getByText("Save to see your changes here")).toHaveCount(0);
-  await expect
-    .poll(() => requested)
-    .toEqual(["?token=token-1&slug=%2F", "?token=token-2&slug=%2F"]);
-  // The reloaded app outlines the block that was selected before the save.
-  await expect(app.locator('[data-baddie-block="intro"]')).toHaveAttribute(
-    "data-baddie-selected",
-    "",
-  );
-  expect(state.writes.map((w) => w.url)).toEqual(["/api/admin/pages/home"]);
+  // Fields the page does not have, unknown blocks and other windows change nothing.
+  await expect(page.getByText("Draft saved")).toBeVisible();
+  const settled = state.writes.length;
+  const edit = { source: "baddiecore", type: "edit", block: "copy", field: "title", value: "x" };
+  await page.evaluate((message) => window.postMessage(message, "*"), edit);
+  await app.locator("body").evaluate((_, message) => {
+    window.parent.postMessage({ ...message, field: "constructor" }, "*");
+    window.parent.postMessage({ ...message, block: "unknown" }, "*");
+  }, edit);
+  await page.waitForTimeout(800); // longer than the autosave delay
+  expect(state.writes.length).toBe(settled);
 });
 
 test("admins see recent webhook deliveries and which ones are failing", async ({ page }) => {

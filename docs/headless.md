@@ -68,23 +68,32 @@ curl --fail --silent --show-error --get "$CMS_URL/api/headless/preview" \
 
 The response is the same Content JSON as `/api/headless/content`, built from the saved draft the way publishing will build it, with hidden blocks left out and `links` pointing at the current publications of linked pages. Fetching again with the same token shows later saves. Expired or altered tokens return 403. A token alone reads nothing: the request also needs the content key, so a token that leaks through browser history or a shared link is useless without your app's server. Each token names one page and cannot be revoked early, except by rotating the content key, which revokes all of them. Keep preview responses out of shared caches, and show editors that they are looking at a draft. A frontend framework's draft mode, such as Next.js `draftMode()`, can hold the token in a cookie while the editor browses.
 
-## Edit blocks in your app
+## Edit on the page
 
-When `BADDIE_PREVIEW_URL` is set, the page editor shows your app's preview of the saved draft in a frame, instead of the CMS's own renderer. Editors click a block in your app to open its fields, and selecting a block in the editor outlines it in your app. Saving reloads the frame with a fresh token. Changes show after saving; live updates while typing come later.
+When `BADDIE_PREVIEW_URL` is set, the page editor opens on your app's own rendering of the draft, and editors work on it directly:
+
+- They click text and type. Rich text gets a small formatting toolbar.
+- They change an image, move, add or remove a block, and open a block's settings from a toolbar on the block. Settings hold the fields that are not text on the page, such as a color choice stored in a select field.
+- Every edit saves to the draft by itself, about half a second after the last change. Visitors see nothing until someone publishes. While a required field is empty the draft is not saved, and the editor says which field is missing.
+
+After each save the CMS loads your page again in a hidden frame and swaps it in when it is ready, so your app always does the rendering. It waits while someone is typing. **Form** shows the same draft as fields.
 
 Your app needs two things, whatever framework it uses:
 
 1. A **preview route**, such as `/cms-preview`, set as `BADDIE_PREVIEW_URL`. On the server it reads the `token` query parameter, fetches the draft as above, and renders the page with your usual components. Its response must let the CMS frame it, with `Content-Security-Policy: frame-ancestors <CMS origin>`, and stay out of caches. The route keeps the token in its own URL, so it works even when the CMS and your app are on different sites and browsers block cookies in frames.
-2. A **wrapper around each block** that marks its root element with `data-baddie-block="<block id>"`, and the bridge script started once on the preview route. The bridge is plain browser JavaScript built on `postMessage`. It talks only to the CMS origin you give it and ignores other windows. It outlines blocks on hover, and stops links inside blocks from navigating away from the preview.
+2. **Marks on what you render**, and the bridge script started once on the preview route. `data-baddie-block="<block id>"` goes on each block's root element, and `data-baddie-field="<field name>"` on each element that shows a text, textarea, rich-text or media field. The marked element must hold that field and nothing else. For a field of a group item, use `<group>/<index>/<field>`, such as `cards/0/title`. Blocks without marked fields still work; editors change those fields in the block's settings.
+
+The bridge is browser JavaScript built on `postMessage`. It talks only to the CMS origin you give it and ignores other windows. It never saves anything: the CMS checks each change and saves it as the signed-in editor. Links and buttons inside the preview are edited instead of followed.
 
 The [`kit`](../kit) folder holds the bridge and thin adapters. Install it into your app, for example with `npm install --install-links <path to this repository>/kit`, or copy the folder:
 
 | Module | Use |
 | --- | --- |
 | `@baddiecore/kit/server` | `fetchPreview({cmsUrl, key, token})` returns the draft, or null for an invalid or expired token. `previewHeaders(cmsUrl)` returns the framing and cache headers. Server code only. |
+| `@baddiecore/kit/rich-text` | `richTextHtml(value, {icons})` turns a rich-text field into HTML with all text escaped. |
 | `@baddiecore/kit/react` | `<BaddieBlock block={block}>` and `<BaddieBridge cmsOrigin={cmsUrl} />` for Next.js and TanStack Start. |
 | `@baddiecore/kit/BaddieBlock.astro`, `@baddiecore/kit/BaddieBridge.astro` | The same pair for Astro. |
-| `@baddiecore/kit/bridge` | `startBridge({cmsOrigin})` for any other framework. |
+| `@baddiecore/kit/bridge` | `startBridge({cmsOrigin})` for any other framework. Bundle it with your app: it loads the rich-text editor (Tiptap) as a separate file, and only on preview pages. |
 
 Each reference app in [`examples`](../examples) is a preview route plus a `Blocks` component that renders regions in order and wraps each block:
 
@@ -95,7 +104,17 @@ Each reference app in [`examples`](../examples) is a preview route plus a `Block
 | [TanStack Start](../examples/tanstack-start) | `src/routes/cms-preview.tsx` with a server function | the route's `headers` |
 | [Astro](../examples/astro) | `src/pages/cms-preview.astro`, rendered on demand | `Astro.response.headers` |
 
-Run one with `CMS_URL` and `BADDIE_CONTENT_API_KEY` set, then set `BADDIE_PREVIEW_URL=http://localhost:3000/cms-preview` (or the app's port) on the CMS. Reuse the `Blocks` component on your published routes; the wrapper's attribute does nothing there. If a wrapping `div` breaks your layout, put `data-baddie-block` on the block's own root element instead.
+Run one with `CMS_URL` and `BADDIE_CONTENT_API_KEY` set, then set `BADDIE_PREVIEW_URL=http://localhost:3000/cms-preview` (or the app's port) on the CMS. Reuse the `Blocks` component on your published routes; the marks do nothing there. If a wrapping `div` breaks your layout, put `data-baddie-block` on the block's own root element instead.
+
+## Rich text
+
+A rich-text field holds a JSON document, or plain text if it was last saved before the field was rich text. Do not print the value as it is. Pass it to `richTextHtml` from `@baddiecore/kit/rich-text`, which handles both and accepts only site paths and http(s) links:
+
+```jsx
+<div data-baddie-field="body" dangerouslySetInnerHTML={{ __html: richTextHtml(body) }} />
+```
+
+See [rich-text configuration](editing.md#configure-rich-text) for the document format, if you want to render it yourself.
 
 ## Refresh your app when content changes
 

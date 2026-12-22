@@ -1,6 +1,7 @@
 ---
 // Renders a page's blocks region by region. Use it on published pages too.
 import BaddieBlock from "@baddiecore/kit/BaddieBlock.astro";
+import { richTextHtml } from "@baddiecore/kit/rich-text";
 
 const { content } = Astro.props;
 ---
@@ -12,16 +13,17 @@ const { content } = Astro.props;
         .filter((block) => block.region === region.name)
         .map((block) => (
           <BaddieBlock block={block}>
-            {/* Map each component ID to your own component. Unknown IDs render visibly. */}
+            {/* Map each component ID to your own component. Unknown IDs render visibly.
+                data-baddie-field names the field an element shows, so editors can type in it. */}
             {block.component_id === "hero" ? (
               <header>
-                <h1>{block.fields.title}</h1>
-                <p>{block.fields.body}</p>
+                <h1 data-baddie-field="title">{block.fields.title}</h1>
+                <div data-baddie-field="body" set:html={richTextHtml(block.fields.body)} />
               </header>
             ) : block.component_id === "text" ? (
               <section>
-                <h2>{block.fields.title}</h2>
-                <p>{block.fields.body}</p>
+                <h2 data-baddie-field="title">{block.fields.title}</h2>
+                <div data-baddie-field="body" set:html={richTextHtml(block.fields.body)} />
               </section>
             ) : (
               <p>No renderer for {block.component_id}</p>

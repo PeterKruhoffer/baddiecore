@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import { api, findMedia, mediaUrl } from "../lib/api";
@@ -331,7 +331,7 @@ export function MediaLibrary(p: {
   );
 }
 
-/** A media field: shows the chosen image and opens a picker that can also upload. */
+/** A media field: shows the chosen image and opens the picker. */
 export function MediaField(p: {
   field: Field;
   value: string;
@@ -339,26 +339,8 @@ export function MediaField(p: {
   onChange: (value: string) => void;
   onUploaded: () => Promise<void>;
 }) {
-  let dialog!: HTMLDialogElement;
   const [open, setOpen] = createSignal(false);
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal("");
   const selected = () => findMedia(p.media, p.value);
-  const headingId = `media-picker-${p.field.name}`;
-  function choose(item: Media) {
-    p.onChange(item.id);
-    dialog.close();
-  }
-  async function upload(files: File[]) {
-    if (!files.length || busy()) return;
-    setBusy(true);
-    setError("");
-    const result = await uploadAll(files);
-    setError(result.error);
-    await p.onUploaded();
-    setBusy(false);
-    if (result.uploaded.length === 1 && !result.error) choose(result.uploaded[0]);
-  }
   return (
     <div {...stylex.attrs(common.label)} role="group" aria-label={p.field.label}>
       <span>
@@ -381,15 +363,7 @@ export function MediaField(p: {
         )}
       </Show>
       <div {...stylex.attrs(styles.actions)}>
-        <button
-          {...stylex.attrs(common.button)}
-          type="button"
-          onClick={() => {
-            setError("");
-            setOpen(true);
-            dialog.showModal();
-          }}
-        >
+        <button {...stylex.attrs(common.button)} type="button" onClick={() => setOpen(true)}>
           Choose media
         </button>
         <Show when={p.value}>
@@ -402,55 +376,104 @@ export function MediaField(p: {
           </button>
         </Show>
       </div>
-      <dialog
-        ref={(element) => {
-          dialog = element;
-        }}
-        {...stylex.attrs(common.dialog, styles.wideDialog)}
-        aria-labelledby={headingId}
+      <MediaPicker
+        label={p.field.label}
+        value={p.value}
+        media={p.media}
+        open={open()}
         onClose={() => setOpen(false)}
-      >
-        <div {...stylex.attrs(styles.header)}>
-          <h2 id={headingId} {...stylex.attrs(common.heading)}>
-            Choose {p.field.label.toLowerCase()}
-          </h2>
-          <UploadButton busy={busy()} onFiles={(files) => void upload(files)} />
-        </div>
-        <Show when={error()}>
-          <ErrorAlert message={error()} screen="Media field picker" style={styles.lines} />
-        </Show>
-        <Show when={open()}>
-          <Show
-            when={p.media.length}
-            fallback={<p {...stylex.attrs(common.muted)}>No media yet. Upload an image.</p>}
-          >
-            <MediaBrowser media={p.media} picker>
-              {(item) => (
-                <li>
-                  <button
-                    {...stylex.attrs(
-                      common.button,
-                      styles.choice,
-                      item.id === p.value && styles.chosen,
-                    )}
-                    type="button"
-                    aria-pressed={item.id === p.value ? "true" : "false"}
-                    onClick={() => choose(item)}
-                  >
-                    <img {...stylex.attrs(styles.thumb)} src={mediaUrl(item.id)} alt="" />
-                    <span {...stylex.attrs(styles.name)}>{item.filename}</span>
-                  </button>
-                </li>
-              )}
-            </MediaBrowser>
-          </Show>
-        </Show>
-        <div {...stylex.attrs(styles.actions)}>
-          <button {...stylex.attrs(common.button)} type="button" onClick={() => dialog.close()}>
-            Cancel
-          </button>
-        </div>
-      </dialog>
+        onChoose={p.onChange}
+        onUploaded={p.onUploaded}
+      />
     </div>
+  );
+}
+
+/** The dialog that chooses an image from the library. It can also upload one. */
+export function MediaPicker(p: {
+  label: string;
+  value: string;
+  media: Media[];
+  open: boolean;
+  onClose: () => void;
+  onChoose: (id: string) => void;
+  onUploaded: () => Promise<void>;
+}) {
+  let dialog!: HTMLDialogElement;
+  const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal("");
+  const headingId = createUniqueId();
+  createEffect(
+    () => p.open,
+    (open) => {
+      if (!open) return;
+      setError("");
+      dialog.showModal();
+    },
+  );
+  function choose(item: Media) {
+    p.onChoose(item.id);
+    dialog.close();
+  }
+  async function upload(files: File[]) {
+    if (!files.length || busy()) return;
+    setBusy(true);
+    setError("");
+    const result = await uploadAll(files);
+    setError(result.error);
+    await p.onUploaded();
+    setBusy(false);
+    if (result.uploaded.length === 1 && !result.error) choose(result.uploaded[0]);
+  }
+  return (
+    <dialog
+      ref={(element) => {
+        dialog = element;
+      }}
+      {...stylex.attrs(common.dialog, styles.wideDialog)}
+      aria-labelledby={headingId}
+      onClose={() => p.onClose()}
+    >
+      <div {...stylex.attrs(styles.header)}>
+        <h2 id={headingId} {...stylex.attrs(common.heading)}>
+          Choose {p.label.toLowerCase()}
+        </h2>
+        <UploadButton busy={busy()} onFiles={(files) => void upload(files)} />
+      </div>
+      <Show when={error()}>
+        <ErrorAlert message={error()} screen="Media field picker" style={styles.lines} />
+      </Show>
+      <Show when={p.open}>
+        <Show
+          when={p.media.length}
+          fallback={<p {...stylex.attrs(common.muted)}>No media yet. Upload an image.</p>}
+        >
+          <MediaBrowser media={p.media} picker>
+            {(item) => (
+              <li>
+                <button
+                  {...stylex.attrs(
+                    common.button,
+                    styles.choice,
+                    item.id === p.value && styles.chosen,
+                  )}
+                  type="button"
+                  aria-pressed={item.id === p.value ? "true" : "false"}
+                  onClick={() => choose(item)}
+                >
+                  <img {...stylex.attrs(styles.thumb)} src={mediaUrl(item.id)} alt="" />
+                  <span {...stylex.attrs(styles.name)}>{item.filename}</span>
+                </button>
+              </li>
+            )}
+          </MediaBrowser>
+        </Show>
+      </Show>
+      <div {...stylex.attrs(styles.actions)}>
+        <button {...stylex.attrs(common.button)} type="button" onClick={() => dialog.close()}>
+          Cancel
+        </button>
+      </div>
+    </dialog>
   );
 }

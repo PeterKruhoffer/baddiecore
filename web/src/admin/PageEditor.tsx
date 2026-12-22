@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show, untrack } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type {
   Block,
@@ -16,15 +16,15 @@ import type {
 import { formatTime, localInputSeconds, localInputValue, timeZone } from "../lib/time";
 import { PagePreview } from "./PagePreview";
 import { PreviewWidths } from "./PreviewWidths";
-import { AppPreview } from "./AppPreview";
+import { AppPreview, type PageAction } from "./AppPreview";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import { joinPath, pageParentPaths, parentPath, pathSegment } from "./pageTree";
 import { FieldInput } from "./FieldInput";
 import { fieldIssues, type FieldIssue } from "./fieldIssues";
 import { ApiError } from "../lib/api";
-import { MediaField } from "./MediaLibrary";
-import { emptyFields } from "../lib/fields";
+import { MediaField, MediaPicker } from "./MediaLibrary";
+import { emptyFields, pageFields, setField, starterFields } from "../lib/fields";
 import { PageHistory } from "./PageHistory";
 const styles = stylex.create({
   editor: {
@@ -142,6 +142,21 @@ const styles = stylex.create({
   choice: { display: "flex", gap: 8, alignItems: "center", fontSize: 13 },
   hint: { fontWeight: 400 },
   scheduleNotice: { marginBottom: 16 },
+  besidePanel: { gridTemplateColumns: "minmax(0, 1fr) min(380px, 45%)" },
+  // As wide as the text it replaces, so the page below stays put while someone types.
+  notSaved: { padding: "9px 6px", color: "var(--danger)", borderColor: "var(--danger)" },
+  saveState: { fontSize: 12, color: "var(--muted)", minWidth: 84, textAlign: "right" },
+  tools: { display: "flex", gap: 6, marginLeft: 12 },
+  panel: {
+    overflow: "auto",
+    padding: "16px 20px",
+    backgroundColor: "var(--paper)",
+    borderLeftWidth: 1,
+    borderLeftStyle: "solid",
+    borderLeftColor: "var(--line)",
+  },
+  panelHead: { display: "flex", justifyContent: "space-between", alignItems: "center" },
+  componentChoice: { display: "grid", gap: 4, width: "100%", textAlign: "left", marginTop: 8 },
 });
 type Props = {
   page: Page;
@@ -158,6 +173,8 @@ type Props = {
   schedule?: Schedule;
   canCancelSchedule: boolean;
   onSave: (p: Page) => Promise<Page>;
+  /** Saves an edit made on the page, without reloading the workspace. */
+  onAutosave: (p: Page) => Promise<Page>;
   onPublish: (p: Page) => Promise<Page>;
   onUnpublish: (p: Page) => Promise<Page>;
   onUnpublishBlock: (p: Page, blockId: string) => Promise<Page>;
@@ -165,7 +182,7 @@ type Props = {
   onCancelSchedule: (p: Page) => Promise<void>;
   onSubmit: (p: Page, publishAt?: number) => Promise<Page>;
   onPreview: (p: Page) => Promise<PreviewLink>;
-  /** Frame the app's preview route as the canvas instead of the built-in renderer. */
+  /** Edit on the app's own page in a frame instead of the built-in renderer's preview. */
   appPreview: boolean;
   onDelete: (p: Page) => Promise<void>;
   onDirty: (dirty: boolean) => void;
@@ -178,9 +195,9 @@ export function PageEditor(p: Props) {
   const [segment, setSegment] = createSignal(pathSegment(page.slug));
   const [aliasesText, setAliasesText] = createSignal((page.aliases ?? []).join("\n"));
   const [selected, setSelected] = createSignal<string | undefined>(
-    untrack(() => p.initialBlockId) ?? page.blocks[0]?.id,
+    untrack(() => p.initialBlockId ?? (p.appPreview ? undefined : page.blocks[0]?.id)),
   );
-  const [experience, setExperience] = createSignal(false);
+  const [experience, setExperience] = createSignal(untrack(() => p.appPreview));
   const [width, setWidth] = createSignal(0);
   const [busy, setBusy] = createSignal("");
   const [error, setError] = createSignal("");
@@ -189,7 +206,15 @@ export function PageEditor(p: Props) {
   const [mode, setMode] = createSignal<"publish" | "submit">("publish");
   const [later, setLater] = createSignal(false);
   const [publishAt, setPublishAt] = createSignal("");
+  /** The settings panel beside the page: the selected block's fields, or the page's. */
+  const [panel, setPanel] = createSignal(false);
+  const [adding, setAdding] = createSignal<{ region?: string; after?: string }>();
+  const [image, setImage] = createSignal<{ block: string; field: string; value: string }>();
+  const [saving, setSaving] = createSignal(false);
+  const [past, setPast] = createSignal<Page[]>([]);
+  const [future, setFuture] = createSignal<Page[]>([]);
   let publishDialog!: HTMLDialogElement;
+  let addDialog!: HTMLDialogElement;
   let unpublishDialog!: HTMLDialogElement;
   function openDialog(value: "publish" | "submit") {
     setMode(value);
@@ -206,11 +231,12 @@ export function PageEditor(p: Props) {
   );
   const message = (path: string) => issues().find((i) => i.path === path)?.message;
   function showField(issue: FieldIssue) {
-    setExperience(false);
-    if (issue.block) setSelected(issue.block);
+    if (onPage() && (issue.block || issue.path.startsWith("page/"))) setPanel(true);
+    else setExperience(false);
+    setSelected(issue.block);
     requestAnimationFrame(() => {
       const target = document.querySelector<HTMLElement>(
-        `[data-field-path="${CSS.escape(issue.path)}"]`,
+        `[data-field-path="${CSS.escape(issue.path)}"]:not([hidden] *)`,
       );
       if (!target) return;
       const details = target.closest("details");
@@ -242,15 +268,89 @@ export function PageEditor(p: Props) {
       .sort()
       .filter((path) => path !== p.page.slug && !path.startsWith(`${p.page.slug}/`));
   const validPath = () => isRoot() || /^[A-Za-z0-9_-]+$/.test(segment());
-  const update = (value: Page) => {
+  const onPage = () => p.appPreview && experience();
+  const panelOpen = () => onPage() && panel();
+  function apply(value: Page) {
     if (rejected()) setError("");
     setDraft(value);
     setDirty(true);
     p.onDirty(true);
+    if (onPage()) autosaveSoon();
+  }
+  let lastEdit = 0;
+  const update = (value: Page) => {
+    // Typing without a pause is one step to undo.
+    if (Date.now() - lastEdit > 1000) setPast([...past().slice(-99), draft()]);
+    lastEdit = Date.now();
+    setFuture([]);
+    apply(value);
   };
+  /** Swaps the draft's content with the last step of `from`; paths and revisions stay. */
+  function step(
+    from: Page[],
+    setFrom: (v: Page[]) => void,
+    to: Page[],
+    setTo: (v: Page[]) => void,
+  ) {
+    const content = from.at(-1);
+    if (!content) return;
+    const { title, template_id, blocks, seo, fields } = content;
+    setTo([...to, draft()]);
+    setFrom(from.slice(0, -1));
+    lastEdit = 0;
+    apply({ ...draft(), title, template_id, blocks, seo, fields });
+  }
+  const undo = () => step(past(), setPast, future(), setFuture);
+  const redo = () => step(future(), setFuture, past(), setPast);
+
+  // Edits on the page save themselves. A draft is private until someone publishes it, and
+  // the app can only show what the server has.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let autosaving: Promise<void> | undefined;
+  onCleanup(() => clearTimeout(timer));
+  function autosaveSoon() {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      autosaving ??= autosave().finally(() => (autosaving = undefined));
+    }, 500);
+  }
+  /** Why the draft cannot be saved yet, such as a required field that is still empty. */
+  const blocked = createMemo(() =>
+    onPage() && dirty() ? fieldIssues(draft(), template(), p.components)[0] : undefined,
+  );
+  async function autosave() {
+    const sent = draft();
+    if (busy() || fieldIssues(sent, template(), p.components).length) return;
+    setSaving(true);
+    try {
+      const saved = await p.onAutosave(sent);
+      const current = draft();
+      // Keep what was typed while the request ran, and save that next.
+      setDraft({
+        ...current,
+        revision: saved.revision,
+        published_revision: saved.published_revision,
+      });
+      if (current === sent) {
+        setDirty(false);
+        p.onDirty(false);
+      } else autosaveSoon();
+      setError("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save the draft");
+    } finally {
+      setSaving(false);
+    }
+  }
+  /** Waits for a running autosave, so the next request carries the current revision. */
+  async function settle() {
+    clearTimeout(timer);
+    await autosaving;
+    clearTimeout(timer);
+  }
   const seo = () => draft().seo ?? { title: "", description: "", image: null };
   const blocks = (r: string) => draft().blocks.filter((b) => b.region === r);
-  function add(region: Region, id: string) {
+  function add(region: Region, id: string, after?: string) {
     if (blocks(region.name).length >= region.max_components)
       return setError(`${region.name} allows up to ${region.max_components} components.`);
     const def = p.components.find((c) => c.id === id);
@@ -260,11 +360,45 @@ export function PageEditor(p: Props) {
       id: crypto.randomUUID(),
       component_id: id,
       region: region.name,
-      fields: emptyFields(def.fields),
+      fields: onPage() ? starterFields(def.fields) : emptyFields(def.fields),
     };
-    update({ ...draft(), blocks: [...draft().blocks, block] });
+    const list = [...draft().blocks];
+    const at = list.findIndex((b) => b.id === after);
+    list.splice(at < 0 ? list.length : at + 1, 0, block);
+    update({ ...draft(), blocks: list });
     setSelected(block.id);
     setError("");
+  }
+  function openAdd(after?: string) {
+    setAdding({ region: draft().blocks.find((b) => b.id === after)?.region, after });
+    addDialog.showModal();
+  }
+  /** Runs a tool the editor used on the page. */
+  function actOnPage({ action, block, field }: PageAction) {
+    lastEdit = 0; // each tool is its own step to undo
+    if (action === "undo") return undo();
+    if (action === "redo") return redo();
+    if (!block) return;
+    setSelected(block);
+    switch (action) {
+      case "up":
+        return move(block, -1);
+      case "down":
+        return move(block, 1);
+      case "remove":
+        return remove(block);
+      case "add":
+        return openAdd(block);
+      case "settings":
+        return setPanel(true);
+      case "image": {
+        const values = draft().blocks.find((b) => b.id === block);
+        const def = p.components.find((c) => c.id === values?.component_id);
+        if (!values || !def || !field) return;
+        const target = pageFields(def.fields, values.fields)[field];
+        return target && setImage({ block, field, value: target.value });
+      }
+    }
   }
   function move(id: string, delta: number) {
     const region = draft().blocks.find((b) => b.id === id)?.region;
@@ -295,6 +429,7 @@ export function PageEditor(p: Props) {
     setSelected(undefined);
   }
   async function act(name: string, fn: () => Promise<Page>) {
+    await settle();
     setBusy(name);
     setError("");
     try {
@@ -317,6 +452,7 @@ export function PageEditor(p: Props) {
       );
     if (at !== undefined && !(at > Date.now() / 1000))
       return setError("Choose a future date and time.");
+    await settle();
     setBusy(submit ? "submit" : "publish");
     setError("");
     try {
@@ -342,6 +478,7 @@ export function PageEditor(p: Props) {
   }
   /** Saves pending edits, since the app previews the saved draft. */
   async function openPreview() {
+    await settle();
     setBusy("preview");
     setError("");
     try {
@@ -358,6 +495,7 @@ export function PageEditor(p: Props) {
     }
   }
   async function unpublish() {
+    await settle();
     setBusy("unpublish");
     setError("");
     try {
@@ -405,15 +543,57 @@ export function PageEditor(p: Props) {
   function changeField(id: string, name: string, value: FieldValue | undefined) {
     update({
       ...draft(),
-      blocks: draft().blocks.map((b) => {
-        if (b.id !== id) return b;
-        const fields = { ...b.fields };
-        if (value === undefined) delete fields[name];
-        else fields[name] = value;
-        return { ...b, fields };
-      }),
+      blocks: draft().blocks.map((b) =>
+        b.id === id ? { ...b, fields: setField(b.fields, name, value) } : b,
+      ),
     });
   }
+  const blockFields = (id: string) => (
+    <For
+      each={
+        p.components.find(
+          (c) => c.id === untrack(() => draft().blocks.find((b) => b.id === id)?.component_id),
+        )?.fields
+      }
+    >
+      {(field) => (
+        <FieldInput
+          path={`block/${id}/${field.name}`}
+          issues={issues()}
+          field={field}
+          value={draft().blocks.find((b) => b.id === id)?.fields[field.name]}
+          pages={p.pages}
+          media={p.media}
+          onMediaUploaded={p.onMediaUploaded}
+          onChange={(value) => changeField(id, field.name, value)}
+        />
+      )}
+    </For>
+  );
+  const pageFieldInputs = () => (
+    // Rows follow field names, which keep their identity when bootstrap reloads.
+    <For each={template()?.fields?.map((field) => field.name)}>
+      {(name) => {
+        const field = untrack(() => template()!.fields!.find((f) => f.name === name)!);
+        return (
+          <FieldInput
+            path={`page/${name}`}
+            issues={issues()}
+            field={field}
+            value={draft().fields?.[name]}
+            pages={p.pages}
+            media={p.media}
+            onMediaUploaded={p.onMediaUploaded}
+            onChange={(value) => changePageField(name, value)}
+          />
+        );
+      }}
+    </For>
+  );
+  const selectedDefinition = () => {
+    const block = draft().blocks.find((b) => b.id === selected());
+    return block && p.components.find((c) => c.id === block.component_id);
+  };
   return (
     <section {...stylex.attrs(styles.editor)}>
       <header {...stylex.attrs(styles.head)}>
@@ -454,18 +634,42 @@ export function PageEditor(p: Props) {
                 ? "Published"
                 : "Published · Newer draft"}
           </span>
-          <Show when={dirty()}>
-            <span {...stylex.attrs(common.badge)} role="status" data-status="unsaved">
-              Unsaved changes
+          <Show
+            when={onPage() && !error()}
+            fallback={
+              <>
+                <Show when={dirty()}>
+                  <span {...stylex.attrs(common.badge)} role="status" data-status="unsaved">
+                    Unsaved changes
+                  </span>
+                </Show>
+                <button
+                  {...stylex.attrs(common.button)}
+                  disabled={!!busy() || !validPath()}
+                  onClick={() => act("save", saveDraft)}
+                >
+                  {busy() === "save" ? "Saving…" : "Save draft"}
+                </button>
+              </>
+            }
+          >
+            <span {...stylex.attrs(styles.saveState)} role="status">
+              <Show
+                when={blocked()}
+                fallback={saving() || dirty() ? "Saving draft…" : "Draft saved"}
+              >
+                {(issue) => (
+                  <button
+                    {...stylex.attrs(common.button, styles.notSaved)}
+                    aria-label={`Not saved. ${issue().label}: ${issue().message}`}
+                    onClick={() => showField(issue())}
+                  >
+                    Not saved
+                  </button>
+                )}
+              </Show>
             </span>
           </Show>
-          <button
-            {...stylex.attrs(common.button)}
-            disabled={!!busy() || !validPath()}
-            onClick={() => act("save", saveDraft)}
-          >
-            {busy() === "save" ? "Saving…" : "Save draft"}
-          </button>
           <button
             {...stylex.attrs(common.button)}
             disabled={!!busy() || !validPath()}
@@ -518,15 +722,38 @@ export function PageEditor(p: Props) {
           aria-pressed={!experience() ? "true" : "false"}
           onClick={() => setExperience(false)}
         >
-          Content
+          {p.appPreview ? "Form" : "Content"}
         </button>
         <button
           {...stylex.attrs(common.button, experience() && common.selected)}
           aria-pressed={experience() ? "true" : "false"}
-          onClick={() => setExperience(true)}
+          onClick={() => {
+            setExperience(true);
+            if (p.appPreview && dirty()) autosaveSoon();
+          }}
         >
-          Preview
+          {p.appPreview ? "Edit on page" : "Preview"}
         </button>
+        <Show when={onPage()}>
+          <div {...stylex.attrs(styles.tools)} role="group" aria-label="Page tools">
+            <button {...stylex.attrs(common.button)} disabled={!past().length} onClick={undo}>
+              Undo
+            </button>
+            <button {...stylex.attrs(common.button)} disabled={!future().length} onClick={redo}>
+              Redo
+            </button>
+            <button {...stylex.attrs(common.button)} onClick={() => openAdd(selected())}>
+              + Add component
+            </button>
+            <button
+              {...stylex.attrs(common.button, panel() && common.selected)}
+              aria-expanded={panel() ? "true" : "false"}
+              onClick={() => setPanel(!panel())}
+            >
+              {selectedDefinition()?.name ?? "Page"} settings
+            </button>
+          </div>
+        </Show>
         <Show when={experience()}>
           <PreviewWidths width={width()} onChange={setWidth} />
         </Show>
@@ -611,7 +838,7 @@ export function PageEditor(p: Props) {
         )}
       </Show>
       <div
-        {...stylex.attrs(styles.grid)}
+        {...stylex.attrs(styles.grid, panelOpen() && styles.besidePanel)}
         style={{ "--preview-width": width() ? `${width()}px` : "100%" }}
         inert={!!busy()}
       >
@@ -663,24 +890,7 @@ export function PageEditor(p: Props) {
           <Show when={template()?.fields?.length}>
             <details {...stylex.attrs(styles.settings)} open>
               <summary {...stylex.attrs(styles.summary)}>Page fields</summary>
-              {/* Rows follow field names, which keep their identity when bootstrap reloads. */}
-              <For each={template()?.fields?.map((field) => field.name)}>
-                {(name) => {
-                  const field = untrack(() => template()!.fields!.find((f) => f.name === name)!);
-                  return (
-                    <FieldInput
-                      path={`page/${name}`}
-                      issues={issues()}
-                      field={field}
-                      value={draft().fields?.[name]}
-                      pages={p.pages}
-                      media={p.media}
-                      onMediaUploaded={p.onMediaUploaded}
-                      onChange={(value) => changePageField(name, value)}
-                    />
-                  );
-                }}
-              </For>
+              {pageFieldInputs()}
               <p {...stylex.attrs(styles.pathHelp)}>
                 Listings and menus on the site filter and sort pages by these fields.
               </p>
@@ -922,20 +1132,7 @@ export function PageEditor(p: Props) {
                         </Show>
                         <Show when={selected() === id}>
                           <div {...stylex.attrs(styles.fields)}>
-                            <For each={def?.fields}>
-                              {(field) => (
-                                <FieldInput
-                                  path={`block/${id}/${field.name}`}
-                                  issues={issues()}
-                                  field={field}
-                                  value={block().fields[field.name]}
-                                  pages={p.pages}
-                                  media={p.media}
-                                  onMediaUploaded={p.onMediaUploaded}
-                                  onChange={(value) => changeField(id, field.name, value)}
-                                />
-                              )}
-                            </For>
+                            {blockFields(id)}
                             <button
                               {...stylex.attrs(common.button, common.danger)}
                               onClick={() => remove(id)}
@@ -1000,23 +1197,115 @@ export function PageEditor(p: Props) {
           <AppPreview
             page={draft()}
             dirty={dirty()}
+            components={p.components}
             selected={selected()}
-            onSelect={selectOnCanvas}
+            onSelect={setSelected}
+            onEdit={changeField}
+            onAction={actOnPage}
             onPreview={p.onPreview}
             visible={experience()}
           />
+        </Show>
+        <Show when={panelOpen()}>
+          <section {...stylex.attrs(styles.panel)} aria-label="Settings">
+            <div {...stylex.attrs(styles.panelHead)}>
+              <h3 {...stylex.attrs(styles.sideHeading)}>
+                {selectedDefinition()?.name ?? "Page"} settings
+              </h3>
+              <button {...stylex.attrs(common.button)} onClick={() => setPanel(false)}>
+                Close
+              </button>
+            </div>
+            <Show
+              when={selectedDefinition()}
+              fallback={
+                <Show
+                  when={template()?.fields?.length}
+                  fallback={
+                    <p {...stylex.attrs(common.muted)}>
+                      This page's template has no page fields. Click a block to see its settings.
+                    </p>
+                  }
+                >
+                  {pageFieldInputs()}
+                </Show>
+              }
+            >
+              <For each={[selected()!]}>{(id) => blockFields(id)}</For>
+            </Show>
+          </section>
         </Show>
       </div>
       <footer {...stylex.attrs(styles.footer)}>
         <span role="status">
           {busy()
             ? "Working…"
-            : dirty()
-              ? `Editing revision ${draft().revision}`
-              : `Saved draft · Revision ${draft().revision}`}
+            : blocked()
+              ? `Not saved. ${blocked()!.label}: ${blocked()!.message}`
+              : dirty()
+                ? `Editing revision ${draft().revision}`
+                : `Saved draft · Revision ${draft().revision}`}
         </span>
         <span>Draft changes are private until published.</span>
       </footer>
+      <MediaPicker
+        label="Image"
+        value={image()?.value ?? ""}
+        media={p.media}
+        open={!!image()}
+        onClose={() => setImage()}
+        onChoose={(id) => {
+          const target = image();
+          if (target) changeField(target.block, target.field, id);
+        }}
+        onUploaded={p.onMediaUploaded}
+      />
+      <dialog
+        ref={(element) => {
+          addDialog = element;
+        }}
+        {...stylex.attrs(common.dialog)}
+        aria-labelledby="add-heading"
+        onClose={() => setAdding()}
+      >
+        <h2 id="add-heading" {...stylex.attrs(common.heading)}>
+          Add a component
+        </h2>
+        <For
+          each={
+            adding()
+              ? template()?.regions.filter((r) => (adding()!.region ?? r.name) === r.name)
+              : []
+          }
+        >
+          {(region) => (
+            <div role="group" aria-label={region.name}>
+              <p {...stylex.attrs(common.muted)}>
+                {adding()?.after ? "Below the selected block" : `At the end of ${region.name}`}
+              </p>
+              <For each={p.components.filter((c) => region.allowed_components.includes(c.id))}>
+                {(component) => (
+                  <button
+                    {...stylex.attrs(common.button, styles.componentChoice)}
+                    onClick={() => {
+                      add(region, component.id, adding()?.after);
+                      addDialog.close();
+                    }}
+                  >
+                    <strong>{component.name}</strong>
+                    <span {...stylex.attrs(common.muted)}>{component.description}</span>
+                  </button>
+                )}
+              </For>
+            </div>
+          )}
+        </For>
+        <div {...stylex.attrs(styles.actions, styles.review)}>
+          <button {...stylex.attrs(common.button)} onClick={() => addDialog.close()}>
+            Cancel
+          </button>
+        </div>
+      </dialog>
       <dialog
         ref={(element) => {
           publishDialog = element;

@@ -348,7 +348,7 @@ export function AdminApp() {
           </div>
         </aside>
         <div {...stylex.attrs(styles.workspace)} id="canvas">
-          <Show when={request.loading()}>
+          <Show when={request.loading() && !data()}>
             <div>Opening workspace…</div>
           </Show>
           <Show
@@ -536,6 +536,27 @@ export function AdminApp() {
                                     const result = await api.savePage(value);
                                     await refresh();
                                     return result;
+                                  }}
+                                  onAutosave={async (value) => {
+                                    const saved = await api.savePage(value);
+                                    // Moving a page also moves the pages under it.
+                                    if (saved.slug !== page()?.slug) {
+                                      await refresh();
+                                      return saved;
+                                    }
+                                    request.update((current) => ({
+                                      ...current,
+                                      pages: current.pages.map((p) =>
+                                        p.id === saved.id ? saved : p,
+                                      ),
+                                      recent_edits: [
+                                        [saved.id, Math.floor(Date.now() / 1000)],
+                                        ...current.recent_edits
+                                          .filter(([id]) => id !== saved.id)
+                                          .slice(0, 4),
+                                      ],
+                                    }));
+                                    return saved;
                                   }}
                                   onPublish={async (value) => {
                                     const result = await api.publish(value);
