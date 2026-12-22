@@ -4,6 +4,7 @@ import type { Field, FieldValue, Fields, Media, Page } from "../types";
 import { common } from "../common.stylex";
 import { emptyFields, items, text } from "../lib/fields";
 import { MediaField } from "./MediaLibrary";
+import { ItemField, type SharedContent } from "./ItemField";
 import type { FieldIssue } from "./fieldIssues";
 const RichTextEditor = lazy(() => import("./RichTextEditor"), { export: "RichTextEditor" });
 const styles = stylex.create({
@@ -46,6 +47,7 @@ type Props = {
   value: FieldValue | undefined;
   pages: Page[];
   media: Media[];
+  shared: SharedContent;
   onMediaUploaded: () => Promise<void>;
   /** `undefined` removes the value, as an empty number field does. */
   onChange: (value: FieldValue | undefined) => void;
@@ -181,6 +183,19 @@ function FieldControl(p: Props) {
           </select>
         </label>
       );
+    case "item":
+    case "items":
+      return (
+        <ItemField
+          field={p.field}
+          value={p.value}
+          shared={p.shared}
+          pages={p.pages}
+          media={p.media}
+          onMediaUploaded={p.onMediaUploaded}
+          onChange={p.onChange}
+        />
+      );
     case "group":
       return <GroupInput {...p} />;
     default:
@@ -254,6 +269,7 @@ function GroupInput(p: Props) {
                   value={list()[index]?.[field.name]}
                   pages={p.pages}
                   media={p.media}
+                  shared={p.shared}
                   onMediaUploaded={p.onMediaUploaded}
                   onChange={(value) => change(index, field.name, value)}
                 />

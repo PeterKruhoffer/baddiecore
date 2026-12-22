@@ -1,8 +1,60 @@
-import type { ComponentDef, Field, Fields, Page, Template } from "../types";
+import type { ComponentDef, Field, Fields, Item, ItemType, Page, Template } from "../types";
 import { items, text } from "../lib/fields";
 import { richTextPlainText, safeHref } from "../lib/richtext";
 
 export type FieldIssue = { path: string; label: string; message: string; block?: string };
+
+/** Locates errors in one set of values. Paths start with `prefix`, labels with `section`. */
+export function valueIssues(
+  fields: Field[],
+  values: Fields,
+  prefix: string,
+  section: string,
+  block?: string,
+): FieldIssue[] {
+  const issues: FieldIssue[] = [];
+  for (const field of fields) {
+    const path = `${prefix}/${field.name}`;
+    const label = `${section} · ${field.label}`;
+    const value = values[field.name];
+    const copy =
+      field.kind === "richtext" ? richTextPlainText(text(value), field.richtext) : text(value);
+    const missing =
+      value === undefined ||
+      (typeof value === "string" && !copy.trim()) ||
+      (Array.isArray(value) && !value.length);
+    if (missing && field.required)
+      issues.push({ path, label, block, message: "This field is required." });
+    if (!missing && field.kind === "url" && !safeHref(copy.trim()))
+      issues.push({
+        path,
+        label,
+        block,
+        message: "Use a path starting with / or an HTTP or HTTPS URL.",
+      });
+    if (field.kind === "group")
+      items(value).forEach((item, index) =>
+        issues.push(
+          ...valueIssues(
+            field.fields ?? [],
+            item,
+            `${path}/${index}`,
+            `${label} ${index + 1}`,
+            block,
+          ),
+        ),
+      );
+  }
+  return issues;
+}
+
+/** Locates errors in a shared item's draft. */
+export const itemIssues = (item: Item, type: ItemType | undefined): FieldIssue[] => [
+  ...(item.name.trim()
+    ? []
+    : [{ path: "item/name", label: type?.name ?? "Shared item", message: "Enter a name." }]),
+  ...valueIssues(type?.fields ?? [], item.fields, "item", item.name),
+];
 
 /** Locate errors in the rejected draft, including fields in collapsed blocks. */
 export function fieldIssues(
@@ -30,37 +82,19 @@ export function fieldIssues(
       label: "Route aliases",
       message: "Use unique, non-reserved paths different from the page URL.",
     });
-  function check(fields: Field[], values: Fields, prefix: string, section: string, block?: string) {
-    for (const field of fields) {
-      const path = `${prefix}/${field.name}`;
-      const label = `${section} · ${field.label}`;
-      const value = values[field.name];
-      const copy =
-        field.kind === "richtext" ? richTextPlainText(text(value), field.richtext) : text(value);
-      const missing =
-        value === undefined ||
-        (typeof value === "string" && !copy.trim()) ||
-        (Array.isArray(value) && !value.length);
-      if (missing && field.required)
-        issues.push({ path, label, block, message: "This field is required." });
-      if (!missing && field.kind === "url" && !safeHref(copy.trim()))
-        issues.push({
-          path,
-          label,
-          block,
-          message: "Use a path starting with / or an HTTP or HTTPS URL.",
-        });
-      if (field.kind === "group")
-        items(value).forEach((item, index) =>
-          check(field.fields ?? [], item, `${path}/${index}`, `${label} ${index + 1}`, block),
-        );
-    }
-  }
-  check(template?.fields ?? [], page.fields ?? {}, "page", "Page fields");
+  issues.push(...valueIssues(template?.fields ?? [], page.fields ?? {}, "page", "Page fields"));
   page.blocks.forEach((block, index) => {
     const def = components.find((c) => c.id === block.component_id);
     if (def)
-      check(def.fields, block.fields, `block/${block.id}`, `${def.name} ${index + 1}`, block.id);
+      issues.push(
+        ...valueIssues(
+          def.fields,
+          block.fields,
+          `block/${block.id}`,
+          `${def.name} ${index + 1}`,
+          block.id,
+        ),
+      );
   });
   return issues;
 }

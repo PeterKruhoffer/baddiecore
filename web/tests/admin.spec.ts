@@ -1,6 +1,15 @@
 import { type Page as BrowserPage } from "@playwright/test";
 import { bootstrap, expect, test } from "./admin-fixture";
-import type { Block, Bootstrap, ComponentDef, Media, Page, Schedule, Template } from "../src/types";
+import type {
+  Block,
+  Bootstrap,
+  ComponentDef,
+  Item,
+  Media,
+  Page,
+  Schedule,
+  Template,
+} from "../src/types";
 
 const organization = {
   revision: 1,
@@ -1521,7 +1530,7 @@ test("editors change the app's own page by working on it, and each change saves 
   const data = { ...bootstrap(), app_preview: true };
   const state = await openWorkspace(page, data);
   let tokens = 0;
-  await page.route("**/api/admin/pages/home/preview", (route) =>
+  await page.route("**/api/admin/pages/home/preview?edit=true", (route) =>
     route.fulfill({
       json: {
         token: `token-${++tokens}`,
@@ -1617,6 +1626,170 @@ test("editors change the app's own page by working on it, and each change saves 
   }, edit);
   await page.waitForTimeout(800); // longer than the autosave delay
   expect(state.writes.length).toBe(settled);
+});
+
+/** One teacher that is live with a newer draft, one that never was, and a field for them on pages. */
+function withTeachers(data: Bootstrap = bootstrap()): Bootstrap {
+  data.item_types = [
+    {
+      id: "teacher",
+      name: "Teacher",
+      description: "",
+      fields: [{ name: "job", label: "Job title", kind: "text", required: true }],
+    },
+  ];
+  const teacher = { type_id: "teacher", fields: { job: "Adviser" } };
+  data.items = [
+    { ...teacher, id: "mette-1", name: "Mette Holm", revision: 3, published_revision: 2 },
+    { ...teacher, id: "jonas-1", name: "Jonas Friis", revision: 1, published_revision: null },
+  ];
+  data.templates[0].fields = [
+    {
+      name: "teachers",
+      label: "Teachers",
+      kind: "items",
+      required: false,
+      item_types: ["teacher"],
+    },
+  ];
+  return data;
+}
+/** Answers item requests like the server and records what was sent. */
+async function serveItems(page: BrowserPage, data: Bootstrap) {
+  const sent: { path: string; method: string; body?: Record<string, any> }[] = [];
+  await page.route("**/api/admin/items**", async (route) => {
+    const request = route.request();
+    const [, id = "", action] =
+      /\/items(?:\/([^/]+))?(?:\/(.+))?$/.exec(new URL(request.url()).pathname) ?? [];
+    const body = request.postData() ? request.postDataJSON() : undefined;
+    if (request.method() !== "GET")
+      sent.push({ path: `${id}/${action ?? ""}`, method: request.method(), body });
+    const item = data.items.find((i) => i.id === id)!;
+    const save = (value: Item) => {
+      data.items = data.items.map((i) => (i.id === value.id ? value : i));
+      return route.fulfill({ json: value });
+    };
+    if (!id) {
+      const created = { ...body, id: "new-1", revision: 1, published_revision: null } as Item;
+      data.items = [...data.items, created];
+      return route.fulfill({ status: 201, json: created });
+    }
+    if (action === "uses")
+      return route.fulfill({
+        json: { pages: [{ id: "home", title: "Home", slug: "/" }], hidden: 1 },
+      });
+    if (action === "history") return route.fulfill({ json: [] });
+    if (action === "publish") return save({ ...item, published_revision: item.revision });
+    if (action === "unpublish") return save({ ...item, published_revision: null });
+    if (body!.revision !== item.revision)
+      return route.fulfill({ status: 409, json: { error: "stale revision" } });
+    return save({ ...(body as Item), revision: item.revision + 1 });
+  });
+  return sent;
+}
+
+test("publishing a shared item first shows the live pages it changes, and saves pending edits", async ({
+  page,
+}) => {
+  const data = withTeachers();
+  await openWorkspace(page, data);
+  const sent = await serveItems(page, data);
+  await page.getByRole("button", { name: /^Shared content/ }).click();
+  await page.getByRole("searchbox", { name: "Search items" }).fill("mette");
+  await expect(page.getByRole("list", { name: "Shared items" }).getByRole("listitem")).toHaveCount(
+    1,
+  );
+  await page.getByRole("button", { name: /Mette Holm/ }).click();
+  await page.getByLabel("Job title").fill("Head of law");
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Publish Mette Holm?" });
+  await expect(dialog).toContainText("It changes 2 live pages at once.");
+  await expect(dialog).toContainText("1 page you don't have access to");
+  expect(sent).toEqual([]);
+  await dialog.getByRole("button", { name: "Publish item" }).click();
+  await expect(dialog).toBeHidden();
+  expect(sent.map((s) => s.path)).toEqual(["mette-1/", "mette-1/publish"]);
+  expect(sent[0].body?.fields.job).toBe("Head of law");
+  expect(sent[1].body?.revision).toBe(4);
+  await expect(page.locator('header [data-status="published"]')).toHaveText("Live");
+});
+
+test("editors choose, order and create shared items on a page, and learn which are not live", async ({
+  page,
+}) => {
+  const data = withTeachers(bootstrap("editor"));
+  const state = await openWorkspace(page, data);
+  await serveItems(page, data);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  const field = page.getByRole("group", { name: "Teachers" });
+  for (const name of ["Mette Holm", "Jonas Friis"]) {
+    await field.getByRole("button", { name: "Add existing" }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: new RegExp(name) })
+      .click();
+  }
+  await field.getByRole("button", { name: "Create new" }).click();
+  const dialog = page.getByRole("dialog", { name: "New teacher" });
+  await dialog.getByLabel("Name").fill("Sara Lind");
+  await dialog.getByLabel("Job title").fill("Lawyer");
+  await dialog.getByRole("button", { name: "Create draft" }).click();
+  await field.getByRole("button", { name: "Move Sara Lind up" }).click();
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect
+    .poll(() => state.writes.at(-1)?.body.fields?.teachers)
+    .toEqual(["mette-1", "new-1", "jonas-1"]);
+  await page.getByRole("button", { name: "Submit for review" }).click();
+  const submit = page.getByRole("dialog", { name: /Submit Home/ });
+  await expect(submit).toContainText("readers won't see: Jonas Friis, Sara Lind");
+  await expect(submit).toContainText("not the newer draft, of: Mette Holm");
+});
+
+test("shared text edited on a page saves to the item, not the page, and can be undone", async ({
+  page,
+}) => {
+  const data = { ...withTeachers(), app_preview: true };
+  const state = await openWorkspace(page, data);
+  const sent = await serveItems(page, data);
+  await page.route("https://app.example/**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.startsWith("/kit/"))
+      return route.fulfill({ path: `..${url.pathname}`, contentType: "text/javascript" });
+    const mette = data.items[0];
+    return route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><title>App</title>
+        <section data-baddie-block="intro"><h2 data-baddie-field="title">${data.pages[0].blocks[0].fields.title}</h2>
+          <div data-baddie-item="${mette.id}"><h3 data-baddie-field="name">${mette.name}</h3><p data-baddie-field="job">${mette.fields.job}</p></div>
+        </section>
+        <script type="module">
+          import { startBridge } from "/kit/bridge.js";
+          startBridge({ cmsOrigin: "http://127.0.0.1:5173/admin" });
+        </script>`,
+    });
+  });
+  const app = page.frameLocator('iframe[title="Your app\'s preview of this draft"]');
+  const preview = page.waitForRequest("**/api/admin/pages/home/preview?edit=true");
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await preview;
+  await app.getByText("Adviser").click();
+  await expect(app.getByRole("toolbar", { name: "Shared content" })).toContainText(
+    "changes show on every page that uses it",
+  );
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Head of law");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => sent.at(-1)?.body?.fields.job).toBe("Head of law");
+  await expect(page.getByText("Draft saved")).toBeVisible();
+  await expect(app.getByText("Head of law")).toBeVisible();
+  // The page loaded again, and the item is still selected.
+  await expect(app.getByRole("button", { name: "Open Mette Holm" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(() => data.items[0].fields.job).toBe("Adviser");
+  await expect(app.getByText("Adviser")).toBeVisible();
+  // The page itself never changed.
+  expect(state.writes.filter((w) => w.url.endsWith("/pages/home"))).toEqual([]);
 });
 
 test("admins see recent webhook deliveries and which ones are failing", async ({ page }) => {

@@ -3,7 +3,9 @@
 import BaddieBlock from "@baddiecore/kit/BaddieBlock.astro";
 import Image from "@baddiecore/kit/Image.astro";
 import RichText from "@baddiecore/kit/RichText.astro";
+import SharedItem from "@baddiecore/kit/SharedItem.astro";
 import Text from "@baddiecore/kit/Text.astro";
+import { sharedItems } from "@baddiecore/kit/fields";
 
 const { content, cmsUrl } = Astro.props;
 ---
@@ -27,6 +29,18 @@ const { content, cmsUrl } = Astro.props;
               <section>
                 <Text as="h2" block={block} field="title" />
                 <RichText block={block} field="body" />
+              </section>
+            ) : block.component_id === "teachers" ? (
+              <section>
+                {/* A Shared items field. Each teacher changes on every page that shows it. */}
+                {sharedItems(block, "teachers", content.items).map((teacher) => (
+                  <SharedItem item={teacher}>
+                    <Text as="h3" block={teacher} field="name" />
+                    <Text as="p" block={teacher} field="job_title" />
+                    <RichText block={teacher} field="biography" />
+                    <Image block={teacher} field="photo" media={teacher.media} cmsUrl={cmsUrl} width={160} />
+                  </SharedItem>
+                ))}
               </section>
             ) : (
               <p>No renderer for {block.component_id}</p>

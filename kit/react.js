@@ -2,13 +2,18 @@
 // BaddieBridge also work as server components. Plain createElement, so they need
 // no JSX transform.
 import { createElement } from "react";
-import { blockAttributes, image, richText, text } from "./fields.js";
+import { blockAttributes, image, richText, sharedItemAttributes, text } from "./fields.js";
 
 export { BaddieBridge } from "./react-bridge.js";
 
 /** Wraps one rendered block so the editor can select it. */
 export function BaddieBlock({ block, children }) {
   return createElement("div", blockAttributes(block), children);
+}
+
+/** Wraps one shared item, so edits inside it change the item instead of the block. */
+export function SharedItem({ item, children }) {
+  return createElement("div", sharedItemAttributes(item), children);
 }
 
 /** A text or textarea field. */

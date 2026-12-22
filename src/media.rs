@@ -24,9 +24,11 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::{
-    ApiError, AppState, Component, ComponentId, Content, FieldKind, Json, Page, Result, Template,
-    TemplateId, auth,
+    ApiError, AppState, Component, ComponentId, Content, FieldKind, Item, ItemType, ItemTypeId,
+    Json, Page, Result, Template, TemplateId, auth,
     db::{db_error, json, load_all, parse},
+    item_admin::ItemReview,
+    items::ItemContent,
     schedule, workflow,
 };
 
@@ -215,6 +217,17 @@ pub(crate) fn referenced(
     page.seo.image.clone().into_iter().chain(blocks).collect()
 }
 
+/// Media IDs in the media fields of `values`, group items included.
+pub(crate) fn referenced_values(fields: &[crate::Field], values: &crate::Fields) -> Vec<MediaId> {
+    let mut found = Vec::new();
+    crate::definitions::visit_values(fields, values, &mut |field, value| {
+        if field.kind == FieldKind::Media {
+            found.extend(value.as_str().and_then(MediaId::parse));
+        }
+    });
+    found
+}
+
 /// Folder names belong to the admin library, never to published snapshots.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LibraryItem {
@@ -370,7 +383,8 @@ pub(super) async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Paths of pages whose draft, published snapshot, scheduled snapshot or review uses `id`.
+/// Paths of pages whose draft, published snapshot, scheduled snapshot or review uses `id`,
+/// and names of shared items whose draft, live version or review does.
 fn users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<String>> {
     let components: HashMap<ComponentId, Component> = load_all::<Component>(db, "components")?
         .into_iter()
@@ -404,6 +418,33 @@ fn users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<String>> {
     for content in contents {
         if content.media.iter().any(|media| &media.id == id) {
             users.insert(content.page.slug.into());
+        }
+    }
+    let types: HashMap<ItemTypeId, ItemType> = load_all::<ItemType>(db, "item_types")?
+        .into_iter()
+        .map(|kind| (kind.id.clone(), kind))
+        .collect();
+    for item in load_all::<Item>(db, "items")? {
+        let fields = types.get(&item.type_id).map_or(&[][..], |t| &t.fields);
+        if referenced_values(fields, &item.fields).contains(id) {
+            users.insert(format!("item {}", item.name));
+        }
+    }
+    let live: Vec<String> = db
+        .query("SELECT data FROM item_snapshots")
+        .map_err(db_error)?;
+    let mut contents = live
+        .iter()
+        .map(|raw| parse::<ItemContent>(raw))
+        .collect::<Result<Vec<_>>>()?;
+    contents.extend(
+        load_all::<ItemReview>(db, "item_reviews")?
+            .into_iter()
+            .map(|review| review.content),
+    );
+    for content in contents {
+        if content.media.iter().any(|media| &media.id == id) {
+            users.insert(format!("item {}", content.item.name));
         }
     }
     Ok(users)

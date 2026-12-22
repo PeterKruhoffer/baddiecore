@@ -1,8 +1,9 @@
-//! `GET /api/headless/query`: published pages filtered by path, template and
-//! page fields, sorted, paged, and returned with the page fields a listing asks for.
+//! `GET /api/headless/query` and `GET /api/headless/items`: published pages and
+//! shared items filtered by their fields, sorted, paged, and returned with the
+//! fields a listing asks for and the items those reach.
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet},
 };
 
 use axum::extract::{RawQuery, State};
@@ -10,11 +11,15 @@ use mysql::prelude::Queryable;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ApiError, AppState, Field, FieldKind, FieldValue, Json, PageLink, Result, SitePath, TemplateId,
+    ApiError, AppState, Field, FieldKind, FieldValue, Fields, ItemTypeId, Json, PageLink, Result,
+    SitePath, TemplateId,
     db::{db_error, parse},
     definitions::visit_values,
     headless::PublishedPage,
+    items::{self, PublishedItem, View},
     media::Media,
+    pages::published_links,
+    uses,
 };
 
 const DEFAULT_LIMIT: usize = 20;
@@ -44,18 +49,60 @@ pub(crate) struct Listing {
     limit: usize,
     /// Metadata of the media the returned fields reference, sorted by ID.
     media: Vec<Media>,
-    /// Published pages the returned page fields reference, sorted by ID.
+    /// Published pages the returned page fields and `items` reference, sorted by ID.
     links: Vec<PageLink>,
+    /// Live items the returned page fields reach, sorted by ID.
+    items: Vec<PublishedItem>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct ItemListing {
+    items: Vec<PublishedItem>,
+    /// Matching items before paging.
+    total: usize,
+    offset: usize,
+    limit: usize,
+    #[serde(flatten)]
+    reached: Reached,
+}
+
+/// What the fields of returned items lead to.
+#[derive(Serialize)]
+pub(crate) struct Reached {
+    /// Every item they reach, sorted by ID, even one that was itself returned.
+    related: Vec<PublishedItem>,
+    /// Published pages that the returned and related items reference, sorted by ID.
+    links: Vec<PageLink>,
+}
+
+impl Reached {
+    pub(crate) fn from(
+        db: &mut impl Queryable,
+        view: View,
+        returned: &[PublishedItem],
+    ) -> Result<Self> {
+        let mut ids = BTreeSet::new();
+        for item in returned {
+            uses::collect(&item.definitions, &item.fields, &mut ids);
+        }
+        let related = items::resolve(db, view, ids)?;
+        let mut pages = items::linked_pages(returned);
+        pages.extend(items::linked_pages(&related));
+        Ok(Self {
+            links: published_links(db, &pages)?,
+            related,
+        })
+    }
 }
 
 pub(crate) async fn query(
     State(state): State<AppState>,
     RawQuery(raw): RawQuery,
 ) -> Result<Json<Listing>> {
-    let query = Query::parse(raw.as_deref().unwrap_or(""))?;
+    let query = Query::parse(Subject::Pages, raw.as_deref().unwrap_or(""))?;
     state
         .db
-        .read(move |db| {
+        .read_snapshot(move |db| {
             // Parses each row as it arrives.
             let snapshots = db
                 .query_map("SELECT summary FROM snapshots", |raw: String| {
@@ -64,9 +111,81 @@ pub(crate) async fn query(
                 .map_err(db_error)?
                 .into_iter()
                 .collect::<Result<Vec<_>>>()?;
-            Ok(Json(query.run(snapshots)))
+            let (mut listing, used, mut linked) = query.run(snapshots);
+            listing.items = items::resolve(db, View::Live, used)?;
+            linked.extend(items::linked_pages(&listing.items));
+            listing.links = published_links(db, &linked)?;
+            Ok(Json(listing))
         })
         .await
+}
+
+pub(crate) async fn items(
+    State(state): State<AppState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<ItemListing>> {
+    let query = Query::parse(Subject::Items, raw.as_deref().unwrap_or(""))?;
+    let view = state.headless.item_view(query.token.as_deref())?;
+    state
+        .db
+        .read_snapshot(move |db| {
+            let mut found = items::of_types(db, view, &query.types)?;
+            found.retain(|item| query.matches_fields(&item.fields));
+            found.sort_by(|a, b| query.order(&Row::from(a), &Row::from(b)));
+            let total = found.len();
+            let mut items: Vec<_> = found
+                .into_iter()
+                .skip(query.offset)
+                .take(query.limit)
+                .collect();
+            for item in &mut items {
+                query.keep_requested(&mut item.fields);
+            }
+            Ok(Json(ItemListing {
+                reached: Reached::from(db, view, &items)?,
+                items,
+                total,
+                offset: query.offset,
+                limit: query.limit,
+            }))
+        })
+        .await
+}
+
+/// What a query lists, which decides the parameters it takes.
+#[derive(Clone, Copy, PartialEq)]
+enum Subject {
+    Pages,
+    Items,
+}
+
+/// What sorting compares of a page or item.
+struct Row<'a> {
+    /// A page's title or an item's name.
+    title: &'a str,
+    /// A page's slug or an item's ID; breaks ties.
+    key: &'a str,
+    fields: &'a Fields,
+}
+
+impl<'a> From<&'a PublishedPage> for Row<'a> {
+    fn from(page: &'a PublishedPage) -> Self {
+        Self {
+            title: &page.title,
+            key: page.slug.as_str(),
+            fields: &page.fields,
+        }
+    }
+}
+
+impl<'a> From<&'a PublishedItem> for Row<'a> {
+    fn from(item: &'a PublishedItem) -> Self {
+        Self {
+            title: &item.name,
+            key: item.id.as_str(),
+            fields: &item.fields,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -90,6 +209,7 @@ impl Op {
 
 #[derive(Debug, PartialEq)]
 enum SortBy {
+    /// A page's `title` or an item's `name`.
     Title,
     Slug,
     Field(String),
@@ -101,19 +221,24 @@ struct Query {
     under: Option<SitePath>,
     /// Any of these templates; empty means every template.
     templates: Vec<TemplateId>,
-    /// Field name to accepted values: a page matches any value of each field.
+    /// Any of these item types; empty means every type.
+    types: Vec<ItemTypeId>,
+    /// An editing-preview token, which lists item drafts.
+    token: Option<String>,
+    /// Field name to accepted values: a page or item matches any value of each field.
     equals: BTreeMap<String, Vec<String>>,
     ranges: Vec<(String, Op, String)>,
-    /// Keys with `true` for descending; the slug breaks ties.
+    /// Keys with `true` for descending; the slug or item ID breaks ties.
     sort: Vec<(SortBy, bool)>,
-    /// The page fields to return; `None` returns them all.
+    /// The fields to return; `None` returns them all.
     fields: Option<Vec<String>>,
     limit: usize,
     offset: usize,
 }
 
 impl Query {
-    fn parse(raw: &str) -> Result<Self> {
+    fn parse(subject: Subject, raw: &str) -> Result<Self> {
+        let of_pages = subject == Subject::Pages;
         let mut query = Self {
             limit: DEFAULT_LIMIT,
             ..Self::default()
@@ -123,21 +248,25 @@ impl Query {
             let bad = |what: &str| ApiError::bad(format!("{key} must be {what}"));
             let single = matches!(
                 key.as_ref(),
-                "parent" | "under" | "sort" | "fields" | "limit" | "offset"
+                "parent" | "under" | "token" | "sort" | "fields" | "limit" | "offset"
             );
             if single && !seen.insert(key.to_string()) {
                 return Err(ApiError::bad(format!("{key} can appear only once")));
             }
             match key.as_ref() {
-                "parent" => {
+                "parent" if of_pages => {
                     query.parent = Some(SitePath::parse(&value).ok_or_else(|| bad("a page path"))?)
                 }
-                "under" => {
+                "under" if of_pages => {
                     query.under = Some(SitePath::parse(&value).ok_or_else(|| bad("a page path"))?)
                 }
-                "template" => query
+                "template" if of_pages => query
                     .templates
                     .push(value.parse().map_err(|_| bad("a template ID"))?),
+                "type" if !of_pages => query
+                    .types
+                    .push(value.parse().map_err(|_| bad("an item type ID"))?),
+                "token" if !of_pages => query.token = Some(value.into()),
                 "limit" => {
                     query.limit = value
                         .parse()
@@ -162,12 +291,19 @@ impl Query {
                             None => (key, false),
                         };
                         let by = match name {
-                            "title" => SortBy::Title,
-                            "slug" => SortBy::Slug,
+                            "title" if of_pages => SortBy::Title,
+                            "slug" if of_pages => SortBy::Slug,
+                            "name" if !of_pages => SortBy::Title,
                             _ => SortBy::Field(
                                 name.strip_prefix("field.")
                                     .filter(|name| !name.is_empty())
-                                    .ok_or_else(|| bad("title, slug or field.<name>, each optionally prefixed with -"))?
+                                    .ok_or_else(|| {
+                                        bad(if of_pages {
+                                            "title, slug or field.<name>, each optionally prefixed with -"
+                                        } else {
+                                            "name or field.<name>, each optionally prefixed with -"
+                                        })
+                                    })?
                                     .into(),
                             ),
                         };
@@ -225,23 +361,31 @@ impl Query {
                 .as_ref()
                 .is_none_or(|path| page.slug.is_descendant_of(path))
             && (self.templates.is_empty() || self.templates.contains(&page.template_id))
-            && self.equals.iter().all(|(name, wanted)| {
-                wanted
-                    .iter()
-                    .any(|wanted| equals(page.fields.get(name), wanted))
-            })
+            && self.matches_fields(&page.fields)
+    }
+
+    fn matches_fields(&self, fields: &Fields) -> bool {
+        self.equals
+            .iter()
+            .all(|(name, wanted)| wanted.iter().any(|wanted| equals(fields.get(name), wanted)))
             && self.ranges.iter().all(|(name, op, bound)| {
-                compare(page.fields.get(name), bound).is_some_and(|o| op.accepts(o))
+                compare(fields.get(name), bound).is_some_and(|o| op.accepts(o))
             })
     }
 
-    fn order(&self, a: &PublishedPage, b: &PublishedPage) -> Ordering {
+    fn keep_requested(&self, fields: &mut Fields) {
+        if let Some(names) = &self.fields {
+            fields.retain(|name, _| names.contains(name));
+        }
+    }
+
+    fn order(&self, a: &Row<'_>, b: &Row<'_>) -> Ordering {
         self.sort
             .iter()
             .map(|(by, descending)| {
                 let ordering = match by {
-                    SortBy::Title => a.title.cmp(&b.title),
-                    SortBy::Slug => a.slug.cmp(&b.slug),
+                    SortBy::Title => a.title.cmp(b.title),
+                    SortBy::Slug => a.key.cmp(b.key),
                     // Unset values go last in either direction.
                     SortBy::Field(name) => {
                         match (sort_key(a.fields.get(name)), sort_key(b.fields.get(name))) {
@@ -259,38 +403,29 @@ impl Query {
                 }
             })
             .find(|ordering| ordering.is_ne())
-            .unwrap_or_else(|| a.slug.cmp(&b.slug))
+            .unwrap_or_else(|| a.key.cmp(b.key))
     }
 
-    fn run(&self, snapshots: Vec<Snapshot>) -> Listing {
-        let published: HashMap<String, PageLink> = snapshots
-            .iter()
-            .map(|s| {
-                let link = PageLink {
-                    id: s.page.id.clone(),
-                    slug: s.page.slug.clone(),
-                    title: s.page.title.clone(),
-                };
-                (s.page.id.to_string(), link)
-            })
-            .collect();
+    /// The listing without `items` and `links`, then the IDs of the items and of
+    /// the pages that the returned fields reference.
+    fn run(&self, snapshots: Vec<Snapshot>) -> (Listing, BTreeSet<String>, BTreeSet<String>) {
         let mut matching: Vec<Snapshot> = snapshots
             .into_iter()
             .filter(|s| self.matches(&s.page))
             .collect();
-        matching.sort_by(|a, b| self.order(&a.page, &b.page));
+        matching.sort_by(|a, b| self.order(&Row::from(&a.page), &Row::from(&b.page)));
         let total = matching.len();
         let mut media = BTreeMap::new();
-        let mut links = BTreeMap::new();
+        let mut used = BTreeSet::new();
+        let mut linked = BTreeSet::new();
         let pages = matching
             .into_iter()
             .skip(self.offset)
             .take(self.limit)
             .map(|snapshot| {
                 let mut page = snapshot.page;
-                if let Some(names) = &self.fields {
-                    page.fields.retain(|name, _| names.contains(name));
-                }
+                self.keep_requested(&mut page.fields);
+                uses::collect(&snapshot.template.fields, &page.fields, &mut used);
                 visit_values(
                     &snapshot.template.fields,
                     &page.fields,
@@ -302,9 +437,7 @@ impl Query {
                             }
                         }
                         (FieldKind::Page, Some(id)) => {
-                            if let Some(link) = published.get(id) {
-                                links.insert(id.to_owned(), link.clone());
-                            }
+                            linked.insert(id.to_owned());
                         }
                         _ => {}
                     },
@@ -312,14 +445,16 @@ impl Query {
                 page
             })
             .collect();
-        Listing {
+        let listing = Listing {
             pages,
             total,
             offset: self.offset,
             limit: self.limit,
             media: media.into_values().collect(),
-            links: links.into_values().collect(),
-        }
+            links: Vec::new(),
+            items: Vec::new(),
+        };
+        (listing, used, linked)
     }
 }
 
@@ -333,7 +468,8 @@ fn equals(value: Option<&FieldValue>, wanted: &str) -> bool {
             .as_f64()
             .zip(wanted.parse::<f64>().ok())
             .is_some_and(|(number, wanted)| number == wanted),
-        Some(FieldValue::Items(_)) => false,
+        Some(FieldValue::Ids(ids)) => ids.iter().any(|id| id == wanted),
+        Some(FieldValue::Items(items)) => items.is_empty() && wanted.is_empty(),
     }
 }
 
@@ -371,7 +507,7 @@ fn sort_key(value: Option<&FieldValue>) -> Option<SortKey<'_>> {
         Some(FieldValue::Text(text)) => (!text.is_empty()).then_some(SortKey::Text(text)),
         Some(FieldValue::Number(number)) => number.as_f64().map(SortKey::Number),
         Some(FieldValue::Boolean(value)) => Some(SortKey::Boolean(*value)),
-        Some(FieldValue::Items(_)) => None,
+        Some(FieldValue::Items(_) | FieldValue::Ids(_)) => None,
     }
 }
 
@@ -392,9 +528,9 @@ mod tests {
     }
 
     fn slugs(query: &str, pages: &[PublishedPage]) -> Vec<String> {
-        let query = Query::parse(query).unwrap();
+        let query = Query::parse(Subject::Pages, query).unwrap();
         let mut found: Vec<&PublishedPage> = pages.iter().filter(|p| query.matches(p)).collect();
-        found.sort_by(|a, b| query.order(a, b));
+        found.sort_by(|a, b| query.order(&Row::from(*a), &Row::from(*b)));
         found.iter().map(|p| p.slug.to_string()).collect()
     }
 
@@ -479,8 +615,13 @@ mod tests {
             "field.date.after=2026-01-01",
             "field.=x",
             "limit=5&limit=6",
+            "type=teacher",
+            "sort=name",
         ] {
-            assert!(Query::parse(bad).is_err(), "{bad}");
+            assert!(Query::parse(Subject::Pages, bad).is_err(), "{bad}");
+        }
+        for bad in ["parent=/news", "template=article", "sort=title", "limit=0"] {
+            assert!(Query::parse(Subject::Items, bad).is_err(), "{bad}");
         }
     }
 }

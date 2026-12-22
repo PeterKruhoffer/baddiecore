@@ -7,10 +7,12 @@ use std::collections::HashMap;
 use mysql::prelude::Queryable;
 
 use crate::{
-    ApiError, Component, ComponentId, FieldKind, Page, PageId, Result, Template, TemplateId,
+    ApiError, Component, ComponentId, FieldKind, Item, ItemType, ItemTypeId, Page, PageId, Result,
+    Template, TemplateId,
     db::Locked,
     db::{constraint_error, db_error, json, load_all, require_page},
-    definitions::{Definitions, values_of_kind},
+    definitions::{Definitions, values_of_kind, visit_values},
+    uses::{self, Source, State},
 };
 
 /// Validates `pages` against the stored definitions, then inserts or updates each
@@ -50,6 +52,12 @@ pub(crate) fn save_pages(db: &mut Locked<'_>, pages: &[Page]) -> Result<()> {
             (&page.id,),
         )
         .map_err(db_error)?;
+        let page_fields = definitions
+            .templates
+            .get(&page.template_id)
+            .map_or(&[][..], |t| &t.fields);
+        let items = uses::of_page(page, page_fields, &definitions.components);
+        uses::replace(db, Source::Page(&page.id), State::Draft, &items)?;
     }
     claim_paths(db, pages)
 }
@@ -82,21 +90,36 @@ pub(crate) fn delete_page(db: &mut Locked<'_>, id: &PageId) -> Result<()> {
         .into_iter()
         .map(|template| (template.id.clone(), template))
         .collect();
-    let linking: Vec<&str> = pages
+    let mut linking: Vec<String> = pages
         .iter()
         .filter(|p| p.id != page.id)
         .filter(|p| {
             let page_fields = templates.get(&p.template_id).map_or(&[][..], |t| &t.fields);
             values_of_kind(p, page_fields, &components, FieldKind::Page).contains(&page.id.as_str())
         })
-        .map(|p| p.slug.as_str())
+        .map(|p| p.slug.to_string())
         .collect();
+    let types: HashMap<ItemTypeId, ItemType> = load_all::<ItemType>(db, "item_types")?
+        .into_iter()
+        .map(|kind| (kind.id.clone(), kind))
+        .collect();
+    for item in load_all::<Item>(db, "items")? {
+        let fields = types.get(&item.type_id).map_or(&[][..], |t| &t.fields);
+        let mut links = false;
+        visit_values(fields, &item.fields, &mut |field, value| {
+            links |= field.kind == FieldKind::Page && value == page.id.as_str();
+        });
+        if links {
+            linking.push(format!("item {}", item.name));
+        }
+    }
     if !linking.is_empty() {
         return Err(ApiError::conflict(format!(
             "page is still linked from {}",
             linking.join(", ")
         )));
     }
+    uses::clear_all(db, Source::Page(id))?;
     db.exec_drop("DELETE FROM pages WHERE id=?", (id,))
         .map_err(db_error)?;
     if db.affected_rows() == 0 {

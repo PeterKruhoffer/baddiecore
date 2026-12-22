@@ -1,0 +1,214 @@
+//! Which pages and items reference each shared item. `item_uses` holds direct
+//! references only, one set per stored version of the source, so a draft edit
+//! never changes what counts as live. Every write of such a version calls
+//! `replace` or `clear` in its own transaction.
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use mysql::prelude::Queryable;
+
+use crate::{
+    Component, ComponentId, Content, Field, FieldKind, FieldValue, Fields, Item, ItemId, ItemType,
+    Page, PageId, Result, Template,
+    db::{Locked, db_error, load_all},
+    definitions::visit_values,
+};
+
+/// The page or item that holds a reference.
+#[derive(Clone, Copy)]
+pub(crate) enum Source<'a> {
+    Page(&'a PageId),
+    Item(&'a ItemId),
+}
+
+impl Source<'_> {
+    fn key(&self) -> (&'static str, &str) {
+        match self {
+            Self::Page(id) => ("page", id.as_str()),
+            Self::Item(id) => ("item", id.as_str()),
+        }
+    }
+}
+
+/// The stored version of the source that holds a reference.
+#[derive(Clone, Copy)]
+pub(crate) enum State {
+    Draft,
+    Live,
+    Schedule,
+    /// A submission waiting for a decision. Decided reviews hold no uses.
+    Review,
+}
+
+impl State {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Draft => "draft",
+            Self::Live => "live",
+            Self::Schedule => "schedule",
+            Self::Review => "review",
+        }
+    }
+}
+
+/// Adds the item IDs that `values` reference under `fields`, group items included.
+pub(crate) fn collect(fields: &[Field], values: &Fields, found: &mut BTreeSet<String>) {
+    visit_values(
+        fields,
+        values,
+        &mut |field, value| match (field.kind, value) {
+            (FieldKind::Item, FieldValue::Text(id)) if !id.is_empty() => {
+                found.insert(id.clone());
+            }
+            (FieldKind::Items, FieldValue::Ids(ids)) => found.extend(ids.iter().cloned()),
+            _ => {}
+        },
+    );
+}
+
+/// The items that a page's page fields and blocks reference directly.
+pub(crate) fn of_page(
+    page: &Page,
+    page_fields: &[Field],
+    components: &HashMap<ComponentId, Component>,
+) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    collect(page_fields, &page.fields, &mut found);
+    for block in &page.blocks {
+        if let Some(component) = components.get(&block.component_id) {
+            collect(&component.fields, &block.fields, &mut found);
+        }
+    }
+    found
+}
+
+/// Records what a stored page snapshot references, under its captured definitions.
+pub(crate) fn replace_content(db: &mut Locked<'_>, state: State, content: &Content) -> Result<()> {
+    let components = content
+        .components
+        .iter()
+        .map(|c| (c.id.clone(), c.clone()))
+        .collect();
+    let items = of_page(&content.page, &content.template.fields, &components);
+    replace(db, Source::Page(&content.page.id), state, &items)
+}
+
+/// Records `items` as everything this version of `source` references.
+pub(crate) fn replace(
+    db: &mut Locked<'_>,
+    source: Source<'_>,
+    state: State,
+    items: &BTreeSet<String>,
+) -> Result<()> {
+    clear(db, source, state)?;
+    let (kind, id) = source.key();
+    db.exec_batch(
+        "INSERT INTO item_uses(item_id,source_kind,source_id,state) VALUES(?,?,?,?)",
+        items.iter().map(|item| (item, kind, id, state.key())),
+    )
+    .map_err(db_error)
+}
+
+/// Forgets what one version of `source` references, once that version is gone.
+pub(crate) fn clear(db: &mut Locked<'_>, source: Source<'_>, state: State) -> Result<()> {
+    let (kind, id) = source.key();
+    db.exec_drop(
+        "DELETE FROM item_uses WHERE source_kind=? AND source_id=? AND state=?",
+        (kind, id, state.key()),
+    )
+    .map_err(db_error)
+}
+
+/// Forgets every version of a deleted `source`.
+pub(crate) fn clear_all(db: &mut Locked<'_>, source: Source<'_>) -> Result<()> {
+    db.exec_drop(
+        "DELETE FROM item_uses WHERE source_kind=? AND source_id=?",
+        source.key(),
+    )
+    .map_err(db_error)
+}
+
+/// Recomputes every draft's uses after a definition changed, since a field may
+/// have become, or stopped being, a reference. Stored live versions, schedules
+/// and reviews keep the definitions they captured, so theirs never change.
+pub(crate) fn reindex_drafts(db: &mut Locked<'_>) -> Result<()> {
+    let templates: HashMap<_, Template> = load_all::<Template>(db, "templates")?
+        .into_iter()
+        .map(|t| (t.id.clone(), t))
+        .collect();
+    let components: HashMap<_, Component> = load_all::<Component>(db, "components")?
+        .into_iter()
+        .map(|c| (c.id.clone(), c))
+        .collect();
+    let types: HashMap<_, ItemType> = load_all::<ItemType>(db, "item_types")?
+        .into_iter()
+        .map(|t| (t.id.clone(), t))
+        .collect();
+    let mut wanted: BTreeSet<(String, String, String)> = BTreeSet::new();
+    for page in load_all::<Page>(db, "pages")? {
+        let fields = templates
+            .get(&page.template_id)
+            .map_or(&[][..], |t| &t.fields);
+        for item in of_page(&page, fields, &components) {
+            wanted.insert((item, "page".into(), page.id.to_string()));
+        }
+    }
+    for item in load_all::<Item>(db, "items")? {
+        let mut found = BTreeSet::new();
+        if let Some(kind) = types.get(&item.type_id) {
+            collect(&kind.fields, &item.fields, &mut found);
+        }
+        for used in found {
+            wanted.insert((used, "item".into(), item.id.to_string()));
+        }
+    }
+    let stored: BTreeSet<(String, String, String)> = db
+        .query("SELECT item_id,source_kind,source_id FROM item_uses WHERE state='draft'")
+        .map_err(db_error)?
+        .into_iter()
+        .collect();
+    db.exec_batch(
+        "DELETE FROM item_uses WHERE item_id=? AND source_kind=? AND source_id=? AND state='draft'",
+        stored.difference(&wanted),
+    )
+    .map_err(db_error)?;
+    db.exec_batch(
+        "INSERT INTO item_uses(item_id,source_kind,source_id,state) VALUES(?,?,?,'draft')",
+        wanted.difference(&stored),
+    )
+    .map_err(db_error)
+}
+
+/// The IDs of live pages that show `item`, directly or through other live items.
+/// An item that is not live has no live references, so it ends the search.
+pub(crate) fn live_pages(db: &mut impl Queryable, item: &ItemId) -> Result<BTreeSet<String>> {
+    let mut pages = BTreeSet::new();
+    let mut seen = HashSet::from([item.to_string()]);
+    let mut next = vec![item.to_string()];
+    while let Some(id) = next.pop() {
+        let sources: Vec<(String, String)> = db
+            .exec(
+                "SELECT source_kind,source_id FROM item_uses WHERE item_id=? AND state='live'",
+                (id,),
+            )
+            .map_err(db_error)?;
+        for (kind, source) in sources {
+            if kind == "page" {
+                pages.insert(source);
+            } else if seen.insert(source.clone()) {
+                next.push(source);
+            }
+        }
+    }
+    Ok(pages)
+}
+
+/// What keeps `item` from being deleted, for errors: each page by path and each
+/// item by name, whichever of their versions uses it. An item may use itself.
+pub(crate) fn users(db: &mut impl Queryable, item: &ItemId) -> Result<Vec<String>> {
+    db.exec(
+        "SELECT DISTINCT CONCAT('page ', CONVERT(p.slug USING utf8mb4)) FROM item_uses u JOIN pages p ON p.id=u.source_id WHERE u.item_id=? AND u.source_kind='page' \
+         UNION SELECT DISTINCT CONCAT('item ', JSON_UNQUOTE(JSON_EXTRACT(i.data, '$.name'))) FROM item_uses u JOIN items i ON i.id=u.source_id WHERE u.item_id=? AND u.source_kind='item' AND u.source_id<>u.item_id",
+        (item, item),
+    )
+    .map_err(db_error)
+}

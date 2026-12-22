@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { image, items, richText, text } from "../kit/fields.js";
+import { image, items, richText, sharedItems, text } from "../kit/fields.js";
 
 const block = {
   id: "intro",
@@ -52,4 +52,13 @@ test("a field with nothing to show is hidden from visitors", () => {
     alt: "",
     attributes: hidden("gone"),
   });
+});
+
+test("a field's shared items come in its order, without the ones that are not live", () => {
+  const live = ["a", "b"].map((id) => ({ id, name: id.toUpperCase(), fields: { job: "" }, media: [] }));
+  const source = { fields: { many: ["b", "gone", "a"], one: "a", none: "" } };
+  const names = (field) => sharedItems(source, field, live).map((i) => text(i, "name").value);
+  assert.deepEqual(names("many"), ["B", "A"]);
+  assert.deepEqual(names("one"), ["A"]);
+  assert.deepEqual([...names("none"), ...names("missing")], []);
 });

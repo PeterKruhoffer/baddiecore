@@ -3,7 +3,16 @@ import * as stylex from "@stylexjs/stylex";
 import { createRequest } from "../lib/resource";
 import { api, ApiError } from "../lib/api";
 import { setDiagnosticsContext } from "../lib/diagnostics";
-import type { Bootstrap, ComponentDef, Fields, Media, Page, Schedule, Template } from "../types";
+import type {
+  Bootstrap,
+  ComponentDef,
+  Fields,
+  ItemType,
+  Media,
+  Page,
+  Schedule,
+  Template,
+} from "../types";
 import { Icon } from "./Icon";
 import { WorkQueue } from "./WorkQueue";
 import "./desk.css";
@@ -21,6 +30,9 @@ import { Webhooks } from "./Webhooks";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import { FieldInput } from "./FieldInput";
+import type { SharedContent } from "./ItemField";
+import { SharedContentScreen } from "./SharedContent";
+import type { DefinitionKind } from "./contentSearch";
 import {
   buildPageTree,
   joinPath,
@@ -159,6 +171,33 @@ const styles = stylex.create({
   },
   state: { padding: "15vh 10vw" },
 });
+/** Creates the definition, or updates the one at `revision`. */
+function saveDefinition(
+  kind: DefinitionKind,
+  value: Template | ComponentDef | ItemType,
+  revision?: string,
+): Promise<Template | ComponentDef | ItemType> {
+  const isNew = revision === undefined;
+  switch (kind) {
+    case "templates":
+      return isNew
+        ? api.createTemplate(value as Template)
+        : api.updateTemplate(value as Template, revision);
+    case "components":
+      return isNew
+        ? api.createComponent(value as ComponentDef)
+        : api.updateComponent(value as ComponentDef, revision);
+    case "item-types":
+      return isNew
+        ? api.createItemType(value as ItemType)
+        : api.updateItemType(value as ItemType, revision);
+  }
+}
+const deleteDefinition: Record<DefinitionKind, (id: string) => Promise<void>> = {
+  templates: api.deleteTemplate,
+  components: api.deleteComponent,
+  "item-types": api.deleteItemType,
+};
 export function AdminApp() {
   const request = createRequest(() => api.bootstrap());
   const authConfig = createRequest(api.authConfig);
@@ -169,8 +208,8 @@ export function AdminApp() {
     | "queue"
     | "pages"
     | "media"
-    | "templates"
-    | "components"
+    | "items"
+    | DefinitionKind
     | "reviews"
     | "organization"
     | "webhooks"
@@ -179,6 +218,7 @@ export function AdminApp() {
   const [pageId, setPageId] = createSignal<string>();
   const [blockId, setBlockId] = createSignal<string>();
   const [definitionId, setDefinitionId] = createSignal<string>();
+  const [itemId, setItemId] = createSignal<string>();
   const [navigation, setNavigation] = createSignal(0);
   const [dirty, setDirty] = createSignal(false);
   const [loggedOut, setLoggedOut] = createSignal(false);
@@ -190,17 +230,19 @@ export function AdminApp() {
       setPageId(id);
       setBlockId(selectedBlock);
       setDefinitionId();
+      setItemId();
       setNavigation(navigation() + 1);
       setDirty(false);
       setNavigationOpen(false);
     }
   }
-  function changeSection(next: Section, selectedDefinition?: string) {
+  function changeSection(next: Section, selectedDefinition?: string, selectedItem?: string) {
     if (!guard()) return;
     setSection(next);
     setPageId();
     setBlockId();
     setDefinitionId(selectedDefinition);
+    setItemId(selectedItem);
     setNavigation(navigation() + 1);
     setDirty(false);
     setNavigationOpen(false);
@@ -208,6 +250,21 @@ export function AdminApp() {
   async function refresh() {
     await refetch();
   }
+  const openItem = (id?: string) => changeSection("items", undefined, id);
+  const shared: SharedContent = {
+    get items() {
+      return data()?.items ?? [];
+    },
+    get types() {
+      return data()?.item_types ?? [];
+    },
+    refresh,
+    open: openItem,
+  };
+  const pendingReviews = () =>
+    [...(data()?.reviews ?? []), ...(data()?.item_reviews ?? [])].filter(
+      (r) => r.status === "submitted",
+    ).length;
   const page = () => data()?.pages.find((p) => p.id === pageId());
   setDiagnosticsContext(() => ({
     Role: data()?.access.role,
@@ -216,6 +273,7 @@ export function AdminApp() {
     "Page path": page()?.slug,
     "Page revision": page() && String(page()!.revision),
     "Definition ID": definitionId(),
+    "Item ID": itemId(),
     "Unsaved changes": dirty() ? "yes" : "no",
   }));
   if (typeof window !== "undefined")
@@ -257,13 +315,17 @@ export function AdminApp() {
             pages={data()?.pages ?? []}
             components={data()?.components ?? []}
             templates={data()?.templates ?? []}
+            items={shared.items}
+            itemTypes={shared.types}
             canManageDefinitions={data()?.access.role === "admin"}
             selectedSection={section()}
             selectedPageId={pageId()}
             selectedBlockId={blockId()}
             selectedDefinitionId={definitionId()}
+            selectedItemId={itemId()}
             onNavigatePage={choose}
-            onNavigateDefinition={changeSection}
+            onNavigateItem={openItem}
+            onNavigateDefinition={(kind, id) => changeSection(kind, id)}
           >
             <button
               aria-current={section() === "queue" ? "page" : undefined}
@@ -280,14 +342,18 @@ export function AdminApp() {
               All pages <span>{data()?.pages.length}</span>
             </button>
             <button
+              aria-current={section() === "items" ? "page" : undefined}
+              onClick={() => openItem()}
+            >
+              <Icon name="shared" />
+              Shared content <span>{shared.items.length}</span>
+            </button>
+            <button
               aria-current={section() === "reviews" ? "page" : undefined}
               onClick={() => changeSection("reviews")}
             >
               <Icon name="review" />
-              Reviews{" "}
-              <span>
-                {data()?.reviews.filter((r) => r.status === "submitted").length || 0} pending
-              </span>
+              Reviews <span>{pendingReviews()} pending</span>
             </button>
             <button
               aria-current={section() === "media" ? "page" : undefined}
@@ -413,24 +479,45 @@ export function AdminApp() {
                   }
                 >
                   <Show
-                    when={section() !== "media"}
+                    when={section() !== "media" && section() !== "items"}
                     fallback={
-                      <MediaLibrary
-                        media={d().media}
-                        isAdmin={d().access.role === "admin"}
-                        onRefresh={refresh}
-                      />
+                      <Show
+                        when={section() === "items"}
+                        fallback={
+                          <MediaLibrary
+                            media={d().media}
+                            isAdmin={d().access.role === "admin"}
+                            onRefresh={refresh}
+                          />
+                        }
+                      >
+                        <For each={[navigation()]}>
+                          {() => (
+                            <SharedContentScreen
+                              data={d()}
+                              shared={shared}
+                              itemId={itemId()}
+                              onRefresh={refresh}
+                              onOpenPage={choose}
+                              onClose={() => setItemId()}
+                              onDirty={setDirty}
+                            />
+                          )}
+                        </For>
+                      </Show>
                     }
                   >
                     <Show
                       when={section() !== "reviews"}
                       fallback={
                         <ReviewOverview
-                          reviews={d().reviews}
+                          reviews={[...d().reviews, ...d().item_reviews]}
                           pages={d().pages}
+                          items={d().items}
                           role={d().access.role}
                           onRefresh={refresh}
                           onOpen={choose}
+                          onOpenItem={openItem}
                         />
                       }
                     >
@@ -441,30 +528,27 @@ export function AdminApp() {
                             <For each={[navigation()]}>
                               {() => (
                                 <DefinitionEditor
-                                  kind={section() as "templates" | "components"}
+                                  kind={section() as DefinitionKind}
                                   initialId={definitionId()}
                                   templates={d().templates}
                                   components={d().components}
+                                  itemTypes={d().item_types}
                                   onDirty={setDirty}
                                   onSave={async (value, isNew) => {
-                                    const key = `${section()}/${"id" in value ? value.id : ""}`;
-                                    const revision = d().definition_revisions[key] ?? "";
-                                    const result =
-                                      section() === "templates"
-                                        ? await (isNew
-                                            ? api.createTemplate(value as Omit<Template, "id">)
-                                            : api.updateTemplate(value as Template, revision))
-                                        : await (isNew
-                                            ? api.createComponent(value as Omit<ComponentDef, "id">)
-                                            : api.updateComponent(value as ComponentDef, revision));
+                                    const kind = section() as DefinitionKind;
+                                    const revision =
+                                      d().definition_revisions[`${kind}/${value.id}`] ?? "";
+                                    const result = await saveDefinition(
+                                      kind,
+                                      value,
+                                      isNew ? undefined : revision,
+                                    );
                                     await refresh();
                                     setDefinitionId(result.id);
                                     return result;
                                   }}
                                   onDelete={async (id) => {
-                                    await (section() === "templates"
-                                      ? api.deleteTemplate(id)
-                                      : api.deleteComponent(id));
+                                    await deleteDefinition[section() as DefinitionKind](id);
                                     setDefinitionId();
                                     await refresh();
                                   }}
@@ -485,11 +569,13 @@ export function AdminApp() {
                               schedules={d().schedules}
                               templates={d().templates}
                               media={d().media}
+                              shared={shared}
                               onMediaUploaded={refresh}
                               paths={d().access.role === "editor" ? d().access.paths : ["/"]}
                               isAdmin={d().access.role === "admin"}
                               onInstalled={refresh}
                               onChoose={choose}
+                              onChooseItem={openItem}
                               onCreate={async (value) => {
                                 const created = await api.createPage(value);
                                 await refresh();
@@ -509,6 +595,7 @@ export function AdminApp() {
                                   templates={d().templates}
                                   components={d().components}
                                   media={d().media}
+                                  shared={shared}
                                   onMediaUploaded={refresh}
                                   isAdmin={d().access.role === "admin"}
                                   paths={d().access.role === "editor" ? d().access.paths : ["/"]}
@@ -529,7 +616,7 @@ export function AdminApp() {
                                     await refresh();
                                     return value;
                                   }}
-                                  onPreview={(value) => api.preview(value.id)}
+                                  onPreview={(value, edit) => api.preview(value.id, edit)}
                                   appPreview={d().app_preview}
                                   onDirty={setDirty}
                                   onSave={async (value) => {
@@ -555,6 +642,16 @@ export function AdminApp() {
                                           .filter(([id]) => id !== saved.id)
                                           .slice(0, 4),
                                       ],
+                                    }));
+                                    return saved;
+                                  }}
+                                  onSaveItem={async (value) => {
+                                    const saved = await api.saveItem(value);
+                                    request.update((current) => ({
+                                      ...current,
+                                      items: current.items.map((i) =>
+                                        i.id === saved.id ? saved : i,
+                                      ),
                                     }));
                                     return saved;
                                   }}
@@ -604,11 +701,13 @@ function PageHome(p: {
   schedules: Schedule[];
   templates: Template[];
   media: Media[];
+  shared: SharedContent;
   onMediaUploaded: () => Promise<void>;
   paths: string[];
   isAdmin: boolean;
   onInstalled: () => Promise<void>;
   onChoose: (id: string) => void;
+  onChooseItem: (id: string) => void;
   onCreate: (v: Pick<Page, "title" | "slug" | "template_id" | "fields">) => Promise<void>;
 }) {
   let createDialog!: HTMLDialogElement;
@@ -711,6 +810,7 @@ function PageHome(p: {
           <WorkQueue
             data={data()}
             onChoose={p.onChoose}
+            onChooseItem={p.onChooseItem}
             onWebhooks={p.onWebhooks}
             onRefresh={p.onInstalled}
             onCreate={() => openCreate()}
@@ -803,6 +903,7 @@ function PageHome(p: {
                   value={fields()[name]}
                   pages={p.pages}
                   media={p.media}
+                  shared={p.shared}
                   onMediaUploaded={p.onMediaUploaded}
                   onChange={(value) => {
                     const next = { ...fields() };

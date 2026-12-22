@@ -36,6 +36,7 @@ export function PublicPage() {
                       definition={d()}
                       media={data.media}
                       links={data.links}
+                      items={data.items}
                     />
                   )}
                 </Show>

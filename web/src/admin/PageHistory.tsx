@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
-import type { HistoryEntry, Page, Version } from "../types";
+import type { HistoryEntry, HistoryEvent, Page, Version } from "../types";
 import { api } from "../lib/api";
 import { formatTime } from "../lib/time";
 import { BlockRenderer, blocksInTemplateOrder } from "../components/Renderer";
@@ -41,6 +41,8 @@ const via: Record<NonNullable<HistoryEntry["via"]>, string> = {
   schedule: "on schedule",
   review: "on approval",
 };
+export const eventLabel = (entry: HistoryEvent) =>
+  entry.via ? `${label[entry.event]} ${via[entry.via]}` : label[entry.event];
 type Props = {
   page: Page;
   /** Puts an earlier version's content into the unsaved draft. */
@@ -88,10 +90,7 @@ export function PageHistory(p: Props) {
                 {(entry) => (
                   <li {...stylex.attrs(styles.entry)}>
                     <div {...stylex.attrs(styles.row)}>
-                      <strong>
-                        {label[entry.event]}
-                        {entry.via ? ` ${via[entry.via!]}` : ""}
-                      </strong>
+                      <strong>{eventLabel(entry)}</strong>
                       <Show when={entry.event === "published"}>
                         <button
                           {...stylex.attrs(common.button)}
@@ -155,6 +154,7 @@ export function PageHistory(p: Props) {
                           definition={definition()}
                           media={v().content.media}
                           links={v().content.links}
+                          items={v().content.items}
                         />
                       )}
                     </Show>

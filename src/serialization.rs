@@ -1,5 +1,6 @@
-//! Git-friendly export and import of components and templates as YAML files. Content pages
-//! use the same page format, but travel between installations in zip packages instead.
+//! Git-friendly export and import of components, templates and item types as YAML files.
+//! Content pages and shared items use the same format, but travel between installations in
+//! zip packages instead.
 //!
 //! `pull` copies database changes into files and `push` copies file changes into the
 //! database. Each compares three hashes per export path: the database, the files, and the
@@ -21,21 +22,25 @@ use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 use crate::{
-    ApiError, Block, Component, ComponentId, Fields, Page, PageId, SitePath, Template, TemplateId,
+    ApiError, Block, Component, ComponentId, Fields, Item, ItemId, ItemType, ItemTypeId, Page,
+    PageId, SitePath, Template, TemplateId,
     db::{Locked, TransactionMode, transaction},
-    db::{StoredData, json, load_data},
+    db::{StoredData, json, load_data, parse},
     definitions::{
-        DefinitionKind, Definitions, delete_definition, validate_component, validate_template,
+        DefinitionKind, Definitions, SchemaChange, check_accepted_types, delete_definition,
+        validate_component, validate_item_type, validate_template,
     },
+    items,
     seo::Seo,
+    uses,
 };
 
 const SCHEMA_VERSION: u32 = 1;
 pub(crate) const MAX_FILE_SIZE: u64 = 4 * 1024 * 1024;
 /// Marks a directory as an export that has history with this database.
 const MANIFEST: &str = "baddiecore.yaml";
-/// The groups `pull` and `push` sync. Pages are never synced through Git.
-const GROUPS: [&str; 2] = ["components", "templates"];
+/// The groups `pull` and `push` sync. Pages and items are never synced through Git.
+const GROUPS: [&str; 3] = ["components", "item-types", "templates"];
 
 #[derive(Debug)]
 pub struct Error(pub String);
@@ -166,6 +171,40 @@ impl PageDraft {
     }
 }
 
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct ItemDraft {
+    id: ItemId,
+    type_id: ItemTypeId,
+    name: String,
+    #[serde(default, skip_serializing_if = "Fields::is_empty")]
+    fields: Fields,
+}
+
+impl From<&Item> for ItemDraft {
+    fn from(item: &Item) -> Self {
+        Self {
+            id: item.id.clone(),
+            type_id: item.type_id.clone(),
+            name: item.name.clone(),
+            fields: item.fields.clone(),
+        }
+    }
+}
+
+impl ItemDraft {
+    fn item(self, revision: i64, published_revision: Option<i64>) -> Item {
+        Item {
+            id: self.id,
+            type_id: self.type_id,
+            name: self.name,
+            fields: self.fields,
+            revision,
+            published_revision,
+        }
+    }
+}
+
 fn yaml<T: Serialize>(kind: &str, data: T) -> Result<Vec<u8>, Error> {
     serde_yaml_ng::to_string(&File {
         schema_version: SCHEMA_VERSION,
@@ -193,19 +232,25 @@ fn file_name(id: &str) -> String {
 pub(crate) type ExportFile<'a> = (&'static str, &'a str, Vec<u8>);
 
 /// Encode items in the export layout, sorted by group and id. Shared by `pull` and packages.
-pub(crate) fn export_files<'a>(
-    components: &'a [Component],
-    templates: &'a [Template],
-    pages: &'a [Page],
-) -> Result<Vec<ExportFile<'a>>, Error> {
+pub(crate) fn export_files(data: &StoredData) -> Result<Vec<ExportFile<'_>>, Error> {
     let mut files = Vec::new();
-    for item in components {
+    for item in &data.item_types {
+        files.push(("item-types", item.id.as_str(), yaml("item_type", item)?));
+    }
+    for item in &data.items {
+        files.push((
+            "items",
+            item.id.as_str(),
+            yaml("item", ItemDraft::from(item))?,
+        ));
+    }
+    for item in &data.components {
         files.push(("components", item.id.as_str(), yaml("component", item)?));
     }
-    for item in templates {
+    for item in &data.templates {
         files.push(("templates", item.id.as_str(), yaml("template", item)?));
     }
-    for item in pages {
+    for item in &data.pages {
         files.push((
             "pages",
             item.id.as_str(),
@@ -232,12 +277,10 @@ fn digest(bytes: &[u8]) -> String {
 type DatabaseItems = BTreeMap<String, (&'static str, String, Vec<u8>)>;
 
 fn database_items(data: &StoredData) -> Result<DatabaseItems, Error> {
-    Ok(
-        export_files(&data.components, &data.templates, &data.pages)?
-            .into_iter()
-            .map(|(group, id, bytes)| (export_path(group, id), (group, id.to_owned(), bytes)))
-            .collect(),
-    )
+    Ok(export_files(data)?
+        .into_iter()
+        .map(|(group, id, bytes)| (export_path(group, id), (group, id.to_owned(), bytes)))
+        .collect())
 }
 
 /// Classify every path that differs between the database and the files.
@@ -352,12 +395,8 @@ fn save_base(tx: &mut Locked<'_>, db: &Hashes, files: &Hashes, base: &Hashes) ->
 
 /// Treat freshly seeded items as already synced, so a repository that deleted or changed
 /// them updates a new installation instead of having its starter items exported back.
-pub(crate) fn record_base(
-    tx: &mut Locked<'_>,
-    components: &[Component],
-    templates: &[Template],
-) -> crate::Result<()> {
-    for (group, id, bytes) in export_files(components, templates, &[])? {
+pub(crate) fn record_base(tx: &mut Locked<'_>, seeded: &StoredData) -> crate::Result<()> {
+    for (group, id, bytes) in export_files(seeded)? {
         tx.exec_drop(
             "INSERT INTO sync_base(path,hash) VALUES(?,?)",
             (export_path(group, id), digest(&bytes)),
@@ -445,6 +484,10 @@ fn canonical(path: &str, bytes: &[u8]) -> Result<Vec<u8>, Error> {
         "components" => yaml(
             "component",
             parse_item::<Component>(path, name, bytes, "component")?,
+        ),
+        "item-types" => yaml(
+            "item_type",
+            parse_item::<ItemType>(path, name, bytes, "item_type")?,
         ),
         "templates" => yaml(
             "template",
@@ -638,18 +681,23 @@ fn is_canonical_filename(path: &Path) -> bool {
 
 /// Parsed export items, ready to merge.
 pub(crate) struct Items {
+    item_types: Vec<ItemType>,
     components: Vec<Component>,
     templates: Vec<Template>,
+    /// Drafts of shared items.
+    shared: Vec<ItemDraft>,
     drafts: Vec<PageDraft>,
-    /// Components and templates to delete, by group and id.
+    /// Definitions to delete, by group and id.
     deleted: Vec<(&'static str, String)>,
 }
 
 impl Items {
     pub(crate) fn new() -> Self {
         Self {
+            item_types: Vec::new(),
             components: Vec::new(),
             templates: Vec::new(),
+            shared: Vec::new(),
             drafts: Vec::new(),
             deleted: Vec::new(),
         }
@@ -669,6 +717,11 @@ impl Items {
                 &mut self.templates,
                 parse_item(path, name, bytes, "template")?,
             ),
+            "item-types" => add_unique(
+                &mut self.item_types,
+                parse_item(path, name, bytes, "item_type")?,
+            ),
+            "items" => add_unique(&mut self.shared, parse_item(path, name, bytes, "item")?),
             "pages" => add_unique(&mut self.drafts, parse_item(path, name, bytes, "page")?),
             _ => return Err(Error(format!("unexpected file: {path}"))),
         };
@@ -690,7 +743,7 @@ fn add_unique<T: HasId>(items: &mut Vec<T>, item: T) -> Option<String> {
     None
 }
 
-/// How a merge treats component and template definitions that already exist.
+/// How a merge treats definitions that already exist.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum DefinitionPolicy {
     /// Overwrite them; Git exports are the source of truth for definitions.
@@ -707,6 +760,9 @@ pub(crate) struct Merged {
     pub unchanged: Vec<String>,
     pub components_added: usize,
     pub templates_added: usize,
+    pub item_types_added: usize,
+    pub items_created: usize,
+    pub items_updated: usize,
 }
 
 pub(crate) fn merge_items(
@@ -729,12 +785,31 @@ fn merge(
     definitions: DefinitionPolicy,
 ) -> crate::Result<Merged> {
     let Items {
+        item_types,
         components,
         templates,
+        shared,
         drafts,
         deleted,
     } = items;
     let mut merged = Merged::default();
+    // Fields may accept any type written here, so check them once all are stored.
+    let mut written = Vec::new();
+    for item in &item_types {
+        if definitions == DefinitionPolicy::AddMissing {
+            if exists(tx, "item_types", item.id.as_str())? {
+                continue;
+            }
+            merged.item_types_added += 1;
+        }
+        validate_item_type(item)?;
+        tx.exec_drop(
+            "INSERT INTO item_types(id,data) VALUES(?,?) ON DUPLICATE KEY UPDATE data=VALUES(data)",
+            (&item.id, json(item)?),
+        )
+        .map_err(crate::db::db_error)?;
+        written.push(SchemaChange::from(item));
+    }
     for item in &components {
         if definitions == DefinitionPolicy::AddMissing {
             if exists(tx, "components", item.id.as_str())? {
@@ -748,6 +823,7 @@ fn merge(
             (&item.id, json(item)?),
         )
         .map_err(crate::db::db_error)?;
+        written.push(SchemaChange::from(item));
     }
     for item in &templates {
         if definitions == DefinitionPolicy::AddMissing {
@@ -762,6 +838,10 @@ fn merge(
             (&item.id, json(item)?),
         )
         .map_err(crate::db::db_error)?;
+        written.push(SchemaChange::from(item));
+    }
+    for change in written {
+        check_accepted_types(tx, change)?;
     }
     let old: Vec<Page> = crate::db::load_all(tx, "pages")?;
     let old_by_id: HashMap<_, _> = old.iter().map(|p| (p.id.as_str(), p)).collect();
@@ -791,11 +871,38 @@ fn merge(
         .into_iter()
         .filter(|page| old_by_id.get(page.id.as_str()) != Some(&page))
         .collect();
+    let mut changed_items = Vec::new();
+    for draft in shared {
+        let old: Option<String> = tx
+            .exec_first("SELECT data FROM items WHERE id=?", (&draft.id,))
+            .map_err(crate::db::db_error)?;
+        match old.map(|raw| parse::<Item>(&raw)).transpose()? {
+            Some(old) if ItemDraft::from(&old) == draft => {}
+            Some(old) => {
+                merged.items_updated += 1;
+                changed_items.push(draft.item(old.revision + 1, old.published_revision));
+            }
+            None => {
+                merged.items_created += 1;
+                changed_items.push(draft.item(1, None));
+            }
+        }
+    }
+    items::save_items(tx, &changed_items, &changed)?;
     crate::store::save_pages(tx, &changed)?;
+    // Types deleted together may accept each other, which must not keep either.
+    for (_, id) in deleted.iter().filter(|(group, _)| *group == "item-types") {
+        tx.exec_drop(
+            "UPDATE item_types SET data=JSON_SET(data,'$.fields',JSON_ARRAY()) WHERE id=?",
+            (id,),
+        )
+        .map_err(crate::db::db_error)?;
+    }
     // Delete definitions last, once pages and templates have moved off them.
     for (group, kind) in [
         ("templates", DefinitionKind::Template),
         ("components", DefinitionKind::Component),
+        ("item-types", DefinitionKind::ItemType),
     ] {
         for (_, id) in deleted.iter().filter(|(g, _)| *g == group) {
             delete_definition(tx, kind, id)?;
@@ -806,6 +913,8 @@ fn merge(
     for page in &pages {
         definitions.validate(page)?;
     }
+    items::validate_all(tx)?;
+    uses::reindex_drafts(tx)?;
     for paths in [
         &mut merged.created,
         &mut merged.updated,
@@ -850,6 +959,16 @@ impl HasId for Component {
     }
 }
 impl HasId for Template {
+    fn id(&self) -> &str {
+        self.id.as_str()
+    }
+}
+impl HasId for ItemType {
+    fn id(&self) -> &str {
+        self.id.as_str()
+    }
+}
+impl HasId for ItemDraft {
     fn id(&self) -> &str {
         self.id.as_str()
     }

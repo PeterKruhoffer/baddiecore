@@ -1,10 +1,12 @@
-import type { ComponentDef, Field, Fields, Page, Template } from "../types";
+import type { ComponentDef, Field, Fields, Item, ItemType, Page, Template } from "../types";
 import { richTextPlainText } from "../lib/richtext.ts";
 
+export type DefinitionKind = "templates" | "components" | "item-types";
 export type ContentSearchResult =
   | { kind: "page"; pageId: string; title: string; detail: string }
   | { kind: "block"; pageId: string; blockId: string; title: string; detail: string }
-  | { kind: "templates" | "components"; definitionId: string; title: string; detail: string };
+  | { kind: "item"; itemId: string; title: string; detail: string }
+  | { kind: DefinitionKind; definitionId: string; title: string; detail: string };
 
 /** Text editors would search for: strings, rich-text text, select labels and group items. */
 function searchableText(values: Fields, fields: Field[]): string {
@@ -12,13 +14,17 @@ function searchableText(values: Fields, fields: Field[]): string {
     .map(([key, value]) => {
       const field = fields.find((field) => field.name === key);
       if (Array.isArray(value))
-        return value.map((item) => searchableText(item, field?.fields ?? [])).join(" ");
+        return value
+          .map((item) =>
+            typeof item === "string" ? "" : searchableText(item, field?.fields ?? []),
+          )
+          .join(" ");
       if (typeof value !== "string") return "";
       if (field?.kind === "richtext") return richTextPlainText(value, field.richtext);
       if (field?.kind === "select")
         return field.options?.find((option) => option.value === value)?.label ?? value;
-      // Media and page IDs mean nothing to a reader.
-      if (field?.kind === "media" || field?.kind === "page") return "";
+      // Media, page and item IDs mean nothing to a reader.
+      if (field && ["media", "page", "item"].includes(field.kind)) return "";
       return value;
     })
     .join(" ");
@@ -31,6 +37,8 @@ export function searchContent(
   components: readonly ComponentDef[],
   templates: readonly Template[],
   canManageDefinitions = true,
+  items: readonly Item[] = [],
+  itemTypes: readonly ItemType[] = [],
 ): ContentSearchResult[] {
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   if (!terms.length) return [];
@@ -38,6 +46,13 @@ export function searchContent(
     const normalized = text.toLocaleLowerCase();
     return terms.every((term) => normalized.includes(term));
   };
+  function snippetOf(text: string) {
+    const matchAt = Math.min(
+      ...terms.map((term) => text.toLocaleLowerCase().indexOf(term)).filter((at) => at >= 0),
+    );
+    const start = Number.isFinite(matchAt) ? Math.max(0, matchAt - 35) : 0;
+    return `${start ? "…" : ""}${text.slice(start, start + 140)}${text.length > start + 140 ? "…" : ""}`;
+  }
   const definitions = new Map(components.map((component) => [component.id, component]));
   const results: ContentSearchResult[] = [];
   for (const page of pages) {
@@ -56,11 +71,7 @@ export function searchContent(
         terms.some((term) => content.toLocaleLowerCase().includes(term)) &&
         matches(`${page.title} ${page.slug} ${content}`)
       ) {
-        const matchAt = Math.min(
-          ...terms.map((term) => text.toLocaleLowerCase().indexOf(term)).filter((at) => at >= 0),
-        );
-        const start = Number.isFinite(matchAt) ? Math.max(0, matchAt - 35) : 0;
-        const snippet = `${start ? "…" : ""}${text.slice(start, start + 140)}${text.length > start + 140 ? "…" : ""}`;
+        const snippet = snippetOf(text);
         results.push({
           kind: "block",
           pageId: page.id,
@@ -71,10 +82,26 @@ export function searchContent(
       }
     }
   }
+  for (const item of items) {
+    const type = itemTypes.find((type) => type.id === item.type_id);
+    const text = searchableText(item.fields, type?.fields ?? [])
+      .replace(/\s+/g, " ")
+      .trim();
+    if (matches(`${item.name} ${text}`)) {
+      const snippet = snippetOf(text);
+      results.push({
+        kind: "item",
+        itemId: item.id,
+        title: item.name,
+        detail: `${type?.name ?? item.type_id}${snippet ? ` · ${snippet}` : ""}`,
+      });
+    }
+  }
   if (!canManageDefinitions) return results;
   for (const [kind, definitions] of [
     ["templates", templates],
     ["components", components],
+    ["item-types", itemTypes],
   ] as const) {
     for (const definition of definitions) {
       if (matches(`${definition.name} ${definition.description}`)) {

@@ -1,8 +1,8 @@
 import { createEffect, createSignal, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { ErrorAlert } from "./ErrorAlert";
-import { pageFields } from "../lib/fields";
-import type { Block, ComponentDef, Page, PreviewLink } from "../types";
+import { itemPageFields, pageFields } from "../lib/fields";
+import type { Block, ComponentDef, Item, ItemType, Page, PreviewLink } from "../types";
 
 const styles = stylex.create({
   hidden: { display: "none" },
@@ -26,15 +26,15 @@ const styles = stylex.create({
   loading: { visibility: "hidden" },
 });
 
-/** What an editor can do to a block with the tools on the page. */
-export type PageAction = { block?: string; field?: string } & {
+/** What an editor can do to a block or shared item with the tools on the page. */
+export type PageAction = { block?: string; item?: string; field?: string } & {
   action: "up" | "down" | "add" | "remove" | "settings" | "image" | "undo" | "redo";
 };
 const actions: string[] = ["up", "down", "add", "remove", "settings", "image", "undo", "redo"];
 const isAction = (data: { action?: unknown }): data is PageAction =>
   typeof data.action === "string" && actions.includes(data.action);
 
-type Frame = { revision: number; url: string };
+type Frame = { version: string; url: string };
 
 /**
  * The page itself as the editing canvas, when BADDIE_PREVIEW_URL is set: the app's own
@@ -46,11 +46,17 @@ type Frame = { revision: number; url: string };
  */
 export function AppPreview(p: {
   page: Page;
+  /** Shared items with their unsaved edits. */
+  items: Item[];
+  itemTypes: ItemType[];
+  /** Goes up when a shared item is saved, so the page shows it. */
+  itemSaves: number;
   dirty: boolean;
   components: ComponentDef[];
   selected?: string;
   onSelect: (id?: string) => void;
   onEdit: (block: string, field: string, value: string) => void;
+  onEditItem: (item: string, field: string, value: string) => void;
   onAction: (action: PageAction) => void;
   /** A block was dropped before or after another one. */
   onMove: (block: string, target: string, after: boolean) => void;
@@ -64,6 +70,10 @@ export function AppPreview(p: {
   const [working, setWorking] = createSignal(false);
   const [error, setError] = createSignal("");
   const elements = new Map<Frame, HTMLIFrameElement>();
+  /** The shared items the shown page says it shows. An app can only change these. */
+  let shownItems: string[] = [];
+  /** The shared item clicked last, so it stays selected when the page loads again. */
+  let selectedItem: string | undefined;
   let wanted = 0;
   let scroll = 0;
   /** The block order on the shown page. */
@@ -78,16 +88,34 @@ export function AppPreview(p: {
     const definition = p.components.find((c) => c.id === block?.component_id);
     return block && definition ? pageFields(definition.fields, block.fields) : {};
   };
-  function describePage() {
+  const itemFields = (id: string) => {
+    const item = p.items.find((item) => item.id === id);
+    const type = p.itemTypes.find((type) => type.id === item?.type_id);
+    return item && type ? itemPageFields(item, type) : {};
+  };
+  function describeItems(ids: string[]) {
+    return p.items
+      .filter((item) => ids.includes(item.id))
+      .map((item) => ({
+        id: item.id,
+        name: item.name,
+        type: p.itemTypes.find((type) => type.id === item.type_id)?.name ?? "Shared item",
+        live: item.published_revision !== null,
+        fields: itemFields(item.id),
+      }));
+  }
+  function describePage(items: string[]) {
     const shown = p.page.blocks.filter((b) => !b.hidden);
     const before = order;
     order = shown.map((b) => b.id).join();
     return {
       type: "page",
       selected: p.selected,
+      item: selectedItem,
       scroll,
       // A block that was just added or moved may have landed outside the view.
       reveal: before !== undefined && before !== order,
+      items: describeItems(items),
       blocks: shown.map((block) => {
         const region = shown.filter((b) => b.region === block.region);
         return {
@@ -108,22 +136,22 @@ export function AppPreview(p: {
   };
 
   createEffect(
-    () => ({ revision: p.page.revision, ready: !p.dirty && !working() }),
-    ({ revision, ready }) => {
+    () => ({ version: `${p.page.revision}/${p.itemSaves}`, ready: !p.dirty && !working() }),
+    ({ version, ready }) => {
       const shown = untrack(frames)[0];
       if (!ready) {
         wanted++;
         if (shown) setFrames([shown]);
         return;
       }
-      if (untrack(frames).at(-1)?.revision === revision) return;
+      if (untrack(frames).at(-1)?.version === version) return;
       const request = ++wanted;
       setError("");
       untrack(() => p.onPreview(p.page)).then(
         (link) => {
           if (request !== wanted) return;
           if (!link.url) return setError("The CMS has no BADDIE_PREVIEW_URL anymore. Reload.");
-          setFrames([...untrack(frames).slice(0, 1), { revision, url: link.url }]);
+          setFrames([...untrack(frames).slice(0, 1), { version, url: link.url }]);
         },
         (e) => setError(e instanceof Error ? e.message : "Could not open your app's preview"),
       );
@@ -138,7 +166,13 @@ export function AppPreview(p: {
         if (!frame || event.origin !== new URL(frame.url).origin) return;
         if (data?.source !== "baddiecore") return;
         if (data.type === "ready") {
-          post(frame, untrack(describePage));
+          // An app with an older bridge names no items.
+          const named: unknown[] = Array.isArray(data.items) ? data.items : [];
+          shownItems = named.filter((id) => typeof id === "string");
+          post(
+            frame,
+            untrack(() => describePage(shownItems)),
+          );
           show(frame);
         }
         if (frame !== untrack(frames)[0]) return;
@@ -146,15 +180,24 @@ export function AppPreview(p: {
         const known = has(data.block);
         if (data.type === "scroll" && typeof data.y === "number") scroll = data.y;
         if (data.type === "editing") setWorking(data.on === true);
-        if (data.type === "select" && (known || data.block === undefined)) p.onSelect(data.block);
+        if (data.type === "select" && (known || data.block === undefined)) {
+          selectedItem = shownItems.includes(data.item) ? data.item : undefined;
+          p.onSelect(data.block);
+        }
         if (data.type === "edit" && known && typeof data.value === "string")
           // An app can only change the fields it was told about.
           if (untrack(() => Object.hasOwn(editableFields(data.block), data.field)))
             p.onEdit(data.block, data.field, data.value);
         if (data.type === "move" && known && has(data.target))
           p.onMove(data.block, data.target, data.after === true);
-        if (data.type === "act" && isAction(data) && (known || data.block === undefined))
-          p.onAction(data);
+        const knownItem =
+          shownItems.includes(data.item) && untrack(() => p.items.some((i) => i.id === data.item));
+        if (data.type === "edit" && knownItem && typeof data.value === "string")
+          if (untrack(() => Object.hasOwn(itemFields(data.item), data.field)))
+            p.onEditItem(data.item, data.field, data.value);
+        if (data.type === "act" && isAction(data))
+          if (data.item === undefined ? known || data.block === undefined : knownItem)
+            p.onAction(data);
       };
       window.addEventListener("message", listen);
       return () => window.removeEventListener("message", listen);

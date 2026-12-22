@@ -1,12 +1,21 @@
 import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
-import type { Block, ComponentDef, Field, Fields, Media, PageLink, RendererName } from "../types";
+import type {
+  Block,
+  ComponentDef,
+  Field,
+  Fields,
+  Item,
+  Media,
+  PageLink,
+  RendererName,
+} from "../types";
 import { RichText, RichTextNode } from "./RichText";
 import { richTextDocument, safeHref } from "../lib/richtext";
 import { common } from "../common.stylex";
 import { findMedia, mediaUrl } from "../lib/api";
-import { formatDate, items, text } from "../lib/fields";
+import { formatDate, itemIds, items, text } from "../lib/fields";
 const styles = stylex.create({
   render: { padding: "70px clamp(30px, 8vw, 90px)" },
   heading: {
@@ -64,8 +73,10 @@ const styles = stylex.create({
 /**
  * `media` resolves alt text for the media IDs that blocks reference, and `links`
  * resolves page fields to current paths; a page missing from `links` shows as text.
+ * `items` resolves shared items to their names; an item missing from it is left out.
  */
-type Props = { block: Block; definition: ComponentDef; media: Media[]; links?: PageLink[] };
+type Resolved = { media: Media[]; links?: PageLink[]; items?: Pick<Item, "id" | "name">[] };
+type Props = Resolved & { block: Block; definition: ComponentDef };
 function Image(p: Props & { name: string; thumbnail?: boolean }) {
   const item = () =>
     p.definition.fields.some((f) => f.name === p.name && f.kind === "media")
@@ -84,14 +95,14 @@ function Image(p: Props & { name: string; thumbnail?: boolean }) {
   );
 }
 /** One value of any field kind as reader-facing content. */
-function Value(p: {
-  field?: Field;
-  value: Fields[string] | undefined;
-  media: Media[];
-  links?: PageLink[];
-  inline?: boolean;
-  fallback?: string;
-}) {
+function Value(
+  p: Resolved & {
+    field?: Field;
+    value: Fields[string] | undefined;
+    inline?: boolean;
+    fallback?: string;
+  },
+) {
   const shown = (): JSX.Element => {
     const value = p.value;
     const field = p.field;
@@ -110,7 +121,13 @@ function Value(p: {
                     <Show when={item[sub.name] !== undefined && item[sub.name] !== ""}>
                       <div>
                         <strong>{sub.label}: </strong>
-                        <Value field={sub} value={item[sub.name]} media={p.media} links={p.links} />
+                        <Value
+                          field={sub}
+                          value={item[sub.name]}
+                          media={p.media}
+                          links={p.links}
+                          items={p.items}
+                        />
                       </div>
                     </Show>
                   )}
@@ -121,6 +138,12 @@ function Value(p: {
         </ol>
       );
     }
+    if (field?.kind === "item" || field?.kind === "items")
+      return (
+        itemIds(value)
+          .flatMap((id) => p.items?.find((item) => item.id === id)?.name ?? [])
+          .join(", ") || p.fallback
+      );
     const raw = text(value);
     if (!raw) return p.fallback;
     switch (field?.kind) {
@@ -162,6 +185,7 @@ function FieldValue(p: Props & { name: string; inline?: boolean; fallback?: stri
       value={p.block.fields[p.name]}
       media={p.media}
       links={p.links}
+      items={p.items}
       inline={p.inline}
       fallback={p.fallback}
     />
@@ -294,23 +318,42 @@ export const renderers: Record<RendererName, (p: Props) => JSX.Element> = {
       <p {...stylex.attrs(styles.paragraph)}>
         Content preview. The connected app controls this component's appearance.
       </p>
-      <dl>
-        <For each={p.definition.fields}>
-          {(field) => (
-            <>
-              <dt>
-                <strong>{field.label}</strong>
-              </dt>
-              <dd {...stylex.attrs(styles.paragraph)}>
-                <FieldValue {...p} name={field.name} fallback="Not set" />
-              </dd>
-            </>
-          )}
-        </For>
-      </dl>
+      <FieldValues
+        fields={p.definition.fields}
+        values={p.block.fields}
+        media={p.media}
+        links={p.links}
+        items={p.items}
+      />
     </section>
   ),
 };
+/** Every field with its label and value. */
+export function FieldValues(p: Resolved & { fields: Field[]; values: Fields }) {
+  return (
+    <dl>
+      <For each={p.fields}>
+        {(field) => (
+          <>
+            <dt>
+              <strong>{field.label}</strong>
+            </dt>
+            <dd {...stylex.attrs(styles.paragraph)}>
+              <Value
+                field={field}
+                value={p.values[field.name]}
+                media={p.media}
+                links={p.links}
+                items={p.items}
+                fallback="Not set"
+              />
+            </dd>
+          </>
+        )}
+      </For>
+    </dl>
+  );
+}
 /** One card from a group item: its title, then its other fields, linked when `link` names a page. */
 function Card(p: Props & { card: Fields; group: Field }) {
   const sub = (name: string) => p.group.fields?.find((f) => f.name === name);
@@ -330,7 +373,13 @@ function Card(p: Props & { card: Fields; group: Field }) {
       <For each={rest()}>
         {(field) => (
           <div {...stylex.attrs(styles.paragraph)}>
-            <Value field={field} value={p.card[field.name]} media={p.media} links={p.links} />
+            <Value
+              field={field}
+              value={p.card[field.name]}
+              media={p.media}
+              links={p.links}
+              items={p.items}
+            />
           </div>
         )}
       </For>

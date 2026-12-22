@@ -10,18 +10,24 @@
 // fields.js writes these attributes for you. A field marked `hidden` because it is
 // empty is shown here, so editors can fill it.
 //
+// Mark an element that shows a shared item with data-baddie-item="<item id>". Fields
+// inside it belong to that item, whose name is the field "name", instead of the block.
+// It works anywhere on the page, such as in a footer outside every block.
+//
 // The bridge never saves. It reports what the editor did, and the CMS answers
 // with a fresh render of your page. Messages are {source: "baddiecore", type, …}:
-//   to the CMS    ready | select {block?} | edit {block, field, value}
+//   to the CMS    ready {items} | select {block?, item?} | edit {block | item, field, value}
 //                 move {block, target, after} | editing {on} | scroll {y}
-//                 act {action, block?, field?}
-//   from the CMS  page {blocks, selected?, scroll, reveal} | select {block?}
+//                 act {action, block? | item?, field?}
+//   from the CMS  page {blocks, items, selected?, item?, scroll, reveal} | select {block?}
 // The bridge talks only to the editor at cmsOrigin.
 
 const pageStyle = `
 [data-baddie-block] { cursor: pointer; }
 [data-baddie-block]:hover { outline: 2px dashed #d4006f; outline-offset: -2px; }
 [data-baddie-block][data-baddie-selected] { outline: 2px solid #d4006f; outline-offset: -2px; }
+[data-baddie-item]:hover { outline: 2px dashed #6b4000; outline-offset: -2px; }
+[data-baddie-item][data-baddie-selected] { outline: 2px solid #6b4000; outline-offset: -2px; }
 [data-baddie-text] { cursor: text; }
 [data-baddie-text]:hover { background: #d4006f14; }
 [data-baddie-text][contenteditable] { outline: 2px solid #d4006f; outline-offset: 3px; white-space: pre-wrap; }
@@ -41,6 +47,9 @@ b.handle { cursor: grab; touch-action: none; }
 .dragging button { display: none; }
 .line { position: fixed; z-index: 2147483646; background: #d4006f; pointer-events: none; }
 .line[hidden] { display: none; }
+.shared { background: #ffe9ad; color: #3d2500; flex-wrap: wrap; }
+.shared span { padding: 8px 10px 8px 0; font-weight: 400; }
+.shared button:hover { color: #fffdfa; }
 button { all: unset; box-sizing: border-box; min-width: 32px; height: 32px; padding: 0 10px; text-align: center;
   cursor: pointer; white-space: nowrap; }
 button:hover, button[aria-pressed="true"] { background: #d4006f; }
@@ -81,15 +90,20 @@ export function startBridge({ cmsOrigin }) {
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `<style>${toolStyle}</style>
     <div class="bar" role="toolbar" aria-label="Block" hidden></div>
+    <div class="bar shared" role="toolbar" aria-label="Shared content" hidden></div>
     <div class="bar" role="toolbar" aria-label="Text formatting" hidden></div>
     <div class="line" hidden></div>`;
-  const [blockBar, textBar] = root.querySelectorAll(".bar");
+  const [blockBar, itemBar, textBar] = root.querySelectorAll(".bar");
   const line = root.querySelector(".line");
   document.body.append(host);
 
   /** What the CMS says about each block: {id, name, region, regions, up, down, fields}. */
   let blocks = new Map();
+  /** The shared items on the page: {id, name, type, live, fields}. */
+  let items = new Map();
   let selected;
+  /** The element of the shared item the editor clicked last. An item may show more than once. */
+  let itemElement;
   /** The image the editor clicked last; the toolbar's image button changes it. */
   let image;
   /** The text being typed: {element, stop, rich?}. */
@@ -101,10 +115,12 @@ export function startBridge({ cmsOrigin }) {
     [...document.querySelectorAll("[data-baddie-block]")].find((e) => e.dataset.baddieBlock === id);
   function fieldAt(target) {
     const element = target.closest("[data-baddie-field]");
-    const block = element?.closest("[data-baddie-block]")?.dataset.baddieBlock;
+    const holder = element?.closest("[data-baddie-item], [data-baddie-block]");
+    const { baddieItem: item, baddieBlock: block } = holder?.dataset ?? {};
     const name = element?.dataset.baddieField;
-    const field = blocks.get(block)?.fields[name];
-    return field && { element, block, name, field };
+    const field = (item ? items.get(item) : blocks.get(block))?.fields[name];
+    // Messages about the field name its owner, which is an item or a block.
+    return field && { element, owner: item ? { item } : { block }, name, field };
   }
 
   function button(label, text, onPress) {
@@ -240,6 +256,29 @@ export function startBridge({ cmsOrigin }) {
     });
   }
 
+  function showItemBar() {
+    const item = items.get(itemElement?.dataset.baddieItem);
+    itemBar.hidden = !item;
+    if (!item) return;
+    const act = (action, field) => () => send({ type: "act", action, item: item.id, field });
+    const name = document.createElement("b");
+    name.textContent = `${item.type}: ${item.name}`;
+    const note = document.createElement("span");
+    note.textContent = item.live
+      ? "Shared. Once published, changes show on every page that uses it."
+      : "Shared, and not live yet. Readers don't see it.";
+    const field = item.fields[image]
+      ? image
+      : Object.keys(item.fields).find((key) => item.fields[key].kind === "media");
+    itemBar.replaceChildren(
+      name,
+      note,
+      ...(field ? [button(`Change ${item.fields[field].label}`, "Image", act("image", field))] : []),
+      button(`Open ${item.name}`, "Open", act("settings")),
+    );
+    place();
+  }
+
   function showTextBar() {
     const rich = editing?.rich;
     textBar.hidden = !rich;
@@ -294,29 +333,41 @@ export function startBridge({ cmsOrigin }) {
       bar.style.top = `${above >= 0 ? above : Math.max(0, right ? Math.min(box.top, box.bottom) : below)}px`;
     };
     at(blockBar, blockElement(selected), true);
+    // Below the item, where neither the block's tools nor the text's are.
+    if (!itemBar.hidden && itemElement) {
+      const box = itemElement.getBoundingClientRect();
+      const x = Math.max(0, Math.min(box.left, innerWidth - itemBar.offsetWidth));
+      itemBar.style.left = `${x}px`;
+      itemBar.style.top = `${Math.max(0, Math.min(box.bottom + 4, innerHeight - itemBar.offsetHeight))}px`;
+    }
     at(textBar, editing?.element, false);
   }
 
-  function select(id) {
-    if (selected !== id) image = undefined;
+  function select(id, item) {
+    if (selected !== id || itemElement !== item) image = undefined;
     selected = id;
+    itemElement = item;
     for (const element of document.querySelectorAll("[data-baddie-selected]"))
       element.removeAttribute("data-baddie-selected");
-    blockElement(id)?.setAttribute("data-baddie-selected", "");
+    // Inside a block, only the item is outlined, so it is clear what is being changed.
+    (item ?? blockElement(id))?.setAttribute("data-baddie-selected", "");
     showBlockBar();
+    showItemBar();
   }
 
-  function startText({ element, block, name, field }, event) {
+  function startText({ element, owner, name, field }, event) {
     if (editing?.element === element) return;
     stopText();
     // Rich text replaces what was pressed, so the browser may send no click to select the block.
-    if (selected !== block) {
-      select(block);
-      send({ type: "select", block });
+    const block = element.closest("[data-baddie-block]")?.dataset.baddieBlock;
+    const item = owner.item ? element.closest("[data-baddie-item]") : undefined;
+    if (selected !== block || itemElement !== item) {
+      select(block, item);
+      send({ type: "select", block, item: owner.item });
     }
     const change = (value) => {
       field.value = value;
-      send({ type: "edit", block, field: name, value });
+      send({ type: "edit", ...owner, field: name, value });
       place();
     };
     send({ type: "editing", on: true });
@@ -341,7 +392,7 @@ export function startBridge({ cmsOrigin }) {
         .catch(() => {
           // The app did not bundle the editor; the CMS form still has it.
           if (editing === current) stopText();
-          send({ type: "act", action: "settings", block });
+          send({ type: "act", action: "settings", ...owner });
         });
       return;
     }
@@ -405,13 +456,15 @@ export function startBridge({ cmsOrigin }) {
       event.preventDefault();
       event.stopPropagation();
       const id = event.target.closest("[data-baddie-block]")?.dataset.baddieBlock;
-      select(id);
+      const item = event.target.closest("[data-baddie-item]");
+      select(id, items.has(item?.dataset.baddieItem) ? item : undefined);
       const hit = fieldAt(event.target);
       if (hit?.field.kind === "media") {
         image = hit.name;
         showBlockBar();
+        showItemBar();
       }
-      send({ type: "select", block: id });
+      send({ type: "select", block: id, item: itemElement?.dataset.baddieItem });
     },
     { capture: true },
   );
@@ -458,6 +511,7 @@ export function startBridge({ cmsOrigin }) {
       return;
     if (data.type === "page") {
       blocks = new Map(data.blocks.map((block) => [block.id, block]));
+      items = new Map(data.items.map((item) => [item.id, item]));
       for (const element of document.querySelectorAll("[data-baddie-field]")) {
         const field = fieldAt(element)?.field;
         if (!field) continue;
@@ -467,12 +521,19 @@ export function startBridge({ cmsOrigin }) {
           field.label,
         );
       }
-      select(data.selected);
+      select(
+        data.selected,
+        [...document.querySelectorAll("[data-baddie-item]")].find(
+          (e) => e.dataset.baddieItem === data.item,
+        ),
+      );
       if (data.scroll) scrollTo({ top: data.scroll, behavior: "instant" });
       if (data.reveal)
         blockElement(selected)?.scrollIntoView({ block: "nearest", behavior: "instant" });
       if (
-        data.blocks.some((block) => Object.values(block.fields).some((f) => f.kind === "richtext"))
+        [...data.blocks, ...data.items].some((owner) =>
+          Object.values(owner.fields).some((f) => f.kind === "richtext"),
+        )
       )
         import("./rich-text-editor.js").catch(() => {}); // startText reports a failure
     }
@@ -481,7 +542,8 @@ export function startBridge({ cmsOrigin }) {
       blockElement(data.block)?.scrollIntoView({ block: "nearest" });
     }
   });
-  send({ type: "ready" });
+  const shown = [...document.querySelectorAll("[data-baddie-item]")];
+  send({ type: "ready", items: [...new Set(shown.map((element) => element.dataset.baddieItem))] });
   return () => {
     stopDrag?.();
     stopText();

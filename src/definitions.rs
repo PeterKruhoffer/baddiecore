@@ -12,10 +12,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    ApiError, AppState, Block, Component, ComponentId, Field, FieldKind, FieldValue, Fields, Json,
-    Page, Region, Renderer, Result, Template, TemplateId, auth,
+    ApiError, AppState, Block, Component, ComponentId, Field, FieldKind, FieldValue, Fields, Item,
+    ItemType, ItemTypeId, Json, Page, Region, Renderer, Result, Template, TemplateId, auth,
     db::{Locked, db_error, json, load_all, require_component, require_template},
-    media, richtext,
+    items, media, richtext, uses,
     workflow::Access,
 };
 
@@ -24,6 +24,7 @@ use crate::{
 pub(crate) enum DefinitionKind {
     Template,
     Component,
+    ItemType,
 }
 
 impl DefinitionKind {
@@ -31,6 +32,7 @@ impl DefinitionKind {
         match self {
             Self::Template => "templates",
             Self::Component => "components",
+            Self::ItemType => "item_types",
         }
     }
 
@@ -38,15 +40,17 @@ impl DefinitionKind {
         match self {
             Self::Template => "template",
             Self::Component => "component",
+            Self::ItemType => "item type",
         }
     }
 }
 
-/// A template or component about to replace its stored version.
+/// A definition about to replace its stored version.
 #[derive(Clone, Copy)]
 pub(crate) enum SchemaChange<'a> {
     Template(&'a Template),
     Component(&'a Component),
+    ItemType(&'a ItemType),
 }
 
 impl<'a> From<&'a Template> for SchemaChange<'a> {
@@ -61,11 +65,26 @@ impl<'a> From<&'a Component> for SchemaChange<'a> {
     }
 }
 
+impl<'a> From<&'a ItemType> for SchemaChange<'a> {
+    fn from(item: &'a ItemType) -> Self {
+        Self::ItemType(item)
+    }
+}
+
 impl SchemaChange<'_> {
+    fn fields(&self) -> &[Field] {
+        match self {
+            Self::Template(item) => &item.fields,
+            Self::Component(item) => &item.fields,
+            Self::ItemType(item) => &item.fields,
+        }
+    }
+
     fn kind(self) -> DefinitionKind {
         match self {
             Self::Template(_) => DefinitionKind::Template,
             Self::Component(_) => DefinitionKind::Component,
+            Self::ItemType(_) => DefinitionKind::ItemType,
         }
     }
 
@@ -73,6 +92,7 @@ impl SchemaChange<'_> {
         match self {
             Self::Template(item) => item.id.as_str(),
             Self::Component(item) => item.id.as_str(),
+            Self::ItemType(item) => item.id.as_str(),
         }
     }
 
@@ -80,6 +100,7 @@ impl SchemaChange<'_> {
         match self {
             Self::Template(item) => json(item),
             Self::Component(item) => json(item),
+            Self::ItemType(item) => json(item),
         }
     }
 
@@ -88,6 +109,7 @@ impl SchemaChange<'_> {
         match self {
             Self::Template(item) => revision(&require_template(db, &item.id)?),
             Self::Component(item) => revision(&require_component(db, &item.id)?),
+            Self::ItemType(item) => revision(&items::require_type(db, &item.id)?),
         }
     }
 }
@@ -154,6 +176,7 @@ where
             };
             db.exec_drop(statement, (change.json()?, change.id()))
                 .map_err(db_error)?;
+            uses::reindex_drafts(db)?;
             Ok(item)
         })
         .await
@@ -191,7 +214,9 @@ fn check_save(
     match change {
         SchemaChange::Template(item) => validate_template(db, item)?,
         SchemaChange::Component(item) => validate_component(item)?,
+        SchemaChange::ItemType(item) => validate_item_type(item)?,
     }
+    check_accepted_types(db, change)?;
     validate_schema_change(db, change)
 }
 
@@ -254,6 +279,34 @@ pub(crate) fn delete_definition(db: &mut Locked<'_>, kind: DefinitionKind, id: &
     let pages: Vec<Page> = load_all(db, "pages")?;
     let mut users = Vec::new();
     match kind {
+        DefinitionKind::ItemType => {
+            let accepts = |fields: &[Field]| {
+                fields
+                    .iter()
+                    .flat_map(|f| std::iter::once(f).chain(&f.fields))
+                    .any(|f| f.item_types.iter().any(|t| t == id))
+            };
+            for item in load_all::<Template>(db, "templates")? {
+                if accepts(&item.fields) {
+                    users.push(format!("template {}", item.name));
+                }
+            }
+            for item in load_all::<Component>(db, "components")? {
+                if accepts(&item.fields) {
+                    users.push(format!("component {}", item.name));
+                }
+            }
+            for item in load_all::<ItemType>(db, "item_types")? {
+                if item.id != id && accepts(&item.fields) {
+                    users.push(format!("item type {}", item.name));
+                }
+            }
+            for item in load_all::<Item>(db, "items")? {
+                if item.type_id == id {
+                    users.push(format!("item {}", item.name));
+                }
+            }
+        }
         DefinitionKind::Template => users.extend(
             pages
                 .iter()
@@ -348,12 +401,104 @@ pub(crate) async fn delete_component(
         .await
 }
 
+#[derive(Deserialize)]
+pub(crate) struct NewItemType {
+    name: String,
+    description: String,
+    fields: Vec<Field>,
+}
+
+pub(crate) async fn create_item_type(
+    State(state): State<AppState>,
+    Extension(editor): Extension<auth::Editor>,
+    Json(input): Json<NewItemType>,
+) -> Result<(StatusCode, Json<ItemType>)> {
+    let item = ItemType {
+        id: ItemTypeId::from_name(&input.name),
+        name: input.name,
+        description: input.description,
+        fields: input.fields,
+    };
+    let item = save(&state, editor, item, Base::New, false).await?;
+    Ok((StatusCode::CREATED, Json(item)))
+}
+
+pub(crate) async fn update_item_type(
+    State(state): State<AppState>,
+    Extension(editor): Extension<auth::Editor>,
+    AxumPath(id): AxumPath<String>,
+    headers: HeaderMap,
+    Json(item): Json<ItemType>,
+) -> Result<Json<ItemType>> {
+    if item.id != id.as_str() {
+        return Err(ApiError::bad("item type id does not match path"));
+    }
+    save(&state, editor, item, Base::from_headers(&headers), false)
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn delete_item_type(
+    State(state): State<AppState>,
+    Extension(editor): Extension<auth::Editor>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<StatusCode> {
+    state
+        .run_as(editor, move |db, access| {
+            access.admin()?;
+            delete_definition(db, DefinitionKind::ItemType, &id)?;
+            Ok(StatusCode::NO_CONTENT)
+        })
+        .await
+}
+
+/// Rejects fields that accept an item type that does not exist. A type may accept itself.
+pub(crate) fn check_accepted_types(
+    db: &mut impl Queryable,
+    change: SchemaChange<'_>,
+) -> Result<()> {
+    let known: HashSet<String> = db
+        .query("SELECT id FROM item_types")
+        .map_err(db_error)?
+        .into_iter()
+        .collect();
+    let own = matches!(change, SchemaChange::ItemType(_)).then(|| change.id());
+    for field in change
+        .fields()
+        .iter()
+        .flat_map(|f| std::iter::once(f).chain(&f.fields))
+    {
+        for id in &field.item_types {
+            if !known.contains(id.as_str()) && own != Some(id.as_str()) {
+                return Err(ApiError::bad(format!(
+                    "field {} accepts unknown item type {id}",
+                    field.name
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_schema_change(
     db: &mut impl Queryable,
     change: SchemaChange<'_>,
 ) -> Result<()> {
+    if let SchemaChange::ItemType(kind) = change {
+        let mut items: Vec<Item> = load_all(db, "items")?;
+        items.retain(|item| item.type_id == kind.id);
+        let types = HashMap::from([(kind.id.clone(), kind.clone())]);
+        let definitions = Definitions::load_for_items(db, &items, &types)?;
+        for item in &items {
+            definitions
+                .validate_item(item, kind)
+                .map_err(|e| ApiError(e.0, format!("item {}: {}", item.name, e.1)))?;
+        }
+        return Ok(());
+    }
     let mut pages: Vec<Page> = load_all(db, "pages")?;
     pages.retain(|page| match change {
+        SchemaChange::ItemType(_) => false,
         SchemaChange::Template(t) => t.id == page.template_id,
         SchemaChange::Component(c) => page.blocks.iter().any(|b| b.component_id == c.id),
     });
@@ -365,6 +510,7 @@ pub(crate) fn validate_schema_change(
         SchemaChange::Component(c) => {
             definitions.components.insert(c.id.clone(), c.clone());
         }
+        SchemaChange::ItemType(_) => {}
     }
     definitions.load_media(db, &pages)?;
     for page in &pages {
@@ -382,6 +528,8 @@ pub(crate) struct Definitions {
     pub(crate) media: HashMap<media::MediaId, media::Media>,
     /// IDs of every stored draft and of the pages being validated, for page fields.
     pub(crate) pages: HashSet<String>,
+    /// The type of every stored item draft, for item fields.
+    pub(crate) items: HashMap<String, String>,
 }
 
 impl Definitions {
@@ -415,9 +563,54 @@ impl Definitions {
             components,
             media: HashMap::new(),
             pages: ids,
+            items: db
+                .query("SELECT id,type_id FROM items")
+                .map_err(db_error)?
+                .into_iter()
+                .collect(),
         };
         definitions.load_media(db, pages)?;
         Ok(definitions)
+    }
+
+    /// What validating `items` needs, given their types. The items count as
+    /// existing, so items saved together may reference each other.
+    pub(crate) fn load_for_items(
+        db: &mut impl Queryable,
+        items: &[Item],
+        types: &HashMap<ItemTypeId, ItemType>,
+    ) -> Result<Self> {
+        let mut definitions = Self::load(db, &[])?;
+        for item in items {
+            definitions
+                .items
+                .insert(item.id.to_string(), item.type_id.to_string());
+            let Some(kind) = types.get(&item.type_id) else {
+                continue;
+            };
+            for id in media::referenced_values(&kind.fields, &item.fields) {
+                if !definitions.media.contains_key(&id)
+                    && let Some(found) = media::find(db, &id)?
+                {
+                    definitions.media.insert(id, found);
+                }
+            }
+        }
+        Ok(definitions)
+    }
+
+    pub(crate) fn validate_item(&self, item: &Item, kind: &ItemType) -> Result<()> {
+        if item.name.trim().is_empty() {
+            return Err(ApiError::bad("item name is required"));
+        }
+        validate_fields(&kind.fields, &item.fields, self, "")
+    }
+
+    /// Whether `id` is an existing item of a type that `field` accepts.
+    fn accepts_item(&self, field: &Field, id: &str) -> bool {
+        self.items
+            .get(id)
+            .is_some_and(|kind| field.item_types.iter().any(|t| t == kind.as_str()))
     }
 
     /// Loads media referenced under the current component definitions.
@@ -546,6 +739,9 @@ fn validate_block(block: &Block, component: &Component, definitions: &Definition
     validate_fields(&component.fields, &block.fields, definitions, "")
 }
 
+/// What item fields hold, for errors.
+const ITEM_SHAPE: &str = "existing shared items of a type it accepts";
+
 /// `prefix` names the enclosing group item in errors, such as `faq item 2 `.
 fn validate_fields(
     fields: &[Field],
@@ -575,6 +771,21 @@ fn validate_fields(
                 items.is_empty()
             }
             (FieldKind::Group, Some(_)) => return Err(wrong_type("a list of items")),
+            // JSON cannot tell an empty list of IDs from an empty group.
+            (FieldKind::Items, Some(FieldValue::Items(items))) if items.is_empty() => true,
+            (FieldKind::Items, Some(FieldValue::Ids(ids))) => {
+                let mut seen = HashSet::new();
+                for id in ids {
+                    if !definitions.accepts_item(field, id) {
+                        return Err(wrong_type(ITEM_SHAPE));
+                    }
+                    if !seen.insert(id) {
+                        return Err(ApiError::bad(format!("field {name} lists {id} twice")));
+                    }
+                }
+                ids.is_empty()
+            }
+            (FieldKind::Items, Some(_)) => return Err(wrong_type("a list of item IDs")),
             (_, Some(FieldValue::Text(text))) => !validate_text(field, &name, text, definitions)?,
             (_, Some(_)) => return Err(wrong_type("a string")),
         };
@@ -602,6 +813,7 @@ fn validate_text(field: &Field, name: &str, text: &str, definitions: &Definition
         FieldKind::Date => is_date(value),
         FieldKind::Select => field.options.iter().any(|option| option.value == text),
         FieldKind::Page => definitions.pages.contains(text),
+        FieldKind::Item => definitions.accepts_item(field, text),
         _ => true,
     };
     if valid {
@@ -611,6 +823,7 @@ fn validate_text(field: &Field, name: &str, text: &str, definitions: &Definition
         FieldKind::Media => format!("field {name} must reference uploaded media"),
         FieldKind::Date => format!("field {name} must be a date such as 2026-12-31"),
         FieldKind::Select => format!("field {name} must be one of its options"),
+        FieldKind::Item => format!("field {name} must be {ITEM_SHAPE}"),
         _ => format!("field {name} must reference an existing page"),
     }))
 }
@@ -649,6 +862,14 @@ pub(crate) fn validate_component(item: &Component) -> Result<()> {
     validate_field_definitions(&item.fields, false)
 }
 
+pub(crate) fn validate_item_type(item: &ItemType) -> Result<()> {
+    if item.name.trim().is_empty() {
+        return Err(ApiError::bad("item type name is required"));
+    }
+    validate_field_definitions(&item.fields, false)?;
+    validate_query_names("item field", &item.fields)
+}
+
 fn validate_field_definitions(fields: &[Field], in_group: bool) -> Result<()> {
     let mut names = HashSet::new();
     for field in fields {
@@ -683,6 +904,12 @@ fn validate_field_definitions(fields: &[Field], in_group: bool) -> Result<()> {
         } else if !field.options.is_empty() {
             return Err(ApiError::bad("options require a select field"));
         }
+        let references_items = matches!(field.kind, FieldKind::Item | FieldKind::Items);
+        if references_items == field.item_types.is_empty() {
+            return Err(ApiError::bad(
+                "item fields need at least one accepted item type, and other fields take none",
+            ));
+        }
         if field.kind == FieldKind::Group {
             if in_group || field.fields.is_empty() {
                 return Err(ApiError::bad(
@@ -714,10 +941,14 @@ pub(crate) fn validate_template(db: &mut impl Queryable, item: &Template) -> Res
         }
     }
     validate_field_definitions(&item.fields, false)?;
-    for field in &item.fields {
+    validate_query_names("page field", &item.fields)
+}
+
+fn validate_query_names(what: &str, fields: &[Field]) -> Result<()> {
+    for field in fields {
         if !is_page_field_name(&field.name) {
             return Err(ApiError::bad(format!(
-                "page field {} must be 1–64 lowercase letters, numbers or underscores, starting with a letter",
+                "{what} {} must be 1–64 lowercase letters, numbers or underscores, starting with a letter",
                 field.name
             )));
         }
@@ -725,7 +956,7 @@ pub(crate) fn validate_template(db: &mut impl Queryable, item: &Template) -> Res
     Ok(())
 }
 
-/// Page field names appear in query parameters such as `field.date.gte`, so they
+/// Page and item field names appear in query parameters such as `field.date.gte`, so they
 /// avoid dots and anything that needs escaping.
 fn is_page_field_name(name: &str) -> bool {
     name.len() <= 64

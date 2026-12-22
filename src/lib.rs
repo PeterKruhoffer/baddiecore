@@ -18,10 +18,10 @@ use tower_http::{limit::RequestBodyLimitLayer, services::ServeDir};
 
 use db::{Database, TransactionMode, db_error, load_all, load_data, migrate};
 use definitions::{
-    create_component, create_template, delete_component, delete_template, update_component,
-    update_template,
+    create_component, create_item_type, create_template, delete_component, delete_item_type,
+    delete_template, update_component, update_item_type, update_template,
 };
-pub use ids::{ComponentId, PageId, SitePath, TemplateId};
+pub use ids::{ComponentId, ItemId, ItemTypeId, PageId, SitePath, TemplateId};
 use pages::{
     content, create_page, delete_page, publish_page, unpublish_block, unpublish_page, update_page,
 };
@@ -34,6 +34,8 @@ mod definitions;
 pub mod headless;
 pub mod history;
 pub mod ids;
+pub mod item_admin;
+pub mod items;
 mod mcp;
 pub mod media;
 mod package;
@@ -45,6 +47,7 @@ mod seed;
 pub mod seo;
 pub mod serialization;
 mod store;
+mod uses;
 pub mod webhooks;
 pub mod workflow;
 
@@ -62,6 +65,29 @@ pub struct Field {
     /// The fields of each item in a group field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<Field>,
+    /// The types an item or items field accepts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub item_types: Vec<ItemTypeId>,
+}
+/// A kind of shared item, such as a category, teacher or site footer.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ItemType {
+    pub id: ItemTypeId,
+    pub name: String,
+    pub description: String,
+    pub fields: Vec<Field>,
+}
+/// The draft of content that lives outside pages. Fields reference it by ID,
+/// and readers see its latest publication. Its type never changes.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Item {
+    pub id: ItemId,
+    pub type_id: ItemTypeId,
+    pub name: String,
+    #[serde(default)]
+    pub fields: Fields,
+    pub revision: i64,
+    pub published_revision: Option<i64>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -90,6 +116,10 @@ pub enum FieldKind {
     Page,
     /// A list of items, each a map of the field's own `fields`.
     Group,
+    /// The `ItemId` of a shared item, or empty. Readers resolve it to the published item.
+    Item,
+    /// An ordered list of shared `ItemId`s.
+    Items,
 }
 /// Values by field name. Sorted, so exports and hashes are stable.
 pub type Fields = BTreeMap<String, FieldValue>;
@@ -103,6 +133,9 @@ pub enum FieldValue {
     Boolean(bool),
     Number(serde_json::Number),
     Items(Vec<Fields>),
+    /// The IDs of an `items` field. An empty array always parses as `Items`,
+    /// so read either kind of list through its field definition.
+    Ids(Vec<String>),
 }
 impl FieldValue {
     /// The string value of a text-like field, if this is one.
@@ -205,7 +238,10 @@ pub struct Bootstrap {
     pub recent_edits: Vec<(String, i64)>,
     pub templates: Vec<Template>,
     pub components: Vec<Component>,
-    /// Revisions by `templates/<id>` and `components/<id>`; see `definitions::revision`.
+    pub item_types: Vec<ItemType>,
+    pub items: Vec<Item>,
+    pub item_reviews: Vec<item_admin::ItemReview>,
+    /// Revisions by `templates/<id>`, `components/<id>` and `item-types/<id>`; see `definitions::revision`.
     pub definition_revisions: BTreeMap<String, String>,
     pub access: workflow::Access,
     pub reviews: Vec<workflow::Review>,
@@ -227,6 +263,10 @@ pub struct Content {
     /// resolved when the content is read so links follow moved pages.
     #[serde(default)]
     pub links: Vec<PageLink>,
+    /// The live shared items that the page reaches, sorted by ID, resolved when
+    /// the content is read so publishing an item changes every page that uses it.
+    #[serde(default)]
+    pub items: Vec<items::PublishedItem>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PageLink {
@@ -404,6 +444,18 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         .route("/pages/{id}/preview", post(headless::issue_preview))
         .route("/pages/{id}/submit", post(workflow::submit))
         .route("/reviews/{id}", post(workflow::decide))
+        .route("/items", post(item_admin::create))
+        .route(
+            "/items/{id}",
+            put(item_admin::update).delete(item_admin::delete),
+        )
+        .route("/items/{id}/publish", post(item_admin::publish_item))
+        .route("/items/{id}/unpublish", post(item_admin::unpublish))
+        .route("/items/{id}/submit", post(item_admin::submit))
+        .route("/items/{id}/review", post(item_admin::decide))
+        .route("/items/{id}/uses", get(item_admin::live_uses))
+        .route("/items/{id}/history", get(item_admin::history))
+        .route("/items/{id}/history/{entry_id}", get(item_admin::version))
         .route(
             "/organization",
             get(workflow::get_organization).put(workflow::save_organization),
@@ -418,6 +470,11 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         .route(
             "/components/{id}",
             put(update_component).delete(delete_component),
+        )
+        .route("/item-types", post(create_item_type))
+        .route(
+            "/item-types/{id}",
+            put(update_item_type).delete(delete_item_type),
         )
         .route("/package", get(package::export).post(package::install))
         .route("/webhooks", get(webhooks::log))
@@ -652,7 +709,14 @@ async fn bootstrap(
                 let revision = definitions::revision(item)?;
                 definition_revisions.insert(format!("components/{}", item.id), revision);
             }
+            for item in &data.item_types {
+                let revision = definitions::revision(item)?;
+                definition_revisions.insert(format!("item-types/{}", item.id), revision);
+            }
             Ok(Json(Bootstrap {
+                item_types: data.item_types,
+                items: data.items,
+                item_reviews: load_all(db, "item_reviews")?,
                 pages: data.pages,
                 previously_published,
                 recent_edits,

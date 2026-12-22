@@ -81,6 +81,47 @@ item_id!(
     ComponentId,
     "component ids must contain 1 to 255 characters"
 );
+item_id!(ItemTypeId, "item type ids must contain 1 to 255 characters");
+item_id!(ItemId, "item ids must contain 1 to 255 characters");
+
+/// `name` in lowercase ASCII letters, digits and single hyphens, about 60 bytes at most.
+fn readable(name: &str) -> String {
+    let mut id = String::new();
+    for c in name.chars().flat_map(char::to_lowercase) {
+        if id.len() >= 60 {
+            break;
+        }
+        match c {
+            'a'..='z' | '0'..='9' => id.push(c),
+            'æ' => id.push_str("ae"),
+            'ø' => id.push_str("oe"),
+            'å' => id.push_str("aa"),
+            _ if id.is_empty() || id.ends_with('-') => {}
+            _ => id.push('-'),
+        }
+    }
+    id.trim_end_matches('-').into()
+}
+
+impl ItemTypeId {
+    /// A readable ID such as `teacher`, which apps use in queries.
+    pub(crate) fn from_name(name: &str) -> Self {
+        Self::parse(&readable(name)).unwrap_or_else(Self::new)
+    }
+}
+
+impl ItemId {
+    /// A readable ID such as `mette-holm-7f3a2c91`. The random ending keeps items
+    /// created on different installations apart when a package merges them by ID.
+    pub(crate) fn from_name(name: &str) -> Self {
+        let id = Self::new().0;
+        let ending = &id[..8];
+        match readable(name) {
+            name if name.is_empty() => Self(ending.into()),
+            name => Self(format!("{name}-{ending}")),
+        }
+    }
+}
 
 /// A canonical, case-sensitive absolute site path such as `/` or `/news/today`:
 /// at most 2048 bytes, segments of ASCII letters, digits, `-` and `_`, and never
@@ -220,6 +261,16 @@ mod tests {
             Some(p("/a"))
         );
         assert_eq!(p("/newspaper").rebase(&p("/news"), &p("/blog")), None);
+    }
+
+    #[test]
+    fn item_ids_are_readable_and_unique() {
+        let id = ItemId::from_name("  Søren Ågård & co. ");
+        let ending = id.as_str().strip_prefix("soeren-aagaard-co-").unwrap();
+        assert_eq!(ending.len(), 8);
+        assert_ne!(id, ItemId::from_name("  Søren Ågård & co. "));
+        assert_eq!(ItemId::from_name("東京").as_str().len(), 8);
+        assert_eq!(ItemTypeId::from_name("Site footer").as_str(), "site-footer");
     }
 
     #[test]

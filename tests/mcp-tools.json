@@ -1,5 +1,5 @@
 {
-  "instructions": "Baddiecore is a CMS. One server is one website: a tree of pages, each built from a template and holding blocks, which are instances of components. Every change you make is a draft. Nothing reaches the live site until a person approves it, so finish page work with submit_for_review when the user wants it published. Start with get_site to find pages, and call get_schema before writing fields.",
+  "instructions": "Baddiecore is a CMS. One server is one website: a tree of pages, each built from a template and holding blocks, which are instances of components. Shared items, such as teachers or a footer, are content that several pages use by ID; publishing one changes all of them. Every change you make is a draft. Nothing reaches the live site until a person approves it, so finish page work with submit_for_review when the user wants it published. Start with get_site to find pages, and call get_schema before writing fields.",
   "tools": [
     {
       "annotations": {
@@ -46,7 +46,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Finds draft pages and blocks that contain every word of the query, ignoring case. Returns page and block IDs with a snippet, at most 50.",
+      "description": "Finds draft pages, blocks and shared items that contain every word of the query, ignoring case. Returns page and block IDs, or item IDs, with a snippet, at most 50.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -69,12 +69,12 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Returns templates (the regions of a page, which components each allows, and its page fields) and components (the fields of a block), with the value each field kind takes. Call it before writing fields or blocks, and before changing a definition, for its revision.",
+      "description": "Returns templates (the regions of a page, which components each allows, and its page fields) components (the fields of a block) and item types (the fields of a shared item), with the value each field kind takes. Call it before writing fields or blocks, and before changing a definition, for its revision.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "template_id": {
-            "description": "Return only this template and the components it allows. Omit for everything.",
+            "description": "Return only this template and the components it allows, with every item type. Omit for everything.",
             "type": "string"
           }
         },
@@ -82,7 +82,7 @@
         "type": "object"
       },
       "name": "get_schema",
-      "title": "Read templates and components"
+      "title": "Read templates, components and item types"
     },
     {
       "annotations": {
@@ -104,6 +104,54 @@
       },
       "name": "list_media",
       "title": "List images"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Lists shared items by name with their type and status, at most 50. Use an item's id as the value of an item field, or in the list of an items field.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "description": "Keep items whose name contains this.",
+            "type": "string"
+          },
+          "type_id": {
+            "description": "Keep items of this type, from get_schema.",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "list_items",
+      "title": "List shared items"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Reads one shared item's current draft and revision, its latest review with any feedback, and the live pages that show it, which publishing it would change.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "From list_items.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "get_item",
+      "title": "Read shared item"
     },
     {
       "annotations": {
@@ -323,6 +371,75 @@
     },
     {
       "annotations": {
+        "destructiveHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Creates a shared item, or replaces the whole draft of one. To change an item, start from get_item and send every field back; what you leave out of fields is removed. Live pages keep showing the published version until a person approves the draft.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "description": "Values by field name. get_schema lists the fields and the value each kind takes.",
+            "type": "object"
+          },
+          "id": {
+            "description": "The item to change. Omit to create one.",
+            "type": "string"
+          },
+          "name": {
+            "description": "What editors pick the item by.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "The item revision you read. Needed with id. The call fails if someone saved since.",
+            "type": "integer"
+          },
+          "type_id": {
+            "description": "From get_schema. An item cannot change type.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type_id",
+          "name",
+          "fields"
+        ],
+        "type": "object"
+      },
+      "name": "save_item",
+      "title": "Save shared item draft"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Sends a shared item's saved draft to a reviewer. Approval changes every live page that uses the item at once. It replaces the item's earlier submission. Submit when the user asks for it or has asked to publish.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "From list_items.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "The item revision you read. The call fails if someone saved since.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "name": "submit_item_for_review",
+      "title": "Submit shared item for review"
+    },
+    {
+      "annotations": {
         "destructiveHint": false,
         "openWorldHint": false,
         "readOnlyHint": false
@@ -405,6 +522,13 @@
                   },
                   "type": "array"
                 },
+                "item_types": {
+                  "description": "The item type IDs an item or items field accepts.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "kind": {
                   "enum": [
                     "text",
@@ -417,7 +541,9 @@
                     "date",
                     "select",
                     "page",
-                    "group"
+                    "group",
+                    "item",
+                    "items"
                   ],
                   "type": "string"
                 },
@@ -529,6 +655,13 @@
                   },
                   "type": "array"
                 },
+                "item_types": {
+                  "description": "The item type IDs an item or items field accepts.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "kind": {
                   "enum": [
                     "text",
@@ -541,7 +674,9 @@
                     "date",
                     "select",
                     "page",
-                    "group"
+                    "group",
+                    "item",
+                    "items"
                   ],
                   "type": "string"
                 },
@@ -640,6 +775,127 @@
       },
       "name": "save_template",
       "title": "Save template"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Creates a type of shared item, such as teacher or category, or replaces its definition. Fails, naming the problem, if an existing item draft would become invalid; call with dry_run first when items use it. Editors can choose items of the type once an item or items field accepts it.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "May be empty.",
+            "type": "string"
+          },
+          "dry_run": {
+            "description": "true checks the change and saves nothing. Default false.",
+            "type": "boolean"
+          },
+          "fields": {
+            "description": "All fields of an item of this type, in editing order. The item's name is not one of them.",
+            "items": {
+              "properties": {
+                "fields": {
+                  "description": "The fields of each item in a group field. Same shape; groups cannot nest.",
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "item_types": {
+                  "description": "The item type IDs an item or items field accepts.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "kind": {
+                  "enum": [
+                    "text",
+                    "textarea",
+                    "url",
+                    "richtext",
+                    "media",
+                    "boolean",
+                    "number",
+                    "date",
+                    "select",
+                    "page",
+                    "group",
+                    "item",
+                    "items"
+                  ],
+                  "type": "string"
+                },
+                "label": {
+                  "description": "What editors see.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Key in the stored values, such as reading_time.",
+                  "type": "string"
+                },
+                "options": {
+                  "description": "The choices of a select field.",
+                  "items": {
+                    "properties": {
+                      "label": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "value",
+                      "label"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "richtext": {
+                  "description": "Limits a richtext field: {features, icons}. Omit to allow all formatting.",
+                  "type": "object"
+                }
+              },
+              "required": [
+                "name",
+                "label",
+                "kind",
+                "required"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "The type to replace. Omit when creating to have one made from the name.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "revision": {
+            "description": "From get_schema, to replace a type. Omit to create one.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "fields"
+        ],
+        "type": "object"
+      },
+      "name": "save_item_type",
+      "title": "Save item type"
     }
   ]
 }

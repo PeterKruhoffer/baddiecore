@@ -4,6 +4,7 @@ import type {
   ComponentDef,
   Field,
   FieldKind,
+  ItemType,
   Region,
   RendererName,
   RichTextConfig,
@@ -13,6 +14,7 @@ import type {
 import { defaultRichTextFeatures, richTextFeatures } from "../lib/richtext";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
+import type { DefinitionKind } from "./contentSearch";
 const styles = stylex.create({
   header: {
     display: "flex",
@@ -98,12 +100,14 @@ const styles = stylex.create({
     gap: 9,
   },
 });
+type Definition = Template | ComponentDef | ItemType;
 type Props = {
-  kind: "templates" | "components";
+  kind: DefinitionKind;
   initialId?: string;
   templates: Template[];
   components: ComponentDef[];
-  onSave: (value: Template | ComponentDef, isNew: boolean) => Promise<Template | ComponentDef>;
+  itemTypes: ItemType[];
+  onSave: (value: Definition, isNew: boolean) => Promise<Definition>;
   onDelete: (id: string) => Promise<void>;
   onDirty: (dirty: boolean) => void;
 };
@@ -120,22 +124,36 @@ const blankComponent = (): ComponentDef => ({
   renderer: "text",
   fields: [newField("Title")],
 });
+const blankItemType = (): ItemType => ({ id: "", name: "", description: "", fields: [] });
+const kinds: Record<DefinitionKind, { noun: string; intro: string; blank: () => Definition }> = {
+  templates: {
+    noun: "template",
+    intro: "Define where components can go on a page.",
+    blank: blankTemplate,
+  },
+  components: {
+    noun: "component",
+    intro: "Define a renderer and its content fields.",
+    blank: blankComponent,
+  },
+  "item-types": {
+    noun: "item type",
+    intro: "Define a kind of shared content, such as a teacher, category or site footer.",
+    blank: blankItemType,
+  },
+};
 export function DefinitionEditor(p: Props) {
-  const initial = untrack(() =>
-    (p.kind === "templates" ? p.templates : p.components).find((item) => item.id === p.initialId),
-  );
+  const list = (): Definition[] =>
+    p.kind === "templates" ? p.templates : p.kind === "components" ? p.components : p.itemTypes;
+  const kind = () => kinds[p.kind];
+  const initial = untrack(() => list().find((item) => item.id === p.initialId));
   const [selected, setSelected] = createSignal(initial?.id ?? "");
   const [dirty, setDirty] = createSignal(false);
-  const [draft, setDraft] = createSignal<Template | ComponentDef>(
-    initial
-      ? structuredClone(initial)
-      : untrack(() => p.kind) === "templates"
-        ? blankTemplate()
-        : blankComponent(),
+  const [draft, setDraft] = createSignal<Definition>(
+    initial ? structuredClone(initial) : untrack(kind).blank(),
   );
   const [error, setError] = createSignal("");
   const [busy, setBusy] = createSignal(false);
-  const list = () => (p.kind === "templates" ? p.templates : p.components);
   function markDirty(value: boolean) {
     setDirty(value);
     p.onDirty(value);
@@ -144,21 +162,15 @@ export function DefinitionEditor(p: Props) {
     if (dirty() && !confirm("Discard your unsaved changes?")) return;
     setSelected(id);
     const existing = list().find((x) => x.id === id);
-    setDraft(
-      existing
-        ? structuredClone(existing)
-        : p.kind === "templates"
-          ? blankTemplate()
-          : blankComponent(),
-    );
+    setDraft(existing ? structuredClone(existing) : kind().blank());
     setError("");
     markDirty(false);
   }
-  function patch(values: Partial<Template & ComponentDef>) {
-    setDraft({ ...draft(), ...values } as Template | ComponentDef);
+  function patch(values: Partial<Pick<Definition, "name" | "description">>) {
+    setDraft({ ...draft(), ...values });
     markDirty(true);
   }
-  function change(value: Template | ComponentDef) {
+  function change(value: Definition) {
     setDraft(value);
     markDirty(true);
   }
@@ -179,15 +191,14 @@ export function DefinitionEditor(p: Props) {
     }
   }
   async function remove() {
-    const kind = p.kind === "templates" ? "template" : "component";
-    if (busy() || !confirm(`Delete the ${kind} ${draft().name}? Pages already published keep it.`))
-      return;
+    const kept = p.kind === "item-types" ? "" : " Pages already published keep it.";
+    if (busy() || !confirm(`Delete the ${kind().noun} ${draft().name}?${kept}`)) return;
     setBusy(true);
     setError("");
     try {
       await p.onDelete(selected());
       setSelected("");
-      setDraft(p.kind === "templates" ? blankTemplate() : blankComponent());
+      setDraft(kind().blank());
       markDirty(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not delete");
@@ -201,13 +212,9 @@ export function DefinitionEditor(p: Props) {
         <div>
           <p {...stylex.attrs(common.eyebrow)}>Site model</p>
           <h1 {...stylex.attrs(styles.heading)}>
-            {selected() ? draft().name : p.kind === "templates" ? "New template" : "New component"}
+            {selected() ? draft().name : `New ${kind().noun}`}
           </h1>
-          <p {...stylex.attrs(common.muted)}>
-            {p.kind === "templates"
-              ? "Define where components can go on a page."
-              : "Define a renderer and its content fields."}
-          </p>
+          <p {...stylex.attrs(common.muted)}>{kind().intro}</p>
         </div>
         <div {...stylex.attrs(styles.checks)}>
           <button
@@ -227,14 +234,14 @@ export function DefinitionEditor(p: Props) {
             </button>
           </Show>
           <button {...stylex.attrs(common.button)} disabled={busy()} onClick={() => choose("")}>
-            New {p.kind === "templates" ? "template" : "component"}
+            New {kind().noun}
           </button>
           <button
             {...stylex.attrs(common.button, common.primary)}
             form="definition-form"
             disabled={busy()}
           >
-            {busy() ? "Saving…" : p.kind === "templates" ? "Save template" : "Save component"}
+            {busy() ? "Saving…" : `Save ${kind().noun}`}
           </button>
         </div>
       </header>
@@ -261,7 +268,30 @@ export function DefinitionEditor(p: Props) {
           </div>
           <Show
             when={p.kind === "templates"}
-            fallback={<ComponentFields value={draft() as ComponentDef} onChange={change} />}
+            fallback={
+              <Show
+                when={p.kind === "components"}
+                fallback={
+                  <fieldset {...stylex.attrs(styles.fieldset)}>
+                    <legend {...stylex.attrs(styles.legend)}>Fields</legend>
+                    <p {...stylex.attrs(styles.small)}>
+                      Every item also has a name, so a type such as category may need no fields.
+                    </p>
+                    <FieldList
+                      fields={(draft() as ItemType).fields}
+                      itemTypes={p.itemTypes}
+                      onChange={(fields) => change({ ...(draft() as ItemType), fields })}
+                    />
+                  </fieldset>
+                }
+              >
+                <ComponentFields
+                  value={draft() as ComponentDef}
+                  itemTypes={p.itemTypes}
+                  onChange={change}
+                />
+              </Show>
+            }
           >
             <TemplateRegions
               value={draft() as Template}
@@ -276,11 +306,12 @@ export function DefinitionEditor(p: Props) {
               </p>
               <FieldList
                 fields={(draft() as Template).fields ?? []}
+                itemTypes={p.itemTypes}
                 onChange={(fields) => change({ ...(draft() as Template), fields })}
               />
             </fieldset>
           </Show>
-          {error() && <ErrorAlert message={error()} screen="Template and component editor" />}
+          {error() && <ErrorAlert message={error()} screen="Definition editor" />}
           <footer {...stylex.attrs(styles.footer)}>
             <span {...stylex.attrs(styles.small)} role="status">
               {busy()
@@ -292,23 +323,25 @@ export function DefinitionEditor(p: Props) {
                     : "New definition"}
             </span>
             <button {...stylex.attrs(common.button, common.primary)}>
-              Save {selected() ? "changes" : p.kind === "templates" ? "template" : "component"}
+              Save {selected() ? "changes" : kind().noun}
             </button>
           </footer>
         </form>
         <aside
           {...stylex.attrs(common.panel, styles.preview)}
-          aria-label={p.kind === "templates" ? "Structure preview" : "Component summary"}
+          aria-label={p.kind === "templates" ? "Structure preview" : "Field summary"}
         >
           <Show
             when={p.kind === "templates"}
             fallback={
               <>
-                <h3>Component fields</h3>
-                <p {...stylex.attrs(styles.small)}>
-                  Renderer: {(draft() as ComponentDef).renderer}
-                </p>
-                <For each={(draft() as ComponentDef).fields}>
+                <h3>Fields</h3>
+                <Show when={p.kind === "components"}>
+                  <p {...stylex.attrs(styles.small)}>
+                    Renderer: {(draft() as ComponentDef).renderer}
+                  </p>
+                </Show>
+                <For each={(draft() as ComponentDef | ItemType).fields}>
                   {(field) => (
                     <p {...stylex.attrs(styles.previewType)}>
                       {field.label || field.name} · {field.kind}
@@ -317,7 +350,9 @@ export function DefinitionEditor(p: Props) {
                   )}
                 </For>
                 <p {...stylex.attrs(common.notice)}>
-                  Templates decide which regions allow this component.
+                  {p.kind === "components"
+                    ? "Templates decide which regions allow this component."
+                    : "Pages and components use these items through a shared item field."}
                 </p>
               </>
             }
@@ -482,7 +517,11 @@ function TemplateRegions(p: {
     </fieldset>
   );
 }
-function ComponentFields(p: { value: ComponentDef; onChange: (v: ComponentDef) => void }) {
+function ComponentFields(p: {
+  value: ComponentDef;
+  itemTypes: ItemType[];
+  onChange: (v: ComponentDef) => void;
+}) {
   function set(fields: Field[]) {
     p.onChange({ ...p.value, fields });
   }
@@ -513,7 +552,7 @@ function ComponentFields(p: { value: ComponentDef; onChange: (v: ComponentDef) =
       </Show>
       <fieldset {...stylex.attrs(styles.fieldset)}>
         <legend {...stylex.attrs(styles.legend)}>Fields</legend>
-        <FieldList fields={p.value.fields} onChange={set} />
+        <FieldList fields={p.value.fields} itemTypes={p.itemTypes} onChange={set} />
       </fieldset>
     </>
   );
@@ -529,8 +568,11 @@ const fieldKinds: { kind: FieldKind; label: string }[] = [
   { kind: "date", label: "Date" },
   { kind: "select", label: "Select" },
   { kind: "page", label: "Page link" },
+  { kind: "item", label: "Shared item" },
+  { kind: "items", label: "Shared items" },
   { kind: "group", label: "Group" },
 ];
+const holdsItems = (kind: FieldKind) => kind === "item" || kind === "items";
 // Saved definitions are cloned, so only newly added fields follow their label.
 const automaticKeys = new WeakSet<Field>();
 function newField(label = ""): Field {
@@ -540,7 +582,17 @@ function newField(label = ""): Field {
 }
 
 /** Edits a list of fields. Group items use it again for their own fields, without groups. */
-function FieldList(p: { fields: Field[]; onChange: (fields: Field[]) => void; inGroup?: boolean }) {
+function FieldList(p: {
+  fields: Field[];
+  itemTypes: ItemType[];
+  onChange: (fields: Field[]) => void;
+  inGroup?: boolean;
+}) {
+  // A shared item field must accept a type, so there is nothing to offer before one exists.
+  const offered = () =>
+    fieldKinds.filter(
+      (k) => (!p.inGroup || k.kind !== "group") && (!holdsItems(k.kind) || p.itemTypes.length),
+    );
   function edit(index: number, change: Partial<Field>) {
     const previous = p.fields[index];
     const next = { ...previous, ...change };
@@ -601,12 +653,13 @@ function FieldList(p: { fields: Field[]; onChange: (fields: Field[]) => void; in
                               ? f.fields
                               : [newField("Title")]
                             : undefined,
+                        item_types: holdsItems(kind)
+                          ? (f.item_types ?? [p.itemTypes[0].id])
+                          : undefined,
                       });
                     }}
                   >
-                    <For each={fieldKinds.filter((k) => !p.inGroup || k.kind !== "group")}>
-                      {(k) => <option value={k.kind}>{k.label}</option>}
-                    </For>
+                    <For each={offered()}>{(k) => <option value={k.kind}>{k.label}</option>}</For>
                   </select>
                 </label>
                 <label {...stylex.attrs(common.label, styles.check)}>
@@ -656,11 +709,48 @@ function FieldList(p: { fields: Field[]; onChange: (fields: Field[]) => void; in
                   onChange={(options) => edit(index, { options })}
                 />
               </Show>
+              <Show when={holdsItems(field().kind)}>
+                <fieldset {...stylex.attrs(styles.fieldset)}>
+                  <legend {...stylex.attrs(styles.small)}>Item types editors can choose</legend>
+                  <div {...stylex.attrs(styles.checks)}>
+                    <For each={p.itemTypes}>
+                      {(type) => {
+                        const accepted = () => field().item_types ?? [];
+                        const on = () => accepted().includes(type.id);
+                        return (
+                          <label {...stylex.attrs(common.label, styles.check)}>
+                            <input
+                              {...stylex.attrs(common.control, styles.autoWidth)}
+                              type="checkbox"
+                              checked={on()}
+                              disabled={on() && accepted().length === 1}
+                              title={
+                                on() && accepted().length === 1
+                                  ? "A shared item field accepts at least one type"
+                                  : undefined
+                              }
+                              onChange={(e) =>
+                                edit(index, {
+                                  item_types: e.currentTarget.checked
+                                    ? [...accepted(), type.id]
+                                    : accepted().filter((id) => id !== type.id),
+                                })
+                              }
+                            />
+                            {type.name}
+                          </label>
+                        );
+                      }}
+                    </For>
+                  </div>
+                </fieldset>
+              </Show>
               <Show when={field().kind === "group"}>
                 <fieldset class="nested-fields">
                   <legend>Fields in each {field().label || "group"} item</legend>
                   <FieldList
                     fields={field().fields ?? []}
+                    itemTypes={p.itemTypes}
                     inGroup
                     onChange={(fields) => edit(index, { fields })}
                   />

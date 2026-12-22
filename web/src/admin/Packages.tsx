@@ -125,8 +125,9 @@ export function PackageInstall(p: { onInstalled: () => Promise<void> }) {
               </p>
               <div {...stylex.attrs(common.notice)}>
                 Pages are installed as drafts; nothing goes live until you publish. Pages that
-                already exist here are updated. Missing templates and components are added, and
-                existing ones are kept as they are.
+                already exist here are updated, and so are the shared items they use. Missing
+                templates, components and item types are added, and existing ones are kept as they
+                are.
               </div>
               <label {...stylex.attrs(common.label, styles.file)}>
                 Package (.zip)
@@ -142,7 +143,9 @@ export function PackageInstall(p: { onInstalled: () => Promise<void> }) {
         >
           {(installed) => (
             <div role="status">
-              <p>Package installed as drafts. Review the pages, then publish them.</p>
+              <p>
+                Package installed as drafts. Review the pages and shared items, then publish them.
+              </p>
               <ul {...stylex.attrs(styles.summary)}>
                 {pages("Created", installed().created)}
                 {pages("Updated", installed().updated)}
@@ -151,6 +154,12 @@ export function PackageInstall(p: { onInstalled: () => Promise<void> }) {
                   <li>
                     Added {installed().templates_added} templates and {installed().components_added}{" "}
                     components
+                  </li>
+                </Show>
+                <Show when={installed().items_created + installed().items_updated}>
+                  <li>
+                    Shared items: {installed().items_created} created, {installed().items_updated}{" "}
+                    updated
                   </li>
                 </Show>
               </ul>

@@ -25,9 +25,9 @@ With a [custom sign-in provider](authentication.md#supply-your-own-authenticatio
 
 | Tools | Who |
 | --- | --- |
-| `get_site`, `get_page`, `search`, `get_schema`, `list_media`, `get_history` | Every member, for pages within their paths |
-| `create_page`, `save_page`, `set_fields`, `preview_link`, `submit_for_review` | Members who allowed read and write |
-| `save_component`, `save_template` | Administrators who allowed read and write |
+| `get_site`, `get_page`, `search`, `get_schema`, `list_media`, `get_history`, `list_items`, `get_item` | Every member, for pages within their paths and all shared items |
+| `create_page`, `save_page`, `set_fields`, `preview_link`, `submit_for_review`, `save_item`, `submit_item_for_review` | Members who allowed read and write |
+| `save_component`, `save_template`, `save_item_type` | Administrators who allowed read and write |
 
 No tool publishes, approves, schedules, unpublishes, deletes or uploads, or changes members, agents, webhooks or keys, whatever the role.
 

@@ -9,16 +9,18 @@ export type FieldKind =
   | "date"
   | "select"
   | "page"
-  | "group";
+  | "group"
+  | "item"
+  | "items";
 export interface SelectOption {
   value: string;
   label: string;
 }
 /**
  * A field value: a string for text-like kinds (including media, date, select and page IDs),
- * a boolean, a number, or a group's items. Objects are reserved for per-language values.
+ * a boolean, a number, a group's items, or the IDs of shared items. Objects are reserved for per-language values.
  */
-export type FieldValue = string | boolean | number | Fields[];
+export type FieldValue = string | boolean | number | Fields[] | string[];
 export type Fields = Record<string, FieldValue>;
 /** A server-issued media ID. Only API responses produce one; a media field stores it as its value. */
 export type MediaId = string & { readonly __brand: "MediaId" };
@@ -62,6 +64,40 @@ export interface Field {
   options?: SelectOption[];
   /** Fields of each item in a group field. Groups cannot nest. */
   fields?: Field[];
+  /** The types an item or items field accepts. */
+  item_types?: string[];
+}
+/** A kind of shared item, such as a teacher or site footer. */
+export interface ItemType {
+  id: string;
+  name: string;
+  description: string;
+  fields: Field[];
+}
+/** The draft of content that lives outside pages. Fields hold its ID. */
+export interface Item {
+  id: string;
+  type_id: string;
+  name: string;
+  fields: Fields;
+  revision: number;
+  published_revision: number | null;
+}
+export type NewItem = Pick<Item, "type_id" | "name" | "fields">;
+/** An item in a content response, as readers see it. */
+export interface PublishedItem {
+  id: string;
+  type_id: string;
+  name: string;
+  fields: Fields;
+  revision: number;
+  definitions: Field[];
+  media: Media[];
+}
+export interface ItemContent {
+  item: Item;
+  item_type: ItemType;
+  media: Media[];
 }
 export type RendererName = "hero" | "text" | "callout" | "cards" | "external";
 export interface ComponentDef {
@@ -117,7 +153,10 @@ export interface Bootstrap {
   recent_edits: [pageId: string, editedAt: number][];
   templates: Template[];
   components: ComponentDef[];
-  /** Revisions by `templates/<id>` and `components/<id>`. */
+  item_types: ItemType[];
+  items: Item[];
+  item_reviews: ItemReview[];
+  /** Revisions by `templates/<id>`, `components/<id>` and `item-types/<id>`. */
   definition_revisions: Record<string, string>;
   access: Access;
   reviews: Review[];
@@ -143,6 +182,8 @@ export interface Content {
   media: Media[];
   /** Published pages that page fields reference, with their current paths. */
   links: PageLink[];
+  /** Live shared items the page reaches. */
+  items: PublishedItem[];
 }
 export interface PageLink {
   id: string;
@@ -180,21 +221,36 @@ export interface Review {
   /** Requested publication time in Unix seconds. */
   publish_at?: number | null;
 }
-/** One publication or review event in a page's history. */
-export interface HistoryEntry {
+export interface ItemReview extends Omit<Review, "content" | "publish_at"> {
+  content: ItemContent;
+}
+/** The live pages that show an item, directly or through other items. */
+export interface ItemUses {
+  pages: PageLink[];
+  /** How many more are outside the member's paths. */
+  hidden: number;
+}
+/** One publication or review event of a page or item. */
+export interface HistoryEvent {
   id: number;
-  page_id: string;
   event: "published" | "submitted" | "approved" | "changes_requested";
   revision: number;
-  title: string;
-  slug: string;
   by: string;
   /** Unix seconds. */
   at: number;
   /** How a publication went live; null for review events. */
   via: "publish" | "schedule" | "review" | null;
   feedback: string;
-  publish_at: number | null;
+  publish_at?: number | null;
+}
+export interface HistoryEntry extends HistoryEvent {
+  page_id: string;
+  title: string;
+  slug: string;
+}
+export interface ItemVersion {
+  entry: HistoryEvent;
+  content: ItemContent;
 }
 /** A published version: its history entry and the snapshot that went live. */
 export interface Version {
@@ -207,6 +263,9 @@ export interface PackageResult {
   unchanged: string[];
   components_added: number;
   templates_added: number;
+  item_types_added: number;
+  items_created: number;
+  items_updated: number;
 }
 /** A short-lived token that lets the consuming app read one page's draft. */
 export interface PreviewLink {
@@ -221,8 +280,14 @@ export interface WebhookDelivery {
     id: string;
     /** Unix seconds. */
     occurred_at: number;
-    event: "page.published" | "page.unpublished" | "block.unpublished";
-    page_id: string;
+    event:
+      | "page.published"
+      | "page.unpublished"
+      | "block.unpublished"
+      | "item.published"
+      | "item.unpublished";
+    page_id?: string;
+    item_id?: string;
     revision: number | null;
     slug: string | null;
     paths: string[];

@@ -7,7 +7,7 @@ use mysql::{Pool, prelude::Queryable};
 
 use crate::{
     Block, Component, Field, FieldKind, Page, Region, Renderer, Result, SitePath, Template,
-    db::{self, TransactionMode, db_error, json},
+    db::{self, StoredData, TransactionMode, db_error, json},
     serialization, store,
 };
 
@@ -151,7 +151,14 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
             published_revision: None,
         };
         store::save_pages(tx, &[page])?;
-        serialization::record_base(tx, &components, &[template])
+        serialization::record_base(
+            tx,
+            &StoredData {
+                components,
+                templates: vec![template],
+                ..StoredData::default()
+            },
+        )
     })
 }
 
@@ -164,6 +171,7 @@ fn field(name: &str, required: bool, kind: FieldKind) -> Field {
         richtext: None,
         options: Vec::new(),
         fields: Vec::new(),
+        item_types: Vec::new(),
     }
 }
 

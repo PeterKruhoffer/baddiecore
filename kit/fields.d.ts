@@ -1,4 +1,4 @@
-import type { Block, Media } from "./server";
+import type { Block, Media, SharedItem } from "./server";
 
 /** A block, or one item of a group field from `items`. */
 export interface FieldSource<Fields extends object = Block["fields"]> {
@@ -65,3 +65,15 @@ export function items<Fields extends object, Name extends GroupField<Fields>>(
   block: FieldSource<Fields>,
   field: Name,
 ): (FieldSource<Item<Fields, Name>> & { path: string })[];
+/** Attributes for the element that shows a shared item. Fields inside it belong to the item. */
+export function sharedItemAttributes(item: { id: string }): { "data-baddie-item": string };
+/**
+ * The live shared items that an item or items field names, in order. Pass `content.items`.
+ * Use each one as you would a block; the field `name` is the item's name. Name the item
+ * type's fields to have them checked, as in `sharedItems<{job_title: string}>(…)`.
+ */
+export function sharedItems<Fields extends object = Block["fields"]>(
+  source: { fields: object },
+  field: string,
+  items: SharedItem[],
+): (FieldSource<Fields & { name: string }> & { id: string; media: Media[] })[];

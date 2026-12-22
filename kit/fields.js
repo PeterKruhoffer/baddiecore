@@ -50,3 +50,18 @@ export function items(block, field) {
     path: `${field}/${index}/`,
   }));
 }
+
+/** Attributes for the element that shows a shared item. Fields inside it belong to the item. */
+export const sharedItemAttributes = (item) => ({ "data-baddie-item": item.id });
+
+/**
+ * The live shared items that an item or items field names, in order. Pass `content.items`.
+ * Use each one as you would a block; the field `name` is the item's name.
+ */
+export function sharedItems(source, field, items) {
+  return [source.fields[field]].flat().flatMap((id) => {
+    const item = items.find((item) => item.id === id);
+    // An item that is missing here is not live.
+    return item ? [{ id, fields: { name: item.name, ...item.fields }, media: item.media }] : [];
+  });
+}

@@ -1,0 +1,679 @@
+import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js";
+import * as stylex from "@stylexjs/stylex";
+import { api, ApiError } from "../lib/api";
+import { itemStatus } from "../lib/fields";
+import { createRequest } from "../lib/resource";
+import { formatTime } from "../lib/time";
+import { common } from "../common.stylex";
+import { FieldValues } from "../components/Renderer";
+import type { Bootstrap, FieldValue, HistoryEvent, Item, ItemUses, ItemVersion } from "../types";
+import { ErrorAlert } from "./ErrorAlert";
+import { FieldInput } from "./FieldInput";
+import { itemIssues } from "./fieldIssues";
+import { NewItemDialog, type SharedContent } from "./ItemField";
+import { eventLabel } from "./PageHistory";
+
+const styles = stylex.create({
+  header: {
+    display: "flex",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    gap: 16,
+  },
+  heading: { fontSize: 28, fontWeight: 650, margin: 0, overflowWrap: "anywhere" },
+  actions: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 },
+  list: { listStyleType: "none", margin: 0, padding: 0 },
+  table: {
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: "var(--line)",
+    borderRadius: "var(--radius-lg)",
+    overflow: "hidden",
+    backgroundColor: "var(--paper)",
+  },
+  row: {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    borderTopWidth: { default: 1, ":first-child": 0 },
+    borderTopStyle: "solid",
+    borderTopColor: "var(--line)",
+  },
+  tableRow: { padding: "10px 18px" },
+  sideRow: { padding: "10px 0" },
+  open: {
+    font: "inherit",
+    color: "inherit",
+    textAlign: "left",
+    borderWidth: 0,
+    padding: 4,
+    backgroundColor: "transparent",
+    cursor: "pointer",
+    flex: 1,
+    minWidth: 0,
+    overflowWrap: "anywhere",
+  },
+  detail: { display: "block", fontSize: 12, color: "var(--muted)", marginTop: 3 },
+  layout: {
+    display: "grid",
+    gridTemplateColumns: {
+      default: "minmax(0, 1fr) 320px",
+      "@media (max-width: 1100px)": "minmax(0, 1fr)",
+    },
+    alignItems: "start",
+    gap: 20,
+  },
+  side: { display: "grid", gap: 20, minWidth: 0 },
+  sideHeading: { fontSize: 16, fontWeight: 650, margin: "0 0 8px" },
+  strip: { marginBottom: 20 },
+  footer: { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 20 },
+  version: { maxHeight: "50vh", overflow: "auto", marginBlock: 16 },
+});
+
+type Props = {
+  data: Bootstrap;
+  shared: SharedContent;
+  itemId?: string;
+  onRefresh: () => Promise<void>;
+  onOpenPage: (id: string) => void;
+  /** Leaves the open item for the list. */
+  onClose: () => void;
+  onDirty: (dirty: boolean) => void;
+};
+
+/** The items that live outside pages: the list, or the editor of one item. */
+export function SharedContentScreen(p: Props) {
+  const item = () => p.data.items.find((item) => item.id === p.itemId);
+  return (
+    <Show when={item()?.id} fallback={<ItemList {...p} />}>
+      {(id) => <For each={[id()]}>{() => <ItemEditor {...p} item={item()!} />}</For>}
+    </Show>
+  );
+}
+
+function Status(p: { item: Pick<Item, "revision" | "published_revision"> }) {
+  const status = () => itemStatus(p.item);
+  return (
+    <span
+      {...stylex.attrs(common.badge, p.item.published_revision === p.item.revision && common.live)}
+      data-status={status().key}
+    >
+      {status().label}
+    </span>
+  );
+}
+
+function ItemList(p: Props) {
+  const [type, setType] = createSignal("");
+  const [search, setSearch] = createSignal("");
+  const [creating, setCreating] = createSignal(false);
+  const typeName = (item: Item) =>
+    p.data.item_types.find((type) => type.id === item.type_id)?.name ?? item.type_id;
+  const matches = createMemo(() => {
+    const query = search().trim().toLocaleLowerCase();
+    return p.data.items
+      .filter((item) => !type() || item.type_id === type())
+      .filter((item) => `${item.name} ${item.id}`.toLocaleLowerCase().includes(query))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  });
+  const newTypes = () => {
+    const chosen = p.data.item_types.filter((t) => t.id === type());
+    return chosen.length ? chosen : p.data.item_types;
+  };
+  return (
+    <section {...stylex.attrs(common.screen)}>
+      <header {...stylex.attrs(styles.header)}>
+        <div>
+          <p {...stylex.attrs(common.eyebrow)}>Content</p>
+          <h1 {...stylex.attrs(styles.heading)}>Shared content</h1>
+          <p {...stylex.attrs(common.muted)}>
+            Content that several pages use. Change it once here, and every page follows.
+          </p>
+        </div>
+        <button
+          {...stylex.attrs(common.button, common.primary)}
+          disabled={!p.data.item_types.length}
+          onClick={() => setCreating(true)}
+        >
+          New item
+        </button>
+      </header>
+      <Show
+        when={p.data.item_types.length}
+        fallback={
+          <p {...stylex.attrs(common.notice)}>
+            {p.data.access.role === "admin"
+              ? "Create an item type first, under System. It says which fields a teacher, category or footer has."
+              : "An administrator must create an item type before you can add shared content."}
+          </p>
+        }
+      >
+        <div class="collection-tools">
+          <input
+            {...stylex.attrs(common.control)}
+            type="search"
+            aria-label="Search items"
+            placeholder="Search by name or ID"
+            onInput={(e) => setSearch(e.currentTarget.value)}
+          />
+          <select
+            {...stylex.attrs(common.control)}
+            aria-label="Filter by type"
+            onChange={(e) => setType(e.currentTarget.value)}
+          >
+            <option value="">All types</option>
+            <For each={p.data.item_types}>
+              {(type) => <option value={type.id}>{type.name}</option>}
+            </For>
+          </select>
+          <span role="status">
+            {matches().length === 1 ? "1 item" : `${matches().length} items`}
+          </span>
+        </div>
+        <Show
+          when={matches().length}
+          fallback={<p {...stylex.attrs(common.muted)}>No items here yet.</p>}
+        >
+          <ul {...stylex.attrs(styles.list, styles.table)} aria-label="Shared items">
+            <For each={matches()}>
+              {(item) => (
+                <li {...stylex.attrs(styles.row, styles.tableRow)}>
+                  <button {...stylex.attrs(styles.open)} onClick={() => p.shared.open(item.id)}>
+                    <strong>{item.name}</strong>
+                    <span {...stylex.attrs(styles.detail)}>{typeName(item)}</span>
+                  </button>
+                  <Status item={item} />
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+      </Show>
+      <Show when={creating()}>
+        <NewItemDialog
+          types={newTypes()}
+          shared={p.shared}
+          pages={p.data.pages}
+          media={p.data.media}
+          onMediaUploaded={p.onRefresh}
+          onCreated={(item) => p.shared.open(item.id)}
+          onClose={() => setCreating(false)}
+        />
+      </Show>
+    </section>
+  );
+}
+
+/** The live pages that show an item. */
+export function UsesList(p: { uses: ItemUses; onOpenPage?: (id: string) => void }) {
+  return (
+    <>
+      <ul {...stylex.attrs(styles.list)} aria-label="Live pages">
+        <For each={p.uses.pages}>
+          {(page) => (
+            <li {...stylex.attrs(styles.row, styles.sideRow)}>
+              <span>
+                {page.title}
+                <span {...stylex.attrs(styles.detail)}>{page.slug}</span>
+              </span>
+              <Show when={p.onOpenPage}>
+                {(open) => (
+                  <button
+                    {...stylex.attrs(common.button)}
+                    type="button"
+                    aria-label={`Open ${page.title}`}
+                    onClick={() => open()(page.id)}
+                  >
+                    Open
+                  </button>
+                )}
+              </Show>
+            </li>
+          )}
+        </For>
+      </ul>
+      <Show when={p.uses.hidden}>
+        <p {...stylex.attrs(common.muted)}>
+          {p.uses.pages.length ? "And " : ""}
+          {p.uses.hidden} {p.uses.hidden === 1 ? "page" : "pages"} you don't have access to.
+        </p>
+      </Show>
+    </>
+  );
+}
+
+export const countPages = (uses: ItemUses) => {
+  const count = uses.pages.length + uses.hidden;
+  return count === 1 ? "1 live page" : `${count} live pages`;
+};
+
+type Confirming = "publish" | "submit" | "unpublish";
+
+function ItemEditor(p: Props & { item: Item }) {
+  // The editor is remounted per item, so it seeds its draft from props once.
+  const [draft, setDraft] = createSignal(untrack(() => structuredClone(p.item)));
+  const [dirty, setDirty] = createSignal(false);
+  const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal("");
+  const [rejected, setRejected] = createSignal(false);
+  const [confirming, setConfirming] = createSignal<Confirming>("publish");
+  const id = untrack(() => p.item.id);
+  const uses = createRequest(() => api.itemUses(id));
+  let dialog!: HTMLDialogElement;
+  const type = () => p.data.item_types.find((type) => type.id === draft().type_id);
+  const role = () => p.data.access.role;
+  const review = () => p.data.item_reviews.find((review) => review.id === id);
+  const issues = createMemo(() => (rejected() ? itemIssues(draft(), type()) : []));
+  function markDirty(value: boolean) {
+    setDirty(value);
+    p.onDirty(value);
+  }
+  function update(value: Item) {
+    setDraft(value);
+    markDirty(true);
+  }
+  function changeField(name: string, value: FieldValue | undefined) {
+    const fields = { ...draft().fields };
+    if (value === undefined) delete fields[name];
+    else fields[name] = value;
+    update({ ...draft(), fields });
+  }
+  async function save() {
+    setRejected(false);
+    try {
+      const saved = await api.saveItem(draft());
+      setDraft(structuredClone(saved));
+      markDirty(false);
+      return saved;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 400) setRejected(true);
+      throw e;
+    }
+  }
+  /** Runs one request at a time and reloads the workspace after it. */
+  async function run(action: () => Promise<void>) {
+    if (busy()) return;
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+      await Promise.all([p.onRefresh(), uses.refetch()]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Request failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+  function ask(action: Confirming) {
+    setError("");
+    setConfirming(action);
+    void uses.refetch();
+    dialog.showModal();
+  }
+  const confirmed = () =>
+    run(async () => {
+      if (confirming() === "unpublish") {
+        const result = await api.unpublishItem(id);
+        // Unpublishing never changes the draft, so unsaved edits stay in place.
+        setDraft({ ...draft(), published_revision: result.published_revision });
+      } else {
+        const saved = dirty() ? await save() : draft();
+        if (confirming() === "submit") await api.submitItem(saved);
+        else setDraft(structuredClone(await api.publishItem(saved)));
+      }
+      dialog.close();
+    });
+  async function remove() {
+    if (busy() || !confirm(`Delete ${draft().name}?`)) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api.deleteItem(id);
+      markDirty(false);
+      p.onClose();
+      await p.onRefresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not delete the item");
+      setBusy(false);
+    }
+  }
+  const verb = () =>
+    ({ publish: "Publish", submit: "Submit", unpublish: "Unpublish" })[confirming()];
+  return (
+    <section {...stylex.attrs(common.screen)}>
+      <header {...stylex.attrs(styles.header)}>
+        <div>
+          <p {...stylex.attrs(common.eyebrow)}>Shared content / {type()?.name}</p>
+          <h1 {...stylex.attrs(styles.heading)}>{draft().name || "Unnamed item"}</h1>
+          <p {...stylex.attrs(common.muted)}>
+            ID <code>{id}</code>
+          </p>
+        </div>
+        <div {...stylex.attrs(styles.actions)}>
+          <Status item={draft()} />
+          <Show when={dirty()}>
+            <span {...stylex.attrs(common.badge)} role="status" data-status="unsaved">
+              Unsaved changes
+            </span>
+          </Show>
+          <button
+            {...stylex.attrs(common.button)}
+            disabled={busy()}
+            onClick={() => void run(async () => void (await save()))}
+          >
+            Save draft
+          </button>
+          <button
+            {...stylex.attrs(common.button, p.data.access.role !== "admin" && common.primary)}
+            disabled={busy()}
+            onClick={() => ask("submit")}
+          >
+            Submit for review
+          </button>
+          <Show when={role() !== "editor" && draft().published_revision !== null}>
+            <button
+              {...stylex.attrs(common.button)}
+              disabled={busy()}
+              onClick={() => ask("unpublish")}
+            >
+              Unpublish
+            </button>
+          </Show>
+          <Show when={role() === "admin"}>
+            <button
+              {...stylex.attrs(common.button, common.primary)}
+              disabled={busy()}
+              onClick={() => ask("publish")}
+            >
+              Publish
+            </button>
+            <button
+              {...stylex.attrs(common.button, common.danger)}
+              aria-label="Delete item"
+              disabled={busy()}
+              onClick={() => void remove()}
+            >
+              Delete
+            </button>
+          </Show>
+        </div>
+      </header>
+      <Show when={review()}>
+        {(review) => (
+          <div
+            class="review-strip"
+            {...stylex.attrs(styles.strip)}
+            data-status={review().status}
+            role="status"
+          >
+            <strong>
+              {review().status === "submitted"
+                ? "In review"
+                : review().status === "approved"
+                  ? "Approved and published"
+                  : "Changes requested"}
+            </strong>
+            <span>Submitted revision {review().content.item.revision}</span>
+            <Show when={dirty() || review().content.item.revision !== draft().revision}>
+              <span>Draft changed. Submit it again to have the changes reviewed.</span>
+            </Show>
+            <Show when={review().feedback}>
+              <p>{review().feedback}</p>
+            </Show>
+          </div>
+        )}
+      </Show>
+      <Show when={error()}>
+        <ErrorAlert message={error()} screen="Shared content: item editor" />
+      </Show>
+      <div {...stylex.attrs(styles.layout)}>
+        <div {...stylex.attrs(common.panel)} inert={busy()}>
+          <label {...stylex.attrs(common.label)}>
+            Name *
+            <input
+              {...stylex.attrs(common.control)}
+              required
+              value={draft().name}
+              onInput={(e) => update({ ...draft(), name: e.currentTarget.value })}
+            />
+          </label>
+          {/* Rows follow field names, which keep their identity when bootstrap reloads. */}
+          <For each={type()?.fields.map((field) => field.name)}>
+            {(name) => {
+              const field = untrack(() => type()!.fields.find((f) => f.name === name)!);
+              return (
+                <FieldInput
+                  path={`item/${name}`}
+                  issues={issues()}
+                  field={field}
+                  value={draft().fields[name]}
+                  pages={p.data.pages}
+                  media={p.data.media}
+                  shared={p.shared}
+                  onMediaUploaded={p.onRefresh}
+                  onChange={(value) => changeField(name, value)}
+                />
+              );
+            }}
+          </For>
+        </div>
+        <aside {...stylex.attrs(styles.side)}>
+          <section {...stylex.attrs(common.panel)} aria-label="Where it is used">
+            <Show
+              when={uses.value()}
+              fallback={
+                <p {...stylex.attrs(common.muted)}>
+                  {uses.error() ? "Could not load the pages that use it." : "Loading…"}
+                </p>
+              }
+            >
+              {(found) => (
+                <>
+                  <h2 {...stylex.attrs(styles.sideHeading)}>Used on {countPages(found())}</h2>
+                  <UsesList uses={found()} onOpenPage={p.onOpenPage} />
+                  <p {...stylex.attrs(common.muted, styles.detail)}>
+                    Your app may also fetch this item by its ID, which is not counted here.
+                  </p>
+                </>
+              )}
+            </Show>
+          </section>
+          <ItemHistory
+            item={draft()}
+            data={p.data}
+            onRestore={({ content }) => {
+              update({
+                ...draft(),
+                name: content.item.name,
+                fields: structuredClone(content.item.fields),
+              });
+              setError("");
+            }}
+          />
+        </aside>
+      </div>
+      <dialog
+        ref={(element) => {
+          dialog = element;
+        }}
+        {...stylex.attrs(common.dialog)}
+        aria-labelledby="item-confirm-heading"
+        onCancel={(e) => {
+          if (busy()) e.preventDefault();
+        }}
+      >
+        <h2 id="item-confirm-heading" {...stylex.attrs(common.heading)}>
+          {verb()} {draft().name}
+          {confirming() === "submit" ? " for review?" : "?"}
+        </h2>
+        <Show
+          when={!uses.loading() && uses.value()}
+          fallback={
+            <p {...stylex.attrs(common.muted)}>
+              {uses.error()
+                ? "Could not check which pages use it."
+                : "Checking which pages use it…"}
+            </p>
+          }
+        >
+          {(found) => (
+            <>
+              <p {...stylex.attrs(common.notice)}>
+                {confirming() === "unpublish"
+                  ? `It disappears from ${countPages(found())} at once. The draft is kept.`
+                  : confirming() === "submit"
+                    ? `Once approved, it changes ${countPages(found())} at once.`
+                    : `It changes ${countPages(found())} at once.`}
+              </p>
+              <UsesList uses={found()} />
+            </>
+          )}
+        </Show>
+        <Show when={dirty() && confirming() !== "unpublish"}>
+          <p {...stylex.attrs(common.muted)}>Unsaved changes will be saved first.</p>
+        </Show>
+        <Show when={error()}>
+          <ErrorAlert message={error()} screen="Shared content: confirm dialog" />
+        </Show>
+        <div {...stylex.attrs(styles.footer)}>
+          <button {...stylex.attrs(common.button)} disabled={busy()} onClick={() => dialog.close()}>
+            Cancel
+          </button>
+          <button
+            {...stylex.attrs(
+              common.button,
+              confirming() === "unpublish" && common.danger,
+              confirming() !== "unpublish" && common.primary,
+            )}
+            disabled={busy() || uses.loading()}
+            onClick={() => void confirmed()}
+          >
+            {busy() ? "Working…" : `${verb()} item`}
+          </button>
+        </div>
+      </dialog>
+    </section>
+  );
+}
+
+function ItemHistory(p: {
+  item: Item;
+  data: Bootstrap;
+  /** Puts an earlier version's content into the unsaved draft. */
+  onRestore: (version: ItemVersion) => void;
+}) {
+  const [entries, setEntries] = createSignal<HistoryEvent[]>();
+  const [version, setVersion] = createSignal<ItemVersion>();
+  const [error, setError] = createSignal("");
+  let dialog!: HTMLDialogElement;
+  const reviewed = () => p.data.item_reviews.find((review) => review.id === p.item.id);
+  // Reload whenever the item is published or reviewed.
+  createEffect(
+    () => ({
+      id: p.item.id,
+      published: p.item.published_revision,
+      review: `${reviewed()?.submission_id} ${reviewed()?.status}`,
+    }),
+    ({ id }) => {
+      setError("");
+      api.itemHistory(id).then(setEntries, (e: Error) => setError(e.message));
+    },
+  );
+  async function view(entry: HistoryEvent) {
+    setError("");
+    try {
+      setVersion(await api.itemVersion(p.item.id, entry.id));
+      dialog.showModal();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load version");
+    }
+  }
+  return (
+    <section {...stylex.attrs(common.panel)} aria-label="History">
+      <h2 {...stylex.attrs(styles.sideHeading)}>History</h2>
+      <Show when={error()}>
+        <ErrorAlert message={error()} screen="Shared content: history" />
+      </Show>
+      <Show when={entries()?.length === 0}>
+        <p {...stylex.attrs(common.muted)}>Not published or reviewed yet.</p>
+      </Show>
+      <ul {...stylex.attrs(styles.list)} aria-label="Item history">
+        <For each={entries()}>
+          {(entry) => (
+            <li {...stylex.attrs(styles.row, styles.sideRow)}>
+              <span>
+                {eventLabel(entry)}
+                <span {...stylex.attrs(styles.detail)}>
+                  Revision {entry.revision} · {entry.by} · {formatTime(entry.at)}
+                </span>
+                <Show when={entry.feedback}>
+                  <span {...stylex.attrs(styles.detail)}>{entry.feedback}</span>
+                </Show>
+              </span>
+              <Show when={entry.event === "published"}>
+                <button
+                  {...stylex.attrs(common.button)}
+                  aria-label={`View revision ${entry.revision} published ${formatTime(entry.at)}`}
+                  onClick={() => void view(entry)}
+                >
+                  View
+                </button>
+              </Show>
+            </li>
+          )}
+        </For>
+      </ul>
+      <dialog
+        ref={(element) => {
+          dialog = element;
+        }}
+        {...stylex.attrs(common.dialog)}
+        aria-labelledby="item-version-heading"
+      >
+        <Show when={version()}>
+          {(v) => (
+            <>
+              <h2 id="item-version-heading" {...stylex.attrs(common.heading)}>
+                {v().content.item.name}
+              </h2>
+              <p {...stylex.attrs(common.muted)}>
+                Revision {v().entry.revision}, published by {v().entry.by}{" "}
+                {formatTime(v().entry.at)}
+              </p>
+              <div {...stylex.attrs(styles.version)}>
+                <FieldValues
+                  fields={v().content.item_type.fields}
+                  values={v().content.item.fields}
+                  media={v().content.media}
+                  links={p.data.pages}
+                  items={p.data.items}
+                />
+              </div>
+              <p {...stylex.attrs(common.notice)}>
+                Restoring copies this version into the draft. Nothing goes live until you save and
+                publish or submit it.
+              </p>
+              <div {...stylex.attrs(styles.footer)}>
+                <button {...stylex.attrs(common.button)} onClick={() => dialog.close()}>
+                  Close
+                </button>
+                <button
+                  {...stylex.attrs(common.button, common.primary)}
+                  onClick={() => {
+                    p.onRestore(v());
+                    dialog.close();
+                  }}
+                >
+                  Restore into draft
+                </button>
+              </div>
+            </>
+          )}
+        </Show>
+      </dialog>
+    </section>
+  );
+}

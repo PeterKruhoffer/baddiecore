@@ -1,0 +1,321 @@
+//! Shared items: typed content outside pages, such as a teacher or site footer.
+//! Pages store only an item's ID, and every read resolves it to the item's live
+//! version, so publishing an item changes each page that uses it at once.
+//! This is the only module that writes `items` and `item_snapshots` rows.
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use mysql::prelude::Queryable;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    ApiError, Field, FieldKind, Fields, Item, ItemId, ItemType, ItemTypeId, Page, Result,
+    db::{Locked, db_error, json, load_all, load_one, parse},
+    definitions::{Definitions, visit_values},
+    media,
+    uses::{self, Source, State},
+};
+
+/// One version of an item as published or submitted, with the type and media
+/// it had then, so later type changes never alter how it reads.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ItemContent {
+    pub item: Item,
+    pub item_type: ItemType,
+    /// Sorted by ID.
+    pub media: Vec<media::Media>,
+}
+
+/// An item in a content response: its live version, or its draft in the editing preview.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PublishedItem {
+    /// Set only in the editing preview, when this version is not live yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unpublished: bool,
+    pub id: ItemId,
+    pub type_id: ItemTypeId,
+    pub name: String,
+    pub fields: Fields,
+    pub revision: i64,
+    /// The definitions of `fields` when the item was published.
+    pub definitions: Vec<Field>,
+    pub media: Vec<media::Media>,
+}
+
+impl From<ItemContent> for PublishedItem {
+    fn from(content: ItemContent) -> Self {
+        Self {
+            // `put_live` sets both revisions equal, so a live version is never marked.
+            unpublished: content.item.published_revision != Some(content.item.revision),
+            id: content.item.id,
+            type_id: content.item.type_id,
+            name: content.item.name,
+            fields: content.item.fields,
+            revision: content.item.revision,
+            definitions: content.item_type.fields,
+            media: content.media,
+        }
+    }
+}
+
+pub(crate) fn require_item(db: &mut impl Queryable, id: &ItemId) -> Result<Item> {
+    load_one(db, "items", id.as_str())
+}
+
+pub(crate) fn require_type(db: &mut impl Queryable, id: &ItemTypeId) -> Result<ItemType> {
+    load_one(db, "item_types", id.as_str())
+}
+
+/// Validates `items` against their stored types, then inserts or updates each
+/// draft. Items saved together may reference each other, and `pages`, which the
+/// caller saves next in the same transaction. Rejects a changed type.
+pub(crate) fn save_items(db: &mut Locked<'_>, items: &[Item], pages: &[Page]) -> Result<()> {
+    let mut types = HashMap::new();
+    for item in items {
+        if !types.contains_key(&item.type_id) {
+            let kind = require_type(db, &item.type_id).map_err(|error| match error.0 {
+                axum::http::StatusCode::NOT_FOUND => {
+                    ApiError::bad(format!("unknown item type {}", item.type_id))
+                }
+                _ => error,
+            })?;
+            types.insert(item.type_id.clone(), kind);
+        }
+    }
+    let mut definitions = Definitions::load_for_items(db, items, &types)?;
+    definitions
+        .pages
+        .extend(pages.iter().map(|page| page.id.to_string()));
+    for item in items {
+        definitions.validate_item(item, &types[&item.type_id])?;
+        let stored: Option<String> = db
+            .exec_first("SELECT type_id FROM items WHERE id=?", (&item.id,))
+            .map_err(db_error)?;
+        let statement = match stored {
+            Some(kind) if item.type_id != kind.as_str() => {
+                return Err(ApiError::bad("an item cannot change type"));
+            }
+            Some(_) => "UPDATE items SET data=?,type_id=? WHERE id=?",
+            None => "INSERT INTO items(data,type_id,id) VALUES(?,?,?)",
+        };
+        db.exec_drop(statement, (json(item)?, &item.type_id, &item.id))
+            .map_err(db_error)?;
+    }
+    // Every row exists now, so references between the items satisfy the foreign key.
+    for item in items {
+        replace_uses(db, State::Draft, item, &types[&item.type_id])?;
+    }
+    Ok(())
+}
+
+/// Checks every stored draft against its type, after definitions changed.
+pub(crate) fn validate_all(db: &mut impl Queryable) -> Result<()> {
+    let items: Vec<Item> = load_all(db, "items")?;
+    let types: HashMap<ItemTypeId, ItemType> = load_all::<ItemType>(db, "item_types")?
+        .into_iter()
+        .map(|kind| (kind.id.clone(), kind))
+        .collect();
+    let definitions = Definitions::load_for_items(db, &items, &types)?;
+    for item in &items {
+        // A foreign key keeps the type of every stored item.
+        let kind = types.get(&item.type_id).ok_or_else(ApiError::not_found)?;
+        definitions
+            .validate_item(item, kind)
+            .map_err(|e| ApiError(e.0, format!("item {}: {}", item.name, e.1)))?;
+    }
+    Ok(())
+}
+
+fn replace_uses(db: &mut Locked<'_>, state: State, item: &Item, kind: &ItemType) -> Result<()> {
+    let mut found = BTreeSet::new();
+    uses::collect(&kind.fields, &item.fields, &mut found);
+    uses::replace(db, Source::Item(&item.id), state, &found)
+}
+
+/// The version that publishing `item` now would put live.
+pub(crate) fn current_content(db: &mut impl Queryable, item: Item) -> Result<ItemContent> {
+    let kind = require_type(db, &item.type_id)?;
+    let types = HashMap::from([(kind.id.clone(), kind.clone())]);
+    let definitions = Definitions::load_for_items(db, std::slice::from_ref(&item), &types)?;
+    definitions.validate_item(&item, &kind)?;
+    let mut media: Vec<media::Media> = definitions.media.into_values().collect();
+    media.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(ItemContent {
+        item,
+        item_type: kind,
+        media,
+    })
+}
+
+/// Makes `content` the item's live version and returns the current draft.
+pub(crate) fn put_live(db: &mut Locked<'_>, content: &mut ItemContent) -> Result<Item> {
+    let revision = Some(content.item.revision);
+    content.item.published_revision = revision;
+    db.exec_drop(
+        "INSERT INTO item_snapshots(item_id,data) VALUES(?,?) ON DUPLICATE KEY UPDATE data=VALUES(data)",
+        (&content.item.id, json(content)?),
+    )
+    .map_err(db_error)?;
+    replace_uses(db, State::Live, &content.item, &content.item_type)?;
+    mark_published(db, &content.item.id, revision)
+}
+
+/// Takes the item off every page and returns its unchanged draft.
+pub(crate) fn take_down(db: &mut Locked<'_>, id: &ItemId) -> Result<Item> {
+    db.exec_drop("DELETE FROM item_snapshots WHERE item_id=?", (id,))
+        .map_err(db_error)?;
+    uses::clear(db, Source::Item(id), State::Live)?;
+    mark_published(db, id, None)
+}
+
+fn mark_published(db: &mut Locked<'_>, id: &ItemId, revision: Option<i64>) -> Result<Item> {
+    let mut draft = require_item(db, id)?;
+    draft.published_revision = revision;
+    db.exec_drop("UPDATE items SET data=? WHERE id=?", (json(&draft)?, id))
+        .map_err(db_error)?;
+    Ok(draft)
+}
+
+/// Deletes an item that nothing uses, with its live version, review and history.
+pub(crate) fn delete(db: &mut Locked<'_>, id: &ItemId) -> Result<()> {
+    require_item(db, id)?;
+    let users = uses::users(db, id)?;
+    if !users.is_empty() {
+        return Err(ApiError::conflict(format!(
+            "item is still used by {}",
+            users.join(", ")
+        )));
+    }
+    uses::clear_all(db, Source::Item(id))?;
+    db.exec_drop("DELETE FROM items WHERE id=?", (id,))
+        .map_err(db_error)
+}
+
+/// Which version of each item a reader sees.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum View {
+    Live,
+    /// Current drafts, for the editing preview only.
+    Draft,
+}
+
+/// The items `view` shows whose `column` of the `items` table is one of `values`.
+fn load_contents(
+    db: &mut impl Queryable,
+    view: View,
+    column: &str,
+    values: Vec<String>,
+) -> Result<Vec<ItemContent>> {
+    if values.is_empty() {
+        return Ok(Vec::new());
+    }
+    let marks = vec!["?"; values.len()].join(",");
+    match view {
+        View::Live => {
+            let rows: Vec<String> = db
+                .exec(
+                    format!(
+                        "SELECT s.data FROM item_snapshots s JOIN items i ON i.id=s.item_id WHERE i.{column} IN ({marks})"
+                    ),
+                    values,
+                )
+                .map_err(db_error)?;
+            rows.iter().map(|row| parse(row)).collect()
+        }
+        View::Draft => {
+            let rows: Vec<(String, String)> = db
+                .exec(
+                    format!(
+                        "SELECT i.data,t.data FROM items i JOIN item_types t ON t.id=i.type_id WHERE i.{column} IN ({marks})"
+                    ),
+                    values,
+                )
+                .map_err(db_error)?;
+            let mut contents = Vec::new();
+            for (item, kind) in rows {
+                let (item, item_type): (Item, ItemType) = (parse(&item)?, parse(&kind)?);
+                let used: BTreeSet<_> = media::referenced_values(&item_type.fields, &item.fields)
+                    .into_iter()
+                    .collect();
+                let mut media = Vec::new();
+                for id in used {
+                    media.extend(media::find(db, &id)?);
+                }
+                contents.push(ItemContent {
+                    item,
+                    item_type,
+                    media,
+                });
+            }
+            Ok(contents)
+        }
+    }
+}
+
+/// The items of `types` that `view` shows, or of every type when it is empty.
+pub(crate) fn of_types(
+    db: &mut impl Queryable,
+    view: View,
+    types: &[ItemTypeId],
+) -> Result<Vec<PublishedItem>> {
+    let types = if types.is_empty() {
+        db.query("SELECT id FROM item_types").map_err(db_error)?
+    } else {
+        types.iter().map(ToString::to_string).collect()
+    };
+    let contents = load_contents(db, view, "type_id", types)?;
+    Ok(contents.into_iter().map(PublishedItem::from).collect())
+}
+
+/// One item as `view` shows it.
+pub(crate) fn find(
+    db: &mut impl Queryable,
+    view: View,
+    id: String,
+) -> Result<Option<PublishedItem>> {
+    let contents = load_contents(db, view, "id", vec![id])?;
+    Ok(contents.into_iter().next().map(PublishedItem::from))
+}
+
+/// The items among `ids` that `view` shows and every such item those reach,
+/// sorted by ID. Reads one batch per level and each item once, so cycles end.
+/// Call it in the transaction that read the referencing content, so both are
+/// from one moment.
+pub(crate) fn resolve(
+    db: &mut impl Queryable,
+    view: View,
+    ids: BTreeSet<String>,
+) -> Result<Vec<PublishedItem>> {
+    let mut found = BTreeMap::new();
+    let mut seen = ids.clone();
+    let mut next = ids;
+    while !next.is_empty() {
+        let contents = load_contents(db, view, "id", next.into_iter().collect())?;
+        next = BTreeSet::new();
+        for content in contents {
+            let mut references = BTreeSet::new();
+            uses::collect(
+                &content.item_type.fields,
+                &content.item.fields,
+                &mut references,
+            );
+            next.extend(references.into_iter().filter(|id| seen.insert(id.clone())));
+            found.insert(content.item.id.to_string(), content.into());
+        }
+    }
+    Ok(found.into_values().collect())
+}
+
+/// The page IDs that `items` link to in their page fields.
+pub(crate) fn linked_pages(items: &[PublishedItem]) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for item in items {
+        visit_values(&item.definitions, &item.fields, &mut |field, value| {
+            if field.kind == FieldKind::Page
+                && let Some(id) = value.as_str().filter(|id| !id.is_empty())
+            {
+                found.insert(id.to_owned());
+            }
+        });
+    }
+    found
+}

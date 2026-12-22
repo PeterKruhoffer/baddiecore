@@ -1,18 +1,19 @@
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
-import type { Bootstrap, Page, Review } from "../types";
+import type { Bootstrap, Page } from "../types";
 import { api, mediaUrl } from "../lib/api";
 import { createRequest } from "../lib/resource";
 import { formatTime, timeZone } from "../lib/time";
-import { ReviewOverview } from "./ReviewOverview";
+import { type AnyReview, ReviewOverview, submitted } from "./ReviewOverview";
 import { Icon } from "./Icon";
 
-function Cover(p: { page: Page }) {
+/** The page's social image. A shared item has none and shows its icon. */
+function Cover(p: { page?: Page }) {
   return (
     <Show
-      when={p.page.seo.image}
+      when={p.page?.seo.image}
       fallback={
         <span class="cover">
-          <Icon name="pages" />
+          <Icon name={p.page ? "pages" : "shared"} />
         </span>
       }
     >
@@ -24,6 +25,7 @@ function Cover(p: { page: Page }) {
 export function WorkQueue(p: {
   data: Bootstrap;
   onChoose: (id: string) => void;
+  onChooseItem: (id: string) => void;
   onWebhooks: () => void;
   onRefresh: () => Promise<void>;
   onCreate: () => void;
@@ -35,11 +37,13 @@ export function WorkQueue(p: {
   const failures = createMemo(
     () => log.value()?.deliveries.filter((d) => d.error && !d.delivered_at) ?? [],
   );
-  const waiting = createMemo(() => p.data.reviews.filter((r) => r.status === "submitted"));
+  const pageReviews = createMemo(() => p.data.reviews.filter((r) => r.status === "submitted"));
+  const itemReviews = createMemo(() => p.data.item_reviews.filter((r) => r.status === "submitted"));
+  const waiting = createMemo((): AnyReview[] => [...pageReviews(), ...itemReviews()]);
   const scheduled = () => [...p.data.schedules].sort((a, b) => a.publish_at - b.publish_at);
   const page = (id: string) => p.data.pages.find((item) => item.id === id);
   const drafts = createMemo(() => {
-    const submitted = new Map(waiting().map((r) => [r.id, r.content.page.revision]));
+    const submitted = new Map(pageReviews().map((r) => [r.id, r.content.page.revision]));
     const planned = new Map(p.data.schedules.map((s) => [s.page_id, s.revision]));
     return p.data.pages.filter(
       (item) =>
@@ -48,15 +52,23 @@ export function WorkQueue(p: {
         planned.get(item.id) !== item.revision,
     );
   });
+  const itemDrafts = createMemo(() => {
+    const submitted = new Map(itemReviews().map((r) => [r.id, r.content.item.revision]));
+    return p.data.items.filter(
+      (item) =>
+        item.revision !== item.published_revision && submitted.get(item.id) !== item.revision,
+    );
+  });
+  const draftCount = () => drafts().length + itemDrafts().length;
   const [filter, setFilter] = createSignal("All tasks");
-  const [review, setReview] = createSignal<Review>();
+  const [review, setReview] = createSignal<AnyReview>();
   const [error, setError] = createSignal("");
   let dialog!: HTMLDialogElement;
-  const total = () => drafts().length + waiting().length + failures().length;
+  const total = () => draftCount() + waiting().length + failures().length;
   const tabs = [
     { name: "All tasks", count: total },
     { name: "Reviews", count: () => waiting().length },
-    { name: "Drafts", count: () => drafts().length },
+    { name: "Drafts", count: draftCount },
     { name: "Alerts", count: () => failures().length },
   ];
   const show = (name: string) => filter() === "All tasks" || filter() === name;
@@ -168,11 +180,11 @@ export function WorkQueue(p: {
                       dialog.showModal();
                     }}
                   >
-                    <Cover page={r.content.page} />
+                    <Cover page={"page" in r.content ? r.content.page : undefined} />
                     <span>
-                      <strong>{r.content.page.title}</strong>
+                      <strong>{submitted(r).title}</strong>
                       <small>
-                        {r.content.page.slug} · {r.submitted_by}
+                        {submitted(r).detail} · {r.submitted_by}
                       </small>
                     </span>
                     <b>
@@ -183,10 +195,10 @@ export function WorkQueue(p: {
               </For>
             </div>
           </Show>
-          <Show when={show("Drafts") && drafts().length}>
+          <Show when={show("Drafts") && draftCount()}>
             <h2>
               <i class="gold" />
-              Drafts in progress <small>{drafts().length}</small>
+              Drafts in progress <small>{draftCount()}</small>
             </h2>
             <div class="task-list">
               <For each={drafts()}>
@@ -198,6 +210,28 @@ export function WorkQueue(p: {
                       <small>
                         {item.slug} ·{" "}
                         {p.data.reviews.some(
+                          (r) => r.id === item.id && r.status === "changes_requested",
+                        )
+                          ? "Changes requested"
+                          : `Rev. ${item.revision}`}
+                      </small>
+                    </span>
+                    <b>
+                      Edit <Icon name="arrow" />
+                    </b>
+                  </button>
+                )}
+              </For>
+              <For each={itemDrafts()}>
+                {(item) => (
+                  <button class="task" onClick={() => p.onChooseItem(item.id)}>
+                    <Cover />
+                    <span>
+                      <strong>{item.name}</strong>
+                      <small>
+                        Shared{" "}
+                        {p.data.item_types.find((t) => t.id === item.type_id)?.name.toLowerCase()} ·{" "}
+                        {p.data.item_reviews.some(
                           (r) => r.id === item.id && r.status === "changes_requested",
                         )
                           ? "Changes requested"
@@ -295,8 +329,10 @@ export function WorkQueue(p: {
               single
               reviews={[r()]}
               pages={p.data.pages}
+              items={p.data.items}
               role={p.data.access.role}
               onOpen={p.onChoose}
+              onOpenItem={p.onChooseItem}
               onRefresh={async () => {
                 dialog.close();
                 await p.onRefresh();

@@ -1,12 +1,16 @@
 import type {
+  ComponentDef,
   Field,
   FieldKind,
   FieldValue,
   Fields,
+  Item,
+  ItemType,
   Page,
   PageLink,
   RichTextFeature,
   RichTextIcon,
+  Template,
 } from "../types";
 import { defaultRichTextFeatures } from "./richtext";
 
@@ -15,14 +19,20 @@ export const text = (value: FieldValue | undefined) => (typeof value === "string
 
 /** The items of a group field, or none. */
 export const items = (value: FieldValue | undefined): Fields[] =>
-  Array.isArray(value) ? value : [];
+  Array.isArray(value) ? value.filter((item) => typeof item !== "string") : [];
 
-/** Starting values for a new block or group item: empty strings, false and no items. */
+/** The shared items that an item or items field names, in order. */
+export function itemIds(value: FieldValue | undefined): string[] {
+  if (Array.isArray(value)) return value.filter((item) => typeof item === "string");
+  return typeof value === "string" && value ? [value] : [];
+}
+
+/** Starting values for a new block, shared item or group item: empty strings, false and empty lists. */
 export function emptyFields(fields: Field[]): Fields {
   const values: Fields = {};
   for (const field of fields) {
     if (field.kind === "boolean") values[field.name] = false;
-    else if (field.kind === "group") values[field.name] = [];
+    else if (field.kind === "group" || field.kind === "items") values[field.name] = [];
     else if (field.kind !== "number") values[field.name] = "";
   }
   return values;
@@ -91,6 +101,46 @@ export function setField(values: Fields, path: string, value: FieldValue | undef
   else copy[name] = value;
   return copy;
 }
+
+/** The fields of a shared item that an app can edit on the page, and its name as `name`. */
+export const itemPageFields = (item: Item, type: ItemType): Record<string, PageField> => ({
+  name: { kind: "text", label: "Name", value: item.name, features: [], icons: [] },
+  ...pageFields(type.fields, item.fields),
+});
+
+/** `item` with the field at `path` changed, where `name` is its name unless the type has such a field. */
+export const setItemField = (item: Item, type: ItemType, path: string, value: string): Item =>
+  path === "name" && !type.fields.some((f) => f.name === "name")
+    ? { ...item, name: value }
+    : { ...item, fields: setField(item.fields, path, value) };
+
+/** The shared items that `values` name directly, group items included. */
+export const usedItems = (fields: Field[], values: Fields): string[] =>
+  fields.flatMap((field) => {
+    const value = values[field.name];
+    if (field.kind === "item" || field.kind === "items") return itemIds(value);
+    if (field.kind === "group")
+      return items(value).flatMap((item) => usedItems(field.fields ?? [], item));
+    return [];
+  });
+
+/** The shared items that a page's draft names directly, each once. */
+export const pageItems = (page: Page, templates: Template[], components: ComponentDef[]) => [
+  ...new Set([
+    ...usedItems(templates.find((t) => t.id === page.template_id)?.fields ?? [], page.fields ?? {}),
+    ...page.blocks.flatMap((block) =>
+      usedItems(components.find((c) => c.id === block.component_id)?.fields ?? [], block.fields),
+    ),
+  ]),
+];
+
+/** What readers see of an item: this draft, an older version, or nothing. */
+export const itemStatus = (item: Pick<Item, "revision" | "published_revision">) =>
+  item.published_revision === null
+    ? ({ key: "never", label: "Not live" } as const)
+    : item.published_revision === item.revision
+      ? ({ key: "published", label: "Live" } as const)
+      : ({ key: "draft", label: "Live, newer draft" } as const);
 
 /** Draft pages as links, for previews in the editor where nothing is published yet. */
 export const draftLinks = (pages: Page[]): PageLink[] =>

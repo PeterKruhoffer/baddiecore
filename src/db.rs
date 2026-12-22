@@ -21,7 +21,9 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use serde::Serialize;
 
-use crate::{ApiError, Component, ComponentId, Page, PageId, Result, Template, TemplateId};
+use crate::{
+    ApiError, Component, ComponentId, Item, ItemType, Page, PageId, Result, Template, TemplateId,
+};
 
 /// Limit on editorial jobs per Database.
 const EDITORIAL_JOBS: usize = 16;
@@ -130,20 +132,18 @@ impl Database {
         T: Send + 'static,
         F: FnOnce(&mut Transaction<'_>) -> Result<T> + Send + 'static,
     {
-        self.job(slot(&self.editorial)?, move |conn| {
-            let mut tx = conn
-                .start_transaction(
-                    TxOpts::default()
-                        .set_isolation_level(Some(IsolationLevel::RepeatableRead))
-                        .set_with_consistent_snapshot(true)
-                        .set_access_mode(Some(AccessMode::ReadOnly)),
-                )
-                .map_err(db_error)?;
-            let result = f(&mut tx)?;
-            tx.commit().map_err(db_error)?;
-            Ok(result)
-        })
-        .await
+        self.job(slot(&self.editorial)?, move |conn| in_snapshot(conn, f))
+            .await
+    }
+
+    /// Public reads that need several queries to agree on one moment.
+    pub(crate) async fn read_snapshot<T, F>(&self, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Transaction<'_>) -> Result<T> + Send + 'static,
+    {
+        self.job(slot(&self.public)?, move |conn| in_snapshot(conn, f))
+            .await
     }
 
     /// Editorial work that must not wait on, or hold, the `cms_lock` row.
@@ -207,6 +207,24 @@ impl Database {
             )
         })?
     }
+}
+
+/// Runs `f` in a read-only transaction that sees one consistent snapshot.
+fn in_snapshot<T>(
+    conn: &mut PooledConn,
+    f: impl FnOnce(&mut Transaction<'_>) -> Result<T>,
+) -> Result<T> {
+    let mut tx = conn
+        .start_transaction(
+            TxOpts::default()
+                .set_isolation_level(Some(IsolationLevel::RepeatableRead))
+                .set_with_consistent_snapshot(true)
+                .set_access_mode(Some(AccessMode::ReadOnly)),
+        )
+        .map_err(db_error)?;
+    let result = f(&mut tx)?;
+    tx.commit().map_err(db_error)?;
+    Ok(result)
 }
 
 /// Checks out a connection, pinging it unless it was checked out within
@@ -320,10 +338,13 @@ fn locked<T>(
     Ok(result)
 }
 
+#[derive(Default)]
 pub(crate) struct StoredData {
     pub(crate) pages: Vec<Page>,
     pub(crate) templates: Vec<Template>,
     pub(crate) components: Vec<Component>,
+    pub(crate) item_types: Vec<ItemType>,
+    pub(crate) items: Vec<Item>,
 }
 
 /// Schema changes, applied in order at startup. Version N is entry N-1.
@@ -365,6 +386,18 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS agent_tokens(id CHAR(36) PRIMARY KEY, token_hash CHAR(64) NOT NULL UNIQUE, member_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, name VARCHAR(255) NOT NULL, personal BOOLEAN NOT NULL, can_write BOOLEAN NOT NULL, created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL, last_used_at BIGINT NULL, INDEX(member_id), INDEX(expires_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
     // 20: browser sign-ins approved but not yet collected by the app, each for one minute.
     "CREATE TABLE IF NOT EXISTS agent_codes(code_hash CHAR(64) PRIMARY KEY, member_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, name VARCHAR(255) NOT NULL, client_hash CHAR(64) NOT NULL, redirect_uri TEXT NOT NULL, challenge VARCHAR(255) NOT NULL, can_write BOOLEAN NOT NULL, expires_at BIGINT NOT NULL, INDEX(member_id), INDEX(expires_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+    // 21: definitions of shared items, such as category or teacher.
+    "CREATE TABLE IF NOT EXISTS item_types(id VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY, data LONGTEXT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+    // 22: drafts of shared items. An item keeps its type for life.
+    "CREATE TABLE IF NOT EXISTS items(id VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY, type_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, data LONGTEXT NOT NULL, FOREIGN KEY(type_id) REFERENCES item_types(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+    // 23: the live version of each published item, with its type and media as published.
+    "CREATE TABLE IF NOT EXISTS item_snapshots(item_id VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY, data LONGTEXT NOT NULL, FOREIGN KEY(item_id) REFERENCES items(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+    // 24: the latest review of each item, as `reviews` holds for pages.
+    "CREATE TABLE IF NOT EXISTS item_reviews(id VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY, data LONGTEXT NOT NULL, FOREIGN KEY(id) REFERENCES items(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+    // 25: every publication and review event per item, as `page_history` holds for pages.
+    "CREATE TABLE IF NOT EXISTS item_history(id BIGINT AUTO_INCREMENT PRIMARY KEY, item_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, data LONGTEXT NOT NULL, content LONGTEXT NULL, INDEX(item_id, id), FOREIGN KEY(item_id) REFERENCES items(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+    // 26: which page or item directly references each item, per stored version of the source. See uses.
+    "CREATE TABLE IF NOT EXISTS item_uses(item_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, source_kind VARCHAR(8) COLLATE utf8mb4_bin NOT NULL, source_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, state VARCHAR(8) COLLATE utf8mb4_bin NOT NULL, PRIMARY KEY(source_kind, source_id, state, item_id), INDEX(item_id, state), FOREIGN KEY(item_id) REFERENCES items(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
 ];
 
 pub(crate) fn migrate(db: &Pool) -> Result<()> {
@@ -399,13 +432,17 @@ pub(crate) fn migrate(db: &Pool) -> Result<()> {
     tx.commit().map_err(db_error)
 }
 
-pub(crate) fn load_data(db: &mut impl Queryable, pages: bool) -> Result<StoredData> {
+/// Every definition, and the page and item drafts too when `content` is set.
+pub(crate) fn load_data(db: &mut impl Queryable, content: bool) -> Result<StoredData> {
+    let (pages, items) = if content {
+        (load_all(db, "pages")?, load_all(db, "items")?)
+    } else {
+        Default::default()
+    };
     Ok(StoredData {
-        pages: if pages {
-            load_all(db, "pages")?
-        } else {
-            Vec::new()
-        },
+        pages,
+        items,
+        item_types: load_all(db, "item_types")?,
         templates: load_all(db, "templates")?,
         components: load_all(db, "components")?,
     })

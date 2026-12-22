@@ -170,7 +170,7 @@ export function Webhooks() {
                           <span>
                             <span {...stylex.attrs(styles.event)}>{d.payload.event}</span>{" "}
                             <span {...stylex.attrs(styles.paths)}>
-                              {d.payload.paths.join(", ")}
+                              {d.payload.paths.join(", ") || d.payload.item_id}
                             </span>
                           </span>
                           <span {...stylex.attrs(d.error !== null && styles.failed)}>

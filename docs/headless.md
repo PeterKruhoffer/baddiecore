@@ -20,7 +20,7 @@ curl --fail --silent --show-error "$CMS_URL/api/headless/content?slug=%2Fabout" 
   -H "Authorization: Bearer $BADDIE_CONTENT_API_KEY"
 ```
 
-`GET /api/headless/pages` lists published `{id, title, slug, template_id, revision, fields}` records ordered by published path. Use it to discover routes or build navigation; `fields` holds the page fields described below, such as a nav title or sort order. `GET /api/headless/content?slug=/about` returns `{page, template, components, media, links}` from the published snapshot. The page contains ordered blocks with `id`, `component_id`, `region`, and `fields`. Render regions in `template.regions` order and preserve block order within each region. Resolve each block's definition through `component_id`. A `media` field holds a media ID, or is empty; find its `{id, filename, content_type, size, alt}` in `media` and load the image from the public `GET /media/{id}`, which needs no key and may be cached forever. A `page` field holds a page ID; find its current `{id, slug, title}` in `links`, which lists only targets that are published now, and render it as text when it is missing. `page.seo` holds `{title, description, image}` for your own `<head>`; an empty title means use `page.title`, and `image` is a media ID found in `media`. Unpublished paths return 404. Draft changes and definition updates stay invisible until publication. See [CONTRACT.md](../CONTRACT.md#headless-integration) for the API contract.
+`GET /api/headless/pages` lists published `{id, title, slug, template_id, revision, fields}` records ordered by published path. Use it to discover routes or build navigation; `fields` holds the page fields described below, such as a nav title or sort order. `GET /api/headless/content?slug=/about` returns `{page, template, components, media, links, items}` from the published snapshot. The page contains ordered blocks with `id`, `component_id`, `region`, and `fields`. Render regions in `template.regions` order and preserve block order within each region. Resolve each block's definition through `component_id`. A `media` field holds a media ID, or is empty; find its `{id, filename, content_type, size, alt}` in `media` and load the image from the public `GET /media/{id}`, which needs no key and may be cached forever. A `page` field holds a page ID; find its current `{id, slug, title}` in `links`, which lists only targets that are published now, and render it as text when it is missing. `page.seo` holds `{title, description, image}` for your own `<head>`; an empty title means use `page.title`, and `image` is a media ID found in `media`. Unpublished paths return 404. Draft changes and definition updates stay invisible until publication. See [CONTRACT.md](../CONTRACT.md#headless-integration) for the API contract.
 
 ## List pages by their page fields
 
@@ -54,6 +54,28 @@ curl --fail --silent --show-error --get "$CMS_URL/api/headless/query" \
 
 `parent` keeps direct children and `under` keeps descendants at any depth. `template` and `field.<name>` filters may repeat to allow several values; different parameters must all match. Add `.gt`, `.gte`, `.lt` or `.lte` to a field name for ranges, which suits numbers and `YYYY-MM-DD` dates. `sort` takes `title`, `slug` or `field.<name>`, comma-separated, with `-` for descending; unset values sort last. `fields` picks which page fields to return. `limit` (up to 100, default 20) and `offset` page through `total` matches. Media and page links named by the returned fields come back in `media` and `links`, as in Content. A page that leaves a field unset, or whose template lacks it, counts as an empty value or `false`, so `field.hide_in_nav=false` also keeps pages without that field. The [contract](../CONTRACT.md#headless-integration) lists every rule.
 
+## Use shared items
+
+Shared items are content that lives outside pages, such as teachers, locations, categories or a site footer. Administrators define item types under System → Item types; editors write the items under **Shared content**. A field of kind `item` holds one item ID and a field of kind `items` holds an ordered list of them.
+
+Content carries every live item the page reaches in `items`, including items that other items reference. Each has `{id, type_id, name, fields, revision, definitions, media}`. Look up the IDs from a field in that list, and leave out any that are missing: those items are not live. `definitions` holds the field definitions the item was published with. Publishing an item changes all pages that use it at once, without publishing the pages again.
+
+Listings filter by item ID, which gives you category and location pages:
+
+```sh
+curl --fail --silent --show-error --get "$CMS_URL/api/headless/query" \
+  --data-urlencode "under=/news" \
+  --data-urlencode "field.category=employment-law-91d7f620" \
+  -H "Authorization: Bearer $BADDIE_CONTENT_API_KEY"
+```
+
+Load content that belongs to the whole site by ID, and list items by type:
+
+- `GET /api/headless/items/{id}` returns `{item, related, links}`, or 404 when the item is not live. Use it for a header or footer.
+- `GET /api/headless/items?type=teacher&sort=name` lists items with the same `field.<name>` filters, `sort`, `fields`, `limit` and `offset` as the page query.
+
+`related` holds the live items that the returned ones reference.
+
 ## Preview drafts in your app
 
 Editors choose **Preview in app** in the page editor. The CMS saves pending edits and issues a token that lets your app read that page's current draft for one hour. Set `BADDIE_PREVIEW_URL` to your app's preview route, such as `https://app.example/api/preview`, and the editor gets an **Open preview** link to it with `token` and `slug` query parameters added. Without it, the editor sees the token to paste into your app. Preview needs `BADDIE_CONTENT_API_KEY`.
@@ -66,7 +88,7 @@ curl --fail --silent --show-error --get "$CMS_URL/api/headless/preview" \
   -H "Authorization: Bearer $BADDIE_CONTENT_API_KEY"
 ```
 
-The response is the same Content JSON as `/api/headless/content`, built from the saved draft the way publishing will build it, with hidden blocks left out and `links` pointing at the current publications of linked pages. Fetching again with the same token shows later saves. Expired or altered tokens return 403. A token alone reads nothing: the request also needs the content key, so a token that leaks through browser history or a shared link is useless without your app's server. Each token names one page and cannot be revoked early, except by rotating the content key, which revokes all of them. Keep preview responses out of shared caches, and show editors that they are looking at a draft. A frontend framework's draft mode, such as Next.js `draftMode()`, can hold the token in a cookie while the editor browses.
+The response is the same Content JSON as `/api/headless/content`, built from the saved draft the way publishing will build it, with hidden blocks left out and `links` pointing at the current publications of linked pages. Fetching again with the same token shows later saves. Expired or altered tokens return 403. A token alone reads nothing: the request also needs the content key, so a token that leaks through browser history or a shared link is useless without your app's server. Each token names one page and cannot be revoked early, except by rotating the content key, which revokes all of them. Shared items appear as they are live, because a link you share should show what publishing this page would give. Keep preview responses out of shared caches, and show editors that they are looking at a draft. A frontend framework's draft mode, such as Next.js `draftMode()`, can hold the token in a cookie while the editor browses.
 
 ## Edit on the page
 
@@ -93,8 +115,8 @@ The [`kit`](../kit) folder holds the bridge and thin adapters. Install it into y
 | `@baddiecore/kit/server` | `fetchPreview({cmsUrl, key, token})` returns the draft, or null for an invalid or expired token. `previewHeaders(cmsUrl)` returns the framing and cache headers. Server code only. |
 | `@baddiecore/kit/rich-text` | `richTextHtml(value, {icons})` turns a rich-text field into HTML with all text escaped. |
 | `@baddiecore/kit/fields` | `text`, `richText`, `image`, `items` and `blockAttributes`: plain functions to build your own components with, in any framework. |
-| `@baddiecore/kit/react` | `<BaddieBlock>`, `<BaddieBridge>`, `<Text>`, `<RichText>` and `<Image>` for Next.js and TanStack Start. |
-| `@baddiecore/kit/<name>.astro` | The same five components for Astro, one file each, such as `@baddiecore/kit/Text.astro`. |
+| `@baddiecore/kit/react` | `<BaddieBlock>`, `<BaddieBridge>`, `<SharedItem>`, `<Text>`, `<RichText>` and `<Image>` for Next.js and TanStack Start. |
+| `@baddiecore/kit/<name>.astro` | The same six components for Astro, one file each, such as `@baddiecore/kit/Text.astro`. |
 | `@baddiecore/kit/bridge` | `startBridge({cmsOrigin})` for any other framework. Bundle it with your app: it loads the rich-text editor (Tiptap) as a separate file, and only on preview pages. |
 
 Each reference app in [`examples`](../examples) is a preview route plus a `Blocks` component that renders regions in order and wraps each block:
@@ -161,6 +183,8 @@ The components above are thin wrappers around the functions in `@baddiecore/kit/
 | `image(block, field, {media, cmsUrl})` | `{src, alt, attributes}`; `src` is undefined while no image is chosen |
 | `items(block, field)` | A group's items, each usable as a `block` above |
 | `blockAttributes(block)` | The attributes for a block's root element, instead of `BaddieBlock`'s `div` |
+| `sharedItems(block, field, content.items)` | The live shared items a field names, each usable as a `block` above, with `id` and `media` |
+| `sharedItemAttributes(item)` | The attributes for the element that shows a shared item, instead of `SharedItem`'s `div` |
 
 For example, a picture that uses Next.js image optimization, with the CMS host allowed in `images.remotePatterns`:
 
@@ -177,6 +201,25 @@ function Photo({ block, field, media, cmsUrl }) {
 
 Or a heading in Svelte: `<h1 {...title.attributes}>{title.value}</h1>`, with `title` from `text(block, "title")`.
 
+### Edit shared items on the page
+
+Wrap each shared item in `SharedItem`, and show its fields with the same components as a block's. The field `name` is the item's name:
+
+```jsx
+{sharedItems(block, "teachers", content.items).map((teacher) => (
+  <SharedItem key={teacher.id} item={teacher}>
+    <Text as="h3" block={teacher} field="name" />
+    <Text as="p" block={teacher} field="job_title" />
+  </SharedItem>
+))}
+```
+
+`SharedItem` is a `div` with `data-baddie-item="<item id>"`. Put that attribute on your own element if the `div` is in the way. It also works outside every block, such as in a footer.
+
+Edits save to the item's own draft, and a toolbar tells the editor that the content is shared. Publishing the page does not publish the item.
+
+The editor opens your preview route with a token that shows item drafts, marked `unpublished: true` when they differ from what is live. If your app loads items separately, such as a footer, pass that token on: `GET /api/headless/items/{id}?token=<token>`. Otherwise editors see the live footer and not their changes to it.
+
 ## Rich text
 
 A rich-text field holds a JSON document, or plain text if it was last saved before the field was rich text. Do not print the value as it is. `RichText` and `richText` above handle both and accept only site paths and http(s) links. For rich text outside a block, such as a page field, call `richTextHtml(value)` from `@baddiecore/kit/rich-text`.
@@ -185,7 +228,7 @@ See [rich-text configuration](editing.md#configure-rich-text) for the document f
 
 ## Refresh your app when content changes
 
-Set `BADDIE_WEBHOOK_URL` to an endpoint in your app and `BADDIE_WEBHOOK_SECRET` to a random value of at least 32 characters, such as `openssl rand -hex 32`, on the CMS, and give the same secret to your app. Set both or neither. The CMS then POSTs JSON whenever a page's live content changes: on publish, approval, scheduled publication, unpublishing a page or a block, and deleting a published page.
+Set `BADDIE_WEBHOOK_URL` to an endpoint in your app and `BADDIE_WEBHOOK_SECRET` to a random value of at least 32 characters, such as `openssl rand -hex 32`, on the CMS, and give the same secret to your app. Set both or neither. The CMS then POSTs JSON whenever a page's live content changes: on publish, approval, scheduled publication, unpublishing a page or a block, and deleting a published page. It also does so when a shared item is published, unpublished or deleted while live.
 
 ```json
 {
@@ -200,6 +243,8 @@ Set `BADDIE_WEBHOOK_URL` to an endpoint in your app and `BADDIE_WEBHOOK_SECRET` 
 ```
 
 `event` is `page.published`, `page.unpublished` or `block.unpublished`; the last adds `block_id`. `paths` lists every path whose content changed, including the old path after a move and any aliases, so purge or rebuild each of them. After unpublishing, `slug` and `revision` are null.
+
+Shared items send `item.published` and `item.unpublished` with `item_id` instead of `page_id`. `paths` then lists the live pages that use the item. The CMS cannot know which of your listings or layouts show it, so refresh those on every item event, for example by tagging their cache entries with the item type.
 
 Verify every request before acting on it. The signature is HMAC-SHA256 of `{timestamp}.{body}` with your secret, sent as `X-Baddiecore-Signature: sha256=<hex>` next to `X-Baddiecore-Timestamp`. Hash the raw body bytes before parsing them, and reject old timestamps to stop replays:
 

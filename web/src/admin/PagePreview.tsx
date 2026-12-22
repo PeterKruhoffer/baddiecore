@@ -3,7 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import { common } from "../common.stylex";
 import { BlockRenderer, blocksInTemplateOrder } from "../components/Renderer";
 import { draftLinks } from "../lib/fields";
-import type { ComponentDef, Media, Page, Template } from "../types";
+import type { ComponentDef, Item, Media, Page, Template } from "../types";
 
 const styles = stylex.create({
   hidden: { display: "none" },
@@ -41,6 +41,7 @@ export function PagePreview(p: {
   pages: Page[];
   components: ComponentDef[];
   media: Media[];
+  items: Item[];
   selected?: string;
   onSelect: (id: string) => void;
   visible: boolean;
@@ -80,6 +81,7 @@ export function PagePreview(p: {
                       definition={d()}
                       media={p.media}
                       links={draftLinks(p.pages)}
+                      items={p.items}
                     />
                   </div>
                 )}

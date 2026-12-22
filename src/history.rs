@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     ApiError, AppState, Content, Json, PageId, Result, SitePath, auth,
     db::{Locked, db_error, json, parse, require_page},
-    pages, path_id, schedule,
+    items, pages, path_id, schedule,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -142,9 +142,9 @@ pub(super) async fn version(
             let mut entry: Entry = parse(&data)?;
             entry.id = entry_id;
             access.page(&entry.slug)?;
-            // Like public reads, page links resolve to today's publications.
+            // Like public reads, items and page links resolve to today's publications.
             let mut content: Content = parse(&content)?;
-            content.links = pages::links(db, &content)?;
+            pages::resolve(db, items::View::Live, &mut content)?;
             Ok(Json(Version { entry, content }))
         })
         .await

@@ -1,11 +1,12 @@
 //! Portable zip packages of page drafts, for moving content between installations.
 //!
-//! A package uses the same layout as a `pull` export: `pages/`, plus the `templates/` and
-//! `components/` those pages use. Installing merges pages as drafts and only adds definitions
-//! the target lacks; existing definitions stay under Git's control.
+//! A package uses the same layout as a `pull` export: `pages/`, the `items/` those pages
+//! reach, and the `templates/`, `components/` and `item-types/` they all use. Installing
+//! merges pages and items as drafts and only adds definitions the target lacks; existing
+//! definitions stay under Git's control.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashMap, HashSet},
     io::{Cursor, Read, Write},
 };
 
@@ -20,12 +21,12 @@ use serde::Deserialize;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 use crate::{
-    ApiError, AppState, ComponentId, Json, Result, SitePath, auth,
-    db::load_data,
+    ApiError, AppState, ComponentId, Field, Json, Result, SitePath, auth,
+    db::{StoredData, load_data},
     serialization::{
         self, DefinitionPolicy, Items, MAX_FILE_SIZE, Merged, export_files, export_path,
     },
-    workflow,
+    uses, workflow,
 };
 
 const MAX_ENTRIES: usize = 10_000;
@@ -74,6 +75,11 @@ pub(crate) async fn export(
                 .collect();
             data.components
                 .retain(|c| components.contains(c.id.as_str()));
+            // Items that no page references, such as a footer, belong to the whole site.
+            if path != SitePath::root() {
+                keep_reached_items(&mut data);
+            }
+            keep_used_types(&mut data);
             Ok(data)
         })
         .await?;
@@ -81,8 +87,7 @@ pub(crate) async fn export(
     let bytes = state
         .db
         .unlocked(move |_| {
-            let files = export_files(&data.components, &data.templates, &data.pages)
-                .map_err(|e| ApiError::bad(e.0))?;
+            let files = export_files(&data).map_err(|e| ApiError::bad(e.0))?;
             zip_files(&files)
         })
         .await?;
@@ -100,7 +105,57 @@ pub(crate) async fn export(
         .into_response())
 }
 
-/// Install a zip package. Pages become drafts; nothing is published.
+/// Drops items that `data.pages` do not reach, directly or through other items.
+fn keep_reached_items(data: &mut StoredData) {
+    let components: HashMap<_, _> = data
+        .components
+        .iter()
+        .map(|c| (c.id.clone(), c.clone()))
+        .collect();
+    let mut next = BTreeSet::new();
+    for page in &data.pages {
+        let template = data.templates.iter().find(|t| t.id == page.template_id);
+        let page_fields = template.map_or(&[][..], |t| &t.fields);
+        next.extend(uses::of_page(page, page_fields, &components));
+    }
+    let mut reached = BTreeSet::new();
+    while let Some(id) = next.pop_first() {
+        let item = data.items.iter().find(|item| item.id == id.as_str());
+        if !reached.insert(id) {
+            continue;
+        }
+        if let Some(item) = item
+            && let Some(kind) = data.item_types.iter().find(|t| t.id == item.type_id)
+        {
+            uses::collect(&kind.fields, &item.fields, &mut next);
+        }
+    }
+    data.items.retain(|item| reached.contains(item.id.as_str()));
+}
+
+/// Drops item types that no item in `data` has and no definition in it accepts.
+fn keep_used_types(data: &mut StoredData) {
+    fn accepted(fields: &[Field]) -> impl Iterator<Item = String> {
+        fields
+            .iter()
+            .flat_map(|f| std::iter::once(f).chain(&f.fields))
+            .flat_map(|f| f.item_types.iter().map(ToString::to_string))
+    }
+    let mut next: BTreeSet<String> = data.items.iter().map(|i| i.type_id.to_string()).collect();
+    next.extend(data.templates.iter().flat_map(|t| accepted(&t.fields)));
+    next.extend(data.components.iter().flat_map(|c| accepted(&c.fields)));
+    let mut used = BTreeSet::new();
+    while let Some(id) = next.pop_first() {
+        if let Some(kind) = data.item_types.iter().find(|t| t.id == id.as_str())
+            && used.insert(id)
+        {
+            next.extend(accepted(&kind.fields));
+        }
+    }
+    data.item_types.retain(|t| used.contains(t.id.as_str()));
+}
+
+/// Install a zip package. Pages and items become drafts; nothing is published.
 pub(crate) async fn install(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,

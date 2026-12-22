@@ -17,7 +17,7 @@ use crate::{
     history::{self, Event, Via},
     media,
     pages::publish,
-    path_id, schedule,
+    path_id, schedule, uses,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -344,6 +344,7 @@ pub(super) fn current_content(db: &mut impl Queryable, mut page: Page) -> Result
         components,
         media,
         links: Vec::new(),
+        items: Vec::new(),
     })
 }
 
@@ -378,6 +379,7 @@ pub(super) async fn submit(
                 (&id, json(&review)?),
             )
             .map_err(db_error)?;
+            uses::replace_content(db, uses::State::Review, &review.content)?;
             let mut entry = history::Entry::new(&review.content, Event::Submitted, &review.submitted_by);
             entry.publish_at = review.publish_at;
             history::record(db, &entry, None)?;
@@ -423,6 +425,7 @@ pub(super) async fn decide(
                 media,
                 // Resolved when content is read, never stored.
                 links: _,
+                items: _,
             } = &review.content;
             let same_media = current
                 .media
@@ -477,6 +480,7 @@ pub(super) async fn decide(
                 (json(&review)?, &id),
             )
             .map_err(db_error)?;
+            uses::clear(db, uses::Source::Page(&review.id), uses::State::Review)?;
             Ok(Json(review))
         })
         .await

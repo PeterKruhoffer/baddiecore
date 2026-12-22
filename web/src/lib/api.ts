@@ -5,8 +5,15 @@ import type {
   ComponentDef,
   Content,
   HistoryEntry,
+  HistoryEvent,
+  Item,
+  ItemReview,
+  ItemType,
+  ItemUses,
+  ItemVersion,
   Media,
   MediaId,
+  NewItem,
   Organization,
   PackageResult,
   Page,
@@ -83,6 +90,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 export const findMedia = (media: Media[], value: string | undefined) =>
   value ? media.find((item) => item.id === value) : undefined;
 export const mediaUrl = (id: MediaId) => `/media/${encodeURIComponent(id)}`;
+const itemUrl = (id: string) => `/api/admin/items/${encodeURIComponent(id)}`;
 export const api = {
   authConfig: () =>
     request<{ method: "password" | "redirect"; label?: string }>("/api/auth/config"),
@@ -151,10 +159,52 @@ export const api = {
       `/api/admin/pages/${encodeURIComponent(page.id)}/blocks/${encodeURIComponent(blockId)}/unpublish`,
       { method: "POST", body: JSON.stringify({ revision: page.revision }) },
     ),
-  preview: (id: string) =>
-    request<PreviewLink>(`/api/admin/pages/${encodeURIComponent(id)}/preview`, {
+  /** With `edit`, the link also shows drafts of shared items. Never share that one. */
+  preview: (id: string, edit = false) =>
+    request<PreviewLink>(
+      `/api/admin/pages/${encodeURIComponent(id)}/preview${edit ? "?edit=true" : ""}`,
+      { method: "POST" },
+    ),
+  createItem: (value: NewItem) =>
+    request<Item>("/api/admin/items", { method: "POST", body: JSON.stringify(value) }),
+  saveItem: (item: Item) =>
+    request<Item>(itemUrl(item.id), { method: "PUT", body: JSON.stringify(item) }),
+  deleteItem: (id: string) => request<void>(itemUrl(id), { method: "DELETE" }),
+  publishItem: (item: Item) =>
+    request<Item>(`${itemUrl(item.id)}/publish`, {
       method: "POST",
+      body: JSON.stringify({ revision: item.revision }),
     }),
+  unpublishItem: (id: string) => request<Item>(`${itemUrl(id)}/unpublish`, { method: "POST" }),
+  submitItem: (item: Item) =>
+    request<ItemReview>(`${itemUrl(item.id)}/submit`, {
+      method: "POST",
+      body: JSON.stringify({ revision: item.revision }),
+    }),
+  reviewItem: (review: ItemReview, approve: boolean, feedback: string) =>
+    request<ItemReview>(`${itemUrl(review.id)}/review`, {
+      method: "POST",
+      body: JSON.stringify({
+        revision: review.content.item.revision,
+        submission_id: review.submission_id,
+        approve,
+        feedback,
+      }),
+    }),
+  itemUses: (id: string) => request<ItemUses>(`${itemUrl(id)}/uses`),
+  itemHistory: (id: string) => request<HistoryEvent[]>(`${itemUrl(id)}/history`),
+  itemVersion: (id: string, entryId: number) =>
+    request<ItemVersion>(`${itemUrl(id)}/history/${entryId}`),
+  createItemType: (value: Omit<ItemType, "id">) =>
+    request<ItemType>("/api/admin/item-types", { method: "POST", body: JSON.stringify(value) }),
+  updateItemType: (value: ItemType, revision: string) =>
+    request<ItemType>(`/api/admin/item-types/${encodeURIComponent(value.id)}`, {
+      method: "PUT",
+      headers: { "If-Match": revision },
+      body: JSON.stringify(value),
+    }),
+  deleteItemType: (id: string) =>
+    request<void>(`/api/admin/item-types/${encodeURIComponent(id)}`, { method: "DELETE" }),
   webhooks: () => request<WebhookLog>("/api/admin/webhooks"),
   agents: () => request<Agents>("/api/admin/agents"),
   createAgentToken: (value: { name: string; write: boolean; days: number }) =>

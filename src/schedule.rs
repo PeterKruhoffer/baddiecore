@@ -17,7 +17,7 @@ use crate::{
     db::{db_error, json, parse, require_page},
     history::Via,
     pages::{check_published_paths, publish},
-    path_id,
+    path_id, uses,
     webhooks::Webhooks,
     workflow,
 };
@@ -80,6 +80,7 @@ pub(crate) fn store(
         ),
     )
     .map_err(db_error)?;
+    uses::replace_content(db, uses::State::Schedule, snapshot)?;
     Ok(schedule)
 }
 
@@ -139,13 +140,14 @@ pub(super) async fn cancel(
     state
         .run_as(editor, move |db, access| {
             access.reviewer()?;
-            db.exec_drop("DELETE FROM scheduled_publications WHERE page_id=?", (id,))
+            let id: PageId = path_id(&id)?;
+            db.exec_drop("DELETE FROM scheduled_publications WHERE page_id=?", (&id,))
                 .map_err(db_error)?;
             if db.affected_rows() == 0 {
-                Err(ApiError::not_found())
-            } else {
-                Ok(StatusCode::NO_CONTENT)
+                return Err(ApiError::not_found());
             }
+            uses::clear(db, uses::Source::Page(&id), uses::State::Schedule)?;
+            Ok(StatusCode::NO_CONTENT)
         })
         .await
 }

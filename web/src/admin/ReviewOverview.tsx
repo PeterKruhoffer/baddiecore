@@ -1,12 +1,32 @@
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
-import type { Page, Review, Role } from "../types";
+import type { Item, ItemReview, Page, Review, Role } from "../types";
 import { api } from "../lib/api";
 import { formatTime } from "../lib/time";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
-import { BlockRenderer, blocksInTemplateOrder } from "../components/Renderer";
-import { draftLinks } from "../lib/fields";
+import { BlockRenderer, blocksInTemplateOrder, FieldValues } from "../components/Renderer";
+import { draftLinks, pageItems, usedItems } from "../lib/fields";
+import { createRequest } from "../lib/resource";
+import { NotLiveNotice } from "./ItemField";
+import { countPages, UsesList } from "./SharedContent";
+
+export type AnyReview = Review | ItemReview;
+const isItem = (review: AnyReview): review is ItemReview => "item" in review.content;
+/** What a list shows of a submitted page or shared item. */
+export const submitted = (review: AnyReview) =>
+  isItem(review)
+    ? {
+        title: review.content.item.name,
+        detail: `Shared ${review.content.item_type.name.toLowerCase()}`,
+        revision: review.content.item.revision,
+      }
+    : {
+        title: review.content.page.title,
+        detail: review.content.page.slug,
+        revision: review.content.page.revision,
+      };
+const publishAt = (review: AnyReview) => (isItem(review) ? null : review.publish_at);
 
 const styles = stylex.create({
   header: {
@@ -50,13 +70,15 @@ const styles = stylex.create({
 });
 
 export function ReviewOverview(p: {
-  reviews: Review[];
+  reviews: AnyReview[];
   single?: boolean;
   /** Resolves page fields in previews, since reviews are not published yet. */
   pages: Page[];
+  items: Item[];
   role: Role;
   onRefresh: () => Promise<void>;
   onOpen: (id: string) => void;
+  onOpenItem: (id: string) => void;
 }) {
   const [error, setError] = createSignal("");
   const [busy, setBusy] = createSignal(false);
@@ -69,13 +91,14 @@ export function ReviewOverview(p: {
     { value: "all", label: "All" },
   ] as const;
   const visible = () => p.reviews.filter((r) => filter() === "all" || r.status === filter());
-  const scheduled = (review: Review) => (review.publish_at ?? 0) > Date.now() / 1000;
-  const current = () => visible().find((r) => r.id === selected()) ?? visible()[0];
-  async function decide(review: Review, approve: boolean, feedback: string) {
+  const scheduled = (review: AnyReview) => (publishAt(review) ?? 0) > Date.now() / 1000;
+  const current = () => visible().find((r) => r.submission_id === selected()) ?? visible()[0];
+  async function decide(review: AnyReview, approve: boolean, feedback: string) {
     setBusy(true);
     setError("");
     try {
-      await api.review(review, approve, feedback);
+      if (isItem(review)) await api.reviewItem(review, approve, feedback);
+      else await api.review(review, approve, feedback);
       await p.onRefresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Review failed");
@@ -83,6 +106,40 @@ export function ReviewOverview(p: {
       setBusy(false);
     }
   }
+  const itemPreview = ({ content }: ItemReview) => (
+    <FieldValues
+      fields={content.item_type.fields}
+      values={content.item.fields}
+      media={content.media}
+      links={draftLinks(p.pages)}
+      items={p.items}
+    />
+  );
+  const pagePreview = ({ content }: Review) => (
+    <div
+      {...stylex.attrs(styles.preview)}
+      data-site=""
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest("a")) e.preventDefault();
+      }}
+    >
+      <For each={blocksInTemplateOrder(content.page.blocks, content.template.regions)}>
+        {(block) => (
+          <Show when={content.components.find((c) => c.id === block.component_id)}>
+            {(definition) => (
+              <BlockRenderer
+                block={block}
+                definition={definition()}
+                media={content.media}
+                links={draftLinks(p.pages)}
+                items={p.items}
+              />
+            )}
+          </Show>
+        )}
+      </For>
+    </div>
+  );
   return (
     <section {...stylex.attrs(common.screen)}>
       <Show when={!p.single}>
@@ -129,7 +186,7 @@ export function ReviewOverview(p: {
         <p role="status">
           {p.reviews.length
             ? "No submissions in this status. Choose another status to see earlier decisions."
-            : "No submissions yet. Open a page and choose Submit for review."}
+            : "No submissions yet. Open a page or shared item and choose Submit for review."}
         </p>
       </Show>
       <div {...stylex.attrs(!p.single && styles.workspace)}>
@@ -141,20 +198,22 @@ export function ReviewOverview(p: {
                   {...stylex.attrs(
                     common.button,
                     styles.item,
-                    current()?.id === review.id && common.selected,
+                    current()?.submission_id === review.submission_id && common.selected,
                   )}
-                  aria-pressed={current()?.id === review.id ? "true" : "false"}
+                  aria-pressed={
+                    current()?.submission_id === review.submission_id ? "true" : "false"
+                  }
                   disabled={busy()}
                   onClick={() => {
-                    setSelected(review.id);
+                    setSelected(review.submission_id);
                     setError("");
                   }}
                 >
-                  <strong>{review.content.page.title}</strong>
-                  <code>{review.content.page.slug}</code>
+                  <strong>{submitted(review).title}</strong>
+                  <code>{submitted(review).detail}</code>
                   <small {...stylex.attrs(styles.meta)}>
-                    Revision {review.content.page.revision} · Submitted by {review.submitted_by}
-                    {review.publish_at ? ` · Publish ${formatTime(review.publish_at)}` : ""}
+                    Revision {submitted(review).revision} · Submitted by {review.submitted_by}
+                    {publishAt(review) ? ` · Publish ${formatTime(publishAt(review)!)}` : ""}
                   </small>
                 </button>
               )}
@@ -166,10 +225,9 @@ export function ReviewOverview(p: {
             const [feedback, setFeedback] = createSignal("");
             return (
               <article {...stylex.attrs(common.panel)}>
-                <h2 {...stylex.attrs(common.heading)}>{review.content.page.title}</h2>
+                <h2 {...stylex.attrs(common.heading)}>{submitted(review).title}</h2>
                 <p>
-                  <code>{review.content.page.slug}</code> · Revision {review.content.page.revision}{" "}
-                  ·{" "}
+                  <code>{submitted(review).detail}</code> · Revision {submitted(review).revision} ·{" "}
                   <span
                     {...stylex.attrs(common.badge, review.status === "approved" && common.live)}
                     data-status={review.status}
@@ -177,13 +235,13 @@ export function ReviewOverview(p: {
                     {review.status === "submitted"
                       ? "In review"
                       : review.status === "approved"
-                        ? review.publish_at
+                        ? publishAt(review)
                           ? "Approved"
                           : "Approved and published"
                         : "Changes requested"}
                   </span>
                 </p>
-                <Show when={review.publish_at}>
+                <Show when={publishAt(review)}>
                   {(at) => <p>Requested publish time: {formatTime(at())}</p>}
                 </Show>
                 <p {...stylex.attrs(styles.meta)}>
@@ -193,38 +251,7 @@ export function ReviewOverview(p: {
                 <div {...stylex.attrs(styles.detail)}>
                   <section aria-label="Submitted preview">
                     <h3>Submitted preview</h3>
-                    <div
-                      {...stylex.attrs(styles.preview)}
-                      data-site=""
-                      onClick={(e) => {
-                        if ((e.target as HTMLElement).closest("a")) e.preventDefault();
-                      }}
-                    >
-                      <For
-                        each={blocksInTemplateOrder(
-                          review.content.page.blocks,
-                          review.content.template.regions,
-                        )}
-                      >
-                        {(block) => {
-                          const definition = review.content.components.find(
-                            (c) => c.id === block.component_id,
-                          );
-                          return (
-                            <Show when={definition}>
-                              {(d) => (
-                                <BlockRenderer
-                                  block={block}
-                                  definition={d()}
-                                  media={review.content.media}
-                                  links={draftLinks(p.pages)}
-                                />
-                              )}
-                            </Show>
-                          );
-                        }}
-                      </For>
-                    </div>
+                    {isItem(review) ? itemPreview(review) : pagePreview(review)}
                     <details>
                       <summary>Exact submitted data</summary>
                       <pre {...stylex.attrs(styles.data)}>
@@ -241,10 +268,25 @@ export function ReviewOverview(p: {
                         {review.feedback}
                       </p>
                     </Show>
+                    <NotLiveNotice
+                      ids={
+                        isItem(review)
+                          ? usedItems(review.content.item_type.fields, review.content.item.fields)
+                          : pageItems(
+                              review.content.page,
+                              [review.content.template],
+                              review.content.components,
+                            )
+                      }
+                      items={p.items}
+                    />
+                    {isItem(review) && review.status === "submitted" && (
+                      <AffectedPages id={review.id} />
+                    )}
                     <Show when={p.role !== "editor" && review.status === "submitted"}>
                       <p {...stylex.attrs(common.notice)}>
                         {scheduled(review)
-                          ? `Approving schedules this submitted revision to publish ${formatTime(review.publish_at!)}.`
+                          ? `Approving schedules this submitted revision to publish ${formatTime(publishAt(review)!)}.`
                           : "Approving publishes this submitted revision immediately."}
                       </p>
                       <form
@@ -285,13 +327,16 @@ export function ReviewOverview(p: {
                       </form>
                     </Show>
                     <p {...stylex.attrs(styles.meta)}>
-                      Reviewing a submitted snapshot, not unsaved edits. If the page or its
-                      definitions change after submission, it must be submitted again.
+                      Reviewing a submitted snapshot, not unsaved edits. If the{" "}
+                      {isItem(review)
+                        ? "item or its type changes"
+                        : "page or its definitions change"}{" "}
+                      after submission, it must be submitted again.
                     </p>
                     <button
                       {...stylex.attrs(common.button)}
                       disabled={busy()}
-                      onClick={() => p.onOpen(review.id)}
+                      onClick={() => (isItem(review) ? p.onOpenItem : p.onOpen)(review.id)}
                     >
                       Open current draft
                     </button>
@@ -303,5 +348,27 @@ export function ReviewOverview(p: {
         </For>
       </div>
     </section>
+  );
+}
+
+/** The live pages that approving a shared item changes. */
+function AffectedPages(p: { id: string }) {
+  const uses = createRequest(() => api.itemUses(untrack(() => p.id)));
+  return (
+    <Show
+      when={uses.value()}
+      fallback={
+        <p {...stylex.attrs(common.muted)}>
+          {uses.error() ? "Could not check which pages use it." : "Checking which pages use it…"}
+        </p>
+      }
+    >
+      {(found) => (
+        <>
+          <p>Approving changes {countPages(found())} at once.</p>
+          <UsesList uses={found()} />
+        </>
+      )}
+    </Show>
   );
 }

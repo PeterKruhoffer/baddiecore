@@ -246,8 +246,8 @@ fn print_status(changes: &[serialization::Change]) {
 fn print_serialization_help() {
     println!(
         "baddiecore status [directory]
-  Show which components and templates changed in the database and in the files since the
-  last pull or push.
+  Show which components, templates and item types changed in the database and in the files
+  since the last pull or push.
 
 baddiecore pull [directory] [--force]
   Copy database changes, including deletions, into the files. --force makes the files
@@ -267,7 +267,7 @@ Both stop when an item changed on both sides, until you choose a side with --for
 The database keeps one sync record, not one per checkout or Git branch. After switching
 branches, files missing from that branch count as file-side deletions, so push deletes them
 from the database. Use one export directory per database and run status before pushing.
-Content pages are not synced; move them with packages in the admin UI. Directory defaults
+Pages and shared items are not synced; move them with packages in the admin UI. Directory defaults
 to baddiecore-content. DATABASE_URL must identify a directly accessible MySQL database."
     );
 }

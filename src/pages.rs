@@ -17,7 +17,7 @@ use crate::{
     db::{Locked, constraint_error, db_error, json, load_all, parse, require_page},
     definitions,
     history::{self, Via},
-    media, path_id, store,
+    items, media, path_id, store, uses,
     webhooks::{Event, Webhooks, live_paths},
     workflow,
 };
@@ -170,6 +170,9 @@ pub(crate) async fn unpublish_page(
                 db.exec_drop(format!("DELETE FROM {table} WHERE page_id=?"), (&id,))
                     .map_err(db_error)?;
             }
+            for state in [uses::State::Live, uses::State::Schedule] {
+                uses::clear(db, uses::Source::Page(&id), state)?;
+            }
             Ok(Json(store::mark_published(db, &id, None)?))
         })
         .await
@@ -221,6 +224,7 @@ pub(crate) async fn unpublish_block(
                     (json(&live)?, &id),
                 )
                 .map_err(db_error)?;
+                uses::replace_content(db, uses::State::Live, &live)?;
                 if was_live {
                     let mut event = Event::new("block.unpublished", &id, live_paths(db, &id)?);
                     event.revision = Some(live.page.revision);
@@ -243,6 +247,7 @@ pub(crate) async fn unpublish_block(
                     (json(&scheduled)?, &id),
                 )
                 .map_err(db_error)?;
+                uses::replace_content(db, uses::State::Schedule, &scheduled)?;
             }
             Ok(Json(page))
         })
@@ -333,6 +338,8 @@ pub(crate) fn publish(
         (&page.id, &page.slug, json(&snapshot)?),
     )
     .map_err(constraint_error)?;
+    uses::clear(db, uses::Source::Page(&page.id), uses::State::Schedule)?;
+    uses::replace_content(db, uses::State::Live, &snapshot)?;
     db.exec_drop("DELETE FROM route_aliases WHERE page_id=?", (&page.id,))
         .map_err(db_error)?;
     for alias in &page.aliases {
@@ -379,45 +386,69 @@ pub(crate) async fn content(
     let slug: SitePath = query.slug.parse().map_err(ApiError::bad)?;
     state
         .db
-        .read(move |db| {
+        .read_snapshot(move |db| {
             let raw: Option<String> = db
                 .exec_first("SELECT data FROM snapshots WHERE slug=?", (slug,))
                 .map_err(db_error)?;
             let mut content: Content = parse(&raw.ok_or_else(ApiError::not_found)?)?;
-            content.links = links(db, &content)?;
+            resolve(db, items::View::Live, &mut content)?;
             Ok(Json(content))
         })
         .await
 }
 
-/// The current publication of each page that `content`'s page fields reference.
-/// Unpublished targets are left out, so renderers show those links as plain text.
-pub(crate) fn links(db: &mut impl Queryable, content: &Content) -> Result<Vec<PageLink>> {
+/// Fills in what is looked up on every read and never stored: the items that
+/// `content` reaches, as `view` shows them, and the live pages that it or those
+/// items link to.
+pub(crate) fn resolve(
+    db: &mut impl Queryable,
+    view: items::View,
+    content: &mut Content,
+) -> Result<()> {
     let components: HashMap<ComponentId, Component> = content
         .components
         .iter()
         .map(|c| (c.id.clone(), c.clone()))
         .collect();
-    let ids: BTreeSet<&str> = definitions::values_of_kind(
-        &content.page,
-        &content.template.fields,
-        &components,
-        FieldKind::Page,
-    )
-    .into_iter()
-    .collect();
-    let mut links = Vec::new();
-    for id in ids {
-        let row: Option<(String, String)> = db
-            .exec_first(
-                "SELECT slug, JSON_UNQUOTE(JSON_EXTRACT(data, '$.page.title')) FROM snapshots WHERE page_id=?",
-                (id,),
-            )
-            .map_err(db_error)?;
-        if let (Some((slug, title)), Some(id)) = (row, PageId::parse(id)) {
-            let slug = slug.parse().map_err(ApiError::bad)?;
-            links.push(PageLink { id, slug, title });
-        }
+    let page_fields = &content.template.fields;
+    let used = uses::of_page(&content.page, page_fields, &components);
+    let items = items::resolve(db, view, used)?;
+    let mut ids = items::linked_pages(&items);
+    ids.extend(
+        definitions::values_of_kind(&content.page, page_fields, &components, FieldKind::Page)
+            .into_iter()
+            .map(String::from),
+    );
+    content.links = published_links(db, &ids)?;
+    content.items = items;
+    Ok(())
+}
+
+/// The current publication of each page in `ids`, sorted by ID. Unpublished
+/// pages are left out, so renderers show links to them as plain text.
+pub(crate) fn published_links(
+    db: &mut impl Queryable,
+    ids: &BTreeSet<String>,
+) -> Result<Vec<PageLink>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(links)
+    let marks = vec!["?"; ids.len()].join(",");
+    let rows: Vec<(String, String, String)> = db
+        .exec(
+            format!(
+                "SELECT page_id, slug, JSON_UNQUOTE(JSON_EXTRACT(data, '$.page.title')) FROM snapshots WHERE page_id IN ({marks}) ORDER BY page_id"
+            ),
+            ids.iter().collect::<Vec<_>>(),
+        )
+        .map_err(db_error)?;
+    rows.into_iter()
+        .map(|(id, slug, title)| {
+            Ok(PageLink {
+                id: id.parse().map_err(ApiError::bad)?,
+                slug: slug.parse().map_err(ApiError::bad)?,
+                title,
+            })
+        })
+        .collect()
 }

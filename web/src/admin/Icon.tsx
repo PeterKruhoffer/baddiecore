@@ -4,6 +4,7 @@ const paths = {
   pages: "M7 3h9l5 5v11H7z M16 3v5h5 M3 7v15h13",
   review: "M9 4H5v17h14V4h-4 M9 2h6v5H9z M8 14l3 3 5-6",
   media: "M3 4h18v16H3z M3 17l6-6 5 5 3-3 4 4 M16 8h1v1h-1z",
+  shared: "M4 8h11v12H4z M9 8V4h11v12h-5",
   people:
     "M2 20v-2a6 5 0 0 1 12 0v2 M8 4a3.5 3.5 0 1 0 .1 0 M16 4a3.5 3.5 0 0 1 0 7 M17 14q5 0 5 6",
   hook: "M9 7a4 4 0 1 1 7 0 M5 15l5-9 M2 13a4 4 0 1 0 7 3h10 M15 20a4 4 0 1 0 3-8l-5-8",

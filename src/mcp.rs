@@ -21,12 +21,12 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    ApiError, AppState, Bootstrap, Component, ComponentId, FieldKind, FieldValue, Json, Page,
-    PageId, Result, SitePath, Template, TemplateId,
+    ApiError, AppState, Bootstrap, Component, ComponentId, FieldKind, FieldValue, Item, ItemType,
+    ItemTypeId, Json, Page, PageId, Result, SitePath, Template, TemplateId,
     agents::{self, Caller},
     db::{db_error, require_page},
     definitions::{self, Base, visit_values},
-    headless, history, pages, path_id, workflow,
+    headless, history, item_admin, items, pages, path_id, workflow,
 };
 
 const MODERN: &str = "2026-07-28";
@@ -41,7 +41,7 @@ const INVALID_PARAMS: i64 = -32602;
 const HEADER_MISMATCH: i64 = -32020;
 const UNSUPPORTED_VERSION: i64 = -32022;
 
-const INSTRUCTIONS: &str = "Baddiecore is a CMS. One server is one website: a tree of pages, each built from a template and holding blocks, which are instances of components. Every change you make is a draft. Nothing reaches the live site until a person approves it, so finish page work with submit_for_review when the user wants it published. Start with get_site to find pages, and call get_schema before writing fields.";
+const INSTRUCTIONS: &str = "Baddiecore is a CMS. One server is one website: a tree of pages, each built from a template and holding blocks, which are instances of components. Shared items, such as teachers or a footer, are content that several pages use by ID; publishing one changes all of them. Every change you make is a draft. Nothing reaches the live site until a person approves it, so finish page work with submit_for_review when the user wants it published. Start with get_site to find pages, and call get_schema before writing fields.";
 
 /// Who may see and call a tool. Every tool must say, so none is open by omission.
 #[derive(Clone, Copy, PartialEq)]
@@ -82,10 +82,11 @@ fn field_definitions(purpose: &str) -> Value {
             "properties": {
                 "name": {"type": "string", "description": "Key in the stored values, such as reading_time."},
                 "label": {"type": "string", "description": "What editors see."},
-                "kind": {"type": "string", "enum": ["text", "textarea", "url", "richtext", "media", "boolean", "number", "date", "select", "page", "group"]},
+                "kind": {"type": "string", "enum": ["text", "textarea", "url", "richtext", "media", "boolean", "number", "date", "select", "page", "group", "item", "items"]},
                 "required": {"type": "boolean"},
                 "options": {"type": "array", "description": "The choices of a select field.", "items": {"type": "object", "properties": {"value": {"type": "string"}, "label": {"type": "string"}}, "required": ["value", "label"]}},
                 "fields": {"type": "array", "description": "The fields of each item in a group field. Same shape; groups cannot nest.", "items": {"type": "object"}},
+                "item_types": {"type": "array", "description": "The item type IDs an item or items field accepts.", "items": {"type": "string"}},
                 "richtext": {"type": "object", "description": "Limits a richtext field: {features, icons}. Omit to allow all formatting."}
             },
             "required": ["name", "label", "kind", "required"]
@@ -93,7 +94,7 @@ fn field_definitions(purpose: &str) -> Value {
     })
 }
 
-const TOOLS: [Tool; 13] = [
+const TOOLS: [Tool; 18] = [
     Tool {
         name: "get_site",
         title: "List pages",
@@ -117,17 +118,17 @@ const TOOLS: [Tool; 13] = [
         title: "Search content",
         needs: Needs::Read,
         overwrites: false,
-        description: "Finds draft pages and blocks that contain every word of the query, ignoring case. Returns page and block IDs with a snippet, at most 50.",
+        description: "Finds draft pages, blocks and shared items that contain every word of the query, ignoring case. Returns page and block IDs, or item IDs, with a snippet, at most 50.",
         properties: || json!({"query": {"type": "string", "description": "Words to find, such as opening hours."}}),
         required: &["query"],
     },
     Tool {
         name: "get_schema",
-        title: "Read templates and components",
+        title: "Read templates, components and item types",
         needs: Needs::Read,
         overwrites: false,
-        description: "Returns templates (the regions of a page, which components each allows, and its page fields) and components (the fields of a block), with the value each field kind takes. Call it before writing fields or blocks, and before changing a definition, for its revision.",
-        properties: || json!({"template_id": {"type": "string", "description": "Return only this template and the components it allows. Omit for everything."}}),
+        description: "Returns templates (the regions of a page, which components each allows, and its page fields) components (the fields of a block) and item types (the fields of a shared item), with the value each field kind takes. Call it before writing fields or blocks, and before changing a definition, for its revision.",
+        properties: || json!({"template_id": {"type": "string", "description": "Return only this template and the components it allows, with every item type. Omit for everything."}}),
         required: &[],
     },
     Tool {
@@ -138,6 +139,29 @@ const TOOLS: [Tool; 13] = [
         description: "Lists uploaded images, newest first, at most 50. Use an image's id as the value of a media field or as seo.image. Images are uploaded in the admin, not here.",
         properties: || json!({"query": {"type": "string", "description": "Keep images whose filename, alt text or folder contains this. Omit for the newest."}}),
         required: &[],
+    },
+    Tool {
+        name: "list_items",
+        title: "List shared items",
+        needs: Needs::Read,
+        overwrites: false,
+        description: "Lists shared items by name with their type and status, at most 50. Use an item's id as the value of an item field, or in the list of an items field.",
+        properties: || {
+            json!({
+                "type_id": {"type": "string", "description": "Keep items of this type, from get_schema."},
+                "query": {"type": "string", "description": "Keep items whose name contains this."}
+            })
+        },
+        required: &[],
+    },
+    Tool {
+        name: "get_item",
+        title: "Read shared item",
+        needs: Needs::Read,
+        overwrites: false,
+        description: "Reads one shared item's current draft and revision, its latest review with any feedback, and the live pages that show it, which publishing it would change.",
+        properties: || json!({"id": {"type": "string", "description": "From list_items."}}),
+        required: &["id"],
     },
     Tool {
         name: "get_history",
@@ -234,6 +258,37 @@ const TOOLS: [Tool; 13] = [
         required: &["page", "revision", "block_id", "fields"],
     },
     Tool {
+        name: "save_item",
+        title: "Save shared item draft",
+        needs: Needs::Write,
+        overwrites: true,
+        description: "Creates a shared item, or replaces the whole draft of one. To change an item, start from get_item and send every field back; what you leave out of fields is removed. Live pages keep showing the published version until a person approves the draft.",
+        properties: || {
+            json!({
+                "id": {"type": "string", "description": "The item to change. Omit to create one."},
+                "revision": {"type": "integer", "description": "The item revision you read. Needed with id. The call fails if someone saved since."},
+                "type_id": {"type": "string", "description": "From get_schema. An item cannot change type."},
+                "name": {"type": "string", "description": "What editors pick the item by."},
+                "fields": {"type": "object", "description": FIELDS_ARGUMENT}
+            })
+        },
+        required: &["type_id", "name", "fields"],
+    },
+    Tool {
+        name: "submit_item_for_review",
+        title: "Submit shared item for review",
+        needs: Needs::Write,
+        overwrites: false,
+        description: "Sends a shared item's saved draft to a reviewer. Approval changes every live page that uses the item at once. It replaces the item's earlier submission. Submit when the user asks for it or has asked to publish.",
+        properties: || {
+            json!({
+                "id": {"type": "string", "description": "From list_items."},
+                "revision": {"type": "integer", "description": "The item revision you read. The call fails if someone saved since."}
+            })
+        },
+        required: &["id", "revision"],
+    },
+    Tool {
         name: "preview_link",
         title: "Get preview link",
         needs: Needs::Write,
@@ -305,6 +360,24 @@ const TOOLS: [Tool; 13] = [
             })
         },
         required: &["name", "description", "regions", "fields"],
+    },
+    Tool {
+        name: "save_item_type",
+        title: "Save item type",
+        needs: Needs::Admin,
+        overwrites: true,
+        description: "Creates a type of shared item, such as teacher or category, or replaces its definition. Fails, naming the problem, if an existing item draft would become invalid; call with dry_run first when items use it. Editors can choose items of the type once an item or items field accepts it.",
+        properties: || {
+            json!({
+                "id": {"type": "string", "description": "The type to replace. Omit when creating to have one made from the name."},
+                "revision": {"type": "string", "description": "From get_schema, to replace a type. Omit to create one."},
+                "name": {"type": "string"},
+                "description": {"type": "string", "description": "May be empty."},
+                "fields": field_definitions("All fields of an item of this type, in editing order. The item's name is not one of them."),
+                "dry_run": {"type": "boolean", "description": "true checks the change and saves nothing. Default false."}
+            })
+        },
+        required: &["name", "description", "fields"],
     },
 ];
 
@@ -594,8 +667,8 @@ async fn call_tool(
 /// Adds the next step to errors whose message only makes sense in the admin.
 fn explain(ApiError(status, message): ApiError) -> String {
     match (status, message.as_str()) {
-        (StatusCode::CONFLICT, "stale revision") => "Not saved: someone saved a newer revision after you read it. Read it again with get_page, or get_schema for a definition, then apply your change to that version.".into(),
-        (StatusCode::NOT_FOUND, "not found") => "Not found. get_site lists pages, and get_schema lists templates and components.".into(),
+        (StatusCode::CONFLICT, "stale revision") => "Not saved: someone saved a newer revision after you read it. Read it again with get_page, get_item, or get_schema for a definition, then apply your change to that version.".into(),
+        (StatusCode::NOT_FOUND, "not found") => "Not found. get_site lists pages, list_items lists shared items, and get_schema lists templates, components and item types.".into(),
         (StatusCode::FORBIDDEN, _) => "Permission denied. get_site returns your role and the paths you may edit; an administrator can change them.".into(),
         _ => message,
     }
@@ -638,6 +711,51 @@ async fn run(state: &AppState, caller: &Caller, tool: &Tool, arguments: Value) -
                     Ok(json!({"page": page, "review": review.map(|r| review_summary(&r))}))
                 })
                 .await
+        }
+        "list_items" => list_items(crate::bootstrap(cms, member).await?.0, input(arguments)?),
+        "get_item" => {
+            let id = input::<ItemArgument>(arguments)?.id;
+            let uses = item_admin::live_uses(cms, member, Path(id.clone()))
+                .await?
+                .0;
+            state
+                .read_as(editor, move |db, _| {
+                    let item = items::require_item(db, &path_id(&id)?)?;
+                    let review: Option<String> = db
+                        .exec_first("SELECT data FROM item_reviews WHERE id=?", (&id,))
+                        .map_err(db_error)?;
+                    let review = review
+                        .map(|raw| crate::db::parse::<item_admin::ItemReview>(&raw))
+                        .transpose()?;
+                    Ok(json!({
+                        "item": item,
+                        "review": review.map(|review| item_review_summary(&review)),
+                        "live_uses": uses,
+                    }))
+                })
+                .await
+        }
+        "save_item" => {
+            let item: Item = if arguments.get("id").is_some() {
+                let item: Item = input(arguments)?;
+                let id = Path(item.id.to_string());
+                item_admin::update(cms, member, id, Json(item)).await?.0
+            } else if arguments.get("revision").is_some() {
+                return Err(ApiError::bad("send the id that the revision belongs to"));
+            } else {
+                item_admin::create(cms, member, Json(input(arguments)?))
+                    .await?
+                    .1
+                    .0
+            };
+            Ok(json!({"id": item.id, "revision": item.revision}))
+        }
+        "submit_item_for_review" => {
+            let id = input::<ItemArgument>(arguments.clone())?.id;
+            let review = item_admin::submit(cms, member, Path(id), Json(input(arguments)?))
+                .await?
+                .0;
+            Ok(item_review_summary(&review))
         }
         "get_history" => {
             let id = find_page(state, caller, input(arguments)?).await?;
@@ -699,9 +817,14 @@ async fn run(state: &AppState, caller: &Caller, tool: &Tool, arguments: Value) -
         "preview_link" => {
             let id = find_page(state, caller, input(arguments)?).await?;
             output(
-                headless::issue_preview(cms, member, Path(id.into()))
-                    .await?
-                    .0,
+                headless::issue_preview(
+                    cms,
+                    member,
+                    Path(id.into()),
+                    axum::extract::Query(Default::default()),
+                )
+                .await?
+                .0,
             )
         }
         "submit_for_review" => {
@@ -742,6 +865,16 @@ async fn run(state: &AppState, caller: &Caller, tool: &Tool, arguments: Value) -
                 json!({"saved": !dry_run, "revision": definitions::revision(&item)?, "template": item}),
             )
         }
+        "save_item_type" => {
+            let id = arguments["name"].as_str().map(ItemTypeId::from_name);
+            let (item, base, dry_run) = definition::<ItemType>(arguments, || {
+                id.unwrap_or_else(ItemTypeId::new).to_string()
+            })?;
+            let item = definitions::save(state, editor, item, base, dry_run).await?;
+            Ok(
+                json!({"saved": !dry_run, "revision": definitions::revision(&item)?, "item_type": item}),
+            )
+        }
         name => Err(ApiError(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("{name} is not implemented"),
@@ -778,6 +911,11 @@ fn encode_richtext(value: &mut Value) {
 #[derive(Deserialize)]
 struct PageArgument {
     page: String,
+}
+
+#[derive(Deserialize)]
+struct ItemArgument {
+    id: String,
 }
 
 #[derive(Deserialize)]
@@ -826,6 +964,58 @@ fn review_summary(review: &workflow::Review) -> Value {
         "reviewed_by": review.reviewed_by,
         "publish_at": review.publish_at,
     })
+}
+
+fn item_review_summary(review: &item_admin::ItemReview) -> Value {
+    json!({
+        "item_id": review.id,
+        "revision": review.content.item.revision,
+        "status": review.status,
+        "submitted_by": review.submitted_by,
+        "feedback": review.feedback,
+        "reviewed_by": review.reviewed_by,
+    })
+}
+
+#[derive(Deserialize)]
+struct ItemsQuery {
+    #[serde(default)]
+    type_id: Option<ItemTypeId>,
+    #[serde(default)]
+    query: String,
+}
+
+fn list_items(data: Bootstrap, input: ItemsQuery) -> Result<Value> {
+    let query = input.query.trim().to_lowercase();
+    let mut found: Vec<&Item> = data
+        .items
+        .iter()
+        .filter(|item| input.type_id.as_ref().is_none_or(|id| item.type_id == *id))
+        .filter(|item| item.name.to_lowercase().contains(&query))
+        .collect();
+    found.sort_by_key(|item| item.name.to_lowercase());
+    let total = found.len();
+    let items: Vec<Value> = found
+        .into_iter()
+        .take(MAX_RESULTS)
+        .map(|item| {
+            let status = match item.published_revision {
+                Some(revision) if revision == item.revision => "published",
+                Some(_) => "published_with_draft_changes",
+                None => "not_published",
+            };
+            let review = data.item_reviews.iter().find(|review| review.id == item.id);
+            json!({
+                "id": item.id,
+                "type_id": item.type_id,
+                "name": item.name,
+                "revision": item.revision,
+                "status": status,
+                "review": review.map(|review| &review.status),
+            })
+        })
+        .collect();
+    Ok(json!({"total": total, "items": items}))
 }
 
 fn get_site(data: Bootstrap) -> Result<Value> {
@@ -911,18 +1101,28 @@ fn search(data: &Bootstrap, input: &SearchQuery) -> Result<Value> {
             }
         }
     }
+    for item in &data.items {
+        let kind = data.item_types.iter().find(|t| t.id == item.type_id);
+        let text = text_of(kind.map_or(&[], |t| &t.fields), &item.fields);
+        if matches(&format!("{} {text}", item.name)) {
+            found.push(json!({
+                "item_id": item.id, "name": item.name, "type_id": item.type_id,
+                "revision": item.revision, "snippet": snippet(&text, &terms),
+            }));
+        }
+    }
     let total = found.len();
     found.truncate(MAX_RESULTS);
     Ok(json!({"total": total, "results": found}))
 }
 
-/// The words a reader would see in these values: no media, page or date values.
+/// The words a reader would see in these values: no media, page, item or date values.
 fn text_of(fields: &[crate::Field], values: &crate::Fields) -> String {
     let mut text = String::new();
     visit_values(fields, values, &mut |field, value| {
         let Some(value) = value.as_str() else { return };
         match field.kind {
-            FieldKind::Media | FieldKind::Page | FieldKind::Date => return,
+            FieldKind::Media | FieldKind::Page | FieldKind::Item | FieldKind::Date => return,
             FieldKind::Richtext => match serde_json::from_str::<Value>(value) {
                 Ok(document @ Value::Object(_)) => richtext_text(&document, &mut text),
                 _ => text.push_str(value),
@@ -1009,6 +1209,7 @@ fn get_schema(mut data: Bootstrap, query: SchemaQuery) -> Result<Value> {
     Ok(json!({
         "templates": with_revision(&data.templates)?,
         "components": with_revision(&data.components)?,
+        "item_types": with_revision(&data.item_types)?,
         "values": {
             "text": "String. textarea may hold line breaks.",
             "url": "String: a path such as /about, or an http(s) URL.",
@@ -1019,6 +1220,8 @@ fn get_schema(mut data: Bootstrap, query: SchemaQuery) -> Result<Value> {
             "date": "String such as 2026-12-31.",
             "select": "String: the value, not the label, of one of the field's options.",
             "page": "String: a page id from get_site.",
+            "item": "String: the id, from list_items, of an item whose type the field's item_types include.",
+            "items": "An ordered list of such item ids, each once.",
             "group": "A list of objects, each holding the group's own fields.",
         },
     }))
@@ -1062,7 +1265,7 @@ fn list_media(data: Bootstrap, input: MediaQuery) -> Result<Value> {
 /// Splits a definition from the arguments about saving it.
 fn definition<T: DeserializeOwned>(
     mut arguments: Value,
-    new_id: fn() -> String,
+    new_id: impl FnOnce() -> String,
 ) -> Result<(T, Base, bool)> {
     #[derive(Deserialize)]
     struct Saving {

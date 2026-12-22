@@ -3,7 +3,7 @@
 //! change commits. `AppState::deliver_webhooks` then signs and POSTs each row
 //! with no transaction open, retrying failures with backoff. Rows stay in
 //! `webhook_deliveries` for 30 days as the admin's delivery log.
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use axum::{Extension, extract::State, http::header};
 use hmac::{Hmac, Mac};
@@ -13,7 +13,7 @@ use sha2::Sha256;
 use tokio::sync::Notify;
 
 use crate::{
-    AppState, Json, PageId, Result, auth,
+    AppState, ItemId, Json, PageId, Result, auth,
     db::{Locked, db_error, json, parse},
     schedule::now,
 };
@@ -115,9 +115,15 @@ impl Webhooks {
 /// changed: the published slug and aliases before and after, sorted.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Event {
-    /// `page.published`, `page.unpublished` or `block.unpublished`.
+    /// `page.published`, `page.unpublished`, `block.unpublished`,
+    /// `item.published` or `item.unpublished`.
     pub event: String,
-    pub page_id: PageId,
+    /// Set on page and block events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_id: Option<PageId>,
+    /// Set on item events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<ItemId>,
     /// The live revision, or null once unpublished.
     pub revision: Option<i64>,
     /// The live slug, or null once unpublished.
@@ -134,13 +140,45 @@ impl Event {
         paths.dedup();
         Self {
             event: event.into(),
-            page_id: page_id.clone(),
+            page_id: Some(page_id.clone()),
+            item_id: None,
             revision: None,
             slug: None,
             paths,
             block_id: None,
         }
     }
+
+    /// `paths` are those of the live pages that show the item. Listings and
+    /// layouts that fetch it themselves are unknown to the CMS.
+    pub(crate) fn item(event: &str, item_id: &ItemId, mut paths: Vec<String>) -> Self {
+        paths.sort();
+        paths.dedup();
+        Self {
+            event: event.into(),
+            page_id: None,
+            item_id: Some(item_id.clone()),
+            revision: None,
+            slug: None,
+            paths,
+            block_id: None,
+        }
+    }
+}
+
+/// The published slugs and aliases that currently serve `pages`.
+pub(crate) fn paths_of(db: &mut impl Queryable, pages: &BTreeSet<String>) -> Result<Vec<String>> {
+    if pages.is_empty() {
+        return Ok(Vec::new());
+    }
+    let marks = vec!["?"; pages.len()].join(",");
+    db.exec(
+        format!(
+            "SELECT slug FROM snapshots WHERE page_id IN ({marks}) UNION ALL SELECT slug FROM route_aliases WHERE page_id IN ({marks})"
+        ),
+        pages.iter().chain(pages).collect::<Vec<_>>(),
+    )
+    .map_err(db_error)
 }
 
 /// The JSON body of each POST.

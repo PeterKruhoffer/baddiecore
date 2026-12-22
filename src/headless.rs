@@ -10,7 +10,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, Mac};
-use mysql::{AccessMode, IsolationLevel, TxOpts, prelude::Queryable};
+use mysql::prelude::Queryable;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -19,10 +19,13 @@ use crate::{
     ApiError, AppState, Component, Content, Fields, Json, PageId, Renderer, Result, SitePath,
     TemplateId, auth,
     db::{db_error, json, parse, require_page},
-    definitions::{SchemaChange, validate_component, validate_schema_change},
-    pages::{content, links},
+    definitions::{SchemaChange, check_accepted_types, validate_component, validate_schema_change},
+    items::{self, PublishedItem, View},
+    pages::{content, resolve},
     path_id,
+    query::Reached,
     schedule::now,
+    uses,
     workflow::current_content,
 };
 
@@ -90,18 +93,22 @@ impl ApiKeys {
         self.preview_url.is_some()
     }
 
-    /// HMAC-SHA256 of the page ID and expiry, keyed by the content key's digest,
-    /// so rotating the content key revokes every preview token.
-    fn preview_mac(&self, page_id: &str, expires_at: i64) -> Option<Hmac<Sha256>> {
+    /// HMAC-SHA256 of the page ID, expiry and which items the token shows, keyed by
+    /// the content key's digest, so rotating the content key revokes every preview token.
+    fn preview_mac(&self, page_id: &str, expires_at: i64, view: View) -> Option<Hmac<Sha256>> {
         let mut mac = Hmac::<Sha256>::new_from_slice(&self.content?).expect("HMAC takes any key");
-        mac.update(format!("preview.{expires_at}.{page_id}").as_bytes());
+        let scope = match view {
+            View::Live => "preview",
+            View::Draft => "edit",
+        };
+        mac.update(format!("{scope}.{expires_at}.{page_id}").as_bytes());
         Some(mac)
     }
 
     /// `{expires_at}.{base64url page ID}.{base64url signature}`
-    fn preview_token(&self, page_id: &PageId, expires_at: i64) -> Option<String> {
+    fn preview_token(&self, page_id: &PageId, expires_at: i64, view: View) -> Option<String> {
         let signature = self
-            .preview_mac(page_id.as_str(), expires_at)?
+            .preview_mac(page_id.as_str(), expires_at, view)?
             .finalize()
             .into_bytes();
         Some(format!(
@@ -111,8 +118,8 @@ impl ApiKeys {
         ))
     }
 
-    /// The page a valid, unexpired token names.
-    fn preview_page(&self, token: &str, now: i64) -> Option<PageId> {
+    /// The page a valid, unexpired token names, and which items it shows.
+    fn preview_page(&self, token: &str, now: i64) -> Option<(PageId, View)> {
         let mut parts = token.split('.');
         let (expires_at, page_id, signature) = (parts.next()?, parts.next()?, parts.next()?);
         if parts.next().is_some() {
@@ -120,10 +127,28 @@ impl ApiKeys {
         }
         let expires_at: i64 = expires_at.parse().ok().filter(|&at| at > now)?;
         let page_id = String::from_utf8(URL_SAFE_NO_PAD.decode(page_id).ok()?).ok()?;
-        self.preview_mac(&page_id, expires_at)?
-            .verify_slice(&URL_SAFE_NO_PAD.decode(signature).ok()?)
-            .ok()?;
-        PageId::parse(&page_id)
+        let signature = URL_SAFE_NO_PAD.decode(signature).ok()?;
+        let view = [View::Live, View::Draft].into_iter().find(|&view| {
+            self.preview_mac(&page_id, expires_at, view)
+                .is_some_and(|mac| mac.verify_slice(&signature).is_ok())
+        })?;
+        Some((PageId::parse(&page_id)?, view))
+    }
+
+    /// The page and items that `token` shows, or 403.
+    fn check_preview(&self, token: &str) -> Result<(PageId, View)> {
+        self.preview_page(token, now()).ok_or_else(|| {
+            ApiError(
+                StatusCode::FORBIDDEN,
+                "preview token is invalid or expired".into(),
+            )
+        })
+    }
+
+    /// Which items an item request shows: live ones, unless it carries the
+    /// token of an editing preview.
+    pub(crate) fn item_view(&self, token: Option<&str>) -> Result<View> {
+        token.map_or(Ok(View::Live), |token| Ok(self.check_preview(token)?.1))
     }
 }
 
@@ -139,6 +164,8 @@ pub(crate) fn routes(state: AppState) -> Router<AppState> {
         .route("/content", get(content))
         .route("/pages", get(pages))
         .route("/query", get(crate::query::query))
+        .route("/items", get(crate::query::items))
+        .route("/items/{id}", get(item))
         .route("/preview", get(preview))
         .route("/components/{id}", put(register_component))
         .route_layer(middleware::from_fn_with_state(state, require_key))
@@ -214,12 +241,26 @@ pub(crate) struct PreviewLink {
     url: Option<String>,
 }
 
+#[derive(Default, Deserialize)]
+pub(crate) struct PreviewOptions {
+    /// Shows item drafts too, for the admin's own editing canvas. Links that
+    /// people share leave it out, so they never reveal another draft.
+    #[serde(default)]
+    edit: bool,
+}
+
 /// Issues a preview token for a page draft the editor can read.
 pub(crate) async fn issue_preview(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
     Path(id): Path<String>,
+    Query(options): Query<PreviewOptions>,
 ) -> Result<Json<PreviewLink>> {
+    let view = if options.edit {
+        View::Draft
+    } else {
+        View::Live
+    };
     let keys = state.headless.clone();
     state
         .read_as(editor, move |db, access| {
@@ -227,7 +268,7 @@ pub(crate) async fn issue_preview(
             access.page(&page.slug)?;
             let expires_at = now() + PREVIEW_SECONDS;
             let token = keys
-                .preview_token(&page.id, expires_at)
+                .preview_token(&page.id, expires_at, view)
                 .ok_or_else(|| ApiError::conflict("preview requires BADDIE_CONTENT_API_KEY"))?;
             let url = keys.preview_url.map(|mut url| {
                 url.query_pairs_mut()
@@ -254,32 +295,48 @@ async fn preview(
     State(state): State<AppState>,
     Query(query): Query<PreviewQuery>,
 ) -> Result<Json<Content>> {
-    let id = state
-        .headless
-        .preview_page(&query.token, now())
-        .ok_or_else(|| {
-            ApiError(
-                StatusCode::FORBIDDEN,
-                "preview token is invalid or expired".into(),
-            )
-        })?;
+    let (id, view) = state.headless.check_preview(&query.token)?;
     state
         .db
-        .read(move |db| {
-            // One consistent snapshot, so the draft and its definitions match.
-            let mut tx = db
-                .start_transaction(
-                    TxOpts::default()
-                        .set_isolation_level(Some(IsolationLevel::RepeatableRead))
-                        .set_with_consistent_snapshot(true)
-                        .set_access_mode(Some(AccessMode::ReadOnly)),
-                )
-                .map_err(db_error)?;
-            let page = require_page(&mut tx, &id)?;
-            let mut content = current_content(&mut tx, page)?;
-            // Resolved like `/api/content`: page fields point at current publications.
-            content.links = links(&mut tx, &content)?;
+        .read_snapshot(move |db| {
+            let page = require_page(db, &id)?;
+            let mut content = current_content(db, page)?;
+            // Page links show what is live now, as in `/api/content`. So do items,
+            // unless this is the editing preview.
+            resolve(db, view, &mut content)?;
             Ok(Json(content))
+        })
+        .await
+}
+
+#[derive(Deserialize)]
+struct ItemQuery {
+    token: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ItemResponse {
+    item: PublishedItem,
+    #[serde(flatten)]
+    reached: Reached,
+}
+
+/// One live item, or its draft with an editing-preview token, for content that
+/// an app loads outside pages, such as a footer.
+async fn item(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<ItemQuery>,
+) -> Result<Json<ItemResponse>> {
+    let view = state.headless.item_view(query.token.as_deref())?;
+    state
+        .db
+        .read_snapshot(move |db| {
+            let item = items::find(db, view, id)?.ok_or_else(ApiError::not_found)?;
+            Ok(Json(ItemResponse {
+                reached: Reached::from(db, view, std::slice::from_ref(&item))?,
+                item,
+            }))
         })
         .await
 }
@@ -309,6 +366,7 @@ async fn register_component(
     state
         .db
         .run(move |db| {
+            check_accepted_types(db, SchemaChange::Component(&item))?;
             let existing: Option<String> = db
                 .exec_first("SELECT data FROM components WHERE id=?", (&id,))
                 .map_err(db_error)?;
@@ -334,6 +392,7 @@ async fn register_component(
                 .map_err(db_error)?;
                 StatusCode::CREATED
             };
+            uses::reindex_drafts(db)?;
             Ok((status, Json(item)))
         })
         .await
@@ -361,8 +420,16 @@ mod tests {
     fn preview_tokens_name_one_page_until_they_expire() {
         let keys = ApiKeys::new(Some("a".repeat(32)), None).unwrap();
         let page: PageId = "about.us".parse().unwrap();
-        let token = keys.preview_token(&page, 1000).unwrap();
-        assert_eq!(keys.preview_page(&token, 999), Some(page.clone()));
+        let token = keys.preview_token(&page, 1000, View::Live).unwrap();
+        assert_eq!(
+            keys.preview_page(&token, 999),
+            Some((page.clone(), View::Live))
+        );
+        let edit = keys.preview_token(&page, 1000, View::Draft).unwrap();
+        assert_eq!(
+            keys.preview_page(&edit, 999),
+            Some((page.clone(), View::Draft))
+        );
         assert_eq!(keys.preview_page(&token, 1000), None);
         // A later expiry or another page invalidates the signature.
         let signature = token.rsplit('.').next().unwrap();
@@ -376,6 +443,9 @@ mod tests {
         }
         let rotated = ApiKeys::new(Some("b".repeat(32)), None).unwrap();
         assert_eq!(rotated.preview_page(&token, 999), None);
-        assert_eq!(ApiKeys::default().preview_token(&page, 1000), None);
+        assert_eq!(
+            ApiKeys::default().preview_token(&page, 1000, View::Live),
+            None
+        );
     }
 }

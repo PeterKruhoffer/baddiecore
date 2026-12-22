@@ -7,6 +7,8 @@ type As<Element extends ElementType, Own> = { as?: Element } & Own &
 type Shows<Fields extends object> = { block: FieldSource<Fields>; field: TextField<Fields> };
 
 export function BaddieBlock(props: { block: { id: string }; children?: ReactNode }): ReactNode;
+/** Wraps one item from `sharedItems`, so edits inside it change the item instead of the block. */
+export function SharedItem(props: { item: { id: string }; children?: ReactNode }): ReactNode;
 export function BaddieBridge(props: { cmsOrigin: string }): null;
 /** A text or textarea field, in a `span` unless `as` says otherwise. */
 export function Text<Fields extends object, Element extends ElementType = "span">(

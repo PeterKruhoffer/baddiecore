@@ -1,0 +1,11 @@
+---
+// Wraps one item from sharedItems, so edits inside it change the item instead of the block.
+import { sharedItemAttributes } from "./fields.js";
+
+interface Props {
+  item: { id: string };
+}
+const { item } = Astro.props;
+---
+
+<div {...sharedItemAttributes(item)}><slot /></div>

@@ -2,7 +2,7 @@
 
 [Back to README](../README.md)
 
-Two kinds of work leave an installation in different ways. Templates and components are the site's structure, shared by everyone working on the project, so they go into Git. Content pages, including their paths and aliases, are editorial work, so they move as zip packages; see [moving content pages](editing.md#move-content-pages-between-installations).
+Two kinds of work leave an installation in different ways. Templates, components and item types are the site's structure, shared by everyone working on the project, so they go into Git. Content pages, including their paths and aliases, and shared items are editorial work, so they move as zip packages; see [moving content pages](editing.md#move-content-pages-between-installations).
 
 The same `baddiecore` binary runs the server and a local CLI. Start the CMS once to initialize its database. The CLI connects directly through `DATABASE_URL`, without editor authentication or a remote HTTP endpoint. Point it only at the installation you intend to modify.
 
@@ -15,7 +15,7 @@ cargo run -- push --dry-run               # validate applying file changes, then
 cargo run -- push                         # file changes → this CMS
 ```
 
-The everyday loop is simple. After changing templates or components in the CMS, run `pull` and commit. After getting commits from Git, run `push`. Deletions travel both ways: delete a template in the CMS and `pull` deletes its file; delete a file in Git and `push` deletes the template.
+The everyday loop is simple. After changing templates, components or item types in the CMS, run `pull` and commit. After getting commits from Git, run `push`. Deletions travel both ways: delete a template in the CMS and `pull` deletes its file; delete a file in Git and `push` deletes the template.
 
 Each installation remembers what it and the files agreed on at its last pull or push. Comparing against that tells each command which side changed an item, so neither undoes the other's work:
 
@@ -23,9 +23,9 @@ Each installation remembers what it and the files agreed on at its last pull or 
 - `push` copies only changes made in the files. Templates or components you created in the CMS but haven't pulled yet are kept and listed.
 - If an item changed on both sides, both commands stop and list it. Choose with `pull --force` to keep the CMS version, or `push --force` to keep the files. With `--force` the target becomes an exact copy of the source: `push --force` also deletes CMS-only items, and `pull --force` discards unpushed file changes. Run `push --force --dry-run` first to see what it would do.
 
-`push` never deletes a template or component that pages or templates on that installation still use. It stops with a message such as `template article is still used by page /news`; move those pages first. The admin UI applies the same rule when you delete a definition. Published pages keep their own copies, so deleting definitions never changes the live site.
+`push` never deletes a template, component or item type that something on that installation still uses. It stops with a message such as `template article is still used by page /news`; move those pages first. The admin UI applies the same rule when you delete a definition. Published pages keep their own copies, so deleting definitions never changes the live site.
 
-`pull` writes `baddiecore.yaml`, which marks the directory as an export. Commit it. `push` requires it, so run `pull` once to start. Neither command reads or changes content pages. A fresh installation counts its starter templates and components as already synced. Its first `push` therefore applies the repository's version, including deletions, instead of exporting the starter items back.
+`pull` writes `baddiecore.yaml`, which marks the directory as an export. Commit it. `push` requires it, so run `pull` once to start. Neither command changes content pages or shared items. A fresh installation counts its starter templates and components as already synced. Its first `push` therefore applies the repository's version, including deletions, instead of exporting the starter items back.
 
 ### Branches and multiple checkouts
 
