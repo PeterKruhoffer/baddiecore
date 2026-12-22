@@ -360,6 +360,11 @@ const MIGRATIONS: &[&str] = &[
     // 18: each snapshot without blocks, regions and components, kept by MySQL on write,
     // so page listings read a few hundred bytes per page instead of the whole snapshot.
     "ALTER TABLE snapshots ADD COLUMN summary JSON AS (JSON_REMOVE(data, '$.page.blocks', '$.template.regions', '$.components')) STORED",
+    // 19: agents signed in to /mcp, by browser sign-in or personal token. Members of a custom
+    // sign-in provider have no accounts row, so member_id has no foreign key. See agents.
+    "CREATE TABLE IF NOT EXISTS agent_tokens(id CHAR(36) PRIMARY KEY, token_hash CHAR(64) NOT NULL UNIQUE, member_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, name VARCHAR(255) NOT NULL, personal BOOLEAN NOT NULL, can_write BOOLEAN NOT NULL, created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL, last_used_at BIGINT NULL, INDEX(member_id), INDEX(expires_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+    // 20: browser sign-ins approved but not yet collected by the app, each for one minute.
+    "CREATE TABLE IF NOT EXISTS agent_codes(code_hash CHAR(64) PRIMARY KEY, member_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, name VARCHAR(255) NOT NULL, client_hash CHAR(64) NOT NULL, redirect_uri TEXT NOT NULL, challenge VARCHAR(255) NOT NULL, can_write BOOLEAN NOT NULL, expires_at BIGINT NOT NULL, INDEX(member_id), INDEX(expires_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
 ];
 
 pub(crate) fn migrate(db: &Pool) -> Result<()> {

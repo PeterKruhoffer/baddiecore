@@ -10,7 +10,7 @@ use axum::{
     http::{HeaderMap, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
 };
 use mysql::{Pool, prelude::Queryable};
 use serde::{Deserialize, Serialize};
@@ -27,12 +27,14 @@ use pages::{
 };
 use seed::seed;
 
+mod agents;
 pub mod auth;
 mod db;
 mod definitions;
 pub mod headless;
 pub mod history;
 pub mod ids;
+mod mcp;
 pub mod media;
 mod package;
 mod pages;
@@ -203,6 +205,8 @@ pub struct Bootstrap {
     pub recent_edits: Vec<(String, i64)>,
     pub templates: Vec<Template>,
     pub components: Vec<Component>,
+    /// Revisions by `templates/<id>` and `components/<id>`; see `definitions::revision`.
+    pub definition_revisions: BTreeMap<String, String>,
     pub access: workflow::Access,
     pub reviews: Vec<workflow::Review>,
     pub schedules: Vec<schedule::Schedule>,
@@ -240,6 +244,8 @@ pub struct AppState {
     webhooks: webhooks::Webhooks,
     media: media::Store,
     lang: seo::Language,
+    /// Whether agents may sign in and use `/mcp`; see `with_mcp`.
+    mcp: bool,
 }
 
 #[derive(Debug)]
@@ -334,7 +340,14 @@ impl AppState {
             webhooks: webhooks::Webhooks::default(),
             media,
             lang: seo::Language::default(),
+            mcp: false,
         })
+    }
+
+    /// Serves `/mcp` and the sign-in routes agents use. Off by default.
+    pub fn with_mcp(mut self, enabled: bool) -> Self {
+        self.mcp = enabled;
+        self
     }
 }
 
@@ -408,6 +421,10 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         )
         .route("/package", get(package::export).post(package::install))
         .route("/webhooks", get(webhooks::log))
+        .route("/agents", get(agents::list).post(agents::create))
+        .route("/agents/{id}", delete(agents::remove))
+        .route("/agents/client", get(agents::client))
+        .route("/agents/approve", post(agents::approve))
         .route("/media/{id}", put(media::update).delete(media::delete))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth))
         .layer(middleware::map_response(no_store));
@@ -430,7 +447,13 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
     let site = ServeDir::new(static_dir)
         .append_index_html_on_directories(false)
         .fallback(shell);
+    let mcp = if state.mcp {
+        agents::public_routes().route("/mcp", post(mcp::handle))
+    } else {
+        Router::new()
+    };
     Router::new()
+        .merge(mcp)
         .route("/health", get(health))
         .route("/sitemap.xml", get(seo::sitemap))
         .route("/robots.txt", get(seo::robots))
@@ -620,12 +643,22 @@ async fn bootstrap(
                 .into_iter()
                 .filter(|id| visible.contains(id.as_str()))
                 .collect();
+            let mut definition_revisions = BTreeMap::new();
+            for item in &data.templates {
+                let revision = definitions::revision(item)?;
+                definition_revisions.insert(format!("templates/{}", item.id), revision);
+            }
+            for item in &data.components {
+                let revision = definitions::revision(item)?;
+                definition_revisions.insert(format!("components/{}", item.id), revision);
+            }
             Ok(Json(Bootstrap {
                 pages: data.pages,
                 previously_published,
                 recent_edits,
                 templates: data.templates,
                 components: data.components,
+                definition_revisions,
                 access,
                 reviews,
                 schedules,

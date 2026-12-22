@@ -86,7 +86,8 @@ async fn main() {
             eprintln!("{e}");
             std::process::exit(2)
         })
-        .with_webhooks(webhooks);
+        .with_webhooks(webhooks)
+        .with_mcp(env::var("BADDIE_MCP").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true")));
     let listener = tokio::net::TcpListener::bind(address)
         .await
         .unwrap_or_else(|e| {

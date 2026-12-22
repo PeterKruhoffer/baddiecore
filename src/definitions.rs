@@ -5,16 +5,18 @@ use std::collections::{HashMap, HashSet};
 use axum::{
     Extension,
     extract::{Path as AxumPath, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode, header},
 };
 use mysql::prelude::Queryable;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::{
     ApiError, AppState, Block, Component, ComponentId, Field, FieldKind, FieldValue, Fields, Json,
     Page, Region, Renderer, Result, Template, TemplateId, auth,
     db::{Locked, db_error, json, load_all, require_component, require_template},
     media, richtext,
+    workflow::Access,
 };
 
 /// Which kind of definition a deletion targets.
@@ -47,6 +49,152 @@ pub(crate) enum SchemaChange<'a> {
     Component(&'a Component),
 }
 
+impl<'a> From<&'a Template> for SchemaChange<'a> {
+    fn from(item: &'a Template) -> Self {
+        Self::Template(item)
+    }
+}
+
+impl<'a> From<&'a Component> for SchemaChange<'a> {
+    fn from(item: &'a Component) -> Self {
+        Self::Component(item)
+    }
+}
+
+impl SchemaChange<'_> {
+    fn kind(self) -> DefinitionKind {
+        match self {
+            Self::Template(_) => DefinitionKind::Template,
+            Self::Component(_) => DefinitionKind::Component,
+        }
+    }
+
+    fn id(&self) -> &str {
+        match self {
+            Self::Template(item) => item.id.as_str(),
+            Self::Component(item) => item.id.as_str(),
+        }
+    }
+
+    fn json(self) -> Result<String> {
+        match self {
+            Self::Template(item) => json(item),
+            Self::Component(item) => json(item),
+        }
+    }
+
+    /// The `revision` of the stored definition this change would replace.
+    fn stored_revision(self, db: &mut impl Queryable) -> Result<String> {
+        match self {
+            Self::Template(item) => revision(&require_template(db, &item.id)?),
+            Self::Component(item) => revision(&require_component(db, &item.id)?),
+        }
+    }
+}
+
+/// A template's or component's revision: a digest of its content, so every way
+/// of writing one, Git pushes included, changes it without keeping a counter.
+pub(crate) fn revision(item: &impl Serialize) -> Result<String> {
+    Ok(format!("{:x}", Sha256::digest(json(item)?)))
+}
+
+/// What a save expects to find stored.
+pub(crate) enum Base {
+    /// Nothing; the ID must be unused.
+    New,
+    /// Any version, for API clients that send no revision.
+    Any,
+    /// The version with this `revision`.
+    Revision(String),
+}
+
+impl Base {
+    /// The revision in `If-Match`, which the admin sends.
+    fn from_headers(headers: &HeaderMap) -> Self {
+        match headers.get(header::IF_MATCH) {
+            None => Self::Any,
+            Some(value) => Self::Revision(
+                String::from_utf8_lossy(value.as_bytes())
+                    .trim_matches('"')
+                    .into(),
+            ),
+        }
+    }
+}
+
+/// Validates and stores a template or component, as an administrator. A dry run
+/// makes every check against a snapshot and stores nothing.
+pub(crate) async fn save<T>(
+    state: &AppState,
+    editor: auth::Editor,
+    item: T,
+    base: Base,
+    dry_run: bool,
+) -> Result<T>
+where
+    T: Send + 'static,
+    for<'a> SchemaChange<'a>: From<&'a T>,
+{
+    if dry_run {
+        return state
+            .read_as(editor, move |db, access| {
+                check_save(db, &access, SchemaChange::from(&item), &base)?;
+                Ok(item)
+            })
+            .await;
+    }
+    state
+        .run_as(editor, move |db, access| {
+            let change = SchemaChange::from(&item);
+            check_save(db, &access, change, &base)?;
+            let table = change.kind().table();
+            let statement = match base {
+                Base::New => format!("INSERT INTO {table}(data,id) VALUES(?,?)"),
+                Base::Any | Base::Revision(_) => format!("UPDATE {table} SET data=? WHERE id=?"),
+            };
+            db.exec_drop(statement, (change.json()?, change.id()))
+                .map_err(db_error)?;
+            Ok(item)
+        })
+        .await
+}
+
+fn check_save(
+    db: &mut impl Queryable,
+    access: &Access,
+    change: SchemaChange<'_>,
+    base: &Base,
+) -> Result<()> {
+    access.admin()?;
+    let (kind, id) = (change.kind(), change.id());
+    match base {
+        Base::New => {
+            let taken: Option<i64> = db
+                .exec_first(format!("SELECT 1 FROM {} WHERE id=?", kind.table()), (id,))
+                .map_err(db_error)?;
+            if taken.is_some() {
+                return Err(ApiError::conflict(format!(
+                    "{} {id} already exists; send its revision to change it",
+                    kind.name()
+                )));
+            }
+        }
+        Base::Any => {
+            change.stored_revision(db)?;
+        }
+        Base::Revision(expected) => {
+            if change.stored_revision(db)? != *expected {
+                return Err(ApiError::conflict("stale revision"));
+            }
+        }
+    }
+    match change {
+        SchemaChange::Template(item) => validate_template(db, item)?,
+        SchemaChange::Component(item) => validate_component(item)?,
+    }
+    validate_schema_change(db, change)
+}
+
 #[derive(Deserialize)]
 pub(crate) struct NewTemplate {
     name: String,
@@ -61,47 +209,30 @@ pub(crate) async fn create_template(
     Extension(editor): Extension<auth::Editor>,
     Json(input): Json<NewTemplate>,
 ) -> Result<(StatusCode, Json<Template>)> {
-    state
-        .run_as(editor, move |db, access| {
-            access.admin()?;
-            let item = Template {
-                id: TemplateId::new(),
-                name: input.name,
-                description: input.description,
-                regions: input.regions,
-                fields: input.fields,
-            };
-            validate_template(db, &item)?;
-            db.exec_drop(
-                "INSERT INTO templates(id,data) VALUES(?,?)",
-                (&item.id, json(&item)?),
-            )
-            .map_err(db_error)?;
-            Ok((StatusCode::CREATED, Json(item)))
-        })
-        .await
+    let item = Template {
+        id: TemplateId::new(),
+        name: input.name,
+        description: input.description,
+        regions: input.regions,
+        fields: input.fields,
+    };
+    let item = save(&state, editor, item, Base::New, false).await?;
+    Ok((StatusCode::CREATED, Json(item)))
 }
 
 pub(crate) async fn update_template(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
     AxumPath(id): AxumPath<String>,
+    headers: HeaderMap,
     Json(item): Json<Template>,
 ) -> Result<Json<Template>> {
-    state
-        .run_as(editor, move |db, access| {
-            access.admin()?;
-            if item.id != id.as_str() {
-                return Err(ApiError::bad("template id does not match path"));
-            }
-            require_template(db, &item.id)?;
-            validate_template(db, &item)?;
-            validate_schema_change(db, SchemaChange::Template(&item))?;
-            db.exec_drop("UPDATE templates SET data=? WHERE id=?", (json(&item)?, id))
-                .map_err(db_error)?;
-            Ok(Json(item))
-        })
+    if item.id != id.as_str() {
+        return Err(ApiError::bad("template id does not match path"));
+    }
+    save(&state, editor, item, Base::from_headers(&headers), false)
         .await
+        .map(Json)
 }
 
 pub(crate) async fn delete_template(
@@ -177,50 +308,30 @@ pub(crate) async fn create_component(
     Extension(editor): Extension<auth::Editor>,
     Json(input): Json<NewComponent>,
 ) -> Result<(StatusCode, Json<Component>)> {
-    state
-        .run_as(editor, move |db, access| {
-            access.admin()?;
-            let item = Component {
-                id: ComponentId::new(),
-                name: input.name,
-                description: input.description,
-                renderer: input.renderer,
-                fields: input.fields,
-            };
-            validate_component(&item)?;
-            db.exec_drop(
-                "INSERT INTO components(id,data) VALUES(?,?)",
-                (&item.id, json(&item)?),
-            )
-            .map_err(db_error)?;
-            Ok((StatusCode::CREATED, Json(item)))
-        })
-        .await
+    let item = Component {
+        id: ComponentId::new(),
+        name: input.name,
+        description: input.description,
+        renderer: input.renderer,
+        fields: input.fields,
+    };
+    let item = save(&state, editor, item, Base::New, false).await?;
+    Ok((StatusCode::CREATED, Json(item)))
 }
 
 pub(crate) async fn update_component(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
     AxumPath(id): AxumPath<String>,
+    headers: HeaderMap,
     Json(item): Json<Component>,
 ) -> Result<Json<Component>> {
-    state
-        .run_as(editor, move |db, access| {
-            access.admin()?;
-            if item.id != id.as_str() {
-                return Err(ApiError::bad("component id does not match path"));
-            }
-            require_component(db, &item.id)?;
-            validate_component(&item)?;
-            validate_schema_change(db, SchemaChange::Component(&item))?;
-            db.exec_drop(
-                "UPDATE components SET data=? WHERE id=?",
-                (json(&item)?, id),
-            )
-            .map_err(db_error)?;
-            Ok(Json(item))
-        })
+    if item.id != id.as_str() {
+        return Err(ApiError::bad("component id does not match path"));
+    }
+    save(&state, editor, item, Base::from_headers(&headers), false)
         .await
+        .map(Json)
 }
 
 pub(crate) async fn delete_component(
@@ -505,7 +616,7 @@ fn validate_text(field: &Field, name: &str, text: &str, definitions: &Definition
 }
 
 /// A real calendar date written `YYYY-MM-DD`.
-fn is_date(value: &str) -> bool {
+pub(crate) fn is_date(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
         return false;

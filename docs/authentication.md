@@ -10,7 +10,7 @@ On startup, if no administrator has a password, `BADDIE_ADMIN_PASSWORD` creates 
 
 ## Members and passwords
 
-Administrators add members under Organization and give each one a username, display name, role and initial password. They can set a new password for any member later; this ends that member's sessions. Members change their own password under Account, which needs their current password and signs them out on other devices. Removing a member deletes their password and ends their sessions immediately. Passwords need at least 8 characters. There is no email, invitation or self-service reset flow; an administrator sets the new password.
+Administrators add members under Organization and give each one a username, display name, role and initial password. They can set a new password for any member later; this ends that member's sessions and disconnects their [agents](agents.md). Members change their own password under Account, which needs their current password and signs them out on other devices. Removing a member deletes their password and ends their sessions immediately. Passwords need at least 8 characters. There is no email, invitation or self-service reset flow; an administrator sets the new password.
 
 After 5 failed sign-ins for one username within 15 minutes, further attempts for that username return 429 until the window passes. Browsers that have signed in to that account before are exempt: sign-in leaves a device cookie, and attempts from such a browser have their own limit of 5, so someone guessing from elsewhere cannot lock a member out of a browser they already use. Changing the password revokes every device cookie. This limits guessing, but it is not a substitute for per-client rate limiting of `/api/login` at the reverse proxy.
 

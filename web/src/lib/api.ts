@@ -1,4 +1,6 @@
 import type {
+  AgentClient,
+  Agents,
   Bootstrap,
   ComponentDef,
   Content,
@@ -151,6 +153,24 @@ export const api = {
       method: "POST",
     }),
   webhooks: () => request<WebhookLog>("/api/admin/webhooks"),
+  agents: () => request<Agents>("/api/admin/agents"),
+  createAgentToken: (value: { name: string; write: boolean; days: number }) =>
+    request<{ id: string; token: string; expires_at: number }>("/api/admin/agents", {
+      method: "POST",
+      body: JSON.stringify(value),
+    }),
+  removeAgent: (id: string) =>
+    request<void>(`/api/admin/agents/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  agentClient: (client_id: string, redirect_uri: string) =>
+    request<AgentClient>(
+      `/api/admin/agents/client?${new URLSearchParams({ client_id, redirect_uri })}`,
+    ),
+  /** `query` is what the app sent to the approval page. */
+  answerAgent: (query: Record<string, string>, approve: boolean, write: boolean) =>
+    request<{ redirect_url: string }>("/api/admin/agents/approve", {
+      method: "POST",
+      body: JSON.stringify({ ...query, approve, write }),
+    }),
   schedule: (page: Page, publish_at: number) =>
     request<Schedule>(`/api/admin/pages/${encodeURIComponent(page.id)}/schedule`, {
       method: "PUT",
@@ -164,9 +184,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(value),
     }),
-  updateTemplate: (value: Template) =>
+  updateTemplate: (value: Template, revision: string) =>
     request<Template>(`/api/admin/templates/${value.id}`, {
       method: "PUT",
+      headers: { "If-Match": revision },
       body: JSON.stringify(value),
     }),
   deleteTemplate: (id: string) =>
@@ -204,9 +225,10 @@ export const api = {
     }),
   deleteMedia: (id: MediaId) =>
     request<void>(`/api/admin/media/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  updateComponent: (value: ComponentDef) =>
+  updateComponent: (value: ComponentDef, revision: string) =>
     request<ComponentDef>(`/api/admin/components/${value.id}`, {
       method: "PUT",
+      headers: { "If-Match": revision },
       body: JSON.stringify(value),
     }),
 };

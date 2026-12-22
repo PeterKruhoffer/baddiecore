@@ -1,0 +1,1166 @@
+//! `/mcp`: the Model Context Protocol over HTTP, written by hand on Axum. It is
+//! stateless: each POST is one JSON-RPC message, answered with one JSON object.
+//! It speaks revision 2026-07-28, which names its version in every request, and
+//! the older revisions that open with `initialize`.
+//!
+//! Tools call the admin's own handlers, so an agent meets the same validation,
+//! grants and revision checks as the member it acts for. No tool publishes,
+//! schedules, deletes, or manages members and keys: a person makes those changes.
+use std::collections::{BTreeMap, HashMap};
+
+use axum::{
+    Extension,
+    body::Bytes,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use mysql::prelude::Queryable;
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Map, Value, json};
+
+use crate::{
+    ApiError, AppState, Bootstrap, Component, ComponentId, FieldKind, FieldValue, Json, Page,
+    PageId, Result, SitePath, Template, TemplateId,
+    agents::{self, Caller},
+    db::{db_error, require_page},
+    definitions::{self, Base, visit_values},
+    headless, history, pages, path_id, workflow,
+};
+
+const MODERN: &str = "2026-07-28";
+const LEGACY: [&str; 2] = ["2025-11-25", "2025-06-18"];
+const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
+const MAX_RESULTS: usize = 50;
+
+const PARSE_ERROR: i64 = -32700;
+const INVALID_REQUEST: i64 = -32600;
+const METHOD_NOT_FOUND: i64 = -32601;
+const INVALID_PARAMS: i64 = -32602;
+const HEADER_MISMATCH: i64 = -32020;
+const UNSUPPORTED_VERSION: i64 = -32022;
+
+const INSTRUCTIONS: &str = "Baddiecore is a CMS. One server is one website: a tree of pages, each built from a template and holding blocks, which are instances of components. Every change you make is a draft. Nothing reaches the live site until a person approves it, so finish page work with submit_for_review when the user wants it published. Start with get_site to find pages, and call get_schema before writing fields.";
+
+/// Who may see and call a tool. Every tool must say, so none is open by omission.
+#[derive(Clone, Copy, PartialEq)]
+enum Needs {
+    Read,
+    Write,
+    Admin,
+}
+
+struct Tool {
+    name: &'static str,
+    title: &'static str,
+    needs: Needs,
+    /// Whether it can replace existing draft content, which has no undo.
+    overwrites: bool,
+    description: &'static str,
+    /// The arguments' JSON Schema properties, and the names of required ones.
+    properties: fn() -> Value,
+    required: &'static [&'static str],
+}
+
+const PAGE_ARGUMENT: &str = "The page's path, such as /about, or its ID.";
+const REVISION_ARGUMENT: &str =
+    "The page revision you read. The call fails if someone saved since.";
+const FIELDS_ARGUMENT: &str =
+    "Values by field name. get_schema lists the fields and the value each kind takes.";
+
+fn page_argument() -> Value {
+    json!({"page": {"type": "string", "description": PAGE_ARGUMENT}})
+}
+
+fn field_definitions(purpose: &str) -> Value {
+    json!({
+        "type": "array",
+        "description": purpose,
+        "items": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Key in the stored values, such as reading_time."},
+                "label": {"type": "string", "description": "What editors see."},
+                "kind": {"type": "string", "enum": ["text", "textarea", "url", "richtext", "media", "boolean", "number", "date", "select", "page", "group"]},
+                "required": {"type": "boolean"},
+                "options": {"type": "array", "description": "The choices of a select field.", "items": {"type": "object", "properties": {"value": {"type": "string"}, "label": {"type": "string"}}, "required": ["value", "label"]}},
+                "fields": {"type": "array", "description": "The fields of each item in a group field. Same shape; groups cannot nest.", "items": {"type": "object"}},
+                "richtext": {"type": "object", "description": "Limits a richtext field: {features, icons}. Omit to allow all formatting."}
+            },
+            "required": ["name", "label", "kind", "required"]
+        }
+    })
+}
+
+const TOOLS: [Tool; 13] = [
+    Tool {
+        name: "get_site",
+        title: "List pages",
+        needs: Needs::Read,
+        overwrites: false,
+        description: "Lists every page you can edit, with its path, template and status, plus your role and the paths you may edit. Use it to find a page or learn how the site is organised. It leaves out page content; use get_page for one page and search to find text.",
+        properties: || json!({}),
+        required: &[],
+    },
+    Tool {
+        name: "get_page",
+        title: "Read page",
+        needs: Needs::Read,
+        overwrites: false,
+        description: "Reads one page's current draft: its blocks, page fields, SEO, aliases and revision, and its latest review with any feedback. The draft can be newer than the live page. Pass the revision back when you save.",
+        properties: page_argument,
+        required: &["page"],
+    },
+    Tool {
+        name: "search",
+        title: "Search content",
+        needs: Needs::Read,
+        overwrites: false,
+        description: "Finds draft pages and blocks that contain every word of the query, ignoring case. Returns page and block IDs with a snippet, at most 50.",
+        properties: || json!({"query": {"type": "string", "description": "Words to find, such as opening hours."}}),
+        required: &["query"],
+    },
+    Tool {
+        name: "get_schema",
+        title: "Read templates and components",
+        needs: Needs::Read,
+        overwrites: false,
+        description: "Returns templates (the regions of a page, which components each allows, and its page fields) and components (the fields of a block), with the value each field kind takes. Call it before writing fields or blocks, and before changing a definition, for its revision.",
+        properties: || json!({"template_id": {"type": "string", "description": "Return only this template and the components it allows. Omit for everything."}}),
+        required: &[],
+    },
+    Tool {
+        name: "list_media",
+        title: "List images",
+        needs: Needs::Read,
+        overwrites: false,
+        description: "Lists uploaded images, newest first, at most 50. Use an image's id as the value of a media field or as seo.image. Images are uploaded in the admin, not here.",
+        properties: || json!({"query": {"type": "string", "description": "Keep images whose filename, alt text or folder contains this. Omit for the newest."}}),
+        required: &[],
+    },
+    Tool {
+        name: "get_history",
+        title: "Read page history",
+        needs: Needs::Read,
+        overwrites: false,
+        description: "Lists a page's publications, review submissions and review decisions with feedback, newest first. Draft saves are not recorded.",
+        properties: page_argument,
+        required: &["page"],
+    },
+    Tool {
+        name: "create_page",
+        title: "Create page",
+        needs: Needs::Write,
+        overwrites: false,
+        description: "Creates a draft page without blocks and returns its ID and revision. Add content with save_page.",
+        properties: || {
+            json!({
+                "title": {"type": "string"},
+                "slug": {"type": "string", "description": "Full path, such as /news/summer-party: letters, digits, - and _ in each segment."},
+                "template_id": {"type": "string", "description": "From get_schema."},
+                "fields": {"type": "object", "description": "Page fields by name. Needed when the template has required page fields."}
+            })
+        },
+        required: &["title", "slug", "template_id"],
+    },
+    Tool {
+        name: "save_page",
+        title: "Save page draft",
+        needs: Needs::Write,
+        overwrites: true,
+        description: "Replaces a page's whole draft. Use it to add, remove, reorder or hide blocks, or to change the title, path, aliases, template or SEO. Start from get_page and send everything back, changed or not; what you leave out of blocks, fields or aliases is removed. Changing slug also moves all pages below it. To change only field values, use set_fields.",
+        properties: || {
+            json!({
+                "id": {"type": "string", "description": "The page's ID, from get_page."},
+                "revision": {"type": "integer", "description": REVISION_ARGUMENT},
+                "title": {"type": "string"},
+                "slug": {"type": "string", "description": "The page's path, such as /about."},
+                "aliases": {"type": "array", "items": {"type": "string"}, "description": "Other paths that redirect to this page."},
+                "template_id": {"type": "string"},
+                "blocks": {
+                    "type": "array",
+                    "description": "All blocks, in display order within each region.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "string", "description": "Keep an existing block's ID. For a new block, any text unique on the page, such as faq-1."},
+                            "component_id": {"type": "string"},
+                            "region": {"type": "string", "description": "A region name of the template that allows the component."},
+                            "fields": {"type": "object", "description": FIELDS_ARGUMENT},
+                            "hidden": {"type": "boolean", "description": "Keeps the block in the draft but out of publication."}
+                        },
+                        "required": ["id", "component_id", "region", "fields"]
+                    }
+                },
+                "seo": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string", "description": "Empty uses the page title."},
+                        "description": {"type": "string"},
+                        "image": {"type": ["string", "null"], "description": "A media ID."}
+                    }
+                },
+                "fields": {"type": "object", "description": "Page fields. Values as in blocks."},
+                "published_revision": {"type": ["integer", "null"], "description": "Accepted so a page from get_page can be sent back. The server keeps its own value."}
+            })
+        },
+        required: &[
+            "id",
+            "revision",
+            "title",
+            "slug",
+            "aliases",
+            "template_id",
+            "blocks",
+            "seo",
+            "fields",
+        ],
+    },
+    Tool {
+        name: "set_fields",
+        title: "Change field values",
+        needs: Needs::Write,
+        overwrites: true,
+        description: "Changes some field values of one block, or the page's own fields, and leaves the rest of the draft as it is. Use it for text edits, swapping an image or changing a link. Returns the new revision, which the next save of this page needs.",
+        properties: || {
+            json!({
+                "page": {"type": "string", "description": PAGE_ARGUMENT},
+                "revision": {"type": "integer", "description": REVISION_ARGUMENT},
+                "block_id": {"type": ["string", "null"], "description": "The block to change. Null changes the page's own fields."},
+                "fields": {"type": "object", "description": "Only the fields to change, such as {\"title\": \"Opening hours\"}. Null clears a field. A group field's list is replaced whole."}
+            })
+        },
+        required: &["page", "revision", "block_id", "fields"],
+    },
+    Tool {
+        name: "preview_link",
+        title: "Get preview link",
+        needs: Needs::Write,
+        overwrites: false,
+        description: "Returns a link that shows the page's saved draft in the site's own frontend, for the user to open. It works for one hour and needs no sign-in, so share it only with the user. url is null when the server has no frontend configured.",
+        properties: page_argument,
+        required: &["page"],
+    },
+    Tool {
+        name: "submit_for_review",
+        title: "Submit for review",
+        needs: Needs::Write,
+        overwrites: false,
+        description: "Sends the page's saved draft to a reviewer, who publishes it or requests changes. It replaces the page's earlier submission, and a later save means submitting again. Submit when the user asks for it or has asked to publish.",
+        properties: || {
+            json!({
+                "page": {"type": "string", "description": PAGE_ARGUMENT},
+                "revision": {"type": "integer", "description": REVISION_ARGUMENT},
+                "publish_at": {"type": "string", "description": "When approval should put it live, with a time zone, such as 2026-12-31T09:00:00+01:00. Omit to go live on approval."}
+            })
+        },
+        required: &["page", "revision"],
+    },
+    Tool {
+        name: "save_component",
+        title: "Save component",
+        needs: Needs::Admin,
+        overwrites: true,
+        description: "Creates a component or replaces its definition. Fails, naming the problem, if an existing draft would become invalid; call with dry_run first when pages use it. A new component can be placed on pages once a template region allows it, which save_template changes.",
+        properties: || {
+            json!({
+                "id": {"type": "string", "description": "For a component the frontend renders, the ID its code looks up, such as ProductPromo. Omit to have one made."},
+                "revision": {"type": "string", "description": "From get_schema, to replace a component. Omit to create one."},
+                "name": {"type": "string"},
+                "description": {"type": "string", "description": "Tells editors when to use it. May be empty."},
+                "renderer": {"type": "string", "enum": ["external", "hero", "text", "callout", "cards"], "description": "external for a component the site's own frontend renders. The others use Baddiecore's built-in rendering."},
+                "fields": field_definitions("All fields of a block of this component, in editing order."),
+                "dry_run": {"type": "boolean", "description": "true checks the change and saves nothing. Default false."}
+            })
+        },
+        required: &["name", "description", "renderer", "fields"],
+    },
+    Tool {
+        name: "save_template",
+        title: "Save template",
+        needs: Needs::Admin,
+        overwrites: true,
+        description: "Creates a template or replaces its definition. Fails, naming the problem, if an existing draft would become invalid, such as after adding a required page field; call with dry_run first when pages use it. Published pages keep the version they were published with.",
+        properties: || {
+            json!({
+                "id": {"type": "string", "description": "The template to replace. Omit when creating to have one made."},
+                "revision": {"type": "string", "description": "From get_schema, to replace a template. Omit to create one."},
+                "name": {"type": "string"},
+                "description": {"type": "string", "description": "May be empty."},
+                "regions": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string", "description": "Such as main."},
+                            "allowed_components": {"type": "array", "items": {"type": "string"}, "description": "Component IDs."},
+                            "max_components": {"type": "integer", "minimum": 1}
+                        },
+                        "required": ["name", "allowed_components", "max_components"]
+                    }
+                },
+                "fields": field_definitions("Fields on the page itself, such as a date or category, that listings filter and sort by. Names use lowercase letters, digits and _."),
+                "dry_run": {"type": "boolean", "description": "true checks the change and saves nothing. Default false."}
+            })
+        },
+        required: &["name", "description", "regions", "fields"],
+    },
+];
+
+impl Tool {
+    fn definition(&self) -> Value {
+        json!({
+            "name": self.name,
+            "title": self.title,
+            "description": self.description,
+            "inputSchema": {
+                "type": "object",
+                "properties": (self.properties)(),
+                "required": self.required,
+                "additionalProperties": false,
+            },
+            "annotations": {
+                "readOnlyHint": self.needs == Needs::Read,
+                "destructiveHint": self.overwrites,
+                "openWorldHint": false,
+            },
+        })
+    }
+
+    /// Names unknown and missing arguments. A typo would otherwise be ignored,
+    /// and an omitted list would be saved as an empty one.
+    fn check(&self, arguments: &Map<String, Value>) -> Result<()> {
+        let properties = (self.properties)();
+        let unknown: Vec<&str> = arguments
+            .keys()
+            .filter(|name| properties.get(name.as_str()).is_none())
+            .map(String::as_str)
+            .collect();
+        let missing: Vec<&str> = self
+            .required
+            .iter()
+            .filter(|name| !arguments.contains_key(**name))
+            .copied()
+            .collect();
+        let mut problems = Vec::new();
+        if !unknown.is_empty() {
+            problems.push(format!(
+                "{} does not take {}",
+                self.name,
+                unknown.join(", ")
+            ));
+        }
+        if !missing.is_empty() {
+            problems.push(format!("missing required: {}", missing.join(", ")));
+        }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(ApiError::bad(problems.join("; ")))
+        }
+    }
+}
+
+/// A JSON-RPC error with its HTTP status.
+struct RpcError(StatusCode, i64, String, Option<Value>);
+
+impl RpcError {
+    fn bad(code: i64, message: impl Into<String>) -> Self {
+        Self(StatusCode::BAD_REQUEST, code, message.into(), None)
+    }
+}
+
+pub(crate) async fn handle(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response> {
+    // Stops a web page from driving a server that only its visitor can reach.
+    state.origin.check(&headers)?;
+    let Some(caller) = agents::authenticate(&state, &headers).await? else {
+        let mut response =
+            ApiError(StatusCode::UNAUTHORIZED, "sign in required".into()).into_response();
+        let challenge = agents::challenge(&state, &headers).ok();
+        if let Some(value) = challenge.and_then(|challenge| challenge.parse().ok()) {
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, value);
+        }
+        return Ok(response);
+    };
+    let (id, outcome) = match serde_json::from_slice::<Value>(&body) {
+        Err(_) => (
+            Value::Null,
+            Err(RpcError::bad(PARSE_ERROR, "the body is not valid JSON")),
+        ),
+        Ok(message) => {
+            let Some(method) = message["method"].as_str() else {
+                return Ok(reply(
+                    Value::Null,
+                    Err(RpcError::bad(
+                        INVALID_REQUEST,
+                        "send one JSON-RPC request per POST",
+                    )),
+                ));
+            };
+            // Notifications, such as notifications/initialized, need no answer.
+            let Some(id) = message.get("id").filter(|id| !id.is_null()) else {
+                return Ok(StatusCode::ACCEPTED.into_response());
+            };
+            let outcome = respond(&state, &headers, &caller, method, &message["params"]).await;
+            (id.clone(), outcome)
+        }
+    };
+    Ok(reply(id, outcome))
+}
+
+fn reply(id: Value, outcome: std::result::Result<Value, RpcError>) -> Response {
+    let (status, mut body) = match outcome {
+        Ok(result) => (StatusCode::OK, json!({"result": result})),
+        Err(RpcError(status, code, message, data)) => {
+            let mut error = json!({"code": code, "message": message});
+            if let Some(data) = data {
+                error["data"] = data;
+            }
+            (status, json!({"error": error}))
+        }
+    };
+    body["jsonrpc"] = "2.0".into();
+    body["id"] = id;
+    (status, [(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
+}
+
+async fn respond(
+    state: &AppState,
+    headers: &HeaderMap,
+    caller: &Caller,
+    method: &str,
+    params: &Value,
+) -> std::result::Result<Value, RpcError> {
+    let modern = check_version(headers, method, params)?;
+    let server = json!({"name": "baddiecore", "version": env!("CARGO_PKG_VERSION")});
+    let mut result = match method {
+        "initialize" if !modern => {
+            let asked = params["protocolVersion"].as_str().unwrap_or_default();
+            let version = LEGACY.iter().find(|v| **v == asked).unwrap_or(&LEGACY[0]);
+            json!({
+                "protocolVersion": version,
+                "capabilities": {"tools": {}},
+                "serverInfo": server,
+                "instructions": INSTRUCTIONS,
+            })
+        }
+        "server/discover" if modern => json!({
+            "supportedVersions": supported(),
+            "capabilities": {"tools": {}},
+            "_meta": {"io.modelcontextprotocol/serverInfo": server},
+            "instructions": INSTRUCTIONS,
+            "ttlMs": 3_600_000,
+            "cacheScope": "public",
+        }),
+        "ping" if !modern => json!({}),
+        "tools/list" => list_tools(state, caller).await?,
+        "tools/call" => call_tool(state, caller, params).await?,
+        _ => {
+            let status = if modern {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::OK
+            };
+            return Err(RpcError(
+                status,
+                METHOD_NOT_FOUND,
+                format!("unknown method: {method}"),
+                None,
+            ));
+        }
+    };
+    if modern {
+        result["resultType"] = "complete".into();
+    }
+    Ok(result)
+}
+
+fn supported() -> Vec<&'static str> {
+    std::iter::once(MODERN).chain(LEGACY).collect()
+}
+
+/// Whether the request is of the 2026-07-28 revision. That revision requires the
+/// headers to repeat the body, because proxies may route on them.
+fn check_version(
+    headers: &HeaderMap,
+    method: &str,
+    params: &Value,
+) -> std::result::Result<bool, RpcError> {
+    let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+    let sent = header("mcp-protocol-version");
+    let unsupported = |version: &str| {
+        RpcError(
+            StatusCode::BAD_REQUEST,
+            UNSUPPORTED_VERSION,
+            "Unsupported protocol version".into(),
+            Some(json!({"supported": supported(), "requested": version})),
+        )
+    };
+    let Some(version) = params["_meta"][VERSION_KEY].as_str() else {
+        return match sent {
+            Some(MODERN) => Err(RpcError::bad(
+                HEADER_MISMATCH,
+                format!("Header mismatch: params._meta has no {VERSION_KEY}"),
+            )),
+            Some(version) if method != "initialize" && !LEGACY.contains(&version) => {
+                Err(unsupported(version))
+            }
+            _ => Ok(false),
+        };
+    };
+    let name = params["name"].as_str().filter(|_| method == "tools/call");
+    for (header_name, sent, expected) in [
+        (
+            "MCP-Protocol-Version",
+            sent.map(str::to_owned),
+            Some(version),
+        ),
+        (
+            "Mcp-Method",
+            header("mcp-method").map(str::to_owned),
+            Some(method),
+        ),
+        ("Mcp-Name", header("mcp-name").and_then(decode_header), name),
+    ] {
+        if expected.is_some() && sent.as_deref() != expected {
+            return Err(RpcError::bad(
+                HEADER_MISMATCH,
+                format!("Header mismatch: {header_name} does not match the request body"),
+            ));
+        }
+    }
+    if version == MODERN {
+        Ok(true)
+    } else {
+        Err(unsupported(version))
+    }
+}
+
+/// Header values outside plain ASCII arrive as `=?base64?...?=`.
+fn decode_header(value: &str) -> Option<String> {
+    match value
+        .strip_prefix("=?base64?")
+        .and_then(|rest| rest.strip_suffix("?="))
+    {
+        Some(encoded) => String::from_utf8(STANDARD.decode(encoded).ok()?).ok(),
+        None => Some(value.to_owned()),
+    }
+}
+
+/// The tools this caller may use, by its token and the member's current role.
+async fn list_tools(state: &AppState, caller: &Caller) -> std::result::Result<Value, RpcError> {
+    let access = state
+        .read_as(caller.editor.clone(), |_, access| Ok(access))
+        .await
+        .map_err(|error| RpcError(error.0, INVALID_REQUEST, error.1, None))?;
+    let tools: Vec<Value> = TOOLS
+        .iter()
+        .filter(|tool| match tool.needs {
+            Needs::Read => true,
+            Needs::Write => caller.write,
+            Needs::Admin => caller.write && access.admin().is_ok(),
+        })
+        .map(Tool::definition)
+        .collect();
+    Ok(json!({"tools": tools, "ttlMs": 300_000, "cacheScope": "private"}))
+}
+
+/// Runs a tool. A failure it can recover from is a result with `isError`, which
+/// clients show to the model; only an unknown tool is a protocol error.
+async fn call_tool(
+    state: &AppState,
+    caller: &Caller,
+    params: &Value,
+) -> std::result::Result<Value, RpcError> {
+    let name = params["name"].as_str().unwrap_or_default();
+    let tool = TOOLS
+        .iter()
+        .find(|tool| tool.name == name)
+        .ok_or_else(|| RpcError::bad(INVALID_PARAMS, format!("Unknown tool: {name}")))?;
+    let (text, failed) = match run(state, caller, tool, params["arguments"].clone()).await {
+        Ok(value) => (value.to_string(), false),
+        Err(error) => (explain(error), true),
+    };
+    Ok(json!({"content": [{"type": "text", "text": text}], "isError": failed}))
+}
+
+/// Adds the next step to errors whose message only makes sense in the admin.
+fn explain(ApiError(status, message): ApiError) -> String {
+    match (status, message.as_str()) {
+        (StatusCode::CONFLICT, "stale revision") => "Not saved: someone saved a newer revision after you read it. Read it again with get_page, or get_schema for a definition, then apply your change to that version.".into(),
+        (StatusCode::NOT_FOUND, "not found") => "Not found. get_site lists pages, and get_schema lists templates and components.".into(),
+        (StatusCode::FORBIDDEN, _) => "Permission denied. get_site returns your role and the paths you may edit; an administrator can change them.".into(),
+        _ => message,
+    }
+}
+
+async fn run(state: &AppState, caller: &Caller, tool: &Tool, arguments: Value) -> Result<Value> {
+    if tool.needs != Needs::Read && !caller.write {
+        return Err(ApiError::bad(
+            "This connection is read-only. The user can connect again and choose read and write.",
+        ));
+    }
+    let mut arguments = match arguments {
+        Value::Null => Map::new(),
+        Value::Object(arguments) => arguments,
+        _ => return Err(ApiError::bad("arguments must be an object")),
+    };
+    tool.check(&arguments)?;
+    arguments.values_mut().for_each(encode_richtext);
+    let arguments = Value::Object(arguments);
+    let editor = caller.editor.clone();
+    let (cms, member) = (State(state.clone()), Extension(editor.clone()));
+    match tool.name {
+        "get_site" => get_site(crate::bootstrap(cms, member).await?.0),
+        "search" => search(&crate::bootstrap(cms, member).await?.0, &input(arguments)?),
+        "get_schema" => get_schema(crate::bootstrap(cms, member).await?.0, input(arguments)?),
+        "list_media" => list_media(crate::bootstrap(cms, member).await?.0, input(arguments)?),
+        "get_page" => {
+            let id = find_page(state, caller, input(arguments)?).await?;
+            state
+                .read_as(editor, move |db, access| {
+                    let page = require_page(db, &id)?;
+                    access.page(&page.slug)?;
+                    let review: Option<String> = db
+                        .exec_first("SELECT data FROM reviews WHERE id=?", (&id,))
+                        .map_err(db_error)?;
+                    let review = review
+                        .map(|raw| crate::db::parse::<workflow::Review>(&raw))
+                        .transpose()?
+                        .filter(|review| access.allows(&review.content.page.slug));
+                    Ok(json!({"page": page, "review": review.map(|r| review_summary(&r))}))
+                })
+                .await
+        }
+        "get_history" => {
+            let id = find_page(state, caller, input(arguments)?).await?;
+            output(history::list(cms, member, Path(id.into())).await?.0)
+        }
+        "create_page" => {
+            let page = pages::create_page(cms, member, Json(input(arguments)?))
+                .await?
+                .1
+                .0;
+            Ok(page_summary(&page))
+        }
+        "save_page" => {
+            let page: Page = input(arguments)?;
+            let id = Path(page.id.to_string());
+            Ok(page_summary(
+                &pages::update_page(cms, member, id, Json(page)).await?.0,
+            ))
+        }
+        "set_fields" => {
+            let change: FieldChange = input(arguments)?;
+            let id = find_page(state, caller, PageArgument { page: change.page }).await?;
+            let mut page = state
+                .read_as(editor, move |db, access| {
+                    let page = require_page(db, &id)?;
+                    access.page(&page.slug)?;
+                    Ok(page)
+                })
+                .await?;
+            let fields = match &change.block_id {
+                None => &mut page.fields,
+                Some(id) => {
+                    &mut page
+                        .blocks
+                        .iter_mut()
+                        .find(|block| block.id == *id)
+                        .ok_or_else(|| {
+                            ApiError::bad(format!(
+                                "the page has no block {id}; get_page lists its blocks"
+                            ))
+                        })?
+                        .fields
+                }
+            };
+            for (name, value) in change.fields {
+                match value {
+                    Some(value) => fields.insert(name, value),
+                    None => fields.remove(&name),
+                };
+            }
+            // The save compares this with the stored revision under the lock, so a
+            // save between the read above and that check still fails.
+            page.revision = change.revision;
+            let id = Path(page.id.to_string());
+            Ok(page_summary(
+                &pages::update_page(cms, member, id, Json(page)).await?.0,
+            ))
+        }
+        "preview_link" => {
+            let id = find_page(state, caller, input(arguments)?).await?;
+            output(
+                headless::issue_preview(cms, member, Path(id.into()))
+                    .await?
+                    .0,
+            )
+        }
+        "submit_for_review" => {
+            let submission: Submission = input(arguments)?;
+            let publish_at = submission
+                .publish_at
+                .map(|time| {
+                    unix_time(&time).ok_or_else(|| {
+                        ApiError::bad(
+                            "publish_at must be a time with a zone, such as 2026-12-31T09:00:00+01:00",
+                        )
+                    })
+                })
+                .transpose()?;
+            let page = PageArgument {
+                page: submission.page,
+            };
+            let id = find_page(state, caller, page).await?;
+            let body = input(json!({"revision": submission.revision, "publish_at": publish_at}))?;
+            let review = workflow::submit(cms, member, Path(id.into()), Json(body))
+                .await?
+                .0;
+            Ok(review_summary(&review))
+        }
+        "save_component" => {
+            let (item, base, dry_run) =
+                definition::<Component>(arguments, || ComponentId::new().to_string())?;
+            let item = definitions::save(state, editor, item, base, dry_run).await?;
+            Ok(
+                json!({"saved": !dry_run, "revision": definitions::revision(&item)?, "component": item}),
+            )
+        }
+        "save_template" => {
+            let (item, base, dry_run) =
+                definition::<Template>(arguments, || TemplateId::new().to_string())?;
+            let item = definitions::save(state, editor, item, base, dry_run).await?;
+            Ok(
+                json!({"saved": !dry_run, "revision": definitions::revision(&item)?, "template": item}),
+            )
+        }
+        name => Err(ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("{name} is not implemented"),
+        )),
+    }
+}
+
+fn input<T: DeserializeOwned>(arguments: Value) -> Result<T> {
+    serde_json::from_value(arguments).map_err(|error| ApiError::bad(error.to_string()))
+}
+
+fn output(value: impl serde::Serialize) -> Result<Value> {
+    serde_json::to_value(value).map_err(|error| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("serialization failed: {error}"),
+        )
+    })
+}
+
+/// Rich text is stored as a string of JSON, but models often send the document
+/// itself. Objects are never field values, so a document is unambiguous.
+fn encode_richtext(value: &mut Value) {
+    match value {
+        Value::Object(map) if map.get("type").is_some_and(|kind| kind == "doc") => {
+            *value = Value::String(value.to_string());
+        }
+        Value::Object(map) => map.values_mut().for_each(encode_richtext),
+        Value::Array(items) => items.iter_mut().for_each(encode_richtext),
+        _ => {}
+    }
+}
+
+#[derive(Deserialize)]
+struct PageArgument {
+    page: String,
+}
+
+#[derive(Deserialize)]
+struct FieldChange {
+    page: String,
+    revision: i64,
+    block_id: Option<String>,
+    fields: BTreeMap<String, Option<FieldValue>>,
+}
+
+#[derive(Deserialize)]
+struct Submission {
+    page: String,
+    revision: i64,
+    #[serde(default)]
+    publish_at: Option<String>,
+}
+
+/// Resolves a path or ID. The caller checks access to the page itself.
+async fn find_page(state: &AppState, caller: &Caller, input: PageArgument) -> Result<PageId> {
+    let Some(path) = SitePath::parse(&input.page) else {
+        return path_id(&input.page);
+    };
+    state
+        .read_as(caller.editor.clone(), move |db, access| {
+            access.page(&path)?;
+            let id: Option<String> = db
+                .exec_first("SELECT id FROM pages WHERE slug=?", (&path,))
+                .map_err(db_error)?;
+            path_id(&id.ok_or_else(ApiError::not_found)?)
+        })
+        .await
+}
+
+fn page_summary(page: &Page) -> Value {
+    json!({"id": page.id, "slug": page.slug, "revision": page.revision})
+}
+
+fn review_summary(review: &workflow::Review) -> Value {
+    json!({
+        "page_id": review.id,
+        "revision": review.content.page.revision,
+        "status": review.status,
+        "submitted_by": review.submitted_by,
+        "feedback": review.feedback,
+        "reviewed_by": review.reviewed_by,
+        "publish_at": review.publish_at,
+    })
+}
+
+fn get_site(data: Bootstrap) -> Result<Value> {
+    let pages: Vec<Value> = data
+        .pages
+        .iter()
+        .map(|page| {
+            let status = match page.published_revision {
+                Some(revision) if revision == page.revision => "published",
+                Some(_) => "published_with_draft_changes",
+                None if data
+                    .previously_published
+                    .iter()
+                    .any(|id| page.id == id.as_str()) =>
+                {
+                    "unpublished"
+                }
+                None => "never_published",
+            };
+            let review = data.reviews.iter().find(|review| review.id == page.id);
+            let schedule = data.schedules.iter().find(|item| item.page_id == page.id);
+            json!({
+                "id": page.id,
+                "title": page.title,
+                "slug": page.slug,
+                "template_id": page.template_id,
+                "revision": page.revision,
+                "status": status,
+                "review": review.map(|review| &review.status),
+                "scheduled_for": schedule.map(|schedule| schedule.publish_at),
+            })
+        })
+        .collect();
+    let templates: Vec<Value> = data
+        .templates
+        .iter()
+        .map(|template| json!({"id": template.id, "name": template.name}))
+        .collect();
+    Ok(json!({"you": data.access, "pages": pages, "templates": templates}))
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    query: String,
+}
+
+fn search(data: &Bootstrap, input: &SearchQuery) -> Result<Value> {
+    let terms: Vec<String> = input
+        .query
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .collect();
+    if terms.is_empty() {
+        return Err(ApiError::bad("query needs at least one word"));
+    }
+    let matches = |text: &str| {
+        let text = text.to_lowercase();
+        terms.iter().all(|term| text.contains(term))
+    };
+    let components: HashMap<&ComponentId, &Component> =
+        data.components.iter().map(|c| (&c.id, c)).collect();
+    let mut found = Vec::new();
+    for page in &data.pages {
+        let template = data.templates.iter().find(|t| t.id == page.template_id);
+        let text = text_of(template.map_or(&[], |t| &t.fields), &page.fields);
+        if matches(&format!("{} {} {text}", page.title, page.slug)) {
+            found.push(json!({
+                "page_id": page.id, "slug": page.slug, "title": page.title,
+                "revision": page.revision, "block_id": null, "snippet": snippet(&text, &terms),
+            }));
+        }
+        for block in &page.blocks {
+            let Some(component) = components.get(&block.component_id) else {
+                continue;
+            };
+            let text = text_of(&component.fields, &block.fields);
+            if matches(&text) {
+                found.push(json!({
+                    "page_id": page.id, "slug": page.slug, "title": page.title,
+                    "revision": page.revision, "block_id": block.id,
+                    "component": component.name, "snippet": snippet(&text, &terms),
+                }));
+            }
+        }
+    }
+    let total = found.len();
+    found.truncate(MAX_RESULTS);
+    Ok(json!({"total": total, "results": found}))
+}
+
+/// The words a reader would see in these values: no media, page or date values.
+fn text_of(fields: &[crate::Field], values: &crate::Fields) -> String {
+    let mut text = String::new();
+    visit_values(fields, values, &mut |field, value| {
+        let Some(value) = value.as_str() else { return };
+        match field.kind {
+            FieldKind::Media | FieldKind::Page | FieldKind::Date => return,
+            FieldKind::Richtext => match serde_json::from_str::<Value>(value) {
+                Ok(document @ Value::Object(_)) => richtext_text(&document, &mut text),
+                _ => text.push_str(value),
+            },
+            FieldKind::Select => {
+                let option = field.options.iter().find(|option| option.value == value);
+                text.push_str(option.map_or(value, |option| &option.label));
+            }
+            _ => text.push_str(value),
+        }
+        text.push(' ');
+    });
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn richtext_text(node: &Value, text: &mut String) {
+    if let Some(value) = node["text"].as_str() {
+        text.push_str(value);
+    }
+    for child in node["content"].as_array().into_iter().flatten() {
+        richtext_text(child, text);
+    }
+    // Text runs of one paragraph join; other nodes are separate words.
+    if node["type"] != "text" {
+        text.push(' ');
+    }
+}
+
+/// About 140 characters around the first match.
+fn snippet(text: &str, terms: &[String]) -> String {
+    let characters: Vec<char> = text.chars().collect();
+    let lower: Vec<String> = characters
+        .iter()
+        .map(|c| c.to_lowercase().to_string())
+        .collect();
+    let at = (0..lower.len())
+        .find(|&start| {
+            let rest = lower[start..].iter().take(60).map(String::as_str);
+            let rest: String = rest.collect();
+            terms.iter().any(|term| rest.starts_with(term.as_str()))
+        })
+        .unwrap_or(0);
+    let start = at.saturating_sub(35);
+    let end = (start + 140).min(characters.len());
+    let middle: String = characters[start..end].iter().collect();
+    format!(
+        "{}{middle}{}",
+        if start > 0 { "…" } else { "" },
+        if end < characters.len() { "…" } else { "" }
+    )
+}
+
+#[derive(Deserialize)]
+struct SchemaQuery {
+    #[serde(default)]
+    template_id: Option<TemplateId>,
+}
+
+fn get_schema(mut data: Bootstrap, query: SchemaQuery) -> Result<Value> {
+    if let Some(id) = query.template_id {
+        data.templates.retain(|template| template.id == id);
+        let template = data.templates.first().ok_or_else(ApiError::not_found)?;
+        data.components.retain(|component| {
+            template
+                .regions
+                .iter()
+                .any(|region| region.allowed_components.contains(&component.id))
+        });
+    }
+    fn with_revision<T: serde::Serialize>(items: &[T]) -> Result<Vec<Value>> {
+        items
+            .iter()
+            .map(|item| {
+                let mut value = output(item)?;
+                value["revision"] = definitions::revision(item)?.into();
+                // Stored templates omit an empty list, but save_template requires one.
+                if value.get("fields").is_none() {
+                    value["fields"] = json!([]);
+                }
+                Ok(value)
+            })
+            .collect()
+    }
+    Ok(json!({
+        "templates": with_revision(&data.templates)?,
+        "components": with_revision(&data.components)?,
+        "values": {
+            "text": "String. textarea may hold line breaks.",
+            "url": "String: a path such as /about, or an http(s) URL.",
+            "richtext": "A Tiptap document, such as {\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Hello\",\"marks\":[{\"type\":\"bold\"}]}]}]}. Nodes: paragraph, heading (attrs.level 2 or 3), bulletList, orderedList, listItem, blockquote, hardBreak. Marks: bold, italic, underline, strike, link (attrs.href). A field's richtext.features limits these. get_page returns the document as a string.",
+            "media": "String: an image id from list_media.",
+            "boolean": "true or false.",
+            "number": "A JSON number.",
+            "date": "String such as 2026-12-31.",
+            "select": "String: the value, not the label, of one of the field's options.",
+            "page": "String: a page id from get_site.",
+            "group": "A list of objects, each holding the group's own fields.",
+        },
+    }))
+}
+
+#[derive(Deserialize)]
+struct MediaQuery {
+    #[serde(default)]
+    query: Option<String>,
+}
+
+fn list_media(data: Bootstrap, input: MediaQuery) -> Result<Value> {
+    let query = input.query.unwrap_or_default().trim().to_lowercase();
+    let mut found: Vec<Value> = data
+        .media
+        .iter()
+        .filter(|item| {
+            format!(
+                "{}\n{}\n{}",
+                item.media.filename, item.media.alt, item.folder
+            )
+            .to_lowercase()
+            .contains(&query)
+        })
+        .map(|item| {
+            json!({
+                "id": item.media.id,
+                "filename": item.media.filename,
+                "alt": item.media.alt,
+                "folder": item.folder,
+                "content_type": item.media.content_type,
+                "path": format!("/media/{}", item.media.id.as_str()),
+            })
+        })
+        .collect();
+    let total = found.len();
+    found.truncate(MAX_RESULTS);
+    Ok(json!({"total": total, "media": found}))
+}
+
+/// Splits a definition from the arguments about saving it.
+fn definition<T: DeserializeOwned>(
+    mut arguments: Value,
+    new_id: fn() -> String,
+) -> Result<(T, Base, bool)> {
+    #[derive(Deserialize)]
+    struct Saving {
+        #[serde(default)]
+        id: Option<String>,
+        #[serde(default)]
+        revision: Option<String>,
+        #[serde(default)]
+        dry_run: bool,
+    }
+    let saving: Saving = input(arguments.clone())?;
+    if saving.id.is_none() {
+        if saving.revision.is_some() {
+            return Err(ApiError::bad("send the id that the revision belongs to"));
+        }
+        arguments["id"] = new_id().into();
+    }
+    let base = saving.revision.map_or(Base::New, Base::Revision);
+    Ok((input(arguments)?, base, saving.dry_run))
+}
+
+/// Unix seconds of an RFC 3339 time such as `2026-12-31T09:00:00+01:00`.
+/// Seconds are optional; the zone is not.
+fn unix_time(value: &str) -> Option<i64> {
+    let (date, time) = value.split_once(['T', ' '])?;
+    if !definitions::is_date(date) {
+        return None;
+    }
+    let number = |text: &str, max: i64| {
+        (text.len() == 2 && text.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| text.parse::<i64>().ok())
+            .flatten()
+            .filter(|n| *n <= max)
+    };
+    let (time, offset) = if let Some(time) = time.strip_suffix(['Z', 'z']) {
+        (time, 0)
+    } else {
+        let at = time.rfind(['+', '-'])?;
+        let (hours, minutes) = time[at + 1..].split_once(':')?;
+        let offset = number(hours, 23)? * 3600 + number(minutes, 59)? * 60;
+        (
+            &time[..at],
+            if time[at..].starts_with('-') {
+                -offset
+            } else {
+                offset
+            },
+        )
+    };
+    let mut parts = time.split(':');
+    let (hour, minute) = (number(parts.next()?, 23)?, number(parts.next()?, 59)?);
+    let second = parts.next().map_or(Some(0), |second| number(second, 59))?;
+    if parts.next().is_some() {
+        return None;
+    }
+    // Days since 1970-01-01, counting years from March so leap days come last.
+    let part = |range: std::ops::Range<usize>| date[range].parse::<i64>().ok();
+    let (year, month, day) = (part(0..4)?, part(5..7)?, part(8..10)?);
+    let year = if month <= 2 { year - 1 } else { year };
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let days =
+        year * 365 + year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400) + day_of_year
+            - 719_468;
+    Some(days * 86_400 + hour * 3600 + minute * 60 + second - offset)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_need_a_zone_and_convert_across_leap_days() {
+        // Expected values from GNU date: date -d <time> +%s
+        for (time, expected) in [
+            ("1970-01-01T00:00:00Z", 0),
+            ("2024-02-29T23:59:59Z", 1_709_251_199),
+            ("2024-03-01T00:00Z", 1_709_251_200),
+            ("2026-12-31T09:00:00+01:00", 1_798_704_000),
+            ("2026-12-31T09:00:00-05:30", 1_798_727_400),
+        ] {
+            assert_eq!(unix_time(time), Some(expected), "{time}");
+        }
+        for bad in [
+            "2026-12-31T09:00:00",
+            "2026-02-30T09:00:00Z",
+            "2026-12-31T24:00:00Z",
+            "2026-12-31",
+            "tomorrow",
+        ] {
+            assert_eq!(unix_time(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn snippets_cut_on_characters() {
+        let text = format!("{}Ærø færge {}", "å".repeat(100), "ø".repeat(200));
+        let cut = snippet(&text, &["færge".into()]);
+        assert!(cut.starts_with('…') && cut.ends_with('…'));
+        assert!(cut.contains("færge"), "{cut}");
+    }
+}

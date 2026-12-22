@@ -117,6 +117,8 @@ export interface Bootstrap {
   recent_edits: [pageId: string, editedAt: number][];
   templates: Template[];
   components: ComponentDef[];
+  /** Revisions by `templates/<id>` and `components/<id>`. */
+  definition_revisions: Record<string, string>;
   access: Access;
   reviews: Review[];
   schedules: Schedule[];
@@ -231,6 +233,34 @@ export interface WebhookDelivery {
   next_attempt_at: number | null;
   delivered_at: number | null;
   error: string | null;
+}
+/** An agent signed in to /mcp. It acts as one member. */
+export interface Agent {
+  id: string;
+  member_id: string;
+  name: string;
+  /** Browser sign-in, or a personal token. */
+  kind: "sign_in" | "token";
+  write: boolean;
+  /** Unix seconds, like the other times. */
+  created_at: number;
+  expires_at: number;
+  last_used_at: number | null;
+}
+export interface Agents {
+  /** The address to give an agent; null when BADDIE_MCP is off. */
+  url: string | null;
+  /** Newest first. Administrators see every member's. */
+  agents: Agent[];
+}
+/** The app asking to sign in, for the approval page. */
+export interface AgentClient {
+  name: string;
+  /** Whether the sign-in returns to an app on this computer. */
+  local: boolean;
+  host: string | null;
+  /** The signed-in member the app would act as. */
+  member: string;
 }
 export interface WebhookLog {
   /** Null when webhooks are off. */

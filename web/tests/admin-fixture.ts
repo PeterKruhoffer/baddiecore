@@ -138,6 +138,7 @@ export function bootstrap(role: Role = "admin"): Bootstrap {
     recent_edits: [],
     templates,
     components,
+    definition_revisions: { "templates/landing": "landing-1", "components/hero": "hero-1" },
     access: { id: "test-user", role, paths: ["/"] },
     schedules: [],
     media: [],

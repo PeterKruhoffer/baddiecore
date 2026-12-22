@@ -33,7 +33,7 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::{
-    ApiError, Json, Result,
+    ApiError, Json, Result, agents,
     db::db_error,
     db::{Database, Locked},
 };
@@ -170,7 +170,7 @@ impl Auth {
     }
 
     async fn issue(&self, id: String, headers: &HeaderMap, response: &mut Response) -> Result<()> {
-        let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let token = random_token();
         let old = cookie_value(headers, "baddie_session").map(|old| digest(&old));
         let hashed = digest(&token);
         self.db
@@ -413,7 +413,8 @@ async fn verify(hash: String, password: String) -> Result<bool> {
     .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "hashing failed".into()))
 }
 
-/// Sets an account's password hash and ends all of its sessions.
+/// Sets an account's password hash, ends all of its sessions and disconnects its
+/// agents: whoever knew the old password could have connected one.
 pub(crate) fn store_password(db: &mut Locked<'_>, id: &str, hash: &str) -> Result<()> {
     if id.trim().is_empty() || id.len() > 255 {
         return Err(ApiError::bad("usernames need 1 to 255 bytes"));
@@ -424,11 +425,13 @@ pub(crate) fn store_password(db: &mut Locked<'_>, id: &str, hash: &str) -> Resul
     )
     .map_err(db_error)?;
     db.exec_drop("DELETE FROM sessions WHERE account_id=?", (id,))
-        .map_err(db_error)
+        .map_err(db_error)?;
+    agents::remove_all(db, id)
 }
 
-/// Deletes an account's password and sessions.
+/// Deletes a member's password, sessions and connected agents.
 pub(crate) fn remove_account(db: &mut Locked<'_>, id: &str) -> Result<()> {
+    agents::remove_all(db, id)?;
     db.exec_drop("DELETE FROM accounts WHERE id=?", (id,))
         .map_err(db_error)
 }
@@ -440,9 +443,25 @@ pub(crate) fn has_account(db: &mut impl Queryable, id: &str) -> Result<bool> {
         .is_some())
 }
 
-/// Session tokens are stored only as digests, so a database copy cannot sign in.
-fn digest(token: &str) -> String {
+/// Session and agent tokens are stored only as digests, so a database copy cannot sign in.
+pub(crate) fn digest(token: &str) -> String {
     format!("{:x}", Sha256::digest(token.as_bytes()))
+}
+
+/// An unguessable token of 64 hex characters.
+pub(crate) fn random_token() -> String {
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+
+/// The token of the request's only `Authorization: Bearer` header.
+pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let mut values = headers.get_all(header::AUTHORIZATION).iter();
+    let value = values.next()?;
+    if values.next().is_some() {
+        return None;
+    }
+    let (scheme, token) = value.to_str().ok()?.split_once(' ')?;
+    scheme.eq_ignore_ascii_case("Bearer").then_some(token)
 }
 
 fn unix_now() -> i64 {

@@ -1,6 +1,7 @@
 import { createSignal } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { common } from "../common.stylex";
+import { copyText } from "../lib/clipboard";
 import { diagnosticsReport } from "../lib/diagnostics";
 
 const styles = stylex.create({
@@ -8,24 +9,6 @@ const styles = stylex.create({
   message: { flex: 1, margin: 0 },
   copy: { flexShrink: 0, padding: "3px 8px", fontSize: 12, backgroundColor: "transparent" },
 });
-
-/** Browsers block the async clipboard API on plain-HTTP self-hosted sites, so fall back to a selection copy. */
-async function copyText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    const area = document.createElement("textarea");
-    area.value = text;
-    area.style.position = "fixed";
-    area.style.opacity = "0";
-    document.body.append(area);
-    area.select();
-    const copied = document.execCommand("copy");
-    area.remove();
-    return copied;
-  }
-}
 
 /**
  * An error message with a button that copies a diagnostics report for a developer or agent.

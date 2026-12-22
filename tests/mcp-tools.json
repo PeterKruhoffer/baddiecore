@@ -1,0 +1,645 @@
+{
+  "instructions": "Baddiecore is a CMS. One server is one website: a tree of pages, each built from a template and holding blocks, which are instances of components. Every change you make is a draft. Nothing reaches the live site until a person approves it, so finish page work with submit_for_review when the user wants it published. Start with get_site to find pages, and call get_schema before writing fields.",
+  "tools": [
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Lists every page you can edit, with its path, template and status, plus your role and the paths you may edit. Use it to find a page or learn how the site is organised. It leaves out page content; use get_page for one page and search to find text.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "get_site",
+      "title": "List pages"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Reads one page's current draft: its blocks, page fields, SEO, aliases and revision, and its latest review with any feedback. The draft can be newer than the live page. Pass the revision back when you save.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "page": {
+            "description": "The page's path, such as /about, or its ID.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "page"
+        ],
+        "type": "object"
+      },
+      "name": "get_page",
+      "title": "Read page"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Finds draft pages and blocks that contain every word of the query, ignoring case. Returns page and block IDs with a snippet, at most 50.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "description": "Words to find, such as opening hours.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "name": "search",
+      "title": "Search content"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Returns templates (the regions of a page, which components each allows, and its page fields) and components (the fields of a block), with the value each field kind takes. Call it before writing fields or blocks, and before changing a definition, for its revision.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "template_id": {
+            "description": "Return only this template and the components it allows. Omit for everything.",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "get_schema",
+      "title": "Read templates and components"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Lists uploaded images, newest first, at most 50. Use an image's id as the value of a media field or as seo.image. Images are uploaded in the admin, not here.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "description": "Keep images whose filename, alt text or folder contains this. Omit for the newest.",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "list_media",
+      "title": "List images"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Lists a page's publications, review submissions and review decisions with feedback, newest first. Draft saves are not recorded.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "page": {
+            "description": "The page's path, such as /about, or its ID.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "page"
+        ],
+        "type": "object"
+      },
+      "name": "get_history",
+      "title": "Read page history"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Creates a draft page without blocks and returns its ID and revision. Add content with save_page.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "description": "Page fields by name. Needed when the template has required page fields.",
+            "type": "object"
+          },
+          "slug": {
+            "description": "Full path, such as /news/summer-party: letters, digits, - and _ in each segment.",
+            "type": "string"
+          },
+          "template_id": {
+            "description": "From get_schema.",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "slug",
+          "template_id"
+        ],
+        "type": "object"
+      },
+      "name": "create_page",
+      "title": "Create page"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Replaces a page's whole draft. Use it to add, remove, reorder or hide blocks, or to change the title, path, aliases, template or SEO. Start from get_page and send everything back, changed or not; what you leave out of blocks, fields or aliases is removed. Changing slug also moves all pages below it. To change only field values, use set_fields.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "aliases": {
+            "description": "Other paths that redirect to this page.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "blocks": {
+            "description": "All blocks, in display order within each region.",
+            "items": {
+              "properties": {
+                "component_id": {
+                  "type": "string"
+                },
+                "fields": {
+                  "description": "Values by field name. get_schema lists the fields and the value each kind takes.",
+                  "type": "object"
+                },
+                "hidden": {
+                  "description": "Keeps the block in the draft but out of publication.",
+                  "type": "boolean"
+                },
+                "id": {
+                  "description": "Keep an existing block's ID. For a new block, any text unique on the page, such as faq-1.",
+                  "type": "string"
+                },
+                "region": {
+                  "description": "A region name of the template that allows the component.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "component_id",
+                "region",
+                "fields"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "fields": {
+            "description": "Page fields. Values as in blocks.",
+            "type": "object"
+          },
+          "id": {
+            "description": "The page's ID, from get_page.",
+            "type": "string"
+          },
+          "published_revision": {
+            "description": "Accepted so a page from get_page can be sent back. The server keeps its own value.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "revision": {
+            "description": "The page revision you read. The call fails if someone saved since.",
+            "type": "integer"
+          },
+          "seo": {
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "image": {
+                "description": "A media ID.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "description": "Empty uses the page title.",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "slug": {
+            "description": "The page's path, such as /about.",
+            "type": "string"
+          },
+          "template_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "title",
+          "slug",
+          "aliases",
+          "template_id",
+          "blocks",
+          "seo",
+          "fields"
+        ],
+        "type": "object"
+      },
+      "name": "save_page",
+      "title": "Save page draft"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Changes some field values of one block, or the page's own fields, and leaves the rest of the draft as it is. Use it for text edits, swapping an image or changing a link. Returns the new revision, which the next save of this page needs.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "block_id": {
+            "description": "The block to change. Null changes the page's own fields.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fields": {
+            "description": "Only the fields to change, such as {\"title\": \"Opening hours\"}. Null clears a field. A group field's list is replaced whole.",
+            "type": "object"
+          },
+          "page": {
+            "description": "The page's path, such as /about, or its ID.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "The page revision you read. The call fails if someone saved since.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "page",
+          "revision",
+          "block_id",
+          "fields"
+        ],
+        "type": "object"
+      },
+      "name": "set_fields",
+      "title": "Change field values"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Returns a link that shows the page's saved draft in the site's own frontend, for the user to open. It works for one hour and needs no sign-in, so share it only with the user. url is null when the server has no frontend configured.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "page": {
+            "description": "The page's path, such as /about, or its ID.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "page"
+        ],
+        "type": "object"
+      },
+      "name": "preview_link",
+      "title": "Get preview link"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Sends the page's saved draft to a reviewer, who publishes it or requests changes. It replaces the page's earlier submission, and a later save means submitting again. Submit when the user asks for it or has asked to publish.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "page": {
+            "description": "The page's path, such as /about, or its ID.",
+            "type": "string"
+          },
+          "publish_at": {
+            "description": "When approval should put it live, with a time zone, such as 2026-12-31T09:00:00+01:00. Omit to go live on approval.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "The page revision you read. The call fails if someone saved since.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "page",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "name": "submit_for_review",
+      "title": "Submit for review"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Creates a component or replaces its definition. Fails, naming the problem, if an existing draft would become invalid; call with dry_run first when pages use it. A new component can be placed on pages once a template region allows it, which save_template changes.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "Tells editors when to use it. May be empty.",
+            "type": "string"
+          },
+          "dry_run": {
+            "description": "true checks the change and saves nothing. Default false.",
+            "type": "boolean"
+          },
+          "fields": {
+            "description": "All fields of a block of this component, in editing order.",
+            "items": {
+              "properties": {
+                "fields": {
+                  "description": "The fields of each item in a group field. Same shape; groups cannot nest.",
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "kind": {
+                  "enum": [
+                    "text",
+                    "textarea",
+                    "url",
+                    "richtext",
+                    "media",
+                    "boolean",
+                    "number",
+                    "date",
+                    "select",
+                    "page",
+                    "group"
+                  ],
+                  "type": "string"
+                },
+                "label": {
+                  "description": "What editors see.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Key in the stored values, such as reading_time.",
+                  "type": "string"
+                },
+                "options": {
+                  "description": "The choices of a select field.",
+                  "items": {
+                    "properties": {
+                      "label": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "value",
+                      "label"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "richtext": {
+                  "description": "Limits a richtext field: {features, icons}. Omit to allow all formatting.",
+                  "type": "object"
+                }
+              },
+              "required": [
+                "name",
+                "label",
+                "kind",
+                "required"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "For a component the frontend renders, the ID its code looks up, such as ProductPromo. Omit to have one made.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "renderer": {
+            "description": "external for a component the site's own frontend renders. The others use Baddiecore's built-in rendering.",
+            "enum": [
+              "external",
+              "hero",
+              "text",
+              "callout",
+              "cards"
+            ],
+            "type": "string"
+          },
+          "revision": {
+            "description": "From get_schema, to replace a component. Omit to create one.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "renderer",
+          "fields"
+        ],
+        "type": "object"
+      },
+      "name": "save_component",
+      "title": "Save component"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Creates a template or replaces its definition. Fails, naming the problem, if an existing draft would become invalid, such as after adding a required page field; call with dry_run first when pages use it. Published pages keep the version they were published with.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "May be empty.",
+            "type": "string"
+          },
+          "dry_run": {
+            "description": "true checks the change and saves nothing. Default false.",
+            "type": "boolean"
+          },
+          "fields": {
+            "description": "Fields on the page itself, such as a date or category, that listings filter and sort by. Names use lowercase letters, digits and _.",
+            "items": {
+              "properties": {
+                "fields": {
+                  "description": "The fields of each item in a group field. Same shape; groups cannot nest.",
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "kind": {
+                  "enum": [
+                    "text",
+                    "textarea",
+                    "url",
+                    "richtext",
+                    "media",
+                    "boolean",
+                    "number",
+                    "date",
+                    "select",
+                    "page",
+                    "group"
+                  ],
+                  "type": "string"
+                },
+                "label": {
+                  "description": "What editors see.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Key in the stored values, such as reading_time.",
+                  "type": "string"
+                },
+                "options": {
+                  "description": "The choices of a select field.",
+                  "items": {
+                    "properties": {
+                      "label": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "value",
+                      "label"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "richtext": {
+                  "description": "Limits a richtext field: {features, icons}. Omit to allow all formatting.",
+                  "type": "object"
+                }
+              },
+              "required": [
+                "name",
+                "label",
+                "kind",
+                "required"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "The template to replace. Omit when creating to have one made.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "regions": {
+            "items": {
+              "properties": {
+                "allowed_components": {
+                  "description": "Component IDs.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "max_components": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "name": {
+                  "description": "Such as main.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "allowed_components",
+                "max_components"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "description": "From get_schema, to replace a template. Omit to create one.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "regions",
+          "fields"
+        ],
+        "type": "object"
+      },
+      "name": "save_template",
+      "title": "Save template"
+    }
+  ]
+}

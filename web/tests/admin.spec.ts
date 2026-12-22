@@ -22,6 +22,7 @@ async function openWorkspace(page: BrowserPage, data: Bootstrap = bootstrap()) {
       return body.current_password === "old-password"
         ? route.fulfill({ status: 204 })
         : route.fulfill({ status: 403, json: { error: "current password is incorrect" } });
+    if (url === "/api/admin/agents") return route.fulfill({ json: { url: null, agents: [] } });
     if (url === "/api/admin/organization")
       return route.fulfill({
         json: req.method() === "PUT" ? { ...body, revision: body.revision + 1 } : organization,
@@ -1667,4 +1668,87 @@ test("a save rejected while publishing closes the dialog and shows the fields to
     "aria-pressed",
     "true",
   );
+});
+
+test("a member approves an agent, choosing what it may do and where the sign-in goes", async ({
+  page,
+}) => {
+  const answers: Record<string, unknown>[] = [];
+  await page.route("**/api/admin/agents/client?*", (route) =>
+    route.fulfill({
+      json: { name: "Claude", local: false, host: "claude.example", member: "casey" },
+    }),
+  );
+  await page.route("**/api/admin/agents/approve", (route) => {
+    answers.push(route.request().postDataJSON());
+    return route.fulfill({ json: { redirect_url: "/admin/connect?returned=1#done" } });
+  });
+  const query = { client_id: "abc", redirect_uri: "https://claude.example/cb", state: "s" };
+  await page.goto(`/admin/connect?${new URLSearchParams(query)}`);
+  await expect(page.getByRole("heading", { name: "Let Claude work as you?" })).toBeVisible();
+  await expect(page.getByText("Signed in as casey.")).toBeVisible();
+  await expect(page.getByText("The sign-in goes to claude.example.")).toBeVisible();
+  await page.getByRole("radio", { name: "Read only" }).check();
+  await page.getByRole("button", { name: "Allow" }).click();
+  await expect.poll(() => answers).toEqual([{ ...query, approve: true, write: false }]);
+  await page.waitForURL("**/admin/connect?returned=1#done");
+});
+
+test("members see how to connect an agent, create a token once and disconnect", async ({
+  page,
+}) => {
+  const agents = [
+    {
+      id: "a1",
+      member_id: "admin",
+      name: "Codex",
+      kind: "sign_in",
+      write: true,
+      created_at: 1_790_000_000,
+      expires_at: 1_792_592_000,
+      last_used_at: null,
+    },
+  ];
+  const { writes } = await openWorkspace(page);
+  await page.route("**/api/admin/agents**", (route) => {
+    const request = route.request();
+    if (request.method() === "DELETE") {
+      const id = new URL(request.url()).pathname.split("/").at(-1);
+      agents.splice(
+        agents.findIndex((agent) => agent.id === id),
+        1,
+      );
+      return route.fulfill({ status: 204 });
+    }
+    if (request.method() === "POST") {
+      writes.push({ url: "/api/admin/agents", body: request.postDataJSON() });
+      agents.push({ ...agents[0], id: "t", name: "CI", kind: "token" });
+      return route.fulfill({ status: 201, json: { id: "t", token: "secret", expires_at: 1 } });
+    }
+    return route.fulfill({ json: { url: "https://cms.example/mcp", agents } });
+  });
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  // Opening the address in a browser shows nothing useful, so it is never a link.
+  await expect(page.getByText("https://cms.example/mcp", { exact: true })).toBeVisible();
+  await expect(page.locator('a[href="https://cms.example/mcp"]')).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Open Claude" })).toHaveAttribute(
+    "href",
+    /connectorUrl=https%3A%2F%2Fcms\.example%2Fmcp/,
+  );
+  await page.getByRole("button", { name: "Claude Code" }).click();
+  await expect(
+    page.getByText("claude mcp add --transport http baddiecore https://cms.example/mcp"),
+  ).toBeVisible();
+
+  await page.getByLabel("Token name").fill("CI");
+  await page.getByRole("combobox", { name: "Access" }).selectOption("write");
+  await page.getByRole("button", { name: "Create token" }).click();
+  await expect(page.getByRole("status")).toContainText("secret");
+  expect(writes.at(-1)?.body).toEqual({ name: "CI", write: true, days: 30 });
+
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Disconnect CI" }).click();
+  await expect(page.getByText("secret")).toHaveCount(0);
+  await page.getByRole("button", { name: "Disconnect Codex" }).click();
+  await expect(page.getByText("None yet.")).toBeVisible();
 });

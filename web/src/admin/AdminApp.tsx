@@ -322,15 +322,13 @@ export function AdminApp() {
               <Icon name="globe" />
               View site ↗
             </a>
-            <Show when={passwords()}>
-              <button
-                aria-current={section() === "account" ? "page" : undefined}
-                onClick={() => changeSection("account")}
-              >
-                <Icon name="account" />
-                Account
-              </button>
-            </Show>
+            <button
+              aria-current={section() === "account" ? "page" : undefined}
+              onClick={() => changeSection("account")}
+            >
+              <Icon name="account" />
+              Account
+            </button>
             <button
               onClick={async () => {
                 if (!guard()) return;
@@ -395,7 +393,13 @@ export function AdminApp() {
                     >
                       <Show
                         when={section() === "organization"}
-                        fallback={<AccountEditor id={d().access.id} />}
+                        fallback={
+                          <AccountEditor
+                            id={d().access.id}
+                            isAdmin={d().access.role === "admin"}
+                            passwords={passwords()}
+                          />
+                        }
                       >
                         <Show when={d().access.role === "admin"}>
                           <OrganizationEditor
@@ -443,14 +447,16 @@ export function AdminApp() {
                                   components={d().components}
                                   onDirty={setDirty}
                                   onSave={async (value, isNew) => {
+                                    const key = `${section()}/${"id" in value ? value.id : ""}`;
+                                    const revision = d().definition_revisions[key] ?? "";
                                     const result =
                                       section() === "templates"
                                         ? await (isNew
                                             ? api.createTemplate(value as Omit<Template, "id">)
-                                            : api.updateTemplate(value as Template))
+                                            : api.updateTemplate(value as Template, revision))
                                         : await (isNew
                                             ? api.createComponent(value as Omit<ComponentDef, "id">)
-                                            : api.updateComponent(value as ComponentDef));
+                                            : api.updateComponent(value as ComponentDef, revision));
                                     await refresh();
                                     setDefinitionId(result.id);
                                     return result;

@@ -33,4 +33,5 @@ Each feature file has an H1 and one paragraph, then four H2s in order: `Sub-feat
 - [Edit and publish a page](./edit-publish.md) covers editing a draft in the editor and publishing it to the public site. **Proven by the skill's first run.**
 - [Review workflow](./review.md) covers adding an editor, submitting for review, and approving or requesting changes.
 - [Headless API](./headless.md) covers content key reads and component key registration.
+- [Agents](./agents.md) covers browser sign-in for MCP clients, personal tokens, tool calls and disconnecting.
 - [Content CLI](./content-cli.md) covers `status`, `pull`, `push --dry-run` and `push` for components and templates.
