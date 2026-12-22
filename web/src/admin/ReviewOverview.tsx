@@ -329,7 +329,7 @@ export function ReviewOverview(p: {
                     <p {...stylex.attrs(styles.meta)}>
                       Reviewing a submitted snapshot, not unsaved edits. If the{" "}
                       {isItem(review)
-                        ? "item or its type changes"
+                        ? "shared item or its type changes"
                         : "page or its definitions change"}{" "}
                       after submission, it must be submitted again.
                     </p>

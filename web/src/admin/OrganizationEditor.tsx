@@ -122,7 +122,7 @@ export function OrganizationEditor(p: {
             Role
             <select {...stylex.attrs(common.control)} name="role" value={member?.role || "editor"}>
               <option value="editor">Editor</option>
-              <option value="reviewer">Reviewer / super user</option>
+              <option value="reviewer">Reviewer</option>
               <option value="admin">Administrator</option>
             </select>
           </label>

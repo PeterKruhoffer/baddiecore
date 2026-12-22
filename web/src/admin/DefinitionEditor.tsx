@@ -132,7 +132,7 @@ const kinds: Record<DefinitionKind, { noun: string; intro: string; blank: () => 
     blank: blankTemplate,
   },
   components: {
-    noun: "component",
+    noun: "component type",
     intro: "Define a renderer and its content fields.",
     blank: blankComponent,
   },
@@ -275,7 +275,8 @@ export function DefinitionEditor(p: Props) {
                   <fieldset {...stylex.attrs(styles.fieldset)}>
                     <legend {...stylex.attrs(styles.legend)}>Fields</legend>
                     <p {...stylex.attrs(styles.small)}>
-                      Every item also has a name, so a type such as category may need no fields.
+                      Every shared item also has a name, so a type such as category may need no
+                      fields.
                     </p>
                     <FieldList
                       fields={(draft() as ItemType).fields}
@@ -351,8 +352,8 @@ export function DefinitionEditor(p: Props) {
                 </For>
                 <p {...stylex.attrs(common.notice)}>
                   {p.kind === "components"
-                    ? "Templates decide which regions allow this component."
-                    : "Pages and components use these items through a shared item field."}
+                    ? "Templates decide which regions allow this component type."
+                    : "Pages and components use these shared items through a shared item field."}
                 </p>
               </>
             }
@@ -372,7 +373,7 @@ export function DefinitionEditor(p: Props) {
                     )}
                   </For>
                   <Show when={!region.allowed_components.length}>
-                    <p {...stylex.attrs(styles.small)}>No components allowed</p>
+                    <p {...stylex.attrs(styles.small)}>No component types allowed</p>
                   </Show>
                 </section>
               )}
@@ -389,8 +390,11 @@ export function DefinitionEditor(p: Props) {
               </For>
             </Show>
             <div {...stylex.attrs(common.notice)}>
-              <strong>Block fields live on components</strong>
-              <p>Page fields belong to the page; edit component definitions for block fields.</p>
+              <strong>Components have their own fields</strong>
+              <p>
+                Page fields belong to the page. Edit a component type to change the fields of its
+                components.
+              </p>
             </div>
           </Show>
         </aside>
@@ -454,8 +458,10 @@ function TemplateRegions(p: {
                   />
                 </label>
               </div>
-              <p {...stylex.attrs(styles.small)}>Editors can add only the selected components.</p>
-              <span {...stylex.attrs(common.label)}>Allowed components</span>
+              <p {...stylex.attrs(styles.small)}>
+                Editors can add only components of the selected types.
+              </p>
+              <span {...stylex.attrs(common.label)}>Allowed component types</span>
               <div {...stylex.attrs(styles.checks)}>
                 <For each={p.components}>
                   {(c) => (
@@ -496,7 +502,7 @@ function TemplateRegions(p: {
         }}
       </For>
       <p {...stylex.attrs(common.notice)}>
-        An empty allowed-components list permits no components.
+        A region with no allowed component types permits no components.
       </p>
       <button
         {...stylex.attrs(common.button)}
@@ -546,8 +552,9 @@ function ComponentFields(p: {
       </label>
       <Show when={p.value.renderer === "external"}>
         <p {...stylex.attrs(styles.small)}>
-          The connected app renders component ID {p.value.id || "assigned on save"}. Editors see a
-          content preview here. Allow this component in a template region to use it on pages.
+          The connected app renders component type ID {p.value.id || "assigned on save"}. Editors
+          see a content preview here. Allow this component type in a template region to use it on
+          pages.
         </p>
       </Show>
       <fieldset {...stylex.attrs(styles.fieldset)}>
@@ -747,7 +754,7 @@ function FieldList(p: {
               </Show>
               <Show when={field().kind === "group"}>
                 <fieldset class="nested-fields">
-                  <legend>Fields in each {field().label || "group"} item</legend>
+                  <legend>Fields in each {field().label || "group"} entry</legend>
                   <FieldList
                     fields={field().fields ?? []}
                     itemTypes={p.itemTypes}
@@ -765,7 +772,7 @@ function FieldList(p: {
         type="button"
         onClick={() => p.onChange([...p.fields, newField()])}
       >
-        {p.inGroup ? "Add item field" : "Add field"}
+        {p.inGroup ? "Add entry field" : "Add field"}
       </button>
     </>
   );

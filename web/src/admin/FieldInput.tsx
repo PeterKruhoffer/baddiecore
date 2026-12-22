@@ -228,15 +228,15 @@ function GroupInput(p: Props) {
       </legend>
       <For each={list().map((_, index) => index)}>
         {(index) => (
-          <div {...stylex.attrs(styles.item)} role="group" aria-label={`Item ${index + 1}`}>
+          <div {...stylex.attrs(styles.item)} role="group" aria-label={`Entry ${index + 1}`}>
             <div {...stylex.attrs(styles.itemHead)}>
-              <span>Item {index + 1}</span>
+              <span>Entry {index + 1}</span>
               <div {...stylex.attrs(styles.itemActions)}>
                 <button
                   {...stylex.attrs(common.button)}
                   type="button"
                   disabled={index === 0}
-                  aria-label={`Move item ${index + 1} up`}
+                  aria-label={`Move entry ${index + 1} up`}
                   onClick={() => move(index, -1)}
                 >
                   ↑
@@ -245,7 +245,7 @@ function GroupInput(p: Props) {
                   {...stylex.attrs(common.button)}
                   type="button"
                   disabled={index === list().length - 1}
-                  aria-label={`Move item ${index + 1} down`}
+                  aria-label={`Move entry ${index + 1} down`}
                   onClick={() => move(index, 1)}
                 >
                   ↓
@@ -253,7 +253,7 @@ function GroupInput(p: Props) {
                 <button
                   {...stylex.attrs(common.button, common.danger)}
                   type="button"
-                  aria-label={`Remove item ${index + 1}`}
+                  aria-label={`Remove entry ${index + 1}`}
                   onClick={() => set(list().filter((_, n) => n !== index))}
                 >
                   Remove
@@ -279,14 +279,14 @@ function GroupInput(p: Props) {
         )}
       </For>
       <Show when={!list().length}>
-        <p {...stylex.attrs(common.muted)}>No items yet.</p>
+        <p {...stylex.attrs(common.muted)}>No entries yet.</p>
       </Show>
       <button
         {...stylex.attrs(common.button, styles.add)}
         type="button"
         onClick={() => set([...list(), emptyFields(p.field.fields ?? [])])}
       >
-        Add {p.field.label.toLowerCase()} item
+        Add {p.field.label.toLowerCase()} entry
       </button>
     </fieldset>
   );

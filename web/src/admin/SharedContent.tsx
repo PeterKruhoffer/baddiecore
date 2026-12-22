@@ -138,7 +138,7 @@ function ItemList(p: Props) {
           disabled={!p.data.item_types.length}
           onClick={() => setCreating(true)}
         >
-          New item
+          New shared item
         </button>
       </header>
       <Show
@@ -155,7 +155,7 @@ function ItemList(p: Props) {
           <input
             {...stylex.attrs(common.control)}
             type="search"
-            aria-label="Search items"
+            aria-label="Search shared items"
             placeholder="Search by name or ID"
             onInput={(e) => setSearch(e.currentTarget.value)}
           />
@@ -170,12 +170,12 @@ function ItemList(p: Props) {
             </For>
           </select>
           <span role="status">
-            {matches().length === 1 ? "1 item" : `${matches().length} items`}
+            {matches().length === 1 ? "1 shared item" : `${matches().length} shared items`}
           </span>
         </div>
         <Show
           when={matches().length}
-          fallback={<p {...stylex.attrs(common.muted)}>No items here yet.</p>}
+          fallback={<p {...stylex.attrs(common.muted)}>No shared items here yet.</p>}
         >
           <ul {...stylex.attrs(styles.list, styles.table)} aria-label="Shared items">
             <For each={matches()}>
@@ -336,7 +336,7 @@ function ItemEditor(p: Props & { item: Item }) {
       p.onClose();
       await p.onRefresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not delete the item");
+      setError(e instanceof Error ? e.message : "Could not delete the shared item");
       setBusy(false);
     }
   }
@@ -347,7 +347,7 @@ function ItemEditor(p: Props & { item: Item }) {
       <header {...stylex.attrs(styles.header)}>
         <div>
           <p {...stylex.attrs(common.eyebrow)}>Shared content / {type()?.name}</p>
-          <h1 {...stylex.attrs(styles.heading)}>{draft().name || "Unnamed item"}</h1>
+          <h1 {...stylex.attrs(styles.heading)}>{draft().name || "Unnamed shared item"}</h1>
           <p {...stylex.attrs(common.muted)}>
             ID <code>{id}</code>
           </p>
@@ -392,7 +392,7 @@ function ItemEditor(p: Props & { item: Item }) {
             </button>
             <button
               {...stylex.attrs(common.button, common.danger)}
-              aria-label="Delete item"
+              aria-label="Delete shared item"
               disabled={busy()}
               onClick={() => void remove()}
             >
@@ -551,7 +551,7 @@ function ItemEditor(p: Props & { item: Item }) {
             disabled={busy() || uses.loading()}
             onClick={() => void confirmed()}
           >
-            {busy() ? "Working…" : `${verb()} item`}
+            {busy() ? "Working…" : `${verb()} shared item`}
           </button>
         </div>
       </dialog>
@@ -600,7 +600,7 @@ function ItemHistory(p: {
       <Show when={entries()?.length === 0}>
         <p {...stylex.attrs(common.muted)}>Not published or reviewed yet.</p>
       </Show>
-      <ul {...stylex.attrs(styles.list)} aria-label="Item history">
+      <ul {...stylex.attrs(styles.list)} aria-label="Shared item history">
         <For each={entries()}>
           {(entry) => (
             <li {...stylex.attrs(styles.row, styles.sideRow)}>

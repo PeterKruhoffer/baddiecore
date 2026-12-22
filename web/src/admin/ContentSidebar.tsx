@@ -7,10 +7,10 @@ import { searchContent, type ContentSearchResult, type DefinitionKind } from "./
 
 const resultLabels: Record<ContentSearchResult["kind"], string> = {
   page: "Page",
-  block: "Block",
+  block: "Component",
   item: "Shared item",
   templates: "Template",
-  components: "Component",
+  components: "Component type",
   "item-types": "Item type",
 };
 
@@ -285,7 +285,7 @@ export function ContentSidebar(props: ContentSidebarProps) {
                 <h2 {...stylex.attrs(styles.heading)}>System</h2>
                 <ul {...stylex.attrs(styles.list)}>
                   <Definitions kind="templates" label="Templates" items={props.templates} />
-                  <Definitions kind="components" label="Components" items={props.components} />
+                  <Definitions kind="components" label="Component types" items={props.components} />
                   <Definitions kind="item-types" label="Item types" items={props.itemTypes} />
                 </ul>
               </section>

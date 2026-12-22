@@ -695,7 +695,7 @@ test("admins export page branches and install packages as drafts", async ({ page
   await install.click();
   await expect(dialog.getByRole("status")).toContainText("Created 2: /news, /news/story");
   await expect(dialog.getByRole("status")).toContainText("Updated 1: /about");
-  await expect(dialog.getByRole("status")).toContainText("Added 1 templates and 0 components");
+  await expect(dialog.getByRole("status")).toContainText("Added 1 templates and 0 component types");
   expect(uploads).toEqual(["application/zip", "application/zip"]);
   expect(bootstraps).toBe(1);
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
@@ -1040,7 +1040,7 @@ test("rich text configuration saves disabled controls and site icons without los
   page,
 }) => {
   const state = await openWorkspace(page);
-  await page.getByRole("button", { name: "Expand Components" }).click();
+  await page.getByRole("button", { name: "Expand Component types" }).click();
   await page.getByRole("button", { name: "Hero", exact: true }).click();
   await page.getByRole("combobox", { name: "Type", exact: true }).nth(2).selectOption("richtext");
   const options = page.getByRole("group", { name: "Body rich text options" });
@@ -1055,7 +1055,7 @@ test("rich text configuration saves disabled controls and site icons without los
     await options
       .locator("..")
       .screenshot({ path: `${process.env.UI_SCREENSHOTS_DIR}/richtext-settings.png` });
-  await page.getByRole("button", { name: "Save component", exact: true }).first().click();
+  await page.getByRole("button", { name: "Save component type", exact: true }).first().click();
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   expect(state.writes[0].body.fields[2]).toEqual({
     name: "body",
@@ -1393,18 +1393,18 @@ test("editors add, fill, reorder and remove group items with typed fields, and c
   await page.getByLabel("Featured").check();
   await page.getByLabel("Columns").fill("3");
   const group = page.getByRole("group", { name: "Cards" });
-  await expect(group).toContainText("No items yet.");
-  await group.getByRole("button", { name: "Add cards item" }).click();
-  await group.getByRole("button", { name: "Add cards item" }).click();
-  const first = group.getByRole("group", { name: "Item 1" });
-  const second = group.getByRole("group", { name: "Item 2" });
+  await expect(group).toContainText("No entries yet.");
+  await group.getByRole("button", { name: "Add cards entry" }).click();
+  await group.getByRole("button", { name: "Add cards entry" }).click();
+  const first = group.getByRole("group", { name: "Entry 1" });
+  const second = group.getByRole("group", { name: "Entry 2" });
   await first.getByLabel("Title *").fill("Rådgivning");
   await first.getByLabel("Tone").selectOption("warm");
   await first.getByLabel("Link").selectOption("team");
   await second.getByLabel("Title *").fill("Workshops");
   await second.getByLabel("Date").fill("2027-01-15");
-  await first.getByRole("button", { name: "Move item 1 down" }).click();
-  await expect(group.getByRole("group", { name: "Item 1" }).getByLabel("Title *")).toHaveValue(
+  await first.getByRole("button", { name: "Move entry 1 down" }).click();
+  await expect(group.getByRole("group", { name: "Entry 1" }).getByLabel("Title *")).toHaveValue(
     "Workshops",
   );
   // The preview renders each item as a card, linking by the page's current path.
@@ -1430,8 +1430,8 @@ test("editors add, fill, reorder and remove group items with typed fields, and c
       ],
     });
   await showContent(page);
-  await group.getByRole("button", { name: "Remove item 1" }).click();
-  await expect(group.getByRole("group", { name: "Item 1" }).getByLabel("Title *")).toHaveValue(
+  await group.getByRole("button", { name: "Remove entry 1" }).click();
+  await expect(group.getByRole("group", { name: "Entry 1" }).getByLabel("Title *")).toHaveValue(
     "Rådgivning",
   );
 });
@@ -1564,7 +1564,7 @@ test("editors change the app's own page by working on it, and each change saves 
   });
   const saved = () => state.writes.at(-1)?.body.blocks as Block[];
   const app = page.frameLocator('iframe[title="Your app\'s preview of this draft"]');
-  const tools = app.getByRole("toolbar", { name: "Block" });
+  const tools = app.getByRole("toolbar", { name: "Component" });
 
   // The page opens on the app. A link's text is edited instead of followed.
   await page.getByRole("button", { name: "Home", exact: true }).click();
@@ -1699,7 +1699,7 @@ test("publishing a shared item first shows the live pages it changes, and saves 
   await openWorkspace(page, data);
   const sent = await serveItems(page, data);
   await page.getByRole("button", { name: /^Shared content/ }).click();
-  await page.getByRole("searchbox", { name: "Search items" }).fill("mette");
+  await page.getByRole("searchbox", { name: "Search shared items" }).fill("mette");
   await expect(page.getByRole("list", { name: "Shared items" }).getByRole("listitem")).toHaveCount(
     1,
   );
@@ -1710,7 +1710,7 @@ test("publishing a shared item first shows the live pages it changes, and saves 
   await expect(dialog).toContainText("It changes 2 live pages at once.");
   await expect(dialog).toContainText("1 page you don't have access to");
   expect(sent).toEqual([]);
-  await dialog.getByRole("button", { name: "Publish item" }).click();
+  await dialog.getByRole("button", { name: "Publish shared item" }).click();
   await expect(dialog).toBeHidden();
   expect(sent.map((s) => s.path)).toEqual(["mette-1/", "mette-1/publish"]);
   expect(sent[0].body?.fields.job).toBe("Head of law");

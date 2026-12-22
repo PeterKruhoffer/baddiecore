@@ -69,7 +69,7 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
             let component = Component {
                 id: id.parse().expect("seed component id"),
                 name: name.into(),
-                description: format!("{name} content block"),
+                description: format!("{name} component type"),
                 renderer,
                 fields: fields
                     .into_iter()

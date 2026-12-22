@@ -1253,7 +1253,7 @@ export function PageEditor(p: Props) {
                                 act("unpublish-block", () => p.onUnpublishBlock(draft(), id))
                               }
                             >
-                              Unpublish block
+                              Unpublish component
                             </button>
                           </div>
                         </Show>
@@ -1416,7 +1416,7 @@ export function PageEditor(p: Props) {
           {(region) => (
             <div role="group" aria-label={region.name}>
               <p {...stylex.attrs(common.muted)}>
-                {adding()?.after ? "Below the selected block" : `At the end of ${region.name}`}
+                {adding()?.after ? "Below the selected component" : `At the end of ${region.name}`}
               </p>
               <For each={p.components.filter((c) => region.allowed_components.includes(c.id))}>
                 {(component) => (
@@ -1525,7 +1525,7 @@ export function PageEditor(p: Props) {
             {draft().title} at {draft().slug} will go live
             {mode() === "submit" ? " once approved" : ""}. Child pages will not be published.
           </p>
-          <p>The page, template and component definitions are published together.</p>
+          <p>The page, its template and its component types are published together.</p>
         </div>
         <Show when={error()}>
           <ErrorAlert message={error()} screen="Page editor: publish dialog" />

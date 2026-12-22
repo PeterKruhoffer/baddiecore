@@ -89,7 +89,7 @@ export function startBridge({ cmsOrigin }) {
   const host = document.createElement("baddie-tools");
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `<style>${toolStyle}</style>
-    <div class="bar" role="toolbar" aria-label="Block" hidden></div>
+    <div class="bar" role="toolbar" aria-label="Component" hidden></div>
     <div class="bar shared" role="toolbar" aria-label="Shared content" hidden></div>
     <div class="bar" role="toolbar" aria-label="Text formatting" hidden></div>
     <div class="line" hidden></div>`;

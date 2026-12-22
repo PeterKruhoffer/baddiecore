@@ -36,7 +36,7 @@
 <circle cx="338" cy="278" r="2.5" fill="#1a7f37"/>
 <text x="350" y="282" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Scheduled publishing</text>
 <circle cx="338" cy="308" r="2.5" fill="#1a7f37"/>
-<text x="350" y="312" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Unpublish a page or one block</text>
+<text x="350" y="312" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Unpublish a page or one component</text>
 <circle cx="338" cy="338" r="2.5" fill="#1a7f37"/>
 <text x="350" y="342" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Snapshots freeze page and schema</text>
 <rect x="610" y="90" width="270" height="300" rx="10" fill="#ffffff" stroke="#d0d7de"/>

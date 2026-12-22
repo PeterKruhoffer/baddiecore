@@ -1,0 +1,55 @@
+# Glossary
+
+Use the first column in the admin, the docs and conversation.
+
+## Where something happens
+
+| Say | It means |
+| --- | --- |
+| Admin | The CMS at `/admin`, where editors work |
+| Built-in site | The public pages Baddiecore renders itself |
+| Your frontend | A customer's own Next.js, TanStack Start or Astro app that reads content from the API |
+
+"Frontend" or "the app" alone can mean any of the three. Ask which one, unless the request makes it clear.
+
+## Building pages
+
+| Say | It means | In the API | In Sitecore |
+| --- | --- | --- | --- |
+| Component | One piece of content placed on a page, such as this page's hero | `Block`, `page.blocks` | A rendering placed on a page |
+| Component type | The definition of a component: its fields and renderer | `Component` | A rendering and its data template |
+| Template | The definition of a page: its page fields and regions | `Template` | A data template and its presentation details |
+| Region | A named place in a template that accepts chosen component types | `Region` | A placeholder and its Allowed Controls |
+| Shared item | Content that lives outside pages and shows on many of them | `Item` | A data source item |
+| Item type | The definition of a shared item, such as teacher | `ItemType` | A data template |
+| Entry | One row of a group field, such as one question in an FAQ | An object in the field's array | A child item |
+| Path | A page's whole address, such as `/about/team` | `slug` | An item path |
+| Route alias | A second path that redirects to the page with a 301 | `aliases` | An alias, which shows the page without redirecting |
+
+## Working with content
+
+| Say | It means | In Sitecore |
+| --- | --- | --- |
+| Edit on page | Change content directly on the page, inside your frontend | Experience Editor, Pages |
+| Preview in app | Look at a draft in your frontend without editing it | Preview mode |
+| Reviewer | The role that edits every page and approves submissions | A workflow role |
+| Content CLI | `baddiecore pull` and `push`, which keep definitions in Git | Content Serialization, Sitecore CLI |
+| Kit | `@baddiecore/kit`, the code a customer's frontend uses to show and edit fields | JSS field components |
+
+## Terms for later work
+
+| Say | It means |
+| --- | --- |
+| Content model | All types and their fields together |
+| Taxonomy | A managed tree of categories |
+| Expiry | Unpublishing on a schedule |
+| Release | Several changes published together |
+| Design tokens | Named colors, sizes and fonts that a whole site shares |
+
+## Dictation
+
+Requests are often dictated. Read these as shown:
+
+| Written | Meant |
+| --- | --- |
+| Sidecar, Cycle, inside Core | Sitecore |

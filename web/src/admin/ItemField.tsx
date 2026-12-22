@@ -125,7 +125,7 @@ export function ItemField(p: {
                       aria-label={`Edit ${name()}`}
                       onClick={() => p.shared.open(id)}
                     >
-                      Edit item
+                      Edit shared item
                     </button>
                     <button
                       {...stylex.attrs(common.button, common.danger)}
@@ -250,7 +250,9 @@ function ItemPicker(p: {
       <div {...stylex.attrs(styles.choices)}>
         <For
           each={matches()}
-          fallback={<p {...stylex.attrs(common.muted)}>No items to choose. Create a new one.</p>}
+          fallback={
+            <p {...stylex.attrs(common.muted)}>No shared items to choose. Create a new one.</p>
+          }
         >
           {(item) => (
             <button
@@ -315,7 +317,7 @@ export function NewItemDialog(p: {
       p.onCreated(item);
       dialog.close();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not create the item");
+      setError(e instanceof Error ? e.message : "Could not create the shared item");
     } finally {
       setBusy(false);
     }

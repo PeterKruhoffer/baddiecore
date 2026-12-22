@@ -155,7 +155,8 @@ export function Agents(p: { id: string; isAdmin: boolean }) {
       </h2>
       <p {...stylex.attrs(common.muted)}>
         An AI agent works as you, with your role and paths. It changes drafts
-        {p.isAdmin && ", templates and components"} and submits pages for review. It cannot publish.
+        {p.isAdmin && ", templates and component types"} and submits pages for review. It cannot
+        publish.
       </p>
       <Show when={request.error()}>
         <ErrorAlert
