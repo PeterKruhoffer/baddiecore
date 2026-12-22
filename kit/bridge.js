@@ -78,12 +78,8 @@ export function startBridge({ cmsOrigin }) {
   if (window.parent === window) return () => {};
   const origin = new URL(cmsOrigin).origin;
   const stopped = new AbortController();
-  // A CMS from before components were renamed reads the component's ID from `block`.
   const send = (message) =>
-    window.parent.postMessage(
-      { source: "baddiecore", block: message.component, ...message },
-      origin,
-    );
+    window.parent.postMessage({ source: "baddiecore", ...message }, origin);
   const listen = (target, type, handler, options) =>
     target.addEventListener(type, handler, { ...options, signal: stopped.signal });
 
@@ -514,9 +510,8 @@ export function startBridge({ cmsOrigin }) {
 
   listen(window, "message", (event) => {
     if (event.origin !== origin || event.source !== window.parent) return;
-    if (event.data?.source !== "baddiecore") return;
-    // The same older CMS says `block` and `blocks`.
-    const { block, blocks, ...data } = { component: event.data.block, components: event.data.blocks, ...event.data };
+    const { data } = event;
+    if (data?.source !== "baddiecore") return;
     if (data.type === "page") {
       components = new Map(data.components.map((component) => [component.id, component]));
       items = new Map(data.items.map((item) => [item.id, item]));
