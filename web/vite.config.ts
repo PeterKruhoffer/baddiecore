@@ -5,6 +5,20 @@ import { version } from "./package.json";
 
 export default defineConfig(({ mode }) => ({
   define: { __APP_VERSION__: JSON.stringify(`${version} (${mode} build)`) },
+  lint: {
+    options: { typeAware: true },
+    rules: {
+      // A promise nobody waits for hides its failure. Await it, or mark it with `void`.
+      "typescript/no-floating-promises": "error",
+      "typescript/await-thenable": "error",
+      // Event handlers may be async; elsewhere a promise passed as a plain function or condition is a bug.
+      "typescript/no-misused-promises": ["error", { checksVoidReturn: { attributes: false } }],
+      // Type-aware mode turns these on. They flag every form value and Object.assign-style header merge here.
+      "typescript/no-base-to-string": "off",
+      "typescript/no-misused-spread": "off",
+      "typescript/restrict-template-expressions": "off",
+    },
+  },
   plugins: [
     stylex.vite({
       devMode: "full",

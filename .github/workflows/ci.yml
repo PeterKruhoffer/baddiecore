@@ -52,6 +52,17 @@ jobs:
           path: web/test-results/
           if-no-files-found: ignore
 
+  # Customers copy these apps. Separate, so it adds no time to the checks above.
+  examples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - run: scripts/check examples
+
   # Railway deploys this image, so a Dockerfile that stops building should fail here first.
   image:
     runs-on: ubuntu-latest

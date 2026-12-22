@@ -2,6 +2,7 @@
 # Runs every check. CI runs the same command.
 #   scripts/check              all steps
 #   scripts/check lint clippy  only the named steps
+#   scripts/check examples     build and open the example frontends, which all steps leaves out
 # TEST_DATABASE_URL points rust-test at a disposable MySQL server. CHECK_MYSQL=docker
 # starts a throwaway mysql:8.4 container instead and removes it on exit.
 set -uo pipefail
@@ -52,6 +53,12 @@ lint() {
     { fail "copy pnpm into the Dockerfile with COPY --from=ghcr.io/pnpm/pnpm:$pnpm, the packageManager version in web/package.json"; status=1; }
   grep -rniE --exclude-dir=node_modules 'corepack' Dockerfile .github .agents web/package.json docs &&
     { fail "install pnpm without Corepack: pnpm/action-setup in CI, ghcr.io/pnpm/pnpm in the Dockerfile, npm install --global in orbs; pnpm advises against Corepack and Node 25+ no longer ships it"; status=1; }
+  local mysql file
+  mysql=$(sed -n 's/^ *image: \(mysql:.*\)$/\1/p' compose.yaml)
+  for file in .railway/railway.ts .github/workflows/ci.yml .agents/setup scripts/check; do
+    grep -qF "${mysql:-no mysql image in compose.yaml}" "$file" ||
+      { fail "$file must start ${mysql:-the MySQL image named in compose.yaml}, the version compose.yaml runs; defaults such as Railway's install another major version"; status=1; }
+  done
   local route contract
   contract=$(sed 's/{[^}]*}/{}/g' CONTRACT.md)
   for route in $(cat src/*.rs | tr '\n' ' ' | grep -oE '\.route\( *"[^"]+"' | grep -oE '"[^"]+"' | tr -d '"' | sed 's/{[^}]*}/{}/g' | sort -u); do
@@ -89,6 +96,8 @@ rust-test() {
   cargo test --locked
 }
 node-test() { node --experimental-strip-types --test tests/*.test.mjs; }
+# Not one of the default steps: it installs four frameworks. CI runs it as its own job.
+examples() { node tests/examples.mjs; }
 web-install() { pnpm --dir web install --frozen-lockfile; }
 web-check() { pnpm --dir web run check; }
 web-typecheck() { pnpm --dir web run typecheck; }
