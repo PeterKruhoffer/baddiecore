@@ -8,11 +8,12 @@ use std::{
 
 use axum::{
     Extension,
-    body::Bytes,
+    body::{Body, Bytes},
     extract::{Path as AxumPath, Query, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
+use futures_util::{StreamExt, stream};
 use mysql::prelude::Queryable;
 use object_store::{
     ObjectStore, ObjectStoreExt, ObjectStoreScheme, aws::AmazonS3Builder,
@@ -162,8 +163,12 @@ pub struct Media {
     pub created_at: i64,
 }
 
-/// The content type of a supported image, judged by its leading bytes only.
+/// How many leading bytes `sniff` reads, so serving needs only the start of a file.
+const SNIFF_BYTES: usize = 4096;
+
+/// The content type of a supported image, judged by its first `SNIFF_BYTES` only.
 fn sniff(bytes: &[u8]) -> Option<&'static str> {
+    let bytes = &bytes[..bytes.len().min(SNIFF_BYTES)];
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
     } else if bytes.starts_with(b"\xff\xd8\xff") {
@@ -406,25 +411,45 @@ fn users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<String>> {
 
 /// Public, and served from the media store alone: image traffic never takes a
 /// database slot. The type comes from the bytes, the same check upload made.
+/// The bytes stream through as the store yields them, so each download holds
+/// one chunk in memory rather than the whole file.
 pub(super) async fn serve(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
 ) -> Result<Response> {
     let id = MediaId::parse(&id).ok_or_else(ApiError::not_found)?;
-    let bytes = match state.media.get(&key(&id)).await {
-        Ok(object) => object.bytes().await.map_err(store_error)?,
+    let object = match state.media.get(&key(&id)).await {
+        Ok(object) => object,
         Err(object_store::Error::NotFound { .. }) => return Err(ApiError::not_found()),
         Err(error) => return Err(store_error(error)),
     };
-    let content_type = sniff(&bytes)
-        .ok_or_else(|| store_error_message("stored media is not a supported image"))?;
+    let size = object.meta.size;
+    let mut chunks = object.into_stream();
+    let mut head = Vec::new();
+    while head.len() < SNIFF_BYTES {
+        match chunks.next().await {
+            Some(chunk) => head.extend_from_slice(&chunk.map_err(store_error)?),
+            None => break,
+        }
+    }
+    let content_type =
+        sniff(&head).ok_or_else(|| store_error_message("stored media is not a supported image"))?;
+    // A store failure after the headers can only cut the response short.
+    let rest = chunks.map(move |chunk| {
+        chunk.inspect_err(|error| eprintln!("media store failed mid-download: {error}"))
+    });
+    let body = Body::from_stream(stream::once(async { Ok(Bytes::from(head)) }).chain(rest));
     Ok((
         [
-            (header::CONTENT_TYPE, content_type),
-            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CONTENT_TYPE, content_type.to_owned()),
+            (header::CONTENT_LENGTH, size.to_string()),
+            (
+                header::CACHE_CONTROL,
+                "public, max-age=31536000, immutable".to_owned(),
+            ),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
         ],
-        bytes,
+        body,
     )
         .into_response())
 }

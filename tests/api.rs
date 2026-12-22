@@ -4599,6 +4599,38 @@ async fn body_bytes(response: axum::response::Response) -> Vec<u8> {
         .to_vec()
 }
 
+/// Downloads stream from the store in chunks; the whole file must still arrive intact.
+#[tokio::test]
+async fn media_downloads_stream_every_byte_from_a_folder_store() {
+    let db = TestDatabase::new();
+    let folder = tempfile::tempdir().unwrap();
+    let store = baddiecore::media::open_store(Some(&format!("file://{}", folder.path().display())))
+        .unwrap();
+    let app = router(
+        AppState::open(&db.url, Some(PASSWORD.into()), false, store).unwrap(),
+        folder.path(),
+    );
+    let login = json!({"username":"admin","password":PASSWORD});
+    let response = call(&app, "POST", "/api/login", None, Some(&login)).await;
+    let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
+    let cookie = cookie.split(';').next().unwrap().to_owned();
+    // Varied bytes, so a dropped, repeated or reordered chunk changes the result.
+    let mut image = PNG.to_vec();
+    image.extend((0..3 * 1024 * 1024 + 7).map(|i: u32| (i % 251) as u8));
+    let response = upload(&app, &cookie, "big.png", image.clone()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let media: baddiecore::media::Media = read(response).await;
+    let uri = format!("/media/{}", media.id.as_str());
+    let response = call(&app, "GET", &uri, None, None::<&Value>).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
+    assert_eq!(
+        response.headers()[header::CONTENT_LENGTH],
+        image.len().to_string()
+    );
+    assert!(body_bytes(response).await == image);
+}
+
 #[tokio::test]
 async fn media_uploads_are_sniffed_bounded_and_served_immutably() {
     let app = setup().await;
