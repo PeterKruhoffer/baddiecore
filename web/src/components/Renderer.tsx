@@ -354,7 +354,7 @@ export function FieldValues(p: Resolved & { fields: Field[]; values: Fields }) {
     </dl>
   );
 }
-/** One card from a group item: its title, then its other fields, linked when `link` names a page. */
+/** One card from a group entry: its title, then its other fields, linked when `link` names a page. */
 function Card(p: Props & { card: Fields; group: Field }) {
   const sub = (name: string) => p.group.fields?.find((f) => f.name === name);
   const rest = () => (p.group.fields ?? []).filter((f) => f.name !== "title" && f.name !== "link");

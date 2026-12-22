@@ -1372,7 +1372,7 @@ test("editors upload an image from the page editor's picker, see it previewed an
   await expect(field).toContainText("No image selected");
 });
 
-test("editors add, fill, reorder and remove group items with typed fields, and cards link to pages", async ({
+test("editors add, fill, reorder and remove group entries with typed fields, and cards link to pages", async ({
   page,
 }) => {
   const data = bootstrap("editor");
@@ -1423,7 +1423,7 @@ test("editors add, fill, reorder and remove group items with typed fields, and c
   await expect(group.getByRole("group", { name: "Entry 1" }).getByLabel("Title *")).toHaveValue(
     "Workshops",
   );
-  // The preview renders each item as a card, linking by the page's current path.
+  // The preview renders each entry as a card, linking by the page's current path.
   await showPreview(page);
   const preview = page.getByRole("main").getByRole("article");
   await expect(preview).toHaveCount(2);

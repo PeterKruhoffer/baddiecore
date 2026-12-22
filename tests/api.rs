@@ -5433,17 +5433,17 @@ async fn structured_fields_validate_on_every_write_path_and_page_links_follow_mo
         (
             "/items/1/question",
             json!(" "),
-            "field items item 2 question is required",
+            "field items entry 2 question is required",
         ),
         (
             "/items/0/more",
             json!("no-such-page"),
-            "field items item 1 more must reference an existing page",
+            "field items entry 1 more must reference an existing page",
         ),
         (
             "/items/1/extra",
             json!("x"),
-            "unknown field: items item 2 extra",
+            "unknown field: items entry 2 extra",
         ),
     ] {
         let mut invalid = page.clone();
@@ -5549,7 +5549,7 @@ async fn structured_fields_validate_on_every_write_path_and_page_links_follow_mo
         body["error"]
             .as_str()
             .unwrap()
-            .contains("items item 1 more"),
+            .contains("items entry 1 more"),
         "{body}"
     );
     let response = raw_call(&app.app, "POST", "/api/admin/package", &app.cookie, package).await;

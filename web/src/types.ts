@@ -18,7 +18,7 @@ export interface SelectOption {
 }
 /**
  * A field value: a string for text-like kinds (including media, date, select and page IDs),
- * a boolean, a number, a group's items, or the IDs of shared items. Objects are reserved for per-language values.
+ * a boolean, a number, a group's entries, or the IDs of shared items. Objects are reserved for per-language values.
  */
 export type FieldValue = string | boolean | number | Fields[] | string[];
 export type Fields = Record<string, FieldValue>;
@@ -62,7 +62,7 @@ export interface Field {
   richtext?: RichTextConfig;
   /** Choices of a select field. */
   options?: SelectOption[];
-  /** Fields of each item in a group field. Groups cannot nest. */
+  /** Fields of each entry in a group field. Groups cannot nest. */
   fields?: Field[];
   /** The types an item or items field accepts. */
   item_types?: string[];

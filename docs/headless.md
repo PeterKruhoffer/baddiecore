@@ -271,7 +271,7 @@ Answer with any 2xx status within 10 seconds; do slow work such as a full rebuil
 
 ## Register your app's component types
 
-Choose a stable component type ID, such as `shop-product-promo`, and keep it in your app's renderer map. Registration sends only the field schema, never JavaScript or HTML. The CMS supports `text`, `textarea`, `url`, `richtext`, `media`, `date`, `select` and `page` string fields, `boolean` and `number` fields, and `group` fields whose value is a list of items with their own fields. See the Field and FieldValue models in [CONTRACT.md](../CONTRACT.md#models) for each value's JSON shape. Rich-text strings contain Tiptap JSON; see [rich-text configuration and rendering](editing.md#configure-rich-text) for supported nodes, marks, and site icons.
+Choose a stable component type ID, such as `shop-product-promo`, and keep it in your app's renderer map. Registration sends only the field schema, never JavaScript or HTML. The CMS supports `text`, `textarea`, `url`, `richtext`, `media`, `date`, `select` and `page` string fields, `boolean` and `number` fields, and `group` fields whose value is a list of entries with their own fields. See the Field and FieldValue models in [CONTRACT.md](../CONTRACT.md#models) for each value's JSON shape. Rich-text strings contain Tiptap JSON; see [rich-text configuration and rendering](editing.md#configure-rich-text) for supported nodes, marks, and site icons.
 
 ```sh
 curl --fail --silent --show-error -X PUT \

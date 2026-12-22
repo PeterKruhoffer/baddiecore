@@ -50,7 +50,7 @@ impl State {
     }
 }
 
-/// Adds the item IDs that `values` reference under `fields`, group items included.
+/// Adds the item IDs that `values` reference under `fields`, group entries included.
 pub(crate) fn collect(fields: &[Field], values: &Fields, found: &mut BTreeSet<String>) {
     visit_values(
         fields,

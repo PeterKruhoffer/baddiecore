@@ -516,7 +516,7 @@
             "items": {
               "properties": {
                 "fields": {
-                  "description": "The fields of each item in a group field. Same shape; groups cannot nest.",
+                  "description": "The fields of each entry in a group field. Same shape; groups cannot nest.",
                   "items": {
                     "type": "object"
                   },
@@ -649,7 +649,7 @@
             "items": {
               "properties": {
                 "fields": {
-                  "description": "The fields of each item in a group field. Same shape; groups cannot nest.",
+                  "description": "The fields of each entry in a group field. Same shape; groups cannot nest.",
                   "items": {
                     "type": "object"
                   },
@@ -799,7 +799,7 @@
             "items": {
               "properties": {
                 "fields": {
-                  "description": "The fields of each item in a group field. Same shape; groups cannot nest.",
+                  "description": "The fields of each entry in a group field. Same shape; groups cannot nest.",
                   "items": {
                     "type": "object"
                   },

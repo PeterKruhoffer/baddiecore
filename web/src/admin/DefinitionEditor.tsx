@@ -596,7 +596,7 @@ function newField(label = ""): Field {
   return field;
 }
 
-/** Edits a list of fields. Group items use it again for their own fields, without groups. */
+/** Edits a list of fields. Group entries use it again for their own fields, without groups. */
 function FieldList(p: {
   fields: Field[];
   itemTypes: ItemType[];

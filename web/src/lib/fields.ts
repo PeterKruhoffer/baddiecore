@@ -17,7 +17,7 @@ import { defaultRichTextFeatures } from "./richtext";
 /** The string of a text-like field, or "" for a missing or differently shaped value. */
 export const text = (value: FieldValue | undefined) => (typeof value === "string" ? value : "");
 
-/** The items of a group field, or none. */
+/** The entries of a group field, or none. */
 export const items = (value: FieldValue | undefined): Fields[] =>
   Array.isArray(value) ? value.filter((item) => typeof item !== "string") : [];
 
@@ -27,7 +27,7 @@ export function itemIds(value: FieldValue | undefined): string[] {
   return typeof value === "string" && value ? [value] : [];
 }
 
-/** Starting values for a new component, shared item or group item: empty strings, false and empty lists. */
+/** Starting values for a new component, shared item or group entry: empty strings, false and empty lists. */
 export function emptyFields(fields: Field[]): Fields {
   const values: Fields = {};
   for (const field of fields) {
@@ -59,7 +59,7 @@ export interface PageField {
 const pageFieldKinds: FieldKind[] = ["text", "textarea", "richtext", "media"];
 
 /**
- * The fields an app can edit on the page, by path. A group item's field is
+ * The fields an app can edit on the page, by path. A group entry's field is
  * `<group>/<index>/<field>`. Everything else is edited in the settings panel.
  */
 export function pageFields(
@@ -114,7 +114,7 @@ export const setItemField = (item: Item, type: ItemType, path: string, value: st
     ? { ...item, name: value }
     : { ...item, fields: setField(item.fields, path, value) };
 
-/** The shared items that `values` name directly, group items included. */
+/** The shared items that `values` name directly, group entries included. */
 export const usedItems = (fields: Field[], values: Fields): string[] =>
   fields.flatMap((field) => {
     const value = values[field.name];

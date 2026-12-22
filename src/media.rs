@@ -203,7 +203,7 @@ fn is_avif(bytes: &[u8]) -> bool {
 }
 
 /// Media IDs that `page` references: its social image, and the media fields of
-/// its components and of `page_fields`, its template's page fields, group items included. Values that are not media IDs are skipped;
+/// its components and of `page_fields`, its template's page fields, group entries included. Values that are not media IDs are skipped;
 /// validation reports them.
 pub(crate) fn referenced(
     page: &Page,
@@ -222,7 +222,7 @@ pub(crate) fn referenced(
         .collect()
 }
 
-/// Media IDs in the media fields of `values`, group items included.
+/// Media IDs in the media fields of `values`, group entries included.
 pub(crate) fn referenced_values(fields: &[crate::Field], values: &crate::Fields) -> Vec<MediaId> {
     let mut found = Vec::new();
     crate::definitions::visit_values(fields, values, &mut |field, value| {

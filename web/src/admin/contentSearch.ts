@@ -8,7 +8,7 @@ export type ContentSearchResult =
   | { kind: "item"; itemId: string; title: string; detail: string }
   | { kind: DefinitionKind; definitionId: string; title: string; detail: string };
 
-/** Text editors would search for: strings, rich-text text, select labels and group items. */
+/** Text editors would search for: strings, rich-text text, select labels and group entries. */
 function searchableText(values: Fields, fields: Field[]): string {
   return Object.entries(values)
     .map(([key, value]) => {

@@ -691,7 +691,7 @@ impl Definitions {
 }
 
 /// Calls `visit` with every field that has a value in `values`, including the
-/// fields of each group item, in definition order.
+/// fields of each group entry, in definition order.
 pub(crate) fn visit_values<'f, 'v>(
     fields: &'f [Field],
     values: &'v Fields,
@@ -711,7 +711,7 @@ pub(crate) fn visit_values<'f, 'v>(
 }
 
 /// The string values of `kind` fields in `page`'s page fields, defined by
-/// `page_fields`, and in its components under `component_types`, group items included.
+/// `page_fields`, and in its components under `component_types`, group entries included.
 /// Components of unknown component types are skipped.
 pub(crate) fn values_of_kind<'v>(
     page: &'v Page,
@@ -747,7 +747,7 @@ fn validate_component(
 /// What item fields hold, for errors.
 const ITEM_SHAPE: &str = "existing shared items of a type it accepts";
 
-/// `prefix` names the enclosing group item in errors, such as `faq item 2 `.
+/// `prefix` names the enclosing group entry in errors, such as `faq entry 2 `.
 fn validate_fields(
     fields: &[Field],
     values: &Fields,
@@ -770,12 +770,12 @@ fn validate_fields(
             (FieldKind::Number, Some(_)) => return Err(wrong_type("a number")),
             (FieldKind::Group, Some(FieldValue::Items(items))) => {
                 for (index, item) in items.iter().enumerate() {
-                    let prefix = format!("{name} item {} ", index + 1);
+                    let prefix = format!("{name} entry {} ", index + 1);
                     validate_fields(&field.fields, item, definitions, &prefix)?;
                 }
                 items.is_empty()
             }
-            (FieldKind::Group, Some(_)) => return Err(wrong_type("a list of items")),
+            (FieldKind::Group, Some(_)) => return Err(wrong_type("a list of entries")),
             // JSON cannot tell an empty list of IDs from an empty group.
             (FieldKind::Items, Some(FieldValue::Items(items))) if items.is_empty() => true,
             (FieldKind::Items, Some(FieldValue::Ids(ids))) => {
@@ -918,12 +918,14 @@ fn validate_field_definitions(fields: &[Field], in_group: bool) -> Result<()> {
         if field.kind == FieldKind::Group {
             if in_group || field.fields.is_empty() {
                 return Err(ApiError::bad(
-                    "group fields need item fields and cannot contain other groups",
+                    "group fields need fields for their entries and cannot contain other groups",
                 ));
             }
             validate_field_definitions(&field.fields, true)?;
         } else if !field.fields.is_empty() {
-            return Err(ApiError::bad("item fields require a group field"));
+            return Err(ApiError::bad(
+                "only a group field can have fields of its own",
+            ));
         }
     }
     Ok(())

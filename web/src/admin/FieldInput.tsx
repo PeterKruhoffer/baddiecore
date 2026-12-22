@@ -52,7 +52,7 @@ type Props = {
   /** `undefined` removes the value, as an empty number field does. */
   onChange: (value: FieldValue | undefined) => void;
 };
-/** The editor input for one field of any kind. Group items repeat it for their own fields. */
+/** The editor input for one field of any kind. Group entries repeat it for their own fields. */
 export function FieldInput(p: Props) {
   const issue = () => p.issues?.find((i) => i.path === p.path);
   return (

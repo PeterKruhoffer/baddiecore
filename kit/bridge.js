@@ -6,7 +6,7 @@
 // Mark each rendered component's root element with data-baddie-component="<component id>",
 // and each element that shows a field with data-baddie-field="<field name>".
 // Text is then typed in place, and images get a button that opens the media
-// library. A group item's field is "<group>/<index>/<field>", as in "cards/0/title".
+// library. A group entry's field is "<group>/<index>/<field>", as in "cards/0/title".
 // fields.js writes these attributes for you. A field marked `hidden` because it is
 // empty is shown here, so editors can fill it.
 //

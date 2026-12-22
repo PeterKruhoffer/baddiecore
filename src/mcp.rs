@@ -85,7 +85,7 @@ fn field_definitions(purpose: &str) -> Value {
                 "kind": {"type": "string", "enum": ["text", "textarea", "url", "richtext", "media", "boolean", "number", "date", "select", "page", "group", "item", "items"]},
                 "required": {"type": "boolean"},
                 "options": {"type": "array", "description": "The choices of a select field.", "items": {"type": "object", "properties": {"value": {"type": "string"}, "label": {"type": "string"}}, "required": ["value", "label"]}},
-                "fields": {"type": "array", "description": "The fields of each item in a group field. Same shape; groups cannot nest.", "items": {"type": "object"}},
+                "fields": {"type": "array", "description": "The fields of each entry in a group field. Same shape; groups cannot nest.", "items": {"type": "object"}},
                 "item_types": {"type": "array", "description": "The item type IDs an item or items field accepts.", "items": {"type": "string"}},
                 "richtext": {"type": "object", "description": "Limits a richtext field: {features, icons}. Omit to allow all formatting."}
             },

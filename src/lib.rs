@@ -63,7 +63,7 @@ pub struct Field {
     /// The choices of a select field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<SelectOption>,
-    /// The fields of each item in a group field.
+    /// The fields of each entry in a group field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<Field>,
     /// The types an item or items field accepts.
@@ -115,7 +115,7 @@ pub enum FieldKind {
     Select,
     /// A `PageId`, or empty. Readers resolve it to the page's published path.
     Page,
-    /// A list of items, each a map of the field's own `fields`.
+    /// A list of entries, each a map of the field's own `fields`.
     Group,
     /// The `ItemId` of a shared item, or empty. Readers resolve it to the published item.
     Item,
@@ -124,8 +124,8 @@ pub enum FieldKind {
 }
 /// Values by field name. Sorted, so exports and hashes are stable.
 pub type Fields = BTreeMap<String, FieldValue>;
-/// A component or group-item field value. Its JSON shape follows the field kind:
-/// a string, a boolean, a number, or an array of items. Objects are left
+/// A component or group-entry field value. Its JSON shape follows the field kind:
+/// a string, a boolean, a number, or an array of entries. Objects are left
 /// unused so that a later version can store per-language values as one.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(untagged)]
