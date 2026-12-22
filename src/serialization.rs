@@ -212,7 +212,7 @@ fn yaml<T: Serialize>(kind: &str, data: T) -> Result<Vec<u8>, Error> {
         data,
     })
     .map(|s| s.into_bytes())
-    .map_err(|_| Error("could not serialize YAML".into()))
+    .map_err(|e| Error(format!("could not serialize YAML: {e}")))
 }
 
 fn file_name(id: &str) -> String {
@@ -426,7 +426,7 @@ fn has_manifest(directory: &Path) -> Result<bool, Error> {
     }
     let bytes = fs::read(&path).map_err(|e| io_error("read", &path, e))?;
     let file: File<Manifest> = serde_yaml_ng::from_slice(&bytes)
-        .map_err(|_| Error(format!("invalid manifest: {}", path.display())))?;
+        .map_err(|e| Error(format!("invalid manifest: {}: {e}", path.display())))?;
     if file.schema_version != SCHEMA_VERSION || file.kind != "export" {
         return Err(Error(format!("wrong schema or kind: {}", path.display())));
     }
@@ -932,13 +932,15 @@ fn parse_item<T: DeserializeOwned + Serialize + HasId>(
     bytes: &[u8],
     kind: &str,
 ) -> Result<T, Error> {
-    let value: serde_yaml_ng::Value =
-        serde_yaml_ng::from_slice(bytes).map_err(|_| Error(format!("malformed YAML: {label}")))?;
+    let value: serde_yaml_ng::Value = serde_yaml_ng::from_slice(bytes)
+        .map_err(|e| Error(format!("malformed YAML: {label}: {e}")))?;
     let file: File<T> = serde_yaml_ng::from_value(value.clone())
-        .map_err(|_| Error(format!("invalid item: {label}")))?;
+        .map_err(|e| Error(format!("invalid file: {label}: {e}")))?;
     // Keep API models reusable while rejecting ignored or misspelled YAML keys,
     // including keys inside fields and regions.
-    if serde_yaml_ng::to_value(&file).map_err(|_| Error("invalid item".into()))? != value {
+    if serde_yaml_ng::to_value(&file).map_err(|e| Error(format!("invalid file: {label}: {e}")))?
+        != value
+    {
         return Err(Error(format!("unknown fields or invalid types: {label}")));
     }
     if file.schema_version != SCHEMA_VERSION || file.kind != kind {

@@ -947,20 +947,24 @@ test("editors can pick a site page, add an external link, and edit or remove lin
   await page.getByRole("button", { name: "Home", exact: true }).click();
   const body = page.getByRole("textbox", { name: "Body", exact: true });
   await expect(body).toHaveText("Meet our team. Read the guide.");
+  // Shortly after it gets focus, the editor can put its old selection back. Wait past that,
+  // and select again until the selection holds.
   const selectText = async (text: string) => {
-    await body.focus();
-    await body.evaluate((element, text) => {
-      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-      while (walker.nextNode()) {
-        const node = walker.currentNode;
-        const start = node.textContent!.indexOf(text);
-        if (start < 0) continue;
-        window.getSelection()!.setBaseAndExtent(node, start, node, start + text.length);
-        return;
-      }
-      throw new Error(`Text not found: ${text}`);
-    }, text);
-    await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe(text);
+    const select = async () => {
+      await body.focus();
+      return body.evaluate(async (element, text) => {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          const node = walker.currentNode;
+          const start = node.textContent!.indexOf(text);
+          if (start < 0) continue;
+          window.getSelection()!.setBaseAndExtent(node, start, node, start + text.length);
+          for (let frame = 0; frame < 2; frame++) await new Promise(requestAnimationFrame);
+          return window.getSelection()!.toString();
+        }
+      }, text);
+    };
+    await expect.poll(select).toBe(text);
   };
   await selectText("our team");
   await page.getByRole("button", { name: "Link", exact: true }).click();

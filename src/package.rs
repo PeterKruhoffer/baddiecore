@@ -18,7 +18,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
-use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
+use zip::{CompressionMethod, ZipArchive, ZipWriter, result::ZipError, write::SimpleFileOptions};
 
 use crate::{
     ApiError, AppState, ComponentId, Field, Json, Result, SitePath, auth,
@@ -203,7 +203,8 @@ fn package_filename(path: &str) -> String {
 }
 
 fn zip_files(files: &[serialization::ExportFile<'_>]) -> Result<Vec<u8>> {
-    let failed = || {
+    let failed = |error: ZipError| {
+        eprintln!("could not write package: {error}");
         ApiError(
             StatusCode::INTERNAL_SERVER_ERROR,
             "could not write package".into(),
@@ -213,16 +214,16 @@ fn zip_files(files: &[serialization::ExportFile<'_>]) -> Result<Vec<u8>> {
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     for (group, id, bytes) in files {
         zip.start_file(export_path(group, id), options)
-            .map_err(|_| failed())?;
-        zip.write_all(bytes).map_err(|_| failed())?;
+            .map_err(failed)?;
+        zip.write_all(bytes).map_err(|e| failed(e.into()))?;
     }
-    Ok(zip.finish().map_err(|_| failed())?.into_inner())
+    Ok(zip.finish().map_err(failed)?.into_inner())
 }
 
 fn unzip(bytes: &[u8]) -> std::result::Result<Items, serialization::Error> {
     let error = |message: &str| serialization::Error(message.into());
-    let mut archive =
-        ZipArchive::new(Cursor::new(bytes)).map_err(|_| error("not a valid zip file"))?;
+    let mut archive = ZipArchive::new(Cursor::new(bytes))
+        .map_err(|e| error(&format!("not a valid zip file: {e}")))?;
     if archive.len() > MAX_ENTRIES {
         return Err(error("package has too many files"));
     }
@@ -231,10 +232,10 @@ fn unzip(bytes: &[u8]) -> std::result::Result<Items, serialization::Error> {
     for index in 0..archive.len() {
         let mut file = archive
             .by_index(index)
-            .map_err(|_| error("could not read package"))?;
+            .map_err(|e| error(&format!("could not read package: {e}")))?;
         let name = file
             .name()
-            .map_err(|_| error("package has an unreadable file name"))?
+            .map_err(|e| error(&format!("package has an unreadable file name: {e}")))?
             .into_owned();
         // Tolerate directory entries and the litter macOS adds when re-zipping.
         if file.is_dir() || name.starts_with("__MACOSX/") || name.ends_with(".DS_Store") {
@@ -248,7 +249,7 @@ fn unzip(bytes: &[u8]) -> std::result::Result<Items, serialization::Error> {
         (&mut file)
             .take(MAX_FILE_SIZE + 1)
             .read_to_end(&mut data)
-            .map_err(|_| error("could not read package"))?;
+            .map_err(|e| error(&format!("could not read package: {e}")))?;
         if data.len() as u64 > MAX_FILE_SIZE {
             return Err(serialization::Error(format!("file too large: {name}")));
         }

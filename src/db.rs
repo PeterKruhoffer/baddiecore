@@ -40,7 +40,8 @@ pub(crate) fn connect(
     database_url: &str,
     min_connections: usize,
 ) -> std::result::Result<Pool, String> {
-    let opts = Opts::from_url(database_url).map_err(|_| "DATABASE_URL must be a MySQL URL")?;
+    let opts = Opts::from_url(database_url)
+        .map_err(|_may_quote_password| "DATABASE_URL must be a MySQL URL")?;
     let max = opts.get_pool_opts().constraints().max();
     if max < min_connections {
         return Err(format!(
@@ -200,7 +201,7 @@ impl Database {
             f(&db)
         })
         .await
-        .map_err(|_| {
+        .map_err(|_panicked| {
             ApiError(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "database task failed".into(),
@@ -247,7 +248,7 @@ fn checkout(db: &Pool) -> Result<PooledConn> {
 }
 
 fn slot(slots: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit> {
-    slots.clone().try_acquire_owned().map_err(|_| {
+    slots.clone().try_acquire_owned().map_err(|_full| {
         ApiError(
             StatusCode::SERVICE_UNAVAILABLE,
             "database is busy; retry later".into(),
@@ -482,7 +483,8 @@ pub(crate) fn load_one<T: serde::de::DeserializeOwned>(
 }
 
 pub(crate) fn json<T: Serialize>(value: &T) -> Result<String> {
-    serde_json::to_string(value).map_err(|_| {
+    serde_json::to_string(value).map_err(|error| {
+        eprintln!("serialization failed: {error}");
         ApiError(
             StatusCode::INTERNAL_SERVER_ERROR,
             "serialization failed".into(),
@@ -491,7 +493,15 @@ pub(crate) fn json<T: Serialize>(value: &T) -> Result<String> {
 }
 
 pub(crate) fn parse<T: serde::de::DeserializeOwned>(value: &str) -> Result<T> {
-    serde_json::from_str(value).map_err(|_| {
+    serde_json::from_str(value).map_err(|error| {
+        // The message can quote stored content. Log what and where, never the value.
+        eprintln!(
+            "stored {} is invalid: {:?} error at line {}, column {}",
+            std::any::type_name::<T>(),
+            error.classify(),
+            error.line(),
+            error.column()
+        );
         ApiError(
             StatusCode::INTERNAL_SERVER_ERROR,
             "stored data is invalid".into(),

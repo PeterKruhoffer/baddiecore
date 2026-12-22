@@ -120,7 +120,7 @@ pub(crate) fn validate(value: &str, config: Option<&Config>) -> Result<bool> {
     if !value.trim_start().starts_with('{') {
         return Ok(!value.trim().is_empty());
     }
-    let node: Node = serde_json::from_str(value).map_err(|_| invalid())?;
+    let node: Node = serde_json::from_str(value).map_err(|_malformed| invalid())?;
     if node.kind != "doc" {
         return Err(invalid());
     }

@@ -393,7 +393,7 @@ impl AppState {
 
 /// Applies pending migrations, then creates the organization record and seed content when missing.
 fn prepare(db: &Pool) -> std::result::Result<(), String> {
-    migrate(db).map_err(|_| "could not migrate MySQL schema")?;
+    migrate(db).map_err(|_logged| "could not migrate MySQL schema")?;
     db::transaction(db, TransactionMode::Commit, |tx| {
         // One-time backfill for databases created before page_paths existed.
         if tx
@@ -735,5 +735,5 @@ async fn bootstrap(
 
 /// Parses an ID from a URL path segment. An invalid ID names nothing, so it is a 404.
 fn path_id<T: std::str::FromStr>(raw: &str) -> Result<T> {
-    raw.parse().map_err(|_| ApiError::not_found())
+    raw.parse().map_err(|_invalid| ApiError::not_found())
 }

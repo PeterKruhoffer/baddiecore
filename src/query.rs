@@ -262,10 +262,10 @@ impl Query {
                 }
                 "template" if of_pages => query
                     .templates
-                    .push(value.parse().map_err(|_| bad("a template ID"))?),
+                    .push(value.parse().map_err(|_invalid| bad("a template ID"))?),
                 "type" if !of_pages => query
                     .types
-                    .push(value.parse().map_err(|_| bad("an item type ID"))?),
+                    .push(value.parse().map_err(|_invalid| bad("an item type ID"))?),
                 "token" if !of_pages => query.token = Some(value.into()),
                 "limit" => {
                     query.limit = value
@@ -274,7 +274,9 @@ impl Query {
                         .filter(|limit| (1..=MAX_LIMIT).contains(limit))
                         .ok_or_else(|| bad("a number from 1 to 100"))?
                 }
-                "offset" => query.offset = value.parse().map_err(|_| bad("a whole number"))?,
+                "offset" => {
+                    query.offset = value.parse().map_err(|_invalid| bad("a whole number"))?
+                }
                 "fields" => {
                     query.fields = Some(
                         value

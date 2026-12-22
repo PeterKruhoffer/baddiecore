@@ -384,7 +384,7 @@ pub(crate) async fn hash_password(password: String) -> Result<String> {
     let _permit = HASHING.acquire().await.unwrap();
     tokio::task::spawn_blocking(move || hash_now(&password))
         .await
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "hashing failed".into()))?
+        .map_err(|_panicked| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "hashing failed".into()))?
 }
 
 /// Synchronous variant for startup and the CLI.
@@ -397,7 +397,10 @@ fn hash_now(password: &str) -> Result<String> {
     Argon2::default()
         .hash_password(password.as_bytes())
         .map(|hash| hash.to_string())
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "hashing failed".into()))
+        .map_err(|error| {
+            eprintln!("hashing failed: {error}");
+            ApiError(StatusCode::INTERNAL_SERVER_ERROR, "hashing failed".into())
+        })
 }
 
 async fn verify(hash: String, password: String) -> Result<bool> {
@@ -410,7 +413,7 @@ async fn verify(hash: String, password: String) -> Result<bool> {
         })
     })
     .await
-    .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "hashing failed".into()))
+    .map_err(|_panicked| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "hashing failed".into()))
 }
 
 /// Sets an account's password hash, ends all of its sessions and disconnects its

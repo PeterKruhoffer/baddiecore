@@ -133,5 +133,5 @@
 <text x="930" y="602" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">No runtime plugins: fork and edit</text>
 <rect x="30" y="705" width="1140" height="50" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
 <text x="46" y="727" font-size="13" font-weight="700" fill="#1f2328" text-anchor="start">Not in this version</text>
-<text x="46" y="745" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">Image resizing, video and SVG uploads, localization, revision history UI, review audit history, runtime plugins, server-side rendering for SEO</text>
+<text x="46" y="745" font-size="12" font-weight="normal" fill="#59636e" text-anchor="start">Image resizing, video and SVG uploads, localization, runtime plugins, server-side rendering of page bodies</text>
 </svg>

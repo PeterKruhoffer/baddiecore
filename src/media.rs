@@ -46,14 +46,14 @@ pub fn open_store(setting: Option<&str>) -> std::result::Result<Store, String> {
         return local(std::path::Path::new("media"));
     };
     let invalid = || "BADDIE_MEDIA_STORE must be a file://, s3:// or az:// URL".to_owned();
-    let url = Url::parse(setting).map_err(|_| invalid())?;
-    let (scheme, prefix) = ObjectStoreScheme::parse(&url).map_err(|_| invalid())?;
+    let url = Url::parse(setting).map_err(|_unsupported| invalid())?;
+    let (scheme, prefix) = ObjectStoreScheme::parse(&url).map_err(|_unsupported| invalid())?;
     let failed = |e: object_store::Error| format!("BADDIE_MEDIA_STORE: {e}");
     // The S3 and Azure clients' TLS has no built-in crypto provider. An Err means
     // the host already installed one, which then serves.
     let _ = rustls::crypto::ring::default_provider().install_default();
     match scheme {
-        ObjectStoreScheme::Local => local(&url.to_file_path().map_err(|_| invalid())?),
+        ObjectStoreScheme::Local => local(&url.to_file_path().map_err(|_unsupported| invalid())?),
         ObjectStoreScheme::AmazonS3 => prefixed(
             AmazonS3Builder::from_env()
                 .with_url(setting)
