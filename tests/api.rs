@@ -4030,6 +4030,54 @@ async fn failed_sign_ins_are_throttled_per_account() {
     assert_eq!(status_as(&app.app, &app.cookie).await, StatusCode::OK);
 }
 
+/// Failures sent by anyone else cannot lock out a browser that signed in before.
+#[tokio::test]
+async fn failed_sign_ins_from_elsewhere_do_not_lock_out_known_browsers() {
+    let app = setup().await;
+    let sign_in = |password: &str, cookie: Option<&str>| {
+        let mut request = Request::post("/api/login")
+            .header(header::HOST, "example.test")
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(cookie) = cookie {
+            request = request.header(header::COOKIE, cookie);
+        }
+        let body = json!({"username":"admin","password":password}).to_string();
+        app.app
+            .clone()
+            .oneshot(request.body(Body::from(body)).unwrap())
+    };
+    let response = sign_in(PASSWORD, None).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let device = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|v| v.to_str().unwrap().split(';').next().unwrap().to_owned())
+        .find(|c| c.starts_with("baddie_device="))
+        .expect("sign-in marks the browser");
+    for _ in 0..5 {
+        let response = sign_in("wrong-password", None).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+    // Unknown browsers are locked out, as before.
+    let response = sign_in(PASSWORD, None).await.unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    // The known browser still signs in, and a forged device cookie does not.
+    let response = sign_in(PASSWORD, Some(&device)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let (nonce, _) = device.split_once('.').unwrap();
+    let forged = format!("{nonce}.{}", "A".repeat(43));
+    let response = sign_in(PASSWORD, Some(&forged)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    // The known browser still has its own limit.
+    for _ in 0..5 {
+        let response = sign_in("wrong-password", Some(&device)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+    let response = sign_in(PASSWORD, Some(&device)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
 #[tokio::test]
 async fn concurrent_failed_sign_ins_cannot_exceed_the_limit() {
     let app = setup().await;

@@ -22,6 +22,8 @@ use axum::{
     routing::{get, post},
 };
 use axum_extra::extract::cookie::{Cookie, SameSite};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use hmac::{Hmac, Mac};
 use mysql::prelude::Queryable;
 use serde::Deserialize;
 use serde_json::json;
@@ -90,10 +92,18 @@ impl Auth {
         })
     }
 
-    /// Checks a password, counting attempts per account to slow guessing.
+    /// Checks a password and returns the account's hash, counting attempts to
+    /// slow guessing. Attempts from a browser that signed in to this account
+    /// before, shown by its device cookie, count separately from all others,
+    /// so failures sent by anyone else cannot lock that browser out.
     /// Each attempt is counted before verification so concurrent requests
-    /// cannot exceed the limit; a correct password clears the count.
-    async fn check_password(&self, id: &str, password: String) -> Result<()> {
+    /// cannot exceed the limit; a correct password clears its count.
+    async fn check_password(
+        &self,
+        id: &str,
+        password: String,
+        headers: &HeaderMap,
+    ) -> Result<String> {
         let invalid = || {
             ApiError(
                 StatusCode::UNAUTHORIZED,
@@ -113,6 +123,14 @@ impl Auth {
             })
             .await?;
         let known = hash.is_some();
+        let bucket = match hash
+            .as_deref()
+            .and_then(|hash| trusted_device(headers, hash, id))
+        {
+            Some(nonce) => format!("{id}\0device {nonce}"),
+            None => id.to_owned(),
+        };
+        let id = bucket.as_str();
         let tracked = {
             let mut failures = self.failures.lock().unwrap();
             let now = Instant::now();
@@ -132,12 +150,13 @@ impl Auth {
             }
             tracked
         };
-        let valid = verify(hash.unwrap_or_else(|| DUMMY_HASH.clone()), password).await;
+        let hash = hash.unwrap_or_else(|| DUMMY_HASH.clone());
+        let valid = verify(hash.clone(), password).await;
         let mut failures = self.failures.lock().unwrap();
         match valid {
             Ok(true) if known => {
                 failures.remove(id);
-                Ok(())
+                Ok(hash)
             }
             Ok(_) => Err(invalid()),
             Err(e) => {
@@ -182,6 +201,46 @@ impl Auth {
             .path("/")
             .build()
     }
+
+    /// Marks this browser as one that signed in to `id` with the password `hash`.
+    /// It outlives sessions and sign-out; a password change revokes it.
+    fn set_device_cookie(&self, response: &mut Response, id: &str, hash: &str) {
+        let nonce = Uuid::new_v4().simple().to_string();
+        let signature = device_signature(hash, id, &nonce).finalize().into_bytes();
+        let value = format!("{nonce}.{}", URL_SAFE_NO_PAD.encode(signature));
+        let cookie = Cookie::build((DEVICE_COOKIE, value))
+            .http_only(true)
+            .secure(self.secure_cookie)
+            .same_site(SameSite::Strict)
+            .path("/api")
+            .build();
+        let header = format!("{cookie}; Max-Age={}", DEVICE_LIFETIME.as_secs());
+        response
+            .headers_mut()
+            .append(header::SET_COOKIE, header.parse().unwrap());
+    }
+}
+
+const DEVICE_COOKIE: &str = "baddie_device";
+const DEVICE_LIFETIME: Duration = Duration::from_secs(180 * 24 * 60 * 60);
+
+/// Signs a device nonce with the account's password hash, which only the server
+/// holds and which changes with the password. Someone who can read the hashes
+/// could forge devices, but could then guess passwords offline anyway.
+fn device_signature(hash: &str, id: &str, nonce: &str) -> Hmac<Sha256> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(hash.as_bytes()).expect("HMAC takes any key");
+    mac.update(format!("device.{id}.{nonce}").as_bytes());
+    mac
+}
+
+/// The nonce of the request's device cookie when it is valid for `id` and `hash`.
+fn trusted_device(headers: &HeaderMap, hash: &str, id: &str) -> Option<String> {
+    let value = cookie_value(headers, DEVICE_COOKIE)?;
+    let (nonce, signature) = value.split_once('.')?;
+    device_signature(hash, id, nonce)
+        .verify_slice(&URL_SAFE_NO_PAD.decode(signature).ok()?)
+        .ok()?;
+    Some(nonce.to_owned())
 }
 
 impl AuthProvider for Auth {
@@ -243,9 +302,13 @@ async fn login(
     Json(input): Json<Login>,
 ) -> Result<Response> {
     auth.origin.check(&headers)?;
-    auth.check_password(&input.username, input.password).await?;
+    let hash = auth
+        .check_password(&input.username, input.password, &headers)
+        .await?;
     let mut response = StatusCode::NO_CONTENT.into_response();
-    auth.issue(input.username, &headers, &mut response).await?;
+    auth.issue(input.username.clone(), &headers, &mut response)
+        .await?;
+    auth.set_device_cookie(&mut response, &input.username, &hash);
     Ok(response)
 }
 
@@ -267,7 +330,7 @@ async fn change_password(
         .await
         .map_err(|status| ApiError(status, "authentication required".into()))?;
     let hash = hash_password(input.password).await?;
-    auth.check_password(&editor.id, input.current_password)
+    auth.check_password(&editor.id, input.current_password, &headers)
         .await
         .map_err(|e| match e.0 {
             StatusCode::UNAUTHORIZED => ApiError(
@@ -276,12 +339,15 @@ async fn change_password(
             ),
             _ => e,
         })?;
-    let id = editor.id.clone();
+    let (id, stored) = (editor.id.clone(), hash.clone());
     auth.db
-        .run(move |db| store_password(db, &id, &hash))
+        .run(move |db| store_password(db, &id, &stored))
         .await?;
     let mut response = StatusCode::NO_CONTENT.into_response();
-    auth.issue(editor.id, &headers, &mut response).await?;
+    auth.issue(editor.id.clone(), &headers, &mut response)
+        .await?;
+    // The new hash revokes every device cookie; this browser keeps its trust.
+    auth.set_device_cookie(&mut response, &editor.id, &hash);
     Ok(response)
 }
 
