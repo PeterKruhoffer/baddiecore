@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use mysql::prelude::Queryable;
 
 use crate::{
-    ApiError, Component, ComponentId, FieldKind, Item, ItemType, ItemTypeId, Page, PageId, Result,
-    Template, TemplateId,
+    ApiError, ComponentType, ComponentTypeId, FieldKind, Item, ItemType, ItemTypeId, Page, PageId,
+    Result, Template, TemplateId,
     db::Locked,
     db::{constraint_error, db_error, json, load_all, require_page},
     definitions::{Definitions, values_of_kind, visit_values},
@@ -56,7 +56,7 @@ pub(crate) fn save_pages(db: &mut Locked<'_>, pages: &[Page]) -> Result<()> {
             .templates
             .get(&page.template_id)
             .map_or(&[][..], |t| &t.fields);
-        let items = uses::of_page(page, page_fields, &definitions.components);
+        let items = uses::of_page(page, page_fields, &definitions.component_types);
         uses::replace(db, Source::Page(&page.id), State::Draft, &items)?;
     }
     claim_paths(db, pages)
@@ -82,10 +82,11 @@ pub(crate) fn delete_page(db: &mut Locked<'_>, id: &PageId) -> Result<()> {
         return Err(ApiError::conflict("move or delete child pages first"));
     }
     // Keep other drafts valid: their page fields must name existing pages.
-    let components: HashMap<ComponentId, Component> = load_all::<Component>(db, "components")?
-        .into_iter()
-        .map(|component| (component.id.clone(), component))
-        .collect();
+    let component_types: HashMap<ComponentTypeId, ComponentType> =
+        load_all::<ComponentType>(db, "component_types")?
+            .into_iter()
+            .map(|component_type| (component_type.id.clone(), component_type))
+            .collect();
     let templates: HashMap<TemplateId, Template> = load_all::<Template>(db, "templates")?
         .into_iter()
         .map(|template| (template.id.clone(), template))
@@ -95,7 +96,8 @@ pub(crate) fn delete_page(db: &mut Locked<'_>, id: &PageId) -> Result<()> {
         .filter(|p| p.id != page.id)
         .filter(|p| {
             let page_fields = templates.get(&p.template_id).map_or(&[][..], |t| &t.fields);
-            values_of_kind(p, page_fields, &components, FieldKind::Page).contains(&page.id.as_str())
+            values_of_kind(p, page_fields, &component_types, FieldKind::Page)
+                .contains(&page.id.as_str())
         })
         .map(|p| p.slug.to_string())
         .collect();

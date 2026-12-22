@@ -1,4 +1,4 @@
-//! Templates and components: their admin handlers, and the validation that
+//! Templates and component types: their admin handlers, and the validation that
 //! checks pages against them.
 use std::collections::{HashMap, HashSet};
 
@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    ApiError, AppState, Block, Component, ComponentId, Field, FieldKind, FieldValue, Fields, Item,
-    ItemType, ItemTypeId, Json, Page, Region, Renderer, Result, Template, TemplateId, auth,
-    db::{Locked, db_error, json, load_all, require_component, require_template},
+    ApiError, AppState, Component, ComponentType, ComponentTypeId, Field, FieldKind, FieldValue,
+    Fields, Item, ItemType, ItemTypeId, Json, Page, Region, Renderer, Result, Template, TemplateId,
+    auth,
+    db::{Locked, db_error, json, load_all, require_component_type, require_template},
     items, media, richtext, uses,
     workflow::Access,
 };
@@ -23,7 +24,7 @@ use crate::{
 #[derive(Clone, Copy)]
 pub(crate) enum DefinitionKind {
     Template,
-    Component,
+    ComponentType,
     ItemType,
 }
 
@@ -31,7 +32,7 @@ impl DefinitionKind {
     fn table(self) -> &'static str {
         match self {
             Self::Template => "templates",
-            Self::Component => "components",
+            Self::ComponentType => "component_types",
             Self::ItemType => "item_types",
         }
     }
@@ -39,7 +40,7 @@ impl DefinitionKind {
     fn name(self) -> &'static str {
         match self {
             Self::Template => "template",
-            Self::Component => "component",
+            Self::ComponentType => "component type",
             Self::ItemType => "item type",
         }
     }
@@ -49,7 +50,7 @@ impl DefinitionKind {
 #[derive(Clone, Copy)]
 pub(crate) enum SchemaChange<'a> {
     Template(&'a Template),
-    Component(&'a Component),
+    ComponentType(&'a ComponentType),
     ItemType(&'a ItemType),
 }
 
@@ -59,9 +60,9 @@ impl<'a> From<&'a Template> for SchemaChange<'a> {
     }
 }
 
-impl<'a> From<&'a Component> for SchemaChange<'a> {
-    fn from(item: &'a Component) -> Self {
-        Self::Component(item)
+impl<'a> From<&'a ComponentType> for SchemaChange<'a> {
+    fn from(item: &'a ComponentType) -> Self {
+        Self::ComponentType(item)
     }
 }
 
@@ -75,7 +76,7 @@ impl SchemaChange<'_> {
     fn fields(&self) -> &[Field] {
         match self {
             Self::Template(item) => &item.fields,
-            Self::Component(item) => &item.fields,
+            Self::ComponentType(item) => &item.fields,
             Self::ItemType(item) => &item.fields,
         }
     }
@@ -83,7 +84,7 @@ impl SchemaChange<'_> {
     fn kind(self) -> DefinitionKind {
         match self {
             Self::Template(_) => DefinitionKind::Template,
-            Self::Component(_) => DefinitionKind::Component,
+            Self::ComponentType(_) => DefinitionKind::ComponentType,
             Self::ItemType(_) => DefinitionKind::ItemType,
         }
     }
@@ -91,7 +92,7 @@ impl SchemaChange<'_> {
     fn id(&self) -> &str {
         match self {
             Self::Template(item) => item.id.as_str(),
-            Self::Component(item) => item.id.as_str(),
+            Self::ComponentType(item) => item.id.as_str(),
             Self::ItemType(item) => item.id.as_str(),
         }
     }
@@ -99,7 +100,7 @@ impl SchemaChange<'_> {
     fn json(self) -> Result<String> {
         match self {
             Self::Template(item) => json(item),
-            Self::Component(item) => json(item),
+            Self::ComponentType(item) => json(item),
             Self::ItemType(item) => json(item),
         }
     }
@@ -108,13 +109,13 @@ impl SchemaChange<'_> {
     fn stored_revision(self, db: &mut impl Queryable) -> Result<String> {
         match self {
             Self::Template(item) => revision(&require_template(db, &item.id)?),
-            Self::Component(item) => revision(&require_component(db, &item.id)?),
+            Self::ComponentType(item) => revision(&require_component_type(db, &item.id)?),
             Self::ItemType(item) => revision(&items::require_type(db, &item.id)?),
         }
     }
 }
 
-/// A template's or component's revision: a digest of its content, so every way
+/// A template's or component type's revision: a digest of its content, so every way
 /// of writing one, Git pushes included, changes it without keeping a counter.
 pub(crate) fn revision(item: &impl Serialize) -> Result<String> {
     Ok(format!("{:x}", Sha256::digest(json(item)?)))
@@ -144,7 +145,7 @@ impl Base {
     }
 }
 
-/// Validates and stores a template or component, as an administrator. A dry run
+/// Validates and stores a template or component type, as an administrator. A dry run
 /// makes every check against a snapshot and stores nothing.
 pub(crate) async fn save<T>(
     state: &AppState,
@@ -213,7 +214,7 @@ fn check_save(
     }
     match change {
         SchemaChange::Template(item) => validate_template(db, item)?,
-        SchemaChange::Component(item) => validate_component(item)?,
+        SchemaChange::ComponentType(item) => validate_component_type(item)?,
         SchemaChange::ItemType(item) => validate_item_type(item)?,
     }
     check_accepted_types(db, change)?;
@@ -274,7 +275,7 @@ pub(crate) async fn delete_template(
         .await
 }
 
-/// Delete an unused template or component. Published snapshots keep their own copies.
+/// Delete an unused template or component type. Published snapshots keep their own copies.
 pub(crate) fn delete_definition(db: &mut Locked<'_>, kind: DefinitionKind, id: &str) -> Result<()> {
     let pages: Vec<Page> = load_all(db, "pages")?;
     let mut users = Vec::new();
@@ -291,9 +292,9 @@ pub(crate) fn delete_definition(db: &mut Locked<'_>, kind: DefinitionKind, id: &
                     users.push(format!("template {}", item.name));
                 }
             }
-            for item in load_all::<Component>(db, "components")? {
+            for item in load_all::<ComponentType>(db, "component_types")? {
                 if accepts(&item.fields) {
-                    users.push(format!("component {}", item.name));
+                    users.push(format!("component type {}", item.name));
                 }
             }
             for item in load_all::<ItemType>(db, "item_types")? {
@@ -313,7 +314,7 @@ pub(crate) fn delete_definition(db: &mut Locked<'_>, kind: DefinitionKind, id: &
                 .filter(|p| p.template_id == id)
                 .map(|p| format!("page {}", p.slug)),
         ),
-        DefinitionKind::Component => {
+        DefinitionKind::ComponentType => {
             let templates: Vec<Template> = load_all(db, "templates")?;
             users.extend(
                 templates
@@ -321,14 +322,14 @@ pub(crate) fn delete_definition(db: &mut Locked<'_>, kind: DefinitionKind, id: &
                     .filter(|t| {
                         t.regions
                             .iter()
-                            .any(|r| r.allowed_components.iter().any(|c| c == id))
+                            .any(|r| r.allowed_component_types.iter().any(|c| c == id))
                     })
                     .map(|t| format!("template {}", t.name)),
             );
             users.extend(
                 pages
                     .iter()
-                    .filter(|p| p.blocks.iter().any(|b| b.component_id == id))
+                    .filter(|p| p.components.iter().any(|b| b.type_id == id))
                     .map(|p| format!("page {}", p.slug)),
             );
         }
@@ -349,20 +350,20 @@ pub(crate) fn delete_definition(db: &mut Locked<'_>, kind: DefinitionKind, id: &
 }
 
 #[derive(Deserialize)]
-pub(crate) struct NewComponent {
+pub(crate) struct NewComponentType {
     name: String,
     description: String,
     renderer: Renderer,
     fields: Vec<Field>,
 }
 
-pub(crate) async fn create_component(
+pub(crate) async fn create_component_type(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
-    Json(input): Json<NewComponent>,
-) -> Result<(StatusCode, Json<Component>)> {
-    let item = Component {
-        id: ComponentId::new(),
+    Json(input): Json<NewComponentType>,
+) -> Result<(StatusCode, Json<ComponentType>)> {
+    let item = ComponentType {
+        id: ComponentTypeId::new(),
         name: input.name,
         description: input.description,
         renderer: input.renderer,
@@ -372,22 +373,22 @@ pub(crate) async fn create_component(
     Ok((StatusCode::CREATED, Json(item)))
 }
 
-pub(crate) async fn update_component(
+pub(crate) async fn update_component_type(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
     AxumPath(id): AxumPath<String>,
     headers: HeaderMap,
-    Json(item): Json<Component>,
-) -> Result<Json<Component>> {
+    Json(item): Json<ComponentType>,
+) -> Result<Json<ComponentType>> {
     if item.id != id.as_str() {
-        return Err(ApiError::bad("component id does not match path"));
+        return Err(ApiError::bad("component type id does not match path"));
     }
     save(&state, editor, item, Base::from_headers(&headers), false)
         .await
         .map(Json)
 }
 
-pub(crate) async fn delete_component(
+pub(crate) async fn delete_component_type(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
     AxumPath(id): AxumPath<String>,
@@ -395,7 +396,7 @@ pub(crate) async fn delete_component(
     state
         .run_as(editor, move |db, access| {
             access.admin()?;
-            delete_definition(db, DefinitionKind::Component, &id)?;
+            delete_definition(db, DefinitionKind::ComponentType, &id)?;
             Ok(StatusCode::NO_CONTENT)
         })
         .await
@@ -500,15 +501,15 @@ pub(crate) fn validate_schema_change(
     pages.retain(|page| match change {
         SchemaChange::ItemType(_) => false,
         SchemaChange::Template(t) => t.id == page.template_id,
-        SchemaChange::Component(c) => page.blocks.iter().any(|b| b.component_id == c.id),
+        SchemaChange::ComponentType(c) => page.components.iter().any(|b| b.type_id == c.id),
     });
     let mut definitions = Definitions::load(db, &pages)?;
     match change {
         SchemaChange::Template(t) => {
             definitions.templates.insert(t.id.clone(), t.clone());
         }
-        SchemaChange::Component(c) => {
-            definitions.components.insert(c.id.clone(), c.clone());
+        SchemaChange::ComponentType(c) => {
+            definitions.component_types.insert(c.id.clone(), c.clone());
         }
         SchemaChange::ItemType(_) => {}
     }
@@ -523,7 +524,7 @@ pub(crate) fn validate_schema_change(
 // Never retained across transactions, so schema changes need no cache invalidation.
 pub(crate) struct Definitions {
     pub(crate) templates: HashMap<TemplateId, Template>,
-    pub(crate) components: HashMap<ComponentId, Component>,
+    pub(crate) component_types: HashMap<ComponentTypeId, ComponentType>,
     /// Existing media that the pages' media fields reference. Missing IDs are absent.
     pub(crate) media: HashMap<media::MediaId, media::Media>,
     /// IDs of every stored draft and of the pages being validated, for page fields.
@@ -535,7 +536,7 @@ pub(crate) struct Definitions {
 impl Definitions {
     pub(crate) fn load(db: &mut impl Queryable, pages: &[Page]) -> Result<Self> {
         let mut templates = HashMap::new();
-        let mut components = HashMap::new();
+        let mut component_types = HashMap::new();
         for page in pages {
             if !templates.contains_key(&page.template_id) {
                 templates.insert(
@@ -543,11 +544,11 @@ impl Definitions {
                     require_template(db, &page.template_id)?,
                 );
             }
-            for block in &page.blocks {
-                if !components.contains_key(&block.component_id) {
-                    components.insert(
-                        block.component_id.clone(),
-                        require_component(db, &block.component_id)?,
+            for component in &page.components {
+                if !component_types.contains_key(&component.type_id) {
+                    component_types.insert(
+                        component.type_id.clone(),
+                        require_component_type(db, &component.type_id)?,
                     );
                 }
             }
@@ -560,7 +561,7 @@ impl Definitions {
         ids.extend(pages.iter().map(|page| page.id.to_string()));
         let mut definitions = Self {
             templates,
-            components,
+            component_types,
             media: HashMap::new(),
             pages: ids,
             items: db
@@ -613,14 +614,14 @@ impl Definitions {
             .is_some_and(|kind| field.item_types.iter().any(|t| t == kind.as_str()))
     }
 
-    /// Loads media referenced under the current component definitions.
+    /// Loads media referenced under the current component type definitions.
     pub(crate) fn load_media(&mut self, db: &mut impl Queryable, pages: &[Page]) -> Result<()> {
         for page in pages {
             let page_fields = self
                 .templates
                 .get(&page.template_id)
                 .map_or(&[][..], |t| &t.fields);
-            for id in media::referenced(page, page_fields, &self.components) {
+            for id in media::referenced(page, page_fields, &self.component_types) {
                 if !self.media.contains_key(&id)
                     && let Some(item) = media::find(db, &id)?
                 {
@@ -653,29 +654,29 @@ impl Definitions {
             .get(&page.template_id)
             .ok_or_else(ApiError::not_found)?;
         validate_fields(&template.fields, &page.fields, self, "")?;
-        let mut block_ids = HashSet::new();
+        let mut component_ids = HashSet::new();
         let mut counts: HashMap<&str, usize> = HashMap::new();
-        for block in &page.blocks {
-            if block.id.trim().is_empty() || !block_ids.insert(&block.id) {
-                return Err(ApiError::bad("block ids must be non-empty and unique"));
+        for component in &page.components {
+            if component.id.trim().is_empty() || !component_ids.insert(&component.id) {
+                return Err(ApiError::bad("component ids must be non-empty and unique"));
             }
             let region = template
                 .regions
                 .iter()
-                .find(|r| r.name == block.region)
-                .ok_or_else(|| ApiError::bad(format!("unknown region: {}", block.region)))?;
-            if !region.allowed_components.contains(&block.component_id) {
+                .find(|r| r.name == component.region)
+                .ok_or_else(|| ApiError::bad(format!("unknown region: {}", component.region)))?;
+            if !region.allowed_component_types.contains(&component.type_id) {
                 return Err(ApiError::bad(format!(
-                    "component {} is not allowed in region {}",
-                    block.component_id, block.region
+                    "component type {} is not allowed in region {}",
+                    component.type_id, component.region
                 )));
             }
-            *counts.entry(&block.region).or_default() += 1;
-            let component = self
-                .components
-                .get(&block.component_id)
+            *counts.entry(&component.region).or_default() += 1;
+            let component_type = self
+                .component_types
+                .get(&component.type_id)
                 .ok_or_else(ApiError::not_found)?;
-            validate_block(block, component, self)?;
+            validate_component(component, component_type, self)?;
         }
         for region in &template.regions {
             if counts.get(region.name.as_str()).copied().unwrap_or(0) > region.max_components {
@@ -710,12 +711,12 @@ pub(crate) fn visit_values<'f, 'v>(
 }
 
 /// The string values of `kind` fields in `page`'s page fields, defined by
-/// `page_fields`, and in its blocks under `components`, group items included.
-/// Blocks of unknown components are skipped.
+/// `page_fields`, and in its components under `component_types`, group items included.
+/// Components of unknown component types are skipped.
 pub(crate) fn values_of_kind<'v>(
     page: &'v Page,
     page_fields: &[Field],
-    components: &HashMap<ComponentId, Component>,
+    component_types: &HashMap<ComponentTypeId, ComponentType>,
     kind: FieldKind,
 ) -> Vec<&'v str> {
     let mut found = Vec::new();
@@ -727,16 +728,20 @@ pub(crate) fn values_of_kind<'v>(
         }
     };
     visit_values(page_fields, &page.fields, &mut collect);
-    for block in &page.blocks {
-        if let Some(component) = components.get(&block.component_id) {
-            visit_values(&component.fields, &block.fields, &mut collect);
+    for component in &page.components {
+        if let Some(component_type) = component_types.get(&component.type_id) {
+            visit_values(&component_type.fields, &component.fields, &mut collect);
         }
     }
     found
 }
 
-fn validate_block(block: &Block, component: &Component, definitions: &Definitions) -> Result<()> {
-    validate_fields(&component.fields, &block.fields, definitions, "")
+fn validate_component(
+    component: &Component,
+    component_type: &ComponentType,
+    definitions: &Definitions,
+) -> Result<()> {
+    validate_fields(&component_type.fields, &component.fields, definitions, "")
 }
 
 /// What item fields hold, for errors.
@@ -855,9 +860,9 @@ pub(crate) fn is_date(value: &str) -> bool {
     (1..=days).contains(&day)
 }
 
-pub(crate) fn validate_component(item: &Component) -> Result<()> {
+pub(crate) fn validate_component_type(item: &ComponentType) -> Result<()> {
     if item.name.trim().is_empty() {
-        return Err(ApiError::bad("component name is required"));
+        return Err(ApiError::bad("component type name is required"));
     }
     validate_field_definitions(&item.fields, false)
 }
@@ -936,8 +941,8 @@ pub(crate) fn validate_template(db: &mut impl Queryable, item: &Template) -> Res
         if region.max_components == 0 {
             return Err(ApiError::bad("region maximum must be positive"));
         }
-        for id in &region.allowed_components {
-            require_component(db, id)?;
+        for id in &region.allowed_component_types {
+            require_component_type(db, id)?;
         }
     }
     validate_field_definitions(&item.fields, false)?;

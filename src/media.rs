@@ -24,8 +24,8 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::{
-    ApiError, AppState, Component, ComponentId, Content, FieldKind, Item, ItemType, ItemTypeId,
-    Json, Page, Result, Template, TemplateId, auth,
+    ApiError, AppState, ComponentType, ComponentTypeId, Content, FieldKind, Item, ItemType,
+    ItemTypeId, Json, Page, Result, Template, TemplateId, auth,
     db::{db_error, json, load_all, parse},
     item_admin::ItemReview,
     items::ItemContent,
@@ -203,18 +203,23 @@ fn is_avif(bytes: &[u8]) -> bool {
 }
 
 /// Media IDs that `page` references: its social image, and the media fields of
-/// its blocks and of `page_fields`, its template's page fields, group items included. Values that are not media IDs are skipped;
+/// its components and of `page_fields`, its template's page fields, group items included. Values that are not media IDs are skipped;
 /// validation reports them.
 pub(crate) fn referenced(
     page: &Page,
     page_fields: &[crate::Field],
-    components: &HashMap<ComponentId, Component>,
+    component_types: &HashMap<ComponentTypeId, ComponentType>,
 ) -> Vec<MediaId> {
-    let blocks =
-        crate::definitions::values_of_kind(page, page_fields, components, FieldKind::Media)
+    let components =
+        crate::definitions::values_of_kind(page, page_fields, component_types, FieldKind::Media)
             .into_iter()
             .filter_map(MediaId::parse);
-    page.seo.image.clone().into_iter().chain(blocks).collect()
+    page.seo
+        .image
+        .clone()
+        .into_iter()
+        .chain(components)
+        .collect()
 }
 
 /// Media IDs in the media fields of `values`, group items included.
@@ -386,10 +391,11 @@ pub(super) async fn delete(
 /// Paths of pages whose draft, published snapshot, scheduled snapshot or review uses `id`,
 /// and names of shared items whose draft, live version or review does.
 fn users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<String>> {
-    let components: HashMap<ComponentId, Component> = load_all::<Component>(db, "components")?
-        .into_iter()
-        .map(|component| (component.id.clone(), component))
-        .collect();
+    let component_types: HashMap<ComponentTypeId, ComponentType> =
+        load_all::<ComponentType>(db, "component_types")?
+            .into_iter()
+            .map(|component_type| (component_type.id.clone(), component_type))
+            .collect();
     let templates: HashMap<TemplateId, Template> = load_all::<Template>(db, "templates")?
         .into_iter()
         .map(|template| (template.id.clone(), template))
@@ -399,7 +405,7 @@ fn users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<String>> {
         let page_fields = templates
             .get(&page.template_id)
             .map_or(&[][..], |t| &t.fields);
-        if referenced(&page, page_fields, &components).contains(id) {
+        if referenced(&page, page_fields, &component_types).contains(id) {
             users.insert(page.slug.into());
         }
     }

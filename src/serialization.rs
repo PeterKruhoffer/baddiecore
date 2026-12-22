@@ -1,4 +1,4 @@
-//! Git-friendly export and import of components, templates and item types as YAML files.
+//! Git-friendly export and import of component types, templates and item types as YAML files.
 //! Content pages and shared items use the same format, but travel between installations in
 //! zip packages instead.
 //!
@@ -22,25 +22,26 @@ use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 use crate::{
-    ApiError, Block, Component, ComponentId, Fields, Item, ItemId, ItemType, ItemTypeId, Page,
-    PageId, SitePath, Template, TemplateId,
+    ApiError, Component, ComponentType, ComponentTypeId, Fields, Item, ItemId, ItemType,
+    ItemTypeId, Page, PageId, SitePath, Template, TemplateId,
     db::{Locked, TransactionMode, transaction},
     db::{StoredData, json, load_data, parse},
     definitions::{
         DefinitionKind, Definitions, SchemaChange, check_accepted_types, delete_definition,
-        validate_component, validate_item_type, validate_template,
+        validate_component_type, validate_item_type, validate_template,
     },
     items,
     seo::Seo,
     uses,
 };
 
-const SCHEMA_VERSION: u32 = 1;
+/// Version 2 renamed blocks to components, and components to component types.
+const SCHEMA_VERSION: u32 = 2;
 pub(crate) const MAX_FILE_SIZE: u64 = 4 * 1024 * 1024;
 /// Marks a directory as an export that has history with this database.
 const MANIFEST: &str = "baddiecore.yaml";
 /// The groups `pull` and `push` sync. Pages and items are never synced through Git.
-const GROUPS: [&str; 3] = ["components", "item-types", "templates"];
+const GROUPS: [&str; 3] = ["component-types", "item-types", "templates"];
 
 #[derive(Debug)]
 pub struct Error(pub String);
@@ -101,7 +102,7 @@ struct PageDraft {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     aliases: Vec<SitePath>,
     template_id: TemplateId,
-    blocks: Vec<BlockDraft>,
+    components: Vec<ComponentDraft>,
     #[serde(default, skip_serializing_if = "Seo::is_empty")]
     seo: Seo,
     #[serde(default, skip_serializing_if = "Fields::is_empty")]
@@ -110,9 +111,9 @@ struct PageDraft {
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-struct BlockDraft {
+struct ComponentDraft {
     id: String,
-    component_id: ComponentId,
+    type_id: ComponentTypeId,
     region: String,
     fields: Fields,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -127,12 +128,12 @@ impl From<&Page> for PageDraft {
             slug: page.slug.clone(),
             aliases: page.aliases.clone(),
             template_id: page.template_id.clone(),
-            blocks: page
-                .blocks
+            components: page
+                .components
                 .iter()
-                .map(|b| BlockDraft {
+                .map(|b| ComponentDraft {
                     id: b.id.clone(),
-                    component_id: b.component_id.clone(),
+                    type_id: b.type_id.clone(),
                     region: b.region.clone(),
                     fields: b.fields.clone(),
                     hidden: b.hidden,
@@ -152,12 +153,12 @@ impl PageDraft {
             slug: self.slug,
             aliases: self.aliases,
             template_id: self.template_id,
-            blocks: self
-                .blocks
+            components: self
+                .components
                 .into_iter()
-                .map(|b| Block {
+                .map(|b| Component {
                     id: b.id,
-                    component_id: b.component_id,
+                    type_id: b.type_id,
                     region: b.region,
                     fields: b.fields,
                     hidden: b.hidden,
@@ -244,8 +245,12 @@ pub(crate) fn export_files(data: &StoredData) -> Result<Vec<ExportFile<'_>>, Err
             yaml("item", ItemDraft::from(item))?,
         ));
     }
-    for item in &data.components {
-        files.push(("components", item.id.as_str(), yaml("component", item)?));
+    for item in &data.component_types {
+        files.push((
+            "component-types",
+            item.id.as_str(),
+            yaml("component_type", item)?,
+        ));
     }
     for item in &data.templates {
         files.push(("templates", item.id.as_str(), yaml("template", item)?));
@@ -425,10 +430,11 @@ fn has_manifest(directory: &Path) -> Result<bool, Error> {
         Ok(_) => {}
     }
     let bytes = fs::read(&path).map_err(|e| io_error("read", &path, e))?;
+    check_version(&path.display().to_string(), &bytes)?;
     let file: File<Manifest> = serde_yaml_ng::from_slice(&bytes)
         .map_err(|e| Error(format!("invalid manifest: {}: {e}", path.display())))?;
-    if file.schema_version != SCHEMA_VERSION || file.kind != "export" {
-        return Err(Error(format!("wrong schema or kind: {}", path.display())));
+    if file.kind != "export" {
+        return Err(Error(format!("wrong kind: {}", path.display())));
     }
     Ok(true)
 }
@@ -481,9 +487,9 @@ fn read_files(
 fn canonical(path: &str, bytes: &[u8]) -> Result<Vec<u8>, Error> {
     let (group, name) = path.split_once('/').unwrap_or_default();
     match group {
-        "components" => yaml(
-            "component",
-            parse_item::<Component>(path, name, bytes, "component")?,
+        "component-types" => yaml(
+            "component_type",
+            parse_item::<ComponentType>(path, name, bytes, "component_type")?,
         ),
         "item-types" => yaml(
             "item_type",
@@ -682,7 +688,7 @@ fn is_canonical_filename(path: &Path) -> bool {
 /// Parsed export items, ready to merge.
 pub(crate) struct Items {
     item_types: Vec<ItemType>,
-    components: Vec<Component>,
+    component_types: Vec<ComponentType>,
     templates: Vec<Template>,
     /// Drafts of shared items.
     shared: Vec<ItemDraft>,
@@ -695,7 +701,7 @@ impl Items {
     pub(crate) fn new() -> Self {
         Self {
             item_types: Vec::new(),
-            components: Vec::new(),
+            component_types: Vec::new(),
             templates: Vec::new(),
             shared: Vec::new(),
             drafts: Vec::new(),
@@ -709,9 +715,9 @@ impl Items {
             .filter(|(_, name)| is_canonical_filename(Path::new(name)))
             .ok_or_else(|| Error(format!("unexpected file: {path}")))?;
         let duplicate = match group {
-            "components" => add_unique(
-                &mut self.components,
-                parse_item(path, name, bytes, "component")?,
+            "component-types" => add_unique(
+                &mut self.component_types,
+                parse_item(path, name, bytes, "component_type")?,
             ),
             "templates" => add_unique(
                 &mut self.templates,
@@ -723,7 +729,10 @@ impl Items {
             ),
             "items" => add_unique(&mut self.shared, parse_item(path, name, bytes, "item")?),
             "pages" => add_unique(&mut self.drafts, parse_item(path, name, bytes, "page")?),
-            _ => return Err(Error(format!("unexpected file: {path}"))),
+            _ => {
+                check_version(path, bytes)?;
+                return Err(Error(format!("unexpected file: {path}")));
+            }
         };
         match duplicate {
             Some(id) => Err(Error(format!("duplicate id: {id}"))),
@@ -758,7 +767,7 @@ pub(crate) struct Merged {
     pub created: Vec<String>,
     pub updated: Vec<String>,
     pub unchanged: Vec<String>,
-    pub components_added: usize,
+    pub component_types_added: usize,
     pub templates_added: usize,
     pub item_types_added: usize,
     pub items_created: usize,
@@ -786,7 +795,7 @@ fn merge(
 ) -> crate::Result<Merged> {
     let Items {
         item_types,
-        components,
+        component_types,
         templates,
         shared,
         drafts,
@@ -810,16 +819,16 @@ fn merge(
         .map_err(crate::db::db_error)?;
         written.push(SchemaChange::from(item));
     }
-    for item in &components {
+    for item in &component_types {
         if definitions == DefinitionPolicy::AddMissing {
-            if exists(tx, "components", item.id.as_str())? {
+            if exists(tx, "component_types", item.id.as_str())? {
                 continue;
             }
-            merged.components_added += 1;
+            merged.component_types_added += 1;
         }
-        validate_component(item)?;
+        validate_component_type(item)?;
         tx.exec_drop(
-            "INSERT INTO components(id,data) VALUES(?,?) ON DUPLICATE KEY UPDATE data=VALUES(data)",
+            "INSERT INTO component_types(id,data) VALUES(?,?) ON DUPLICATE KEY UPDATE data=VALUES(data)",
             (&item.id, json(item)?),
         )
         .map_err(crate::db::db_error)?;
@@ -901,7 +910,7 @@ fn merge(
     // Delete definitions last, once pages and templates have moved off them.
     for (group, kind) in [
         ("templates", DefinitionKind::Template),
-        ("components", DefinitionKind::Component),
+        ("component-types", DefinitionKind::ComponentType),
         ("item-types", DefinitionKind::ItemType),
     ] {
         for (_, id) in deleted.iter().filter(|(g, _)| *g == group) {
@@ -925,6 +934,20 @@ fn merge(
     Ok(merged)
 }
 
+/// Rejects a file of another format by its version, before its other keys look wrong.
+fn check_version(label: &str, bytes: &[u8]) -> Result<(), Error> {
+    #[derive(Deserialize)]
+    struct Version {
+        schema_version: u32,
+    }
+    match serde_yaml_ng::from_slice(bytes) {
+        Ok(Version { schema_version }) if schema_version != SCHEMA_VERSION => Err(Error(format!(
+            "{label} uses export format {schema_version}, but this version reads format {SCHEMA_VERSION}; pull or download it again from an installation on this version"
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// Parse one export file. `label` names it in errors; `name` is its filename, which must match the id.
 fn parse_item<T: DeserializeOwned + Serialize + HasId>(
     label: &str,
@@ -932,6 +955,7 @@ fn parse_item<T: DeserializeOwned + Serialize + HasId>(
     bytes: &[u8],
     kind: &str,
 ) -> Result<T, Error> {
+    check_version(label, bytes)?;
     let value: serde_yaml_ng::Value = serde_yaml_ng::from_slice(bytes)
         .map_err(|e| Error(format!("malformed YAML: {label}: {e}")))?;
     let file: File<T> = serde_yaml_ng::from_value(value.clone())
@@ -943,8 +967,8 @@ fn parse_item<T: DeserializeOwned + Serialize + HasId>(
     {
         return Err(Error(format!("unknown fields or invalid types: {label}")));
     }
-    if file.schema_version != SCHEMA_VERSION || file.kind != kind {
-        return Err(Error(format!("wrong schema or kind: {label}")));
+    if file.kind != kind {
+        return Err(Error(format!("wrong kind: {label}")));
     }
     if name != file_name(file.data.id()) {
         return Err(Error(format!("filename does not match id: {label}")));
@@ -955,7 +979,7 @@ fn parse_item<T: DeserializeOwned + Serialize + HasId>(
 trait HasId {
     fn id(&self) -> &str;
 }
-impl HasId for Component {
+impl HasId for ComponentType {
     fn id(&self) -> &str {
         self.id.as_str()
     }
@@ -1121,9 +1145,9 @@ mod tests {
             slug: "/".parse().unwrap(),
             aliases: vec!["/welcome".parse().unwrap()],
             template_id: "t".parse().unwrap(),
-            blocks: vec![BlockDraft {
+            components: vec![ComponentDraft {
                 id: "b".into(),
-                component_id: "c".parse().unwrap(),
+                type_id: "c".parse().unwrap(),
                 region: "r".into(),
                 fields: BTreeMap::from([("z".into(), "1".into()), ("a".into(), "2".into())]),
                 hidden: false,
@@ -1139,7 +1163,7 @@ mod tests {
     }
     #[test]
     fn rejects_unknown_yaml_fields() {
-        let bad = b"schema_version: 1\nkind: page\ndata: {id: p, title: T, slug: /, template_id: t, blocks: [], extra: true}\n";
+        let bad = b"schema_version: 2\nkind: page\ndata: {id: p, title: T, slug: /, template_id: t, components: [], extra: true}\n";
         assert!(serde_yaml_ng::from_slice::<File<PageDraft>>(bad).is_err());
     }
 
@@ -1148,12 +1172,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join("templates")).unwrap();
         let path = dir.path().join("templates/t.yaml");
-        let good = "schema_version: 1\nkind: template\ndata:\n  id: t\n  name: T\n  description: ''\n  regions: [{name: main, allowed_components: [], max_components: 2}]\n";
+        let good = "schema_version: 2\nkind: template\ndata:\n  id: t\n  name: T\n  description: ''\n  regions: [{name: main, allowed_component_types: [], max_components: 2}]\n";
         fs::write(&path, good).unwrap();
         assert!(canonical("templates/t.yaml", good.as_bytes()).is_ok());
         for bad in [
             good.replace("max_components: 2", "max_components: 2, typo: true"),
-            good.replace("schema_version: 1", "schema_version: 7"),
+            good.replace("schema_version: 2", "schema_version: 7"),
             good.replace("id: t", "id: other"),
         ] {
             assert!(canonical("templates/t.yaml", bad.as_bytes()).is_err());

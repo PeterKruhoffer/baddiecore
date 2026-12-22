@@ -1,33 +1,33 @@
 import { createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
-import type { ComponentDef, Item, ItemType, Page, Template } from "../types";
+import type { ComponentType, Item, ItemType, Page, Template } from "../types";
 import { buildPageTree, type PageTreeNode } from "./pageTree";
 import { searchContent, type ContentSearchResult, type DefinitionKind } from "./contentSearch";
 
 const resultLabels: Record<ContentSearchResult["kind"], string> = {
   page: "Page",
-  block: "Component",
+  component: "Component",
   item: "Shared item",
   templates: "Template",
-  components: "Component type",
+  "component-types": "Component type",
   "item-types": "Item type",
 };
 
 export interface ContentSidebarProps {
   pages: readonly Page[];
-  components: readonly ComponentDef[];
+  componentTypes: readonly ComponentType[];
   templates: readonly Template[];
   items: readonly Item[];
   itemTypes: readonly ItemType[];
   canManageDefinitions: boolean;
   selectedSection: string;
   selectedPageId?: string;
-  selectedBlockId?: string;
+  selectedComponentId?: string;
   selectedItemId?: string;
   selectedDefinitionId?: string;
   /** Parent owns the dirty guard and switches to the pages section. No ID opens all pages. */
-  onNavigatePage: (pageId?: string, blockId?: string) => void;
+  onNavigatePage: (pageId?: string, componentId?: string) => void;
   /** Parent owns the dirty guard. */
   onNavigateItem: (itemId: string) => void;
   /** Parent owns the dirty guard. No ID opens the definition list. */
@@ -99,7 +99,7 @@ export function ContentSidebar(props: ContentSidebarProps) {
     searchContent(
       query(),
       props.pages,
-      props.components,
+      props.componentTypes,
       props.templates,
       props.canManageDefinitions,
       props.items,
@@ -111,14 +111,14 @@ export function ContentSidebar(props: ContentSidebarProps) {
     props.selectedSection === kind && props.selectedDefinitionId === id;
   function openResult(result: ContentSearchResult) {
     if (result.kind === "page") props.onNavigatePage(result.pageId);
-    else if (result.kind === "block") props.onNavigatePage(result.pageId, result.blockId);
+    else if (result.kind === "component") props.onNavigatePage(result.pageId, result.componentId);
     else if (result.kind === "item") props.onNavigateItem(result.itemId);
     else props.onNavigateDefinition(result.kind, result.definitionId);
   }
   function resultSelected(result: ContentSearchResult) {
-    if (result.kind === "page") return pageSelected(result.pageId) && !props.selectedBlockId;
-    if (result.kind === "block")
-      return pageSelected(result.pageId) && props.selectedBlockId === result.blockId;
+    if (result.kind === "page") return pageSelected(result.pageId) && !props.selectedComponentId;
+    if (result.kind === "component")
+      return pageSelected(result.pageId) && props.selectedComponentId === result.componentId;
     if (result.kind === "item")
       return props.selectedSection === "items" && props.selectedItemId === result.itemId;
     return definitionSelected(result.kind, result.definitionId);
@@ -183,7 +183,7 @@ export function ContentSidebar(props: ContentSidebarProps) {
   function Definitions(p: {
     kind: DefinitionKind;
     label: string;
-    items: readonly (Template | ComponentDef | ItemType)[];
+    items: readonly (Template | ComponentType | ItemType)[];
   }) {
     const [expanded, setExpanded] = createSignal(false);
     return (
@@ -285,7 +285,11 @@ export function ContentSidebar(props: ContentSidebarProps) {
                 <h2 {...stylex.attrs(styles.heading)}>System</h2>
                 <ul {...stylex.attrs(styles.list)}>
                   <Definitions kind="templates" label="Templates" items={props.templates} />
-                  <Definitions kind="components" label="Component types" items={props.components} />
+                  <Definitions
+                    kind="component-types"
+                    label="Component types"
+                    items={props.componentTypes}
+                  />
                   <Definitions kind="item-types" label="Item types" items={props.itemTypes} />
                 </ul>
               </section>

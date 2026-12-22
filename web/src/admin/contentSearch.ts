@@ -1,10 +1,10 @@
-import type { ComponentDef, Field, Fields, Item, ItemType, Page, Template } from "../types";
+import type { ComponentType, Field, Fields, Item, ItemType, Page, Template } from "../types";
 import { richTextPlainText } from "../lib/richtext.ts";
 
-export type DefinitionKind = "templates" | "components" | "item-types";
+export type DefinitionKind = "templates" | "component-types" | "item-types";
 export type ContentSearchResult =
   | { kind: "page"; pageId: string; title: string; detail: string }
-  | { kind: "block"; pageId: string; blockId: string; title: string; detail: string }
+  | { kind: "component"; pageId: string; componentId: string; title: string; detail: string }
   | { kind: "item"; itemId: string; title: string; detail: string }
   | { kind: DefinitionKind; definitionId: string; title: string; detail: string };
 
@@ -34,7 +34,7 @@ function searchableText(values: Fields, fields: Field[]): string {
 export function searchContent(
   query: string,
   pages: readonly Page[],
-  components: readonly ComponentDef[],
+  componentTypes: readonly ComponentType[],
   templates: readonly Template[],
   canManageDefinitions = true,
   items: readonly Item[] = [],
@@ -53,16 +53,18 @@ export function searchContent(
     const start = Number.isFinite(matchAt) ? Math.max(0, matchAt - 35) : 0;
     return `${start ? "…" : ""}${text.slice(start, start + 140)}${text.length > start + 140 ? "…" : ""}`;
   }
-  const definitions = new Map(components.map((component) => [component.id, component]));
+  const definitions = new Map(
+    componentTypes.map((componentType) => [componentType.id, componentType]),
+  );
   const results: ContentSearchResult[] = [];
   for (const page of pages) {
     if (matches(`${page.title} ${page.slug}`)) {
       results.push({ kind: "page", pageId: page.id, title: page.title, detail: page.slug });
     }
-    for (const block of page.blocks) {
-      const definition = definitions.get(block.component_id);
+    for (const component of page.components) {
+      const definition = definitions.get(component.type_id);
       const name = definition?.name ?? "Unknown component";
-      const text = searchableText(block.fields, definition?.fields ?? [])
+      const text = searchableText(component.fields, definition?.fields ?? [])
         .replace(/\s+/g, " ")
         .trim();
       // Page context helps qualify content queries, but title-only matches belong to the page.
@@ -73,9 +75,9 @@ export function searchContent(
       ) {
         const snippet = snippetOf(text);
         results.push({
-          kind: "block",
+          kind: "component",
           pageId: page.id,
-          blockId: block.id,
+          componentId: component.id,
           title: `${name} · ${page.title}`,
           detail: `${page.slug}${snippet ? ` · ${snippet}` : ""}`,
         });
@@ -100,7 +102,7 @@ export function searchContent(
   if (!canManageDefinitions) return results;
   for (const [kind, definitions] of [
     ["templates", templates],
-    ["components", components],
+    ["component-types", componentTypes],
     ["item-types", itemTypes],
   ] as const) {
     for (const definition of definitions) {

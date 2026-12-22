@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    ApiError, AppState, Component, Content, Json, Page, PageId, Result, SitePath, auth,
+    ApiError, AppState, ComponentType, Content, Json, Page, PageId, Result, SitePath, auth,
     db::Locked,
     db::{db_error, json, load_one, require_page},
     definitions::Definitions,
@@ -327,21 +327,22 @@ pub(super) struct Submission {
 }
 
 pub(super) fn current_content(db: &mut impl Queryable, mut page: Page) -> Result<Content> {
-    page.blocks.retain(|block| !block.hidden);
+    page.components.retain(|component| !component.hidden);
     let mut definitions = Definitions::load(db, std::slice::from_ref(&page))?;
     definitions.validate(&page)?;
     let template = definitions
         .templates
         .remove(&page.template_id)
         .ok_or_else(ApiError::not_found)?;
-    let mut components: Vec<Component> = definitions.components.into_values().collect();
-    components.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut component_types: Vec<ComponentType> =
+        definitions.component_types.into_values().collect();
+    component_types.sort_by(|a, b| a.id.cmp(&b.id));
     let mut media: Vec<media::Media> = definitions.media.into_values().collect();
     media.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(Content {
         page,
         template,
-        components,
+        component_types,
         media,
         links: Vec::new(),
         items: Vec::new(),
@@ -421,7 +422,7 @@ pub(super) async fn decide(
             let Content {
                 page,
                 template,
-                components,
+                component_types,
                 media,
                 // Resolved when content is read, never stored.
                 links: _,
@@ -434,7 +435,7 @@ pub(super) async fn decide(
                 .eq(media.iter().map(|m| &m.id));
             if current.page != *page
                 || current.template != *template
-                || current.components != *components
+                || current.component_types != *component_types
                 || !same_media
             {
                 return Err(ApiError::conflict(

@@ -21,8 +21,8 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    ApiError, AppState, Bootstrap, Component, ComponentId, FieldKind, FieldValue, Item, ItemType,
-    ItemTypeId, Json, Page, PageId, Result, SitePath, Template, TemplateId,
+    ApiError, AppState, Bootstrap, ComponentType, ComponentTypeId, FieldKind, FieldValue, Item,
+    ItemType, ItemTypeId, Json, Page, PageId, Result, SitePath, Template, TemplateId,
     agents::{self, Caller},
     db::{db_error, require_page},
     definitions::{self, Base, visit_values},
@@ -41,7 +41,7 @@ const INVALID_PARAMS: i64 = -32602;
 const HEADER_MISMATCH: i64 = -32020;
 const UNSUPPORTED_VERSION: i64 = -32022;
 
-const INSTRUCTIONS: &str = "Baddiecore is a CMS. One server is one website: a tree of pages, each built from a template and holding blocks, which are instances of components. Shared items, such as teachers or a footer, are content that several pages use by ID; publishing one changes all of them. Every change you make is a draft. Nothing reaches the live site until a person approves it, so finish page work with submit_for_review when the user wants it published. Start with get_site to find pages, and call get_schema before writing fields.";
+const INSTRUCTIONS: &str = "Baddiecore is a CMS. One server is one website: a tree of pages, each built from a template and holding components, which are instances of component types. Shared items, such as teachers or a footer, are content that several pages use by ID; publishing one changes all of them. Every change you make is a draft. Nothing reaches the live site until a person approves it, so finish page work with submit_for_review when the user wants it published. Start with get_site to find pages, and call get_schema before writing fields.";
 
 /// Who may see and call a tool. Every tool must say, so none is open by omission.
 #[derive(Clone, Copy, PartialEq)]
@@ -109,7 +109,7 @@ const TOOLS: [Tool; 18] = [
         title: "Read page",
         needs: Needs::Read,
         overwrites: false,
-        description: "Reads one page's current draft: its blocks, page fields, SEO, aliases and revision, and its latest review with any feedback. The draft can be newer than the live page. Pass the revision back when you save.",
+        description: "Reads one page's current draft: its components, page fields, SEO, aliases and revision, and its latest review with any feedback. The draft can be newer than the live page. Pass the revision back when you save.",
         properties: page_argument,
         required: &["page"],
     },
@@ -118,17 +118,17 @@ const TOOLS: [Tool; 18] = [
         title: "Search content",
         needs: Needs::Read,
         overwrites: false,
-        description: "Finds draft pages, blocks and shared items that contain every word of the query, ignoring case. Returns page and block IDs, or item IDs, with a snippet, at most 50.",
+        description: "Finds draft pages, components and shared items that contain every word of the query, ignoring case. Returns page and component IDs, or item IDs, with a snippet, at most 50.",
         properties: || json!({"query": {"type": "string", "description": "Words to find, such as opening hours."}}),
         required: &["query"],
     },
     Tool {
         name: "get_schema",
-        title: "Read templates, components and item types",
+        title: "Read templates, component types and item types",
         needs: Needs::Read,
         overwrites: false,
-        description: "Returns templates (the regions of a page, which components each allows, and its page fields) components (the fields of a block) and item types (the fields of a shared item), with the value each field kind takes. Call it before writing fields or blocks, and before changing a definition, for its revision.",
-        properties: || json!({"template_id": {"type": "string", "description": "Return only this template and the components it allows, with every item type. Omit for everything."}}),
+        description: "Returns templates (the regions of a page, which component types each allows, and its page fields) component types (the fields of a component) and item types (the fields of a shared item), with the value each field kind takes. Call it before writing fields or components, and before changing a definition, for its revision.",
+        properties: || json!({"template_id": {"type": "string", "description": "Return only this template and the component types it allows, with every item type. Omit for everything."}}),
         required: &[],
     },
     Tool {
@@ -177,7 +177,7 @@ const TOOLS: [Tool; 18] = [
         title: "Create page",
         needs: Needs::Write,
         overwrites: false,
-        description: "Creates a draft page without blocks and returns its ID and revision. Add content with save_page.",
+        description: "Creates a draft page without components and returns its ID and revision. Add content with save_page.",
         properties: || {
             json!({
                 "title": {"type": "string"},
@@ -193,7 +193,7 @@ const TOOLS: [Tool; 18] = [
         title: "Save page draft",
         needs: Needs::Write,
         overwrites: true,
-        description: "Replaces a page's whole draft. Use it to add, remove, reorder or hide blocks, or to change the title, path, aliases, template or SEO. Start from get_page and send everything back, changed or not; what you leave out of blocks, fields or aliases is removed. Changing slug also moves all pages below it. To change only field values, use set_fields.",
+        description: "Replaces a page's whole draft. Use it to add, remove, reorder or hide components, or to change the title, path, aliases, template or SEO. Start from get_page and send everything back, changed or not; what you leave out of components, fields or aliases is removed. Changing slug also moves all pages below it. To change only field values, use set_fields.",
         properties: || {
             json!({
                 "id": {"type": "string", "description": "The page's ID, from get_page."},
@@ -202,19 +202,19 @@ const TOOLS: [Tool; 18] = [
                 "slug": {"type": "string", "description": "The page's path, such as /about."},
                 "aliases": {"type": "array", "items": {"type": "string"}, "description": "Other paths that redirect to this page."},
                 "template_id": {"type": "string"},
-                "blocks": {
+                "components": {
                     "type": "array",
-                    "description": "All blocks, in display order within each region.",
+                    "description": "All components, in display order within each region.",
                     "items": {
                         "type": "object",
                         "properties": {
-                            "id": {"type": "string", "description": "Keep an existing block's ID. For a new block, any text unique on the page, such as faq-1."},
-                            "component_id": {"type": "string"},
-                            "region": {"type": "string", "description": "A region name of the template that allows the component."},
+                            "id": {"type": "string", "description": "Keep an existing component's ID. For a new component, any text unique on the page, such as faq-1."},
+                            "type_id": {"type": "string"},
+                            "region": {"type": "string", "description": "A region name of the template that allows the component type."},
                             "fields": {"type": "object", "description": FIELDS_ARGUMENT},
-                            "hidden": {"type": "boolean", "description": "Keeps the block in the draft but out of publication."}
+                            "hidden": {"type": "boolean", "description": "Keeps the component in the draft but out of publication."}
                         },
-                        "required": ["id", "component_id", "region", "fields"]
+                        "required": ["id", "type_id", "region", "fields"]
                     }
                 },
                 "seo": {
@@ -225,7 +225,7 @@ const TOOLS: [Tool; 18] = [
                         "image": {"type": ["string", "null"], "description": "A media ID."}
                     }
                 },
-                "fields": {"type": "object", "description": "Page fields. Values as in blocks."},
+                "fields": {"type": "object", "description": "Page fields. Values as in components."},
                 "published_revision": {"type": ["integer", "null"], "description": "Accepted so a page from get_page can be sent back. The server keeps its own value."}
             })
         },
@@ -236,7 +236,7 @@ const TOOLS: [Tool; 18] = [
             "slug",
             "aliases",
             "template_id",
-            "blocks",
+            "components",
             "seo",
             "fields",
         ],
@@ -246,16 +246,16 @@ const TOOLS: [Tool; 18] = [
         title: "Change field values",
         needs: Needs::Write,
         overwrites: true,
-        description: "Changes some field values of one block, or the page's own fields, and leaves the rest of the draft as it is. Use it for text edits, swapping an image or changing a link. Returns the new revision, which the next save of this page needs.",
+        description: "Changes some field values of one component, or the page's own fields, and leaves the rest of the draft as it is. Use it for text edits, swapping an image or changing a link. Returns the new revision, which the next save of this page needs.",
         properties: || {
             json!({
                 "page": {"type": "string", "description": PAGE_ARGUMENT},
                 "revision": {"type": "integer", "description": REVISION_ARGUMENT},
-                "block_id": {"type": ["string", "null"], "description": "The block to change. Null changes the page's own fields."},
+                "component_id": {"type": ["string", "null"], "description": "The component to change. Null changes the page's own fields."},
                 "fields": {"type": "object", "description": "Only the fields to change, such as {\"title\": \"Opening hours\"}. Null clears a field. A group field's list is replaced whole."}
             })
         },
-        required: &["page", "revision", "block_id", "fields"],
+        required: &["page", "revision", "component_id", "fields"],
     },
     Tool {
         name: "save_item",
@@ -313,19 +313,19 @@ const TOOLS: [Tool; 18] = [
         required: &["page", "revision"],
     },
     Tool {
-        name: "save_component",
-        title: "Save component",
+        name: "save_component_type",
+        title: "Save component type",
         needs: Needs::Admin,
         overwrites: true,
-        description: "Creates a component or replaces its definition. Fails, naming the problem, if an existing draft would become invalid; call with dry_run first when pages use it. A new component can be placed on pages once a template region allows it, which save_template changes.",
+        description: "Creates a component type or replaces its definition. Fails, naming the problem, if an existing draft would become invalid; call with dry_run first when pages use it. A new component type can be placed on pages once a template region allows it, which save_template changes.",
         properties: || {
             json!({
-                "id": {"type": "string", "description": "For a component the frontend renders, the ID its code looks up, such as ProductPromo. Omit to have one made."},
-                "revision": {"type": "string", "description": "From get_schema, to replace a component. Omit to create one."},
+                "id": {"type": "string", "description": "For a component type the frontend renders, the ID its code looks up, such as ProductPromo. Omit to have one made."},
+                "revision": {"type": "string", "description": "From get_schema, to replace a component type. Omit to create one."},
                 "name": {"type": "string"},
                 "description": {"type": "string", "description": "Tells editors when to use it. May be empty."},
-                "renderer": {"type": "string", "enum": ["external", "hero", "text", "callout", "cards"], "description": "external for a component the site's own frontend renders. The others use Baddiecore's built-in rendering."},
-                "fields": field_definitions("All fields of a block of this component, in editing order."),
+                "renderer": {"type": "string", "enum": ["external", "hero", "text", "callout", "cards"], "description": "external for a component type the site's own frontend renders. The others use Baddiecore's built-in rendering."},
+                "fields": field_definitions("All fields of a component of this type, in editing order."),
                 "dry_run": {"type": "boolean", "description": "true checks the change and saves nothing. Default false."}
             })
         },
@@ -349,10 +349,10 @@ const TOOLS: [Tool; 18] = [
                         "type": "object",
                         "properties": {
                             "name": {"type": "string", "description": "Such as main."},
-                            "allowed_components": {"type": "array", "items": {"type": "string"}, "description": "Component IDs."},
+                            "allowed_component_types": {"type": "array", "items": {"type": "string"}, "description": "Component type IDs."},
                             "max_components": {"type": "integer", "minimum": 1}
                         },
-                        "required": ["name", "allowed_components", "max_components"]
+                        "required": ["name", "allowed_component_types", "max_components"]
                     }
                 },
                 "fields": field_definitions("Fields on the page itself, such as a date or category, that listings filter and sort by. Names use lowercase letters, digits and _."),
@@ -668,7 +668,7 @@ async fn call_tool(
 fn explain(ApiError(status, message): ApiError) -> String {
     match (status, message.as_str()) {
         (StatusCode::CONFLICT, "stale revision") => "Not saved: someone saved a newer revision after you read it. Read it again with get_page, get_item, or get_schema for a definition, then apply your change to that version.".into(),
-        (StatusCode::NOT_FOUND, "not found") => "Not found. get_site lists pages, list_items lists shared items, and get_schema lists templates, components and item types.".into(),
+        (StatusCode::NOT_FOUND, "not found") => "Not found. get_site lists pages, list_items lists shared items, and get_schema lists templates, component types and item types.".into(),
         (StatusCode::FORBIDDEN, _) => "Permission denied. get_site returns your role and the paths you may edit; an administrator can change them.".into(),
         _ => message,
     }
@@ -785,16 +785,16 @@ async fn run(state: &AppState, caller: &Caller, tool: &Tool, arguments: Value) -
                     Ok(page)
                 })
                 .await?;
-            let fields = match &change.block_id {
+            let fields = match &change.component_id {
                 None => &mut page.fields,
                 Some(id) => {
                     &mut page
-                        .blocks
+                        .components
                         .iter_mut()
-                        .find(|block| block.id == *id)
+                        .find(|component| component.id == *id)
                         .ok_or_else(|| {
                             ApiError::bad(format!(
-                                "the page has no block {id}; get_page lists its blocks"
+                                "the page has no component {id}; get_page lists its components"
                             ))
                         })?
                         .fields
@@ -849,12 +849,12 @@ async fn run(state: &AppState, caller: &Caller, tool: &Tool, arguments: Value) -
                 .0;
             Ok(review_summary(&review))
         }
-        "save_component" => {
+        "save_component_type" => {
             let (item, base, dry_run) =
-                definition::<Component>(arguments, || ComponentId::new().to_string())?;
+                definition::<ComponentType>(arguments, || ComponentTypeId::new().to_string())?;
             let item = definitions::save(state, editor, item, base, dry_run).await?;
             Ok(
-                json!({"saved": !dry_run, "revision": definitions::revision(&item)?, "component": item}),
+                json!({"saved": !dry_run, "revision": definitions::revision(&item)?, "component_type": item}),
             )
         }
         "save_template" => {
@@ -922,7 +922,7 @@ struct ItemArgument {
 struct FieldChange {
     page: String,
     revision: i64,
-    block_id: Option<String>,
+    component_id: Option<String>,
     fields: BTreeMap<String, Option<FieldValue>>,
 }
 
@@ -1075,8 +1075,8 @@ fn search(data: &Bootstrap, input: &SearchQuery) -> Result<Value> {
         let text = text.to_lowercase();
         terms.iter().all(|term| text.contains(term))
     };
-    let components: HashMap<&ComponentId, &Component> =
-        data.components.iter().map(|c| (&c.id, c)).collect();
+    let component_types: HashMap<&ComponentTypeId, &ComponentType> =
+        data.component_types.iter().map(|c| (&c.id, c)).collect();
     let mut found = Vec::new();
     for page in &data.pages {
         let template = data.templates.iter().find(|t| t.id == page.template_id);
@@ -1084,19 +1084,19 @@ fn search(data: &Bootstrap, input: &SearchQuery) -> Result<Value> {
         if matches(&format!("{} {} {text}", page.title, page.slug)) {
             found.push(json!({
                 "page_id": page.id, "slug": page.slug, "title": page.title,
-                "revision": page.revision, "block_id": null, "snippet": snippet(&text, &terms),
+                "revision": page.revision, "component_id": null, "snippet": snippet(&text, &terms),
             }));
         }
-        for block in &page.blocks {
-            let Some(component) = components.get(&block.component_id) else {
+        for component in &page.components {
+            let Some(component_type) = component_types.get(&component.type_id) else {
                 continue;
             };
-            let text = text_of(&component.fields, &block.fields);
+            let text = text_of(&component_type.fields, &component.fields);
             if matches(&text) {
                 found.push(json!({
                     "page_id": page.id, "slug": page.slug, "title": page.title,
-                    "revision": page.revision, "block_id": block.id,
-                    "component": component.name, "snippet": snippet(&text, &terms),
+                    "revision": page.revision, "component_id": component.id,
+                    "component_type": component_type.name, "snippet": snippet(&text, &terms),
                 }));
             }
         }
@@ -1185,11 +1185,11 @@ fn get_schema(mut data: Bootstrap, query: SchemaQuery) -> Result<Value> {
     if let Some(id) = query.template_id {
         data.templates.retain(|template| template.id == id);
         let template = data.templates.first().ok_or_else(ApiError::not_found)?;
-        data.components.retain(|component| {
+        data.component_types.retain(|component_type| {
             template
                 .regions
                 .iter()
-                .any(|region| region.allowed_components.contains(&component.id))
+                .any(|region| region.allowed_component_types.contains(&component_type.id))
         });
     }
     fn with_revision<T: serde::Serialize>(items: &[T]) -> Result<Vec<Value>> {
@@ -1208,7 +1208,7 @@ fn get_schema(mut data: Bootstrap, query: SchemaQuery) -> Result<Value> {
     }
     Ok(json!({
         "templates": with_revision(&data.templates)?,
-        "components": with_revision(&data.components)?,
+        "component_types": with_revision(&data.component_types)?,
         "item_types": with_revision(&data.item_types)?,
         "values": {
             "text": "String. textarea may hold line breaks.",

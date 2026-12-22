@@ -2,7 +2,7 @@ import { For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { createRequest } from "./lib/resource";
 import { api } from "./lib/api";
-import { BlockRenderer, blocksInTemplateOrder } from "./components/Renderer";
+import { ComponentRenderer, componentsInTemplateOrder } from "./components/Renderer";
 import { common } from "./common.stylex";
 const styles = stylex.create({
   public: { minHeight: "100vh", backgroundColor: "#fff" },
@@ -25,14 +25,14 @@ export function PublicPage() {
       </Show>
       <Show when={content()} keyed>
         {(data) => (
-          <For each={blocksInTemplateOrder(data.page.blocks, data.template.regions)}>
-            {(block) => {
-              const def = data.components.find((c) => c.id === block.component_id);
+          <For each={componentsInTemplateOrder(data.page.components, data.template.regions)}>
+            {(component) => {
+              const def = data.component_types.find((c) => c.id === component.type_id);
               return (
                 <Show when={def}>
                   {(d) => (
-                    <BlockRenderer
-                      block={block}
+                    <ComponentRenderer
+                      component={component}
                       definition={d()}
                       media={data.media}
                       links={data.links}

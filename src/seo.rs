@@ -1,6 +1,6 @@
 //! What search engines and link previews see: per-page SEO fields, the public
 //! HTML shell with those fields in its head, `/sitemap.xml` and `/robots.txt`.
-//! Blocks still render in the browser; only the head is written on the server.
+//! Components still render in the browser; only the head is written on the server.
 use std::path::PathBuf;
 
 use axum::{

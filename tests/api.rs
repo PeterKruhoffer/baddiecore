@@ -4,7 +4,7 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use baddiecore::{
-    AppState, Bootstrap, Component, Content, Field, FieldKind, Page, SitePath, router,
+    AppState, Bootstrap, ComponentType, Content, Field, FieldKind, Page, SitePath, router,
 };
 use http_body_util::BodyExt;
 use mysql::{Opts, Pool, prelude::Queryable};
@@ -347,7 +347,7 @@ async fn admin_api_rejects_unauthorized_requests() {
 }
 
 #[tokio::test]
-async fn rejects_invalid_blocks_urls_and_stale_revisions() {
+async fn rejects_invalid_components_urls_and_stale_revisions() {
     let app = setup().await;
     let mut page = bootstrap(&app)
         .await
@@ -355,7 +355,7 @@ async fn rejects_invalid_blocks_urls_and_stale_revisions() {
         .into_iter()
         .find(|p| p.id == "home")
         .unwrap();
-    page.blocks[0].fields.remove("title");
+    page.components[0].fields.remove("title");
     let response = call(
         &app.app,
         "PUT",
@@ -366,8 +366,10 @@ async fn rejects_invalid_blocks_urls_and_stale_revisions() {
     .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 
-    page.blocks[0].fields.insert("title".into(), "Hello".into());
-    page.blocks[0]
+    page.components[0]
+        .fields
+        .insert("title".into(), "Hello".into());
+    page.components[0]
         .fields
         .insert("button_url".into(), "//evil.example/path".into());
     let response = call(
@@ -380,14 +382,14 @@ async fn rejects_invalid_blocks_urls_and_stale_revisions() {
     .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 
-    page.blocks[0]
+    page.components[0]
         .fields
         .insert("button_url".into(), "https://example.com/path".into());
     // Sharing a cached definition must not skip validation of later instances.
-    let mut repeated = page.blocks[0].clone();
+    let mut repeated = page.components[0].clone();
     repeated.id = "second-hero".into();
     repeated.fields.remove("title");
-    page.blocks.push(repeated);
+    page.components.push(repeated);
     assert_eq!(
         call(
             &app.app,
@@ -400,7 +402,7 @@ async fn rejects_invalid_blocks_urls_and_stale_revisions() {
         .status(),
         StatusCode::BAD_REQUEST
     );
-    page.blocks
+    page.components
         .last_mut()
         .unwrap()
         .fields
@@ -418,7 +420,7 @@ async fn rejects_invalid_blocks_urls_and_stale_revisions() {
     .await;
     assert_eq!(saved.revision, 2);
     assert_eq!(
-        saved.blocks.last().unwrap().fields["title"],
+        saved.components.last().unwrap().fields["title"],
         "Different second title"
     );
     let response = call(
@@ -482,16 +484,16 @@ async fn published_snapshot_isolated_from_drafts_and_schema_changes() {
 
     let mut hero = bootstrap(&app)
         .await
-        .components
+        .component_types
         .into_iter()
         .find(|c| c.id == "hero")
         .unwrap();
     hero.name = "Published hero changed".into();
-    let _: Component = read(
+    let _: ComponentType = read(
         call(
             &app.app,
             "PUT",
-            "/api/admin/components/hero",
+            "/api/admin/component-types/hero",
             Some(&app.cookie),
             Some(&hero),
         )
@@ -511,7 +513,7 @@ async fn published_snapshot_isolated_from_drafts_and_schema_changes() {
     .await;
     assert_eq!(
         public
-            .components
+            .component_types
             .iter()
             .find(|c| c.id == "hero")
             .unwrap()
@@ -525,7 +527,7 @@ async fn rejects_schema_changes_that_break_drafts() {
     let app = setup().await;
     let mut hero = bootstrap(&app)
         .await
-        .components
+        .component_types
         .into_iter()
         .find(|c| c.id == "hero")
         .unwrap();
@@ -542,7 +544,7 @@ async fn rejects_schema_changes_that_break_drafts() {
     let response = call(
         &app.app,
         "PUT",
-        "/api/admin/components/hero",
+        "/api/admin/component-types/hero",
         Some(&app.cookie),
         Some(&hero),
     )
@@ -704,7 +706,7 @@ async fn url_safety_is_enforced() {
         "https://example.test/a b",
         "https://example.test/\nnext",
     ] {
-        page.blocks[0]
+        page.components[0]
             .fields
             .insert("button_url".into(), url.into());
         let response = call(
@@ -726,7 +728,7 @@ async fn url_safety_is_enforced() {
         "http://example.test",
         "https://example.test/path",
     ] {
-        page.blocks[0]
+        page.components[0]
             .fields
             .insert("button_url".into(), url.into());
         let response = call(
@@ -1027,7 +1029,7 @@ fn databases_from_before_versioning_upgrade_to_the_current_schema() {
     let fresh = TestDatabase::new();
     drop(AppState::open(&fresh.url, Some(PASSWORD.into()), false, memory()).unwrap());
 
-    // The schema `prepare` created before migrations existed. Keep this fixture unchanged.
+    // The schema and data formats from before migrations existed. Keep this fixture unchanged.
     let old = TestDatabase::new();
     let pool = Pool::new(Opts::from_url(&old.url).unwrap()).unwrap();
     let mut conn = pool.get_conn().unwrap();
@@ -1044,9 +1046,43 @@ fn databases_from_before_versioning_upgrade_to_the_current_schema() {
         "CREATE TABLE IF NOT EXISTS reviews(id VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY, data LONGTEXT NOT NULL, FOREIGN KEY(id) REFERENCES pages(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
         "CREATE TABLE IF NOT EXISTS accounts(id VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY, password_hash VARCHAR(255) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
         "CREATE TABLE IF NOT EXISTS sessions(token_hash CHAR(64) PRIMARY KEY, account_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, expires_at BIGINT NOT NULL, FOREIGN KEY(account_id) REFERENCES accounts(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
-        "INSERT INTO sync_base(path,hash) VALUES('components/kept.yaml',REPEAT('a',64))",
+        "INSERT INTO sync_base(path,hash) VALUES('components/old.yaml',REPEAT('a',64))",
     ] {
         conn.query_drop(statement).unwrap();
+    }
+    // Fields named like the old keys belong to the editors, on the page and inside a component.
+    let kinds = json!([{"name":"blocks","kind":"text"}, {"name":"component_id","kind":"text"}]);
+    let values = json!({"blocks":"Tower blocks", "component_id":"c-1"});
+    let component =
+        json!({"id":"text", "name":"Text", "description":"", "renderer":"text", "fields":kinds});
+    let template = json!({"id":"homepage", "name":"Homepage", "description":"", "fields":kinds,
+        "regions":[{"name":"main", "allowed_components":["text"], "max_components":3}]});
+    let page = json!({"id":"home", "title":"Home", "slug":"/", "template_id":"homepage", "fields":values,
+        "blocks":[{"id":"a", "component_id":"text", "region":"main", "fields":values}],
+        "revision":1, "published_revision":1});
+    let content = json!({"page":page, "template":template, "components":[component]});
+    let review = json!({"id":"home", "submission_id":"s", "content":content, "submitted_by":"admin",
+        "status":"approved", "feedback":"", "reviewed_by":"admin"});
+    for (statement, data) in [
+        (
+            "INSERT INTO components(id,data) VALUES('text',?)",
+            &component,
+        ),
+        (
+            "INSERT INTO templates(id,data) VALUES('homepage',?)",
+            &template,
+        ),
+        (
+            "INSERT INTO pages(id,slug,data) VALUES('home','/',?)",
+            &page,
+        ),
+        (
+            "INSERT INTO snapshots(page_id,slug,data) VALUES('home','/',?)",
+            &content,
+        ),
+        ("INSERT INTO reviews(id,data) VALUES('home',?)", &review),
+    ] {
+        conn.exec_drop(statement, (data.to_string(),)).unwrap();
     }
 
     // Two instances upgrading at once must apply each migration exactly once.
@@ -1067,12 +1103,30 @@ fn databases_from_before_versioning_upgrade_to_the_current_schema() {
         .unwrap();
     assert!(!fresh_versions.is_empty());
     assert_eq!(conn.query::<i64, _>(versions).unwrap(), fresh_versions);
+    let mut stored = |query: &str| -> Value {
+        serde_json::from_str(&conn.query_first::<String, _>(query).unwrap().unwrap()).unwrap()
+    };
+    let draft = stored("SELECT data FROM pages");
     assert_eq!(
-        conn.query_first::<String, _>(
-            "SELECT hash FROM sync_base WHERE path='components/kept.yaml'"
-        )
-        .unwrap(),
-        Some("a".repeat(64))
+        draft["components"],
+        json!([{"id":"a", "type_id":"text", "region":"main", "fields":values}])
+    );
+    assert_eq!(draft["fields"], values);
+    assert!(draft.get("blocks").is_none());
+    let live = stored("SELECT data FROM snapshots");
+    assert_eq!(live["page"], draft);
+    assert_eq!(live["component_types"], json!([component]));
+    assert_eq!(live["template"], stored("SELECT data FROM templates"));
+    assert_eq!(
+        live["template"]["regions"],
+        json!([{"name":"main", "allowed_component_types":["text"], "max_components":3}])
+    );
+    assert_eq!(stored("SELECT data FROM reviews")["content"], live);
+    // Old export folders have another format, so nothing may count as already synced.
+    assert_eq!(
+        conn.query_first::<i64, _>("SELECT COUNT(*) FROM sync_base")
+            .unwrap(),
+        Some(0)
     );
 }
 
@@ -1126,14 +1180,14 @@ fn failed_seed_rolls_back_all_inserts() {
     for statement in [
         "DELETE FROM pages",
         "DELETE FROM templates",
-        "DELETE FROM components",
+        "DELETE FROM component_types",
         "INSERT INTO templates(id,data) VALUES('homepage','{}')",
     ] {
         conn.query_drop(statement).unwrap();
     }
     assert!(AppState::open(&db.url, Some(PASSWORD.into()), false, memory()).is_err());
     assert_eq!(
-        conn.query_first::<i64, _>("SELECT COUNT(*) FROM components")
+        conn.query_first::<i64, _>("SELECT COUNT(*) FROM component_types")
             .unwrap(),
         Some(0)
     );
@@ -1802,6 +1856,8 @@ async fn opening_an_older_database_indexes_existing_draft_aliases() {
         .unwrap();
     conn.query_drop("ALTER TABLE snapshots DROP COLUMN summary")
         .unwrap();
+    conn.query_drop("RENAME TABLE component_types TO components")
+        .unwrap();
     conn.query_drop("DELETE FROM schema_migrations WHERE version>=11")
         .unwrap();
     let reopened = router(
@@ -2204,22 +2260,26 @@ async fn imports_validate_existing_drafts_and_preserve_live_snapshots() {
     );
     pull(&pool, dir.path(), false).unwrap();
     let before = serde_json::to_value(bootstrap(&app).await).unwrap();
-    let component_path = dir.path().join("components/hero.yaml");
+    let component_type_path = dir.path().join("component-types/hero.yaml");
     let field = |required| json!({"name":"new_field","label":"New field","kind":"text","required":required});
-    edit_yaml(&component_path, |v| {
+    edit_yaml(&component_type_path, |v| {
         v["fields"].as_array_mut().unwrap().push(field(true))
     });
     // A required field would break the home draft, so nothing changes.
     assert!(push(&pool, dir.path(), false, false).is_err());
     assert_eq!(serde_json::to_value(bootstrap(&app).await).unwrap(), before);
-    edit_yaml(&component_path, |v| {
+    edit_yaml(&component_type_path, |v| {
         *v["fields"].as_array_mut().unwrap().last_mut().unwrap() = field(false)
     });
     push(&pool, dir.path(), false, true).unwrap();
     assert_eq!(serde_json::to_value(bootstrap(&app).await).unwrap(), before);
     push(&pool, dir.path(), false, false).unwrap();
     let data = bootstrap(&app).await;
-    let hero = data.components.iter().find(|c| c.id == "hero").unwrap();
+    let hero = data
+        .component_types
+        .iter()
+        .find(|c| c.id == "hero")
+        .unwrap();
     assert!(hero.fields.iter().any(|f| f.name == "new_field"));
     assert_eq!(
         (data.pages[0].revision, data.pages[0].published_revision),
@@ -2229,7 +2289,7 @@ async fn imports_validate_existing_drafts_and_preserve_live_snapshots() {
         read(call(&app.app, "GET", "/api/content?slug=/", None, None::<&Value>).await).await;
     assert!(
         !live
-            .components
+            .component_types
             .iter()
             .find(|c| c.id == "hero")
             .unwrap()
@@ -2244,7 +2304,11 @@ async fn imports_validate_existing_drafts_and_preserve_live_snapshots() {
     push(&other_pool, dir.path(), false, false).unwrap();
     let imported = bootstrap(&other).await;
     assert_eq!(imported.pages, pages);
-    let hero = imported.components.iter().find(|c| c.id == "hero").unwrap();
+    let hero = imported
+        .component_types
+        .iter()
+        .find(|c| c.id == "hero")
+        .unwrap();
     assert!(hero.fields.iter().any(|f| f.name == "new_field"));
 }
 
@@ -2280,12 +2344,15 @@ async fn package_path_swaps_are_atomic_and_bring_missing_definitions() {
 
     // New definitions arrive with the pages that use them in another installation.
     let bundled = repack(&package, |files| {
-        let mut component = files["components/text.yaml"].clone();
-        component["data"]["id"] = json!("package-component");
-        files.insert("components/package-component.yaml".into(), component);
+        let mut component_type = files["component-types/text.yaml"].clone();
+        component_type["data"]["id"] = json!("package-component");
+        files.insert(
+            "component-types/package-component.yaml".into(),
+            component_type,
+        );
         let mut template = files["templates/homepage.yaml"].clone();
         template["data"]["id"] = json!("package-template");
-        template["data"]["regions"][0]["allowed_components"] = json!(["package-component"]);
+        template["data"]["regions"][0]["allowed_component_types"] = json!(["package-component"]);
         files.insert("templates/package-template.yaml".into(), template);
         files.get_mut(&second_entry).unwrap()["data"]["template_id"] = json!("package-template");
     });
@@ -2295,7 +2362,7 @@ async fn package_path_swaps_are_atomic_and_bring_missing_definitions() {
     let result: Value = read(response).await;
     assert_eq!(
         (
-            result["components_added"].clone(),
+            result["component_types_added"].clone(),
             result["templates_added"].clone()
         ),
         (json!(1), json!(1))
@@ -2313,10 +2380,10 @@ async fn forced_pull_repairs_malformed_exports_and_never_reads_pages() {
     let pool = Pool::new(Opts::from_url(&app.db.url).unwrap()).unwrap();
     let dir = tempfile::tempdir().unwrap();
     pull(&pool, dir.path(), false).unwrap();
-    let hero = dir.path().join("components/hero.yaml");
+    let hero = dir.path().join("component-types/hero.yaml");
     let original = std::fs::read(&hero).unwrap();
-    let obsolete = dir.path().join("components/deleted.yaml");
-    let notes = dir.path().join("components/notes.txt");
+    let obsolete = dir.path().join("component-types/deleted.yaml");
+    let notes = dir.path().join("component-types/notes.txt");
     std::fs::write(&hero, "invalid: [").unwrap();
     std::fs::write(&obsolete, "invalid too: [").unwrap();
     std::fs::write(&notes, "keep this").unwrap();
@@ -2515,12 +2582,12 @@ async fn membership_scopes_and_admin_routes_cannot_be_bypassed() {
             ("DELETE", "/api/admin/pages/home", json!({})),
             (
                 "POST",
-                "/api/admin/components",
+                "/api/admin/component-types",
                 json!({"name":"X","description":"","renderer":"text","fields":[]}),
             ),
             (
                 "PUT",
-                "/api/admin/components/text",
+                "/api/admin/component-types/text",
                 json!({"id":"text","name":"X","description":"","renderer":"text","fields":[]}),
             ),
             (
@@ -3008,7 +3075,7 @@ async fn headless_keys_are_disabled_by_default_and_cannot_cross_capabilities() {
         key_call(
             &app.app,
             "PUT",
-            "/api/headless/components/app-promo",
+            "/api/headless/component-types/app-promo",
             CONTENT_KEY,
             Some(&json!({}))
         )
@@ -3085,32 +3152,32 @@ async fn headless_keys_are_disabled_by_default_and_cannot_cross_capabilities() {
 }
 
 #[tokio::test]
-async fn headless_external_components_are_editor_definitions_and_delivery_is_snapshot_only() {
+async fn headless_external_component_types_are_editor_definitions_and_delivery_is_snapshot_only() {
     let app = headless_setup().await;
-    let uri = "/api/headless/components/app-promo";
-    let mut component = json!({"id":"app-promo", "name":"Product promotion", "description":"Rendered by the shop",
+    let uri = "/api/headless/component-types/app-promo";
+    let mut component_type = json!({"id":"app-promo", "name":"Product promotion", "description":"Rendered by the shop",
     "renderer":"external", "fields":[
         {"name":"headline", "label":"Headline", "kind":"text", "required":true},
         {"name":"destination", "label":"Destination", "kind":"url", "required":false}
     ]});
-    let response = key_call(&app.app, "PUT", uri, COMPONENT_KEY, Some(&component)).await;
+    let response = key_call(&app.app, "PUT", uri, COMPONENT_KEY, Some(&component_type)).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-    assert_eq!(read::<Value>(response).await, component);
+    assert_eq!(read::<Value>(response).await, component_type);
     assert_eq!(
-        key_call(&app.app, "PUT", uri, COMPONENT_KEY, Some(&component))
+        key_call(&app.app, "PUT", uri, COMPONENT_KEY, Some(&component_type))
             .await
             .status(),
         StatusCode::OK
     );
     let data = bootstrap(&app).await;
     assert!(
-        data.components
+        data.component_types
             .iter()
             .any(|c| c.id == "app-promo" && c.renderer == baddiecore::Renderer::External)
     );
     let mut template = serde_json::to_value(&data.templates[0]).unwrap();
-    template["regions"][0]["allowed_components"]
+    template["regions"][0]["allowed_component_types"]
         .as_array_mut()
         .unwrap()
         .push(json!("app-promo"));
@@ -3128,8 +3195,8 @@ async fn headless_external_components_are_editor_definitions_and_delivery_is_sna
     );
     let mut page =
         serde_json::to_value(data.pages.iter().find(|p| p.id == "home").unwrap()).unwrap();
-    page["blocks"].as_array_mut().unwrap().push(
-        json!({"id":"promo-instance", "component_id":"app-promo", "region":"main",
+    page["components"].as_array_mut().unwrap().push(
+        json!({"id":"promo-instance", "type_id":"app-promo", "region":"main",
         "fields":{"headline":"Summer offer", "destination":"/shop/summer"}}),
     );
     let page: Value = read(
@@ -3182,24 +3249,24 @@ async fn headless_external_components_are_editor_definitions_and_delivery_is_sna
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
     let snapshot: Value = read(response).await;
     assert_eq!(
-        snapshot["page"]["blocks"][2]["fields"]["headline"],
+        snapshot["page"]["components"][2]["fields"]["headline"],
         "Summer offer"
     );
     assert_eq!(
-        snapshot["components"]
+        snapshot["component_types"]
             .as_array()
             .unwrap()
             .iter()
             .find(|c| c["id"] == "app-promo")
             .unwrap(),
-        &component
+        &component_type
     );
     assert_eq!(snapshot["template"]["regions"][0]["name"], "main");
 
     // Draft and schema updates must not leak private titles or field values.
     let mut draft = page;
     draft["title"] = json!("Private title");
-    draft["blocks"][2]["fields"]["headline"] = json!("Private offer");
+    draft["components"][2]["fields"]["headline"] = json!("Private offer");
     assert_eq!(
         call(
             &app.app,
@@ -3224,9 +3291,9 @@ async fn headless_external_components_are_editor_definitions_and_delivery_is_sna
         .status(),
         StatusCode::CREATED
     );
-    component["name"] = json!("Draft schema name");
+    component_type["name"] = json!("Draft schema name");
     assert_eq!(
-        key_call(&app.app, "PUT", uri, COMPONENT_KEY, Some(&component))
+        key_call(&app.app, "PUT", uri, COMPONENT_KEY, Some(&component_type))
             .await
             .status(),
         StatusCode::OK
@@ -3262,7 +3329,7 @@ async fn headless_external_components_are_editor_definitions_and_delivery_is_sna
         StatusCode::NOT_FOUND
     );
 
-    let mut invalid = component.clone();
+    let mut invalid = component_type.clone();
     invalid["fields"] = json!([]);
     assert_eq!(
         key_call(&app.app, "PUT", uri, COMPONENT_KEY, Some(&invalid))
@@ -3272,36 +3339,36 @@ async fn headless_external_components_are_editor_definitions_and_delivery_is_sna
     );
     let current = bootstrap(&app)
         .await
-        .components
+        .component_types
         .into_iter()
         .find(|c| c.id == "app-promo")
         .unwrap();
-    assert_eq!(serde_json::to_value(current).unwrap(), component);
+    assert_eq!(serde_json::to_value(current).unwrap(), component_type);
 }
 
 #[tokio::test]
-async fn headless_registration_validates_ids_schemas_and_protects_builtin_components() {
+async fn headless_registration_validates_ids_schemas_and_protects_builtin_component_types() {
     let app = headless_setup().await;
     let valid = json!({"id":"app-card", "name":"Card", "description":"", "renderer":"external",
         "fields":[{"name":"title", "label":"Title", "kind":"text", "required":true}]});
     for (uri, input) in [
-        ("/api/headless/components/different", valid.clone()),
-        ("/api/headless/components/bad.id", {
+        ("/api/headless/component-types/different", valid.clone()),
+        ("/api/headless/component-types/bad.id", {
             let mut v = valid.clone();
             v["id"] = json!("bad.id");
             v
         }),
-        ("/api/headless/components/app-card", {
+        ("/api/headless/component-types/app-card", {
             let mut v = valid.clone();
             v["name"] = json!("");
             v
         }),
-        ("/api/headless/components/app-card", {
+        ("/api/headless/component-types/app-card", {
             let mut v = valid.clone();
             v["renderer"] = json!("hero");
             v
         }),
-        ("/api/headless/components/app-card", {
+        ("/api/headless/component-types/app-card", {
             let mut v = valid.clone();
             v["fields"]
                 .as_array_mut()
@@ -3323,7 +3390,7 @@ async fn headless_registration_validates_ids_schemas_and_protects_builtin_compon
         key_call(
             &app.app,
             "PUT",
-            "/api/headless/components/hero",
+            "/api/headless/component-types/hero",
             COMPONENT_KEY,
             Some(&collision)
         )
@@ -3331,12 +3398,12 @@ async fn headless_registration_validates_ids_schemas_and_protects_builtin_compon
         .status(),
         StatusCode::CONFLICT
     );
-    assert_eq!(bootstrap(&app).await.components.len(), 4);
+    assert_eq!(bootstrap(&app).await.component_types.len(), 4);
     assert_eq!(
         key_call(
             &app.app,
             "PUT",
-            "/api/headless/components/app-card",
+            "/api/headless/component-types/app-card",
             COMPONENT_KEY,
             Some(&valid)
         )
@@ -3408,7 +3475,7 @@ async fn packages_move_page_branches_between_installations_as_drafts() {
             "/api/admin/templates",
             Some(&source.cookie),
             Some(&json!({"name":"Article","description":"","regions":[
-                {"name":"main","allowed_components":["text"],"max_components":5}]})),
+                {"name":"main","allowed_component_types":["text"],"max_components":5}]})),
         )
         .await,
     )
@@ -3450,7 +3517,7 @@ async fn packages_move_page_branches_between_installations_as_drafts() {
     assert!(names.contains(&format!("pages/{}.yaml", news.id)));
     assert!(names.contains(&format!("pages/{}.yaml", story.id)));
     assert!(names.contains(&format!("templates/{template_id}.yaml")));
-    assert!(names.contains(&"components/text.yaml".to_owned()));
+    assert!(names.contains(&"component-types/text.yaml".to_owned()));
     assert_eq!(names.iter().filter(|n| n.starts_with("pages/")).count(), 2);
     let mut text = String::new();
     std::io::Read::read_to_string(
@@ -3500,7 +3567,7 @@ async fn packages_move_page_branches_between_installations_as_drafts() {
     let result: Value = read(response).await;
     assert_eq!(result["created"], json!(["/news", "/news/story"]));
     assert_eq!(result["templates_added"], 1);
-    assert_eq!(result["components_added"], 0);
+    assert_eq!(result["component_types_added"], 0);
     let installed = bootstrap(&target).await;
     let page = installed.pages.iter().find(|p| p.id == news.id).unwrap();
     assert_eq!((page.revision, page.published_revision), (1, None));
@@ -3641,7 +3708,7 @@ async fn deletions_travel_through_git_without_resurrection_or_lost_work() {
             "/api/admin/templates",
             Some(&alice.cookie),
             Some(&json!({"name":"Article","description":"","regions":[
-                {"name":"main","allowed_components":["text"],"max_components":5}]})),
+                {"name":"main","allowed_component_types":["text"],"max_components":5}]})),
         )
         .await,
     )
@@ -3690,7 +3757,7 @@ async fn deletions_travel_through_git_without_resurrection_or_lost_work() {
             "/api/admin/templates",
             Some(&bob.cookie),
             Some(&json!({"name":"Landing","description":"","regions":[
-                {"name":"main","allowed_components":["hero"],"max_components":5}]})),
+                {"name":"main","allowed_component_types":["hero"],"max_components":5}]})),
         )
         .await,
     )
@@ -3727,11 +3794,11 @@ async fn deletions_travel_through_git_without_resurrection_or_lost_work() {
     push(&prod_db, dir, false, false).unwrap();
     assert!(template(&prod, &article).await.is_none());
 
-    // Components in use by templates or pages cannot be deleted through the API either.
+    // Component types in use by templates or pages cannot be deleted through the API either.
     let response = call(
         &alice.app,
         "DELETE",
-        "/api/admin/components/cards",
+        "/api/admin/component-types/cards",
         Some(&alice.cookie),
         None::<&Value>,
     )
@@ -3740,11 +3807,11 @@ async fn deletions_travel_through_git_without_resurrection_or_lost_work() {
     let error: Value = read(response).await;
     assert_eq!(
         error["error"],
-        "component cards is still used by template Homepage"
+        "component type cards is still used by template Homepage"
     );
     let mut homepage = template(&alice, "homepage").await.unwrap();
     homepage.regions[0]
-        .allowed_components
+        .allowed_component_types
         .retain(|c| c != "cards");
     homepage.description = "Without cards".into();
     let body = serde_json::to_value(&homepage).unwrap();
@@ -3753,11 +3820,11 @@ async fn deletions_travel_through_git_without_resurrection_or_lost_work() {
         StatusCode::OK
     );
     assert_eq!(
-        send(&alice, "DELETE", "/api/admin/components/cards", None).await,
+        send(&alice, "DELETE", "/api/admin/component-types/cards", None).await,
         StatusCode::NO_CONTENT
     );
     pull(&alice_db, dir, false).unwrap();
-    assert!(!dir.join("components/cards.yaml").exists());
+    assert!(!dir.join("component-types/cards.yaml").exists());
 
     // Bob also edited the homepage, so it conflicts; neither command guesses.
     let mut mine = template(&bob, "homepage").await.unwrap();
@@ -3774,7 +3841,7 @@ async fn deletions_travel_through_git_without_resurrection_or_lost_work() {
     assert!(
         bootstrap(&bob)
             .await
-            .components
+            .component_types
             .iter()
             .any(|c| c.id == "cards")
     );
@@ -3796,7 +3863,7 @@ async fn deletions_travel_through_git_without_resurrection_or_lost_work() {
     assert!(
         !bootstrap(&bob)
             .await
-            .components
+            .component_types
             .iter()
             .any(|c| c.id == "cards")
     );
@@ -3805,12 +3872,12 @@ async fn deletions_travel_through_git_without_resurrection_or_lost_work() {
     let carol = setup().await;
     let carol_db = pool(&carol);
     pull(&carol_db, dir, false).unwrap();
-    assert!(!dir.join("components/cards.yaml").exists());
+    assert!(!dir.join("component-types/cards.yaml").exists());
     push(&carol_db, dir, false, false).unwrap();
     assert!(
         !bootstrap(&carol)
             .await
-            .components
+            .component_types
             .iter()
             .any(|c| c.id == "cards")
     );
@@ -4167,12 +4234,12 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
     use baddiecore::serialization::{pull, push};
     let app = setup().await;
     let data = bootstrap(&app).await;
-    let mut component = data
-        .components
+    let mut component_type = data
+        .component_types
         .into_iter()
         .find(|c| c.id == "hero")
         .unwrap();
-    let body = component
+    let body = component_type
         .fields
         .iter_mut()
         .find(|f| f.name == "body")
@@ -4191,9 +4258,9 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
         call(
             &app.app,
             "PUT",
-            "/api/admin/components/hero",
+            "/api/admin/component-types/hero",
             Some(&app.cookie),
-            Some(&component)
+            Some(&component_type)
         )
         .await
         .status(),
@@ -4205,7 +4272,7 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
         json!({"type":"doc", "content":[{"type":"paragraph", "content":[{"type":"text", "text":"Copy", "marks":[{"type":"italic"}]}]}]}),
         json!({"type":"doc", "content":[{"type":"paragraph", "content":[{"type":"icon", "attrs":{"id":"unknown"}}]}]}),
     ] {
-        page.blocks[0]
+        page.components[0]
             .fields
             .insert("body".into(), invalid.to_string().into());
         assert_eq!(
@@ -4225,7 +4292,7 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
         {"type":"text", "text":"Read more", "marks":[{"type":"bold"},{"type":"link", "attrs":{"href":"/about","target":"_blank","rel":"noopener noreferrer nofollow","class":null,"title":null}}]},
         {"type":"icon", "attrs":{"id":"star"}}
     ]}]}]}]}).to_string();
-    page.blocks[0]
+    page.components[0]
         .fields
         .insert("body".into(), document.clone().into());
     let saved: Page = read(
@@ -4239,7 +4306,7 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
         .await,
     )
     .await;
-    assert_eq!(saved.blocks[0].fields["body"], document);
+    assert_eq!(saved.components[0].fields["body"], document);
     assert_eq!(
         call(
             &app.app,
@@ -4252,7 +4319,7 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
         .status(),
         StatusCode::OK
     );
-    let mut disabled = component.clone();
+    let mut disabled = component_type.clone();
     disabled
         .fields
         .iter_mut()
@@ -4267,7 +4334,7 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
         call(
             &app.app,
             "PUT",
-            "/api/admin/components/hero",
+            "/api/admin/component-types/hero",
             Some(&app.cookie),
             Some(&disabled)
         )
@@ -4275,7 +4342,7 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
         .status(),
         StatusCode::BAD_REQUEST
     );
-    let mut missing_icon = component.clone();
+    let mut missing_icon = component_type.clone();
     missing_icon
         .fields
         .iter_mut()
@@ -4290,7 +4357,7 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
         call(
             &app.app,
             "PUT",
-            "/api/admin/components/hero",
+            "/api/admin/component-types/hero",
             Some(&app.cookie),
             Some(&missing_icon)
         )
@@ -4298,7 +4365,7 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
         .status(),
         StatusCode::BAD_REQUEST
     );
-    component
+    component_type
         .fields
         .iter_mut()
         .find(|f| f.name == "body")
@@ -4312,9 +4379,9 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
         call(
             &app.app,
             "PUT",
-            "/api/admin/components/hero",
+            "/api/admin/component-types/hero",
             Some(&app.cookie),
-            Some(&component)
+            Some(&component_type)
         )
         .await
         .status(),
@@ -4322,9 +4389,9 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
     );
     let live: Content =
         read(call(&app.app, "GET", "/api/content?slug=/", None, None::<&Value>).await).await;
-    assert_eq!(live.page.blocks[0].fields["body"], document);
+    assert_eq!(live.page.components[0].fields["body"], document);
     assert_eq!(
-        live.components
+        live.component_types
             .iter()
             .find(|c| c.id == "hero")
             .unwrap()
@@ -4350,11 +4417,11 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
     let after = bootstrap(&target).await;
     assert_eq!(
         after
-            .components
+            .component_types
             .into_iter()
             .find(|c| c.id == "hero")
             .unwrap(),
-        component
+        component_type
     );
     let response = raw_call(
         &target.app,
@@ -4372,7 +4439,7 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
             .into_iter()
             .find(|p| p.id == "home")
             .unwrap()
-            .blocks[0]
+            .components[0]
             .fields["body"],
         document
     );
@@ -4791,7 +4858,9 @@ async fn media_fields_reference_uploads_and_block_deleting_used_media() {
         .find(|p| p.id == "home")
         .unwrap();
     for unknown in ["00000000-0000-4000-8000-000000000000", "hero.png"] {
-        page.blocks[0].fields.insert("image".into(), unknown.into());
+        page.components[0]
+            .fields
+            .insert("image".into(), unknown.into());
         let response = call(
             &app.app,
             "PUT",
@@ -4807,7 +4876,7 @@ async fn media_fields_reference_uploads_and_block_deleting_used_media() {
             "{error}"
         );
     }
-    page.blocks[0]
+    page.components[0]
         .fields
         .insert("image".into(), media.id.as_str().into());
     page = read(
@@ -4861,7 +4930,7 @@ async fn media_fields_reference_uploads_and_block_deleting_used_media() {
     let error: Value = read(response).await;
     assert_eq!(error["error"], "media is still used by /");
     // The live snapshot still shows the image after the draft drops it.
-    page.blocks[0].fields.remove("image");
+    page.components[0].fields.remove("image");
     assert_eq!(
         call(
             &app.app,
@@ -4962,7 +5031,7 @@ async fn editing_alt_text_does_not_invalidate_a_pending_review() {
         .into_iter()
         .find(|p| p.id == "home")
         .unwrap();
-    home.blocks[0]
+    home.components[0]
         .fields
         .insert("image".into(), media.id.as_str().into());
     let home: Page = read(
@@ -5105,7 +5174,7 @@ async fn unpublishing_a_page_takes_it_and_its_aliases_offline_and_keeps_the_draf
 }
 
 #[tokio::test]
-async fn unpublishing_a_block_removes_it_from_the_live_page_and_later_publications() {
+async fn unpublishing_a_component_removes_it_from_the_live_page_and_later_publications() {
     let app = setup().await;
     let publish = |revision: i64| {
         let app = &app;
@@ -5121,13 +5190,13 @@ async fn unpublishing_a_block_removes_it_from_the_live_page_and_later_publicatio
             .status()
         }
     };
-    let unpublish = |block: &'static str, revision: i64| {
+    let unpublish = |component: &'static str, revision: i64| {
         let app = &app;
         async move {
             call(
                 &app.app,
                 "POST",
-                &format!("/api/admin/pages/home/blocks/{block}/unpublish"),
+                &format!("/api/admin/pages/home/components/{component}/unpublish"),
                 Some(&app.cookie),
                 Some(&json!({"revision": revision})),
             )
@@ -5153,14 +5222,27 @@ async fn unpublishing_a_block_removes_it_from_the_live_page_and_later_publicatio
     assert_eq!(response.status(), StatusCode::OK);
     let mut home: Page = read(response).await;
     assert_eq!((home.revision, home.published_revision), (2, Some(2)));
-    let hero = home.blocks.iter().find(|b| b.id == "welcome-hero").unwrap();
+    let hero = home
+        .components
+        .iter()
+        .find(|b| b.id == "welcome-hero")
+        .unwrap();
     assert!(hero.hidden);
     let content = live().await;
-    let ids: Vec<_> = content.page.blocks.iter().map(|b| b.id.as_str()).collect();
+    let ids: Vec<_> = content
+        .page
+        .components
+        .iter()
+        .map(|b| b.id.as_str())
+        .collect();
     assert_eq!(ids, ["welcome-text"]);
     assert_eq!(content.page.published_revision, Some(2));
-    let components: Vec<_> = content.components.iter().map(|c| c.id.as_str()).collect();
-    assert_eq!(components, ["text"]);
+    let component_types: Vec<_> = content
+        .component_types
+        .iter()
+        .map(|c| c.id.as_str())
+        .collect();
+    assert_eq!(component_types, ["text"]);
     let scheduled: String = Pool::new(Opts::from_url(&app.db.url).unwrap())
         .unwrap()
         .get_conn()
@@ -5169,8 +5251,14 @@ async fn unpublishing_a_block_removes_it_from_the_live_page_and_later_publicatio
         .unwrap()
         .unwrap();
     let scheduled: Content = serde_json::from_str(&scheduled).unwrap();
-    assert!(scheduled.page.blocks.iter().all(|b| b.id != "welcome-hero"));
-    assert!(scheduled.components.iter().all(|c| c.id != "hero"));
+    assert!(
+        scheduled
+            .page
+            .components
+            .iter()
+            .all(|b| b.id != "welcome-hero")
+    );
+    assert!(scheduled.component_types.iter().all(|c| c.id != "hero"));
 
     assert_eq!(
         unpublish("welcome-text", 1).await.status(),
@@ -5196,7 +5284,13 @@ async fn unpublishing_a_block_removes_it_from_the_live_page_and_later_publicatio
     assert_eq!(publish(home.revision).await, StatusCode::OK);
     let content = live().await;
     assert_eq!(content.page.title, "Edited");
-    assert!(content.page.blocks.iter().all(|b| b.id != "welcome-hero"));
+    assert!(
+        content
+            .page
+            .components
+            .iter()
+            .all(|b| b.id != "welcome-hero")
+    );
     let draft = bootstrap(&app)
         .await
         .pages
@@ -5205,7 +5299,7 @@ async fn unpublishing_a_block_removes_it_from_the_live_page_and_later_publicatio
         .unwrap();
     assert!(
         draft
-            .blocks
+            .components
             .iter()
             .any(|b| b.id == "welcome-hero" && b.hidden)
     );
@@ -5224,8 +5318,8 @@ fn set(target: &mut Value, pointer: &str, value: Value) {
     }
 }
 
-/// A component with every structured field kind, as a connected app would register it.
-fn faq_component() -> Value {
+/// A component type with every structured field kind, as a connected app would register it.
+fn faq_component_type() -> Value {
     json!({"id":"faq", "name":"FAQ", "description":"", "renderer":"external", "fields":[
         {"name":"heading", "label":"Heading", "kind":"text", "required":true},
         {"name":"open", "label":"Open first", "kind":"boolean", "required":false},
@@ -5242,15 +5336,15 @@ fn faq_component() -> Value {
 #[tokio::test]
 async fn structured_fields_validate_on_every_write_path_and_page_links_follow_moves() {
     let app = headless_setup().await;
-    let register = |component: Value| {
+    let register = |component_type: Value| {
         let app = app.app.clone();
         async move {
             key_call(
                 &app,
                 "PUT",
-                "/api/headless/components/faq",
+                "/api/headless/component-types/faq",
                 COMPONENT_KEY,
-                Some(&component),
+                Some(&component_type),
             )
             .await
         }
@@ -5266,18 +5360,18 @@ async fn structured_fields_validate_on_every_write_path_and_page_links_follow_mo
         ("/fields/5/fields", json!([])),
         ("/fields/5/fields/2", nested_group),
     ] {
-        let mut invalid = faq_component();
+        let mut invalid = faq_component_type();
         set(&mut invalid, path, value);
         let response = register(invalid).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
     }
     assert_eq!(
-        register(faq_component()).await.status(),
+        register(faq_component_type()).await.status(),
         StatusCode::CREATED
     );
     let mut homepage = template(&app, "homepage").await.unwrap();
     homepage.regions[0]
-        .allowed_components
+        .allowed_component_types
         .push("faq".parse().unwrap());
     assert_eq!(
         send(
@@ -5301,8 +5395,8 @@ async fn structured_fields_validate_on_every_write_path_and_page_links_follow_mo
         .find(|p| p.id == "home")
         .unwrap();
     let mut page = serde_json::to_value(&home).unwrap();
-    page["blocks"].as_array_mut().unwrap().push(json!({
-        "id":"faq-1", "component_id":"faq", "region":"main", "fields":fields}));
+    page["components"].as_array_mut().unwrap().push(json!({
+        "id":"faq-1", "type_id":"faq", "region":"main", "fields":fields}));
     let save = |page: Value| {
         let (app, cookie) = (app.app.clone(), app.cookie.clone());
         async move {
@@ -5353,7 +5447,7 @@ async fn structured_fields_validate_on_every_write_path_and_page_links_follow_mo
         ),
     ] {
         let mut invalid = page.clone();
-        set(&mut invalid["blocks"][2]["fields"], path, value);
+        set(&mut invalid["components"][2]["fields"], path, value);
         let response = save(invalid).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
         let body: Value = read(response).await;
@@ -5361,13 +5455,13 @@ async fn structured_fields_validate_on_every_write_path_and_page_links_follow_mo
     }
     // Objects are reserved for per-language values, so none parse yet.
     let mut localized = page.clone();
-    localized["blocks"][2]["fields"]["heading"] = json!({"da":"Spørgsmål"});
+    localized["components"][2]["fields"]["heading"] = json!({"da":"Spørgsmål"});
     assert_eq!(save(localized).await.status(), StatusCode::BAD_REQUEST);
 
     let response = save(page.clone()).await;
     assert_eq!(response.status(), StatusCode::OK);
     let saved: Value = read(response).await;
-    assert_eq!(saved["blocks"][2]["fields"], fields);
+    assert_eq!(saved["components"][2]["fields"], fields);
 
     // A linked page cannot be deleted while a draft links to it.
     let uri = format!("/api/admin/pages/{}", about.id.as_str());
@@ -5377,7 +5471,7 @@ async fn structured_fields_validate_on_every_write_path_and_page_links_follow_mo
     assert_eq!(body["error"], "page is still linked from /");
 
     // Removing an option the draft uses is refused like any breaking schema change.
-    let mut narrowed = faq_component();
+    let mut narrowed = faq_component_type();
     narrowed["fields"][4]["options"] = json!([{"value":"calm", "label":"Calm"}]);
     assert_eq!(register(narrowed).await.status(), StatusCode::BAD_REQUEST);
 
@@ -5440,13 +5534,13 @@ async fn structured_fields_validate_on_every_write_path_and_page_links_follow_mo
     assert_eq!(links(Some(CONTENT_KEY)).await, link("/om-os"));
     let content: Content =
         read(call(&app.app, "GET", "/api/content?slug=/", None, None::<&Value>).await).await;
-    assert_eq!(content.page.blocks[2].fields["heading"], "Spørgsmål");
+    assert_eq!(content.page.components[2].fields["heading"], "Spørgsmål");
 
     // Packages validate the same rules: a link to a page the target lacks fails.
     let package = export_package(&app, "/").await;
     let broken = repack(&package, |files| {
-        files.get_mut("pages/home.yaml").unwrap()["data"]["blocks"][2]["fields"]["items"][0]["more"] =
-            json!("no-such-page");
+        files.get_mut("pages/home.yaml").unwrap()["data"]["components"][2]["fields"]["items"][0]
+            ["more"] = json!("no-such-page");
     });
     let response = raw_call(&app.app, "POST", "/api/admin/package", &app.cookie, broken).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
@@ -5468,7 +5562,7 @@ async fn structured_fields_validate_on_every_write_path_and_page_links_follow_mo
     let pool = Pool::new(Opts::from_url(&app.db.url).unwrap()).unwrap();
     let dir = tempfile::tempdir().unwrap();
     pull(&pool, dir.path(), false).unwrap();
-    let faq_file = dir.path().join("components/faq.yaml");
+    let faq_file = dir.path().join("component-types/faq.yaml");
     let yaml = std::fs::read_to_string(&faq_file).unwrap();
     assert!(yaml.contains("kind: group"), "{yaml}");
     edit_yaml(&faq_file, |v| v["fields"][2]["kind"] = json!("text"));
@@ -5479,7 +5573,7 @@ async fn structured_fields_validate_on_every_write_path_and_page_links_follow_mo
     );
     let faq = bootstrap(&app)
         .await
-        .components
+        .component_types
         .into_iter()
         .find(|c| c.id == "faq")
         .unwrap();
@@ -5798,7 +5892,7 @@ async fn history_records_every_publication_and_review_and_restores_through_the_d
         .find(|p| p.id == page.id)
         .unwrap();
     page.title = old.title;
-    page.blocks = old.blocks;
+    page.components = old.components;
     page = save(page, "editor").await;
     publish(page.revision).await;
     let live: Content = read(
@@ -5847,15 +5941,15 @@ async fn history_versions_keep_typed_fields_and_seo_resolve_links_now_and_read_l
     let response = key_call(
         &app.app,
         "PUT",
-        "/api/headless/components/faq",
+        "/api/headless/component-types/faq",
         COMPONENT_KEY,
-        Some(&faq_component()),
+        Some(&faq_component_type()),
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let mut homepage = template(&app, "homepage").await.unwrap();
     homepage.regions[0]
-        .allowed_components
+        .allowed_component_types
         .push("faq".parse().unwrap());
     let homepage = serde_json::to_value(&homepage).unwrap();
     let url = "/api/admin/templates/homepage";
@@ -5897,8 +5991,8 @@ async fn history_versions_keep_typed_fields_and_seo_resolve_links_now_and_read_l
         .find(|p| p.id == "home")
         .unwrap();
     let mut page = serde_json::to_value(&home).unwrap();
-    page["blocks"].as_array_mut().unwrap().push(json!({
-        "id":"faq-1", "component_id":"faq", "region":"main", "fields":fields}));
+    page["components"].as_array_mut().unwrap().push(json!({
+        "id":"faq-1", "type_id":"faq", "region":"main", "fields":fields}));
     page["seo"] = seo.clone();
     let page = save(page).await;
     let old_revision = page["revision"].as_i64().unwrap();
@@ -5909,7 +6003,7 @@ async fn history_versions_keep_typed_fields_and_seo_resolve_links_now_and_read_l
     moved["slug"] = json!("/about-us");
     let moved = save(moved).await;
     publish(about.id.to_string(), moved["revision"].as_i64().unwrap()).await;
-    page["blocks"]
+    page["components"]
         .as_array_mut()
         .unwrap()
         .retain(|b| b["id"] != "faq-1");
@@ -5940,7 +6034,7 @@ async fn history_versions_keep_typed_fields_and_seo_resolve_links_now_and_read_l
     };
     let version = get(version_url(entry["id"].as_i64().unwrap())).await;
     let old = &version["content"]["page"];
-    let faq = old["blocks"]
+    let faq = old["components"]
         .as_array()
         .unwrap()
         .iter()
@@ -5954,9 +6048,9 @@ async fn history_versions_keep_typed_fields_and_seo_resolve_links_now_and_read_l
         json!([{"id": about.id.as_str(), "slug": "/about-us", "title": "/about"}])
     );
 
-    // Restoring the old title, template, blocks and SEO saves as a valid draft.
+    // Restoring the old title, template, components and SEO saves as a valid draft.
     let mut restored = page.clone();
-    for key in ["title", "template_id", "blocks", "seo"] {
+    for key in ["title", "template_id", "components", "seo"] {
         restored[key] = old[key].clone();
     }
     let restored = save(restored).await;
@@ -5968,7 +6062,7 @@ async fn history_versions_keep_typed_fields_and_seo_resolve_links_now_and_read_l
         .find(|p| p.id == "home")
         .unwrap();
     let draft = serde_json::to_value(&draft).unwrap();
-    let faq_draft = draft["blocks"]
+    let faq_draft = draft["components"]
         .as_array()
         .unwrap()
         .iter()
@@ -5980,7 +6074,7 @@ async fn history_versions_keep_typed_fields_and_seo_resolve_links_now_and_read_l
     let mut legacy = version["content"].clone();
     legacy.as_object_mut().unwrap().remove("links");
     legacy["page"].as_object_mut().unwrap().remove("seo");
-    legacy["page"]["blocks"]
+    legacy["page"]["components"]
         .as_array_mut()
         .unwrap()
         .retain(|b| b["id"] != "faq-1");
@@ -6006,8 +6100,8 @@ async fn history_versions_keep_typed_fields_and_seo_resolve_links_now_and_read_l
     );
     assert_eq!(version["content"]["links"], json!([]));
     assert_eq!(
-        version["content"]["page"]["blocks"],
-        legacy["page"]["blocks"]
+        version["content"]["page"]["components"],
+        legacy["page"]["components"]
     );
 }
 
@@ -6192,11 +6286,11 @@ async fn webhooks_sign_each_live_change_and_deliver_without_blocking_editors() {
         Some(json!({"revision": moved.revision})),
     )
     .await;
-    let block = home.blocks[0].id.clone();
+    let component = home.components[0].id.clone();
     admin_call(
         &app,
         "POST",
-        &format!("/api/admin/pages/home/blocks/{block}/unpublish"),
+        &format!("/api/admin/pages/home/components/{component}/unpublish"),
         Some(json!({"revision": home.revision})),
     )
     .await;
@@ -6214,7 +6308,7 @@ async fn webhooks_sign_each_live_change_and_deliver_without_blocking_editors() {
         receiver.take(),
         [
             json!({"event":"page.published","page_id":news.id,"revision":moved.revision,"slug":"/latest","paths":["/latest","/news"]}),
-            json!({"event":"block.unpublished","page_id":"home","revision":home.revision + 1,"slug":"/","paths":["/"],"block_id":block}),
+            json!({"event":"component.unpublished","page_id":"home","revision":home.revision + 1,"slug":"/","paths":["/"],"component_id":component}),
             json!({"event":"page.unpublished","page_id":news.id,"revision":null,"slug":null,"paths":["/latest"]}),
         ]
     );
@@ -6339,8 +6433,8 @@ async fn preview_tokens_let_the_app_read_one_current_draft() {
     assert!(bootstrap(&app).await.app_preview);
     let mut home = find_page(&app, "home").await;
     home.title = "Unpublished title".into();
-    home.blocks[1].hidden = true;
-    let hidden = home.blocks[1].id.clone();
+    home.components[1].hidden = true;
+    let hidden = home.components[1].id.clone();
     admin_call(&app, "PUT", "/api/admin/pages/home", Some(json!(home))).await;
 
     let link = admin_call(&app, "POST", "/api/admin/pages/home/preview", None).await;
@@ -6374,8 +6468,8 @@ async fn preview_tokens_let_the_app_read_one_current_draft() {
     let preview: Content = read(response).await;
     assert_eq!(preview.page.title, "Unpublished title");
     assert_eq!(preview.page.published_revision, None);
-    assert!(!preview.page.blocks.is_empty());
-    assert!(preview.page.blocks.iter().all(|b| b.id != hidden));
+    assert!(!preview.page.components.is_empty());
+    assert!(preview.page.components.iter().all(|b| b.id != hidden));
     assert_eq!(preview.template.id, "homepage");
     // The draft is still not live.
     let response = key_call(
@@ -6409,8 +6503,8 @@ async fn preview_tokens_let_the_app_read_one_current_draft() {
     let mut page = serde_json::to_value(find_page(&app, "home").await).unwrap();
     page["seo"] =
         json!({"title":"Draft SEO title", "description":"Draft description", "image":null});
-    page["blocks"].as_array_mut().unwrap().push(json!({
-        "id":"preview-cards", "component_id":"cards", "region":"main",
+    page["components"].as_array_mut().unwrap().push(json!({
+        "id":"preview-cards", "type_id":"cards", "region":"main",
         "fields":{"title":"Cards", "cards":[{"title":"About us", "link":about.id.as_str()}]}}));
     let saved: Page =
         serde_json::from_value(admin_call(&app, "PUT", "/api/admin/pages/home", Some(page)).await)
@@ -6496,7 +6590,7 @@ async fn page_fields_drive_headless_listings() {
         {"name":"related", "label":"Related", "kind":"page", "required":false},
     ]);
     let mut article = json!({"name":"Article", "description":"", "fields":fields,
-        "regions":[{"name":"main", "allowed_components":["text"], "max_components":5}]});
+        "regions":[{"name":"main", "allowed_component_types":["text"], "max_components":5}]});
     article["fields"][1]["name"] = json!("nav-title");
     assert_eq!(
         send(&app, "POST", "/api/admin/templates", Some(&article)).await,
@@ -7017,7 +7111,7 @@ async fn agents_draft_and_submit_only_within_their_grants_and_never_publish() {
         .await
         .unwrap()["page"]
         .take();
-    page["blocks"] = json!([{"id": "a", "component_id": "text", "region": "main", "fields": {
+    page["components"] = json!([{"id": "a", "type_id": "text", "region": "main", "fields": {
         "title": "Opening hours",
         "body": {"type": "doc", "content": [{"type": "paragraph", "content": [
             {"type": "text", "text": "Open until "},
@@ -7034,13 +7128,13 @@ async fn agents_draft_and_submit_only_within_their_grants_and_never_publish() {
     // The words of one paragraph are found across formatting; other pages are not.
     let found = run("search", json!({"query": "UNTIL five"})).await.unwrap();
     assert_eq!(found["total"], 1);
-    assert_eq!(found["results"][0]["block_id"], "a");
+    assert_eq!(found["results"][0]["component_id"], "a");
     assert_eq!(
         run("search", json!({"query": "private"})).await.unwrap()["total"],
         0
     );
 
-    let fields = |revision: i64, block: Value, fields: Value| json!({"page": "/news/hours", "revision": revision, "block_id": block, "fields": fields});
+    let fields = |revision: i64, component: Value, fields: Value| json!({"page": "/news/hours", "revision": revision, "component_id": component, "fields": fields});
     let error = run(
         "set_fields",
         fields(1, json!("a"), json!({"title": "Late"})),
@@ -7048,7 +7142,7 @@ async fn agents_draft_and_submit_only_within_their_grants_and_never_publish() {
     .await;
     assert!(error.unwrap_err().contains("newer revision"));
     let error = run("set_fields", fields(2, json!("b"), json!({}))).await;
-    assert!(error.unwrap_err().contains("no block b"));
+    assert!(error.unwrap_err().contains("no component b"));
     let error = run("set_fields", fields(2, json!("a"), json!({"titel": "x"}))).await;
     assert_eq!(error.unwrap_err(), "unknown field: titel");
     let error = run("set_fields", fields(2, json!("a"), json!({"title": null}))).await;
@@ -7056,8 +7150,8 @@ async fn agents_draft_and_submit_only_within_their_grants_and_never_publish() {
     let change = fields(2, json!("a"), json!({"title": "New hours", "body": null}));
     assert_eq!(run("set_fields", change).await.unwrap()["revision"], 3);
     let stored = find_page(&app, created["id"].as_str().unwrap()).await;
-    assert_eq!(stored.blocks[0].fields["title"], "New hours");
-    assert!(!stored.blocks[0].fields.contains_key("body"));
+    assert_eq!(stored.components[0].fields["title"], "New hours");
+    assert!(!stored.components[0].fields.contains_key("body"));
 
     let link = run("preview_link", json!({"page": "/news/hours"}))
         .await
@@ -7093,7 +7187,7 @@ async fn agents_draft_and_submit_only_within_their_grants_and_never_publish() {
 
     // Editors read definitions but cannot change them, whatever a client sends.
     let error = run(
-        "save_component",
+        "save_component_type",
         json!({"name": "X", "description": "", "renderer": "external", "fields": []}),
     );
     assert!(error.await.unwrap_err().contains("Permission denied"));
@@ -7105,31 +7199,37 @@ async fn admin_agents_change_definitions_only_from_the_version_they_read() {
     let token = agent_token(&app, &app.cookie, true).await;
     let run = |name: &'static str, arguments: Value| tool(&app, &token, name, arguments);
 
-    let mut component = faq_component();
-    component["dry_run"] = json!(true);
-    let checked = run("save_component", component.clone()).await.unwrap();
+    let mut component_type = faq_component_type();
+    component_type["dry_run"] = json!(true);
+    let checked = run("save_component_type", component_type.clone())
+        .await
+        .unwrap();
     assert_eq!(checked["saved"], false);
     let schema = run("get_schema", json!({})).await.unwrap();
     assert!(
         !schema.to_string().contains("\"faq\""),
         "a dry run saves nothing"
     );
-    component["dry_run"] = json!(false);
-    let first = run("save_component", component.clone()).await.unwrap();
-    assert_eq!(first["component"]["id"], "faq");
-    let error = run("save_component", component.clone()).await.unwrap_err();
+    component_type["dry_run"] = json!(false);
+    let first = run("save_component_type", component_type.clone())
+        .await
+        .unwrap();
+    assert_eq!(first["component_type"]["id"], "faq");
+    let error = run("save_component_type", component_type.clone())
+        .await
+        .unwrap_err();
     assert!(error.contains("already exists"), "{error}");
 
     let schema = run("get_schema", json!({"template_id": "homepage"}))
         .await
         .unwrap();
     let mut template = schema["templates"][0].clone();
-    let components = schema["components"].as_array().unwrap();
+    let component_types = schema["component_types"].as_array().unwrap();
     assert!(
-        components.iter().all(|c| c["id"] != "faq"),
+        component_types.iter().all(|c| c["id"] != "faq"),
         "only what the template allows"
     );
-    template["regions"][0]["allowed_components"]
+    template["regions"][0]["allowed_component_types"]
         .as_array_mut()
         .unwrap()
         .push(json!("faq"));
@@ -7139,13 +7239,15 @@ async fn admin_agents_change_definitions_only_from_the_version_they_read() {
     assert!(error.contains("newer revision"), "{error}");
 
     // Every other way of writing a definition changes its revision too.
-    let uri = "/api/headless/components/faq";
-    let mut registered = faq_component();
+    let uri = "/api/headless/component-types/faq";
+    let mut registered = faq_component_type();
     registered["name"] = json!("Questions");
     let response = key_call(&app.app, "PUT", uri, COMPONENT_KEY, Some(&registered)).await;
     assert_eq!(response.status(), StatusCode::OK);
-    component["revision"] = first["revision"].clone();
-    let error = run("save_component", component).await.unwrap_err();
+    component_type["revision"] = first["revision"].clone();
+    let error = run("save_component_type", component_type)
+        .await
+        .unwrap_err();
     assert!(error.contains("newer revision"), "{error}");
 
     // The admin's editor is refused too when an agent saved after it loaded.
@@ -8047,7 +8149,7 @@ async fn packages_carry_the_items_pages_reach_and_git_syncs_their_types() {
     let link = |to: &str| json!([{"name":"next", "label":"Next", "kind":"item", "required":false, "item_types":[to]}]);
     let file = |id: &str| dir.path().join(format!("item-types/{id}.yaml"));
     for (id, to) in [("a", "z"), ("z", "a")] {
-        let value = json!({"schema_version":1, "kind":"item_type",
+        let value = json!({"schema_version":2, "kind":"item_type",
             "data":{"id":id, "name":id, "description":"", "fields":link(to)}});
         std::fs::write(file(id), serde_yaml_ng::to_string(&value).unwrap()).unwrap();
     }

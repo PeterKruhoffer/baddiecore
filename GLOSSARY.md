@@ -16,8 +16,8 @@ Use the first column in the admin, the docs and conversation.
 
 | Say | It means | In the API | In Sitecore |
 | --- | --- | --- | --- |
-| Component | One piece of content placed on a page, such as this page's hero | `Block`, `page.blocks` | A rendering placed on a page |
-| Component type | The definition of a component: its fields and renderer | `Component` | A rendering and its data template |
+| Component | One piece of content placed on a page, such as this page's hero | `Component`, `page.components` | A rendering placed on a page |
+| Component type | The definition of a component: its fields and renderer | `ComponentType`, `component_types` | A rendering and its data template |
 | Template | The definition of a page: its page fields and regions | `Template` | A data template and its presentation details |
 | Region | A named place in a template that accepts chosen component types | `Region` | A placeholder and its Allowed Controls |
 | Shared item | Content that lives outside pages and shows on many of them | `Item` | A data source item |

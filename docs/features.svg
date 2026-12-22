@@ -16,7 +16,7 @@
 <circle cx="48" cy="248" r="2.5" fill="#0969da"/>
 <text x="60" y="252" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Renderers: hero, text, callout, cards</text>
 <circle cx="48" cy="278" r="2.5" fill="#0969da"/>
-<text x="60" y="282" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">External components for your app</text>
+<text x="60" y="282" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">External component types</text>
 <circle cx="48" cy="308" r="2.5" fill="#0969da"/>
 <text x="60" y="312" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Rich text (Tiptap), site icons</text>
 <circle cx="48" cy="338" r="2.5" fill="#0969da"/>
@@ -84,7 +84,7 @@
 <circle cx="48" cy="538" r="2.5" fill="#0969da"/>
 <text x="60" y="542" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Headless: list pages, get content</text>
 <circle cx="48" cy="568" r="2.5" fill="#0969da"/>
-<text x="60" y="572" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Register components by API</text>
+<text x="60" y="572" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Register component types by API</text>
 <circle cx="48" cy="598" r="2.5" fill="#0969da"/>
 <text x="60" y="602" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Separate content and schema keys</text>
 <rect x="320" y="410" width="270" height="275" rx="10" fill="#ffffff" stroke="#d0d7de"/>

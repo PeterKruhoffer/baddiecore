@@ -109,7 +109,7 @@ for bin in "$@"; do
   echo "startup_ms=$((($(date +%s%N) - start) / 1000000)) idle_rss_kb=$(kb VmRSS)"
   # Each route must return the seeded content before it is timed.
   login=$(cookie)
-  check "content of /p5" sh -c "curl -sf '$URL/api/content?slug=/p5' | jq -e '.page.slug == \"/p5\" and (.page.blocks | length) == 8'"
+  check "content of /p5" sh -c "curl -sf '$URL/api/content?slug=/p5' | jq -e '.page.slug == \"/p5\" and (.page.components | length) == 8'"
   check "headless page list" sh -c "curl -sf -H 'Authorization: Bearer $CONTENT_API_KEY' '$URL/api/headless/pages' | jq -e 'length == 301'"
   check "bootstrap pages" sh -c "curl -sf -H '$login' '$URL/api/admin/bootstrap' | jq -e '.pages | length == 301'"
   check "SPA shell" sh -c "curl -sf '$URL/p5' | grep -q '<html'"

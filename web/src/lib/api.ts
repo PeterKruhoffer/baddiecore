@@ -2,7 +2,7 @@ import type {
   AgentClient,
   Agents,
   Bootstrap,
-  ComponentDef,
+  ComponentType,
   Content,
   HistoryEntry,
   HistoryEvent,
@@ -154,9 +154,9 @@ export const api = {
     }),
   unpublish: (id: string) =>
     request<Page>(`/api/admin/pages/${encodeURIComponent(id)}/unpublish`, { method: "POST" }),
-  unpublishBlock: (page: Page, blockId: string) =>
+  unpublishComponent: (page: Page, componentId: string) =>
     request<Page>(
-      `/api/admin/pages/${encodeURIComponent(page.id)}/blocks/${encodeURIComponent(blockId)}/unpublish`,
+      `/api/admin/pages/${encodeURIComponent(page.id)}/components/${encodeURIComponent(componentId)}/unpublish`,
       { method: "POST", body: JSON.stringify({ revision: page.revision }) },
     ),
   /** With `edit`, the link also shows drafts of shared items. Never share that one. */
@@ -245,10 +245,10 @@ export const api = {
     }),
   deleteTemplate: (id: string) =>
     request<void>(`/api/admin/templates/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  deleteComponent: (id: string) =>
-    request<void>(`/api/admin/components/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  createComponent: (value: Omit<ComponentDef, "id">) =>
-    request<ComponentDef>("/api/admin/components", {
+  deleteComponentType: (id: string) =>
+    request<void>(`/api/admin/component-types/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  createComponentType: (value: Omit<ComponentType, "id">) =>
+    request<ComponentType>("/api/admin/component-types", {
       method: "POST",
       body: JSON.stringify(value),
     }),
@@ -278,8 +278,8 @@ export const api = {
     }),
   deleteMedia: (id: MediaId) =>
     request<void>(`/api/admin/media/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  updateComponent: (value: ComponentDef, revision: string) =>
-    request<ComponentDef>(`/api/admin/components/${value.id}`, {
+  updateComponentType: (value: ComponentType, revision: string) =>
+    request<ComponentType>(`/api/admin/component-types/${value.id}`, {
       method: "PUT",
       headers: { "If-Match": revision },
       body: JSON.stringify(value),

@@ -31,7 +31,7 @@ export const test = base.extend<{ consoleProblems: void }>({
 
 // Browser tests intercept the API. No server credentials or database are used.
 export function bootstrap(role: Role = "admin"): Bootstrap {
-  const components: Bootstrap["components"] = [
+  const component_types: Bootstrap["component_types"] = [
     {
       id: "hero",
       name: "Hero",
@@ -70,8 +70,8 @@ export function bootstrap(role: Role = "admin"): Bootstrap {
       name: "Landing page",
       description: "Main and aside",
       regions: [
-        { name: "main", allowed_components: ["hero", "text", "cards"], max_components: 8 },
-        { name: "aside", allowed_components: ["text", "callout"], max_components: 2 },
+        { name: "main", allowed_component_types: ["hero", "text", "cards"], max_components: 8 },
+        { name: "aside", allowed_component_types: ["text", "callout"], max_components: 2 },
       ],
     },
   ];
@@ -86,10 +86,10 @@ export function bootstrap(role: Role = "admin"): Bootstrap {
       template_id: "landing",
       revision: 12,
       published_revision: 11,
-      blocks: [
+      components: [
         {
           id: "intro",
-          component_id: "hero",
+          type_id: "hero",
           region: "main",
           fields: {
             eyebrow: "INDEPENDENT BY DESIGN",
@@ -101,15 +101,15 @@ export function bootstrap(role: Role = "admin"): Bootstrap {
         },
         {
           id: "copy",
-          component_id: "text",
+          type_id: "text",
           region: "main",
           fields: { title: "Built around your content.", body: "Your pages, your server." },
         },
         {
           id: "note",
-          component_id: "text",
+          type_id: "text",
           region: "aside",
-          fields: { title: "A separate region", body: "Keep this block in aside." },
+          fields: { title: "A separate region", body: "Keep this component in aside." },
         },
       ],
     },
@@ -123,10 +123,10 @@ export function bootstrap(role: Role = "admin"): Bootstrap {
       template_id: "landing",
       revision: 4,
       published_revision: null,
-      blocks: [
+      components: [
         {
           id: "team-copy",
-          component_id: "text",
+          type_id: "text",
           region: "main",
           fields: { title: "Meet the team", body: "Small team, clear ideas." },
         },
@@ -137,11 +137,11 @@ export function bootstrap(role: Role = "admin"): Bootstrap {
     pages,
     recent_edits: [],
     templates,
-    components,
+    component_types,
     item_types: [],
     items: [],
     item_reviews: [],
-    definition_revisions: { "templates/landing": "landing-1", "components/hero": "hero-1" },
+    definition_revisions: { "templates/landing": "landing-1", "component-types/hero": "hero-1" },
     access: { id: "test-user", role, paths: ["/"] },
     schedules: [],
     media: [],
@@ -157,7 +157,7 @@ export function bootstrap(role: Role = "admin"): Bootstrap {
       content: {
         page: structuredClone(page),
         template: structuredClone(templates[0]),
-        components: structuredClone(components),
+        component_types: structuredClone(component_types),
         media: [],
         links: [],
         items: [],

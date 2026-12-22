@@ -2,7 +2,7 @@ import { createEffect, createSignal, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import { itemPageFields, pageFields } from "../lib/fields";
-import type { Block, ComponentDef, Item, ItemType, Page, PreviewLink } from "../types";
+import type { Component, ComponentType, Item, ItemType, Page, PreviewLink } from "../types";
 
 const styles = stylex.create({
   hidden: { display: "none" },
@@ -26,8 +26,8 @@ const styles = stylex.create({
   loading: { visibility: "hidden" },
 });
 
-/** What an editor can do to a block or shared item with the tools on the page. */
-export type PageAction = { block?: string; item?: string; field?: string } & {
+/** What an editor can do to a component or shared item with the tools on the page. */
+export type PageAction = { component?: string; item?: string; field?: string } & {
   action: "up" | "down" | "add" | "remove" | "settings" | "image" | "undo" | "redo";
 };
 const actions: string[] = ["up", "down", "add", "remove", "settings", "image", "undo", "redo"];
@@ -52,16 +52,16 @@ export function AppPreview(p: {
   /** Goes up when a shared item is saved, so the page shows it. */
   itemSaves: number;
   dirty: boolean;
-  components: ComponentDef[];
+  componentTypes: ComponentType[];
   selected?: string;
   onSelect: (id?: string) => void;
-  onEdit: (block: string, field: string, value: string) => void;
+  onEdit: (component: string, field: string, value: string) => void;
   onEditItem: (item: string, field: string, value: string) => void;
   onAction: (action: PageAction) => void;
-  /** A block was dropped before or after another one. */
-  onMove: (block: string, target: string, after: boolean) => void;
-  /** The regions a block may be dropped in. */
-  regionsFor: (block: Block) => string[];
+  /** A component was dropped before or after another one. */
+  onMove: (component: string, target: string, after: boolean) => void;
+  /** The regions a component may be dropped in. */
+  regionsFor: (component: Component) => string[];
   onPreview: (p: Page) => Promise<PreviewLink>;
   visible: boolean;
 }) {
@@ -76,7 +76,7 @@ export function AppPreview(p: {
   let selectedItem: string | undefined;
   let wanted = 0;
   let scroll = 0;
-  /** The block order on the shown page. */
+  /** The component order on the shown page. */
   let order: string | undefined;
 
   const post = (frame: Frame, message: object) =>
@@ -84,9 +84,9 @@ export function AppPreview(p: {
       .get(frame)
       ?.contentWindow?.postMessage({ source: "baddiecore", ...message }, new URL(frame.url).origin);
   const editableFields = (id: string) => {
-    const block = p.page.blocks.find((b) => b.id === id);
-    const definition = p.components.find((c) => c.id === block?.component_id);
-    return block && definition ? pageFields(definition.fields, block.fields) : {};
+    const component = p.page.components.find((b) => b.id === id);
+    const definition = p.componentTypes.find((c) => c.id === component?.type_id);
+    return component && definition ? pageFields(definition.fields, component.fields) : {};
   };
   const itemFields = (id: string) => {
     const item = p.items.find((item) => item.id === id);
@@ -105,7 +105,7 @@ export function AppPreview(p: {
       }));
   }
   function describePage(items: string[]) {
-    const shown = p.page.blocks.filter((b) => !b.hidden);
+    const shown = p.page.components.filter((b) => !b.hidden);
     const before = order;
     order = shown.map((b) => b.id).join();
     return {
@@ -113,19 +113,19 @@ export function AppPreview(p: {
       selected: p.selected,
       item: selectedItem,
       scroll,
-      // A block that was just added or moved may have landed outside the view.
+      // A component that was just added or moved may have landed outside the view.
       reveal: before !== undefined && before !== order,
       items: describeItems(items),
-      blocks: shown.map((block) => {
-        const region = shown.filter((b) => b.region === block.region);
+      components: shown.map((component) => {
+        const region = shown.filter((b) => b.region === component.region);
         return {
-          id: block.id,
-          name: p.components.find((c) => c.id === block.component_id)?.name ?? block.component_id,
-          region: block.region,
-          regions: p.regionsFor(block),
-          up: region[0] !== block,
-          down: region.at(-1) !== block,
-          fields: editableFields(block.id),
+          id: component.id,
+          name: p.componentTypes.find((c) => c.id === component.type_id)?.name ?? component.type_id,
+          region: component.region,
+          regions: p.regionsFor(component),
+          up: region[0] !== component,
+          down: region.at(-1) !== component,
+          fields: editableFields(component.id),
         };
       }),
     };
@@ -176,27 +176,27 @@ export function AppPreview(p: {
           show(frame);
         }
         if (frame !== untrack(frames)[0]) return;
-        const has = (id: unknown) => untrack(() => p.page.blocks.some((b) => b.id === id));
-        const known = has(data.block);
+        const has = (id: unknown) => untrack(() => p.page.components.some((b) => b.id === id));
+        const known = has(data.component);
         if (data.type === "scroll" && typeof data.y === "number") scroll = data.y;
         if (data.type === "editing") setWorking(data.on === true);
-        if (data.type === "select" && (known || data.block === undefined)) {
+        if (data.type === "select" && (known || data.component === undefined)) {
           selectedItem = shownItems.includes(data.item) ? data.item : undefined;
-          p.onSelect(data.block);
+          p.onSelect(data.component);
         }
         if (data.type === "edit" && known && typeof data.value === "string")
           // An app can only change the fields it was told about.
-          if (untrack(() => Object.hasOwn(editableFields(data.block), data.field)))
-            p.onEdit(data.block, data.field, data.value);
+          if (untrack(() => Object.hasOwn(editableFields(data.component), data.field)))
+            p.onEdit(data.component, data.field, data.value);
         if (data.type === "move" && known && has(data.target))
-          p.onMove(data.block, data.target, data.after === true);
+          p.onMove(data.component, data.target, data.after === true);
         const knownItem =
           shownItems.includes(data.item) && untrack(() => p.items.some((i) => i.id === data.item));
         if (data.type === "edit" && knownItem && typeof data.value === "string")
           if (untrack(() => Object.hasOwn(itemFields(data.item), data.field)))
             p.onEditItem(data.item, data.field, data.value);
         if (data.type === "act" && isAction(data))
-          if (data.item === undefined ? known || data.block === undefined : knownItem)
+          if (data.item === undefined ? known || data.component === undefined : knownItem)
             p.onAction(data);
       };
       window.addEventListener("message", listen);
@@ -205,9 +205,9 @@ export function AppPreview(p: {
   );
   createEffect(
     () => p.selected,
-    (block) => {
+    (component) => {
       const shown = untrack(frames)[0];
-      if (shown) post(shown, { type: "select", block });
+      if (shown) post(shown, { type: "select", component });
     },
   );
   return (

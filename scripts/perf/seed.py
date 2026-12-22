@@ -1,4 +1,4 @@
-"""Seeds a perf run: publishes Home and N pages with 8 text blocks and one alias each.
+"""Seeds a perf run: publishes Home and N pages with 8 text components and one alias each.
 Usage: python3 -I scripts/perf/seed.py N   (reads BASE_URL and ADMIN_PASSWORD from env)"""
 import http.cookiejar, json, os, sys, urllib.request
 
@@ -23,8 +23,8 @@ call("POST", f"/api/admin/pages/{home['id']}/publish", {"revision": home["revisi
 text = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. " * 12
 for i in range(int(sys.argv[1])):
     page = call("POST", "/api/admin/pages", {"title": f"Page {i}", "slug": f"/p{i}", "template_id": "homepage"})
-    page["blocks"] = [
-        {"id": f"b{j}", "component_id": "text", "region": "main",
+    page["components"] = [
+        {"id": f"b{j}", "type_id": "text", "region": "main",
          "fields": {"title": f"Section {j}", "body": text}}
         for j in range(8)
     ]

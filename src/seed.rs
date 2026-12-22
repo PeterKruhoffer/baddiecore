@@ -1,4 +1,4 @@
-//! Starter content for an empty database: four components, the homepage
+//! Starter content for an empty database: four component types, the homepage
 //! template and an unpublished Home draft. Edit this to change what a new site
 //! starts with.
 use std::collections::BTreeMap;
@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use mysql::{Pool, prelude::Queryable};
 
 use crate::{
-    Block, Component, Field, FieldKind, Page, Region, Renderer, Result, SitePath, Template,
+    Component, ComponentType, Field, FieldKind, Page, Region, Renderer, Result, SitePath, Template,
     db::{self, StoredData, TransactionMode, db_error, json},
     serialization, store,
 };
@@ -14,7 +14,7 @@ use crate::{
 pub(crate) fn seed(db: &Pool) -> Result<()> {
     db::transaction(db, TransactionMode::Commit, |tx| {
         let count: i64 = tx
-            .query_first("SELECT count(*) FROM components")
+            .query_first("SELECT count(*) FROM component_types")
             .map_err(db_error)?
             .unwrap();
         if count != 0 {
@@ -64,10 +64,10 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
                 ],
             ),
         ];
-        let mut components = Vec::new();
+        let mut component_types = Vec::new();
         for (id, name, renderer, fields) in specs {
-            let component = Component {
-                id: id.parse().expect("seed component id"),
+            let component_type = ComponentType {
+                id: id.parse().expect("seed component type id"),
                 name: name.into(),
                 description: format!("{name} component type"),
                 renderer,
@@ -87,11 +87,11 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
                     .collect(),
             };
             tx.exec_drop(
-                "INSERT INTO components(id,data) VALUES(?,?)",
-                (&component.id, json(&component)?),
+                "INSERT INTO component_types(id,data) VALUES(?,?)",
+                (&component_type.id, json(&component_type)?),
             )
             .map_err(db_error)?;
-            components.push(component);
+            component_types.push(component_type);
         }
         let template = Template {
             id: "homepage".parse().expect("seed template id"),
@@ -99,7 +99,7 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
             description: "A flexible homepage".into(),
             regions: vec![Region {
                 name: "main".into(),
-                allowed_components: components.iter().map(|c| c.id.clone()).collect(),
+                allowed_component_types: component_types.iter().map(|c| c.id.clone()).collect(),
                 max_components: 20,
             }],
             fields: vec![],
@@ -109,10 +109,10 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
             (&template.id, json(&template)?),
         )
         .map_err(db_error)?;
-        let blocks = vec![
-            Block {
+        let components = vec![
+            Component {
                 id: "welcome-hero".into(),
-                component_id: "hero".parse().expect("seed component id"),
+                type_id: "hero".parse().expect("seed component type id"),
                 region: "main".into(),
                 fields: BTreeMap::from([
                     ("eyebrow".into(), "Welcome".into()),
@@ -124,9 +124,9 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
                 ]),
                 hidden: false,
             },
-            Block {
+            Component {
                 id: "welcome-text".into(),
-                component_id: "text".parse().expect("seed component id"),
+                type_id: "text".parse().expect("seed component type id"),
                 region: "main".into(),
                 fields: BTreeMap::from([
                     ("title".into(), "Start publishing".into()),
@@ -144,7 +144,7 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
             slug: SitePath::root(),
             aliases: vec![],
             template_id: template.id.clone(),
-            blocks,
+            components,
             seo: Default::default(),
             fields: Default::default(),
             revision: 1,
@@ -154,7 +154,7 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
         serialization::record_base(
             tx,
             &StoredData {
-                components,
+                component_types,
                 templates: vec![template],
                 ..StoredData::default()
             },

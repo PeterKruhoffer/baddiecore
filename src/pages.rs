@@ -1,5 +1,5 @@
 //! Page drafts and publication: the admin page handlers, `publish` and its
-//! published-path check, unpublishing a page or block, and the public content
+//! published-path check, unpublishing a page or component, and the public content
 //! endpoint that serves snapshots.
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -12,8 +12,8 @@ use mysql::prelude::Queryable;
 use serde::Deserialize;
 
 use crate::{
-    ApiError, AppState, Component, ComponentId, Content, FieldKind, Fields, Json, Page, PageId,
-    PageLink, Result, SitePath, TemplateId, auth,
+    ApiError, AppState, ComponentType, ComponentTypeId, Content, FieldKind, Fields, Json, Page,
+    PageId, PageLink, Result, SitePath, TemplateId, auth,
     db::{Locked, constraint_error, db_error, json, load_all, parse, require_page},
     definitions,
     history::{self, Via},
@@ -45,7 +45,7 @@ pub(crate) async fn create_page(
                 slug: input.slug,
                 aliases: vec![],
                 template_id: input.template_id,
-                blocks: vec![],
+                components: vec![],
                 seo: Default::default(),
                 fields: input.fields,
                 revision: 1,
@@ -177,11 +177,11 @@ pub(crate) async fn unpublish_page(
         })
         .await
 }
-/// Hides one block in the draft and removes it from the live and scheduled snapshots.
-pub(crate) async fn unpublish_block(
+/// Hides one component in the draft and removes it from the live and scheduled snapshots.
+pub(crate) async fn unpublish_component(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
-    AxumPath((id, block_id)): AxumPath<(String, String)>,
+    AxumPath((id, component_id)): AxumPath<(String, String)>,
     Json(input): Json<Revision>,
 ) -> Result<Json<Page>> {
     let hooks = state.webhooks.clone();
@@ -200,21 +200,25 @@ pub(crate) async fn unpublish_block(
             if page.revision != input.revision {
                 return Err(ApiError::conflict("stale revision"));
             }
-            page.blocks
+            page.components
                 .iter_mut()
-                .find(|block| block.id == block_id)
+                .find(|component| component.id == component_id)
                 .ok_or_else(ApiError::not_found)?
                 .hidden = true;
             let in_sync = page.published_revision == Some(page.revision);
             page.revision += 1;
-            // The live page still matches the draft minus hidden blocks, so keep it "Published".
+            // The live page still matches the draft minus hidden components, so keep it "Published".
             if in_sync {
                 page.published_revision = Some(page.revision);
             }
             store::save_pages(db, std::slice::from_ref(&page))?;
             if let Some(mut live) = live {
-                let was_live = live.page.blocks.iter().any(|block| block.id == block_id);
-                remove_block(&mut live, &block_id);
+                let was_live = live
+                    .page
+                    .components
+                    .iter()
+                    .any(|component| component.id == component_id);
+                remove_component(&mut live, &component_id);
                 if in_sync {
                     live.page.revision = page.revision;
                     live.page.published_revision = Some(page.revision);
@@ -226,10 +230,10 @@ pub(crate) async fn unpublish_block(
                 .map_err(db_error)?;
                 uses::replace_content(db, uses::State::Live, &live)?;
                 if was_live {
-                    let mut event = Event::new("block.unpublished", &id, live_paths(db, &id)?);
+                    let mut event = Event::new("component.unpublished", &id, live_paths(db, &id)?);
                     event.revision = Some(live.page.revision);
                     event.slug = Some(live.page.slug.to_string());
-                    event.block_id = Some(block_id.clone());
+                    event.component_id = Some(component_id.clone());
                     hooks.enqueue(db, event)?;
                 }
             }
@@ -241,7 +245,7 @@ pub(crate) async fn unpublish_block(
                 .map_err(db_error)?;
             if let Some(data) = scheduled {
                 let mut scheduled: Content = parse(&data)?;
-                remove_block(&mut scheduled, &block_id);
+                remove_component(&mut scheduled, &component_id);
                 db.exec_drop(
                     "UPDATE scheduled_publications SET data=? WHERE page_id=?",
                     (json(&scheduled)?, &id),
@@ -253,22 +257,25 @@ pub(crate) async fn unpublish_block(
         })
         .await
 }
-/// Removes a block from a snapshot along with the components and media only it used.
-fn remove_block(content: &mut Content, block_id: &str) {
-    content.page.blocks.retain(|block| block.id != block_id);
-    let components: HashMap<ComponentId, Component> = content
+/// Removes a component from a snapshot along with the component types and media only it used.
+fn remove_component(content: &mut Content, component_id: &str) {
+    content
+        .page
         .components
+        .retain(|component| component.id != component_id);
+    let component_types: HashMap<ComponentTypeId, ComponentType> = content
+        .component_types
         .iter()
-        .filter(|c| content.page.blocks.iter().any(|b| b.component_id == c.id))
+        .filter(|c| content.page.components.iter().any(|b| b.type_id == c.id))
         .map(|c| (c.id.clone(), c.clone()))
         .collect();
     let media: HashSet<media::MediaId> =
-        media::referenced(&content.page, &content.template.fields, &components)
+        media::referenced(&content.page, &content.template.fields, &component_types)
             .into_iter()
             .collect();
     content
-        .components
-        .retain(|c| components.contains_key(&c.id));
+        .component_types
+        .retain(|c| component_types.contains_key(&c.id));
     content.media.retain(|m| media.contains(&m.id));
 }
 /// Rejects a publication whose path or aliases another page's publication uses.
@@ -405,19 +412,24 @@ pub(crate) fn resolve(
     view: items::View,
     content: &mut Content,
 ) -> Result<()> {
-    let components: HashMap<ComponentId, Component> = content
-        .components
+    let component_types: HashMap<ComponentTypeId, ComponentType> = content
+        .component_types
         .iter()
         .map(|c| (c.id.clone(), c.clone()))
         .collect();
     let page_fields = &content.template.fields;
-    let used = uses::of_page(&content.page, page_fields, &components);
+    let used = uses::of_page(&content.page, page_fields, &component_types);
     let items = items::resolve(db, view, used)?;
     let mut ids = items::linked_pages(&items);
     ids.extend(
-        definitions::values_of_kind(&content.page, page_fields, &components, FieldKind::Page)
-            .into_iter()
-            .map(String::from),
+        definitions::values_of_kind(
+            &content.page,
+            page_fields,
+            &component_types,
+            FieldKind::Page,
+        )
+        .into_iter()
+        .map(String::from),
     );
     content.links = published_links(db, &ids)?;
     content.items = items;

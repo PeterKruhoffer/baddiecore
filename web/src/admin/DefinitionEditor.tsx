@@ -1,7 +1,7 @@
 import { createSignal, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type {
-  ComponentDef,
+  ComponentType,
   Field,
   FieldKind,
   ItemType,
@@ -100,12 +100,12 @@ const styles = stylex.create({
     gap: 9,
   },
 });
-type Definition = Template | ComponentDef | ItemType;
+type Definition = Template | ComponentType | ItemType;
 type Props = {
   kind: DefinitionKind;
   initialId?: string;
   templates: Template[];
-  components: ComponentDef[];
+  componentTypes: ComponentType[];
   itemTypes: ItemType[];
   onSave: (value: Definition, isNew: boolean) => Promise<Definition>;
   onDelete: (id: string) => Promise<void>;
@@ -115,9 +115,9 @@ const blankTemplate = (): Template => ({
   id: "",
   name: "",
   description: "",
-  regions: [{ name: "main", allowed_components: [], max_components: 20 }],
+  regions: [{ name: "main", allowed_component_types: [], max_components: 20 }],
 });
-const blankComponent = (): ComponentDef => ({
+const blankComponentType = (): ComponentType => ({
   id: "",
   name: "",
   description: "",
@@ -131,10 +131,10 @@ const kinds: Record<DefinitionKind, { noun: string; intro: string; blank: () => 
     intro: "Define where components can go on a page.",
     blank: blankTemplate,
   },
-  components: {
+  "component-types": {
     noun: "component type",
     intro: "Define a renderer and its content fields.",
-    blank: blankComponent,
+    blank: blankComponentType,
   },
   "item-types": {
     noun: "item type",
@@ -144,7 +144,11 @@ const kinds: Record<DefinitionKind, { noun: string; intro: string; blank: () => 
 };
 export function DefinitionEditor(p: Props) {
   const list = (): Definition[] =>
-    p.kind === "templates" ? p.templates : p.kind === "components" ? p.components : p.itemTypes;
+    p.kind === "templates"
+      ? p.templates
+      : p.kind === "component-types"
+        ? p.componentTypes
+        : p.itemTypes;
   const kind = () => kinds[p.kind];
   const initial = untrack(() => list().find((item) => item.id === p.initialId));
   const [selected, setSelected] = createSignal(initial?.id ?? "");
@@ -270,7 +274,7 @@ export function DefinitionEditor(p: Props) {
             when={p.kind === "templates"}
             fallback={
               <Show
-                when={p.kind === "components"}
+                when={p.kind === "component-types"}
                 fallback={
                   <fieldset {...stylex.attrs(styles.fieldset)}>
                     <legend {...stylex.attrs(styles.legend)}>Fields</legend>
@@ -286,8 +290,8 @@ export function DefinitionEditor(p: Props) {
                   </fieldset>
                 }
               >
-                <ComponentFields
-                  value={draft() as ComponentDef}
+                <ComponentTypeFields
+                  value={draft() as ComponentType}
                   itemTypes={p.itemTypes}
                   onChange={change}
                 />
@@ -296,7 +300,7 @@ export function DefinitionEditor(p: Props) {
           >
             <TemplateRegions
               value={draft() as Template}
-              components={p.components}
+              componentTypes={p.componentTypes}
               onChange={change}
             />
             <fieldset {...stylex.attrs(styles.fieldset)}>
@@ -337,12 +341,12 @@ export function DefinitionEditor(p: Props) {
             fallback={
               <>
                 <h3>Fields</h3>
-                <Show when={p.kind === "components"}>
+                <Show when={p.kind === "component-types"}>
                   <p {...stylex.attrs(styles.small)}>
-                    Renderer: {(draft() as ComponentDef).renderer}
+                    Renderer: {(draft() as ComponentType).renderer}
                   </p>
                 </Show>
-                <For each={(draft() as ComponentDef | ItemType).fields}>
+                <For each={(draft() as ComponentType | ItemType).fields}>
                   {(field) => (
                     <p {...stylex.attrs(styles.previewType)}>
                       {field.label || field.name} · {field.kind}
@@ -351,7 +355,7 @@ export function DefinitionEditor(p: Props) {
                   )}
                 </For>
                 <p {...stylex.attrs(common.notice)}>
-                  {p.kind === "components"
+                  {p.kind === "component-types"
                     ? "Templates decide which regions allow this component type."
                     : "Pages and components use these shared items through a shared item field."}
                 </p>
@@ -367,12 +371,16 @@ export function DefinitionEditor(p: Props) {
                 <section {...stylex.attrs(styles.regionPreview)}>
                   <strong>{region.name || "Unnamed region"}</strong>
                   <p {...stylex.attrs(styles.small)}>Up to {region.max_components} components</p>
-                  <For each={p.components.filter((c) => region.allowed_components.includes(c.id))}>
-                    {(component) => (
-                      <span {...stylex.attrs(styles.previewType)}>{component.name}</span>
+                  <For
+                    each={p.componentTypes.filter((c) =>
+                      region.allowed_component_types.includes(c.id),
+                    )}
+                  >
+                    {(componentType) => (
+                      <span {...stylex.attrs(styles.previewType)}>{componentType.name}</span>
                     )}
                   </For>
-                  <Show when={!region.allowed_components.length}>
+                  <Show when={!region.allowed_component_types.length}>
                     <p {...stylex.attrs(styles.small)}>No component types allowed</p>
                   </Show>
                 </section>
@@ -404,7 +412,7 @@ export function DefinitionEditor(p: Props) {
 }
 function TemplateRegions(p: {
   value: Template;
-  components: ComponentDef[];
+  componentTypes: ComponentType[];
   onChange: (v: Template) => void;
 }) {
   function set(regions: Region[]) {
@@ -463,22 +471,22 @@ function TemplateRegions(p: {
               </p>
               <span {...stylex.attrs(common.label)}>Allowed component types</span>
               <div {...stylex.attrs(styles.checks)}>
-                <For each={p.components}>
+                <For each={p.componentTypes}>
                   {(c) => (
                     <label {...stylex.attrs(common.label, styles.check)}>
                       <input
                         {...stylex.attrs(common.control, styles.autoWidth)}
                         type="checkbox"
-                        checked={region().allowed_components.includes(c.id)}
+                        checked={region().allowed_component_types.includes(c.id)}
                         onChange={(e) =>
                           set(
                             p.value.regions.map((r, n) =>
                               n === i()
                                 ? {
                                     ...r,
-                                    allowed_components: e.currentTarget.checked
-                                      ? [...r.allowed_components, c.id]
-                                      : r.allowed_components.filter((id) => id !== c.id),
+                                    allowed_component_types: e.currentTarget.checked
+                                      ? [...r.allowed_component_types, c.id]
+                                      : r.allowed_component_types.filter((id) => id !== c.id),
                                   }
                                 : r,
                             ),
@@ -512,7 +520,7 @@ function TemplateRegions(p: {
             ...p.value.regions,
             {
               name: `region_${p.value.regions.length + 1}`,
-              allowed_components: [],
+              allowed_component_types: [],
               max_components: 10,
             },
           ])
@@ -523,10 +531,10 @@ function TemplateRegions(p: {
     </fieldset>
   );
 }
-function ComponentFields(p: {
-  value: ComponentDef;
+function ComponentTypeFields(p: {
+  value: ComponentType;
   itemTypes: ItemType[];
-  onChange: (v: ComponentDef) => void;
+  onChange: (v: ComponentType) => void;
 }) {
   function set(fields: Field[]) {
     p.onChange({ ...p.value, fields });

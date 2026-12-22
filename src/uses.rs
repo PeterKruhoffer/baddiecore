@@ -7,8 +7,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use mysql::prelude::Queryable;
 
 use crate::{
-    Component, ComponentId, Content, Field, FieldKind, FieldValue, Fields, Item, ItemId, ItemType,
-    Page, PageId, Result, Template,
+    ComponentType, ComponentTypeId, Content, Field, FieldKind, FieldValue, Fields, Item, ItemId,
+    ItemType, Page, PageId, Result, Template,
     db::{Locked, db_error, load_all},
     definitions::visit_values,
 };
@@ -65,17 +65,17 @@ pub(crate) fn collect(fields: &[Field], values: &Fields, found: &mut BTreeSet<St
     );
 }
 
-/// The items that a page's page fields and blocks reference directly.
+/// The items that a page's page fields and components reference directly.
 pub(crate) fn of_page(
     page: &Page,
     page_fields: &[Field],
-    components: &HashMap<ComponentId, Component>,
+    component_types: &HashMap<ComponentTypeId, ComponentType>,
 ) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     collect(page_fields, &page.fields, &mut found);
-    for block in &page.blocks {
-        if let Some(component) = components.get(&block.component_id) {
-            collect(&component.fields, &block.fields, &mut found);
+    for component in &page.components {
+        if let Some(component_type) = component_types.get(&component.type_id) {
+            collect(&component_type.fields, &component.fields, &mut found);
         }
     }
     found
@@ -83,12 +83,12 @@ pub(crate) fn of_page(
 
 /// Records what a stored page snapshot references, under its captured definitions.
 pub(crate) fn replace_content(db: &mut Locked<'_>, state: State, content: &Content) -> Result<()> {
-    let components = content
-        .components
+    let component_types = content
+        .component_types
         .iter()
         .map(|c| (c.id.clone(), c.clone()))
         .collect();
-    let items = of_page(&content.page, &content.template.fields, &components);
+    let items = of_page(&content.page, &content.template.fields, &component_types);
     replace(db, Source::Page(&content.page.id), state, &items)
 }
 
@@ -135,10 +135,11 @@ pub(crate) fn reindex_drafts(db: &mut Locked<'_>) -> Result<()> {
         .into_iter()
         .map(|t| (t.id.clone(), t))
         .collect();
-    let components: HashMap<_, Component> = load_all::<Component>(db, "components")?
-        .into_iter()
-        .map(|c| (c.id.clone(), c))
-        .collect();
+    let component_types: HashMap<_, ComponentType> =
+        load_all::<ComponentType>(db, "component_types")?
+            .into_iter()
+            .map(|c| (c.id.clone(), c))
+            .collect();
     let types: HashMap<_, ItemType> = load_all::<ItemType>(db, "item_types")?
         .into_iter()
         .map(|t| (t.id.clone(), t))
@@ -148,7 +149,7 @@ pub(crate) fn reindex_drafts(db: &mut Locked<'_>) -> Result<()> {
         let fields = templates
             .get(&page.template_id)
             .map_or(&[][..], |t| &t.fields);
-        for item in of_page(&page, fields, &components) {
+        for item in of_page(&page, fields, &component_types) {
             wanted.insert((item, "page".into(), page.id.to_string()));
         }
     }

@@ -2,8 +2,8 @@ import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import type {
-  Block,
-  ComponentDef,
+  Component,
+  ComponentType,
   Field,
   Fields,
   Item,
@@ -71,16 +71,16 @@ const styles = stylex.create({
   },
 });
 /**
- * `media` resolves alt text for the media IDs that blocks reference, and `links`
+ * `media` resolves alt text for the media IDs that components reference, and `links`
  * resolves page fields to current paths; a page missing from `links` shows as text.
  * `items` resolves shared items to their names; an item missing from it is left out.
  */
 type Resolved = { media: Media[]; links?: PageLink[]; items?: Pick<Item, "id" | "name">[] };
-type Props = Resolved & { block: Block; definition: ComponentDef };
+type Props = Resolved & { component: Component; definition: ComponentType };
 function Image(p: Props & { name: string; thumbnail?: boolean }) {
   const item = () =>
     p.definition.fields.some((f) => f.name === p.name && f.kind === "media")
-      ? findMedia(p.media, text(p.block.fields[p.name]))
+      ? findMedia(p.media, text(p.component.fields[p.name]))
       : undefined;
   return (
     <Show when={item()}>
@@ -182,7 +182,7 @@ function FieldValue(p: Props & { name: string; inline?: boolean; fallback?: stri
   return (
     <Value
       field={p.definition.fields.find((field) => field.name === p.name)}
-      value={p.block.fields[p.name]}
+      value={p.component.fields[p.name]}
       media={p.media}
       links={p.links}
       items={p.items}
@@ -197,7 +197,7 @@ function Body(p: Props & { callout?: boolean }) {
       when={p.definition.fields.find((f) => f.name === "body")?.kind === "richtext"}
       fallback={
         <p {...stylex.attrs(styles.paragraph, p.callout && styles.calloutParagraph)}>
-          {text(p.block.fields.body)}
+          {text(p.component.fields.body)}
         </p>
       }
     >
@@ -216,16 +216,16 @@ const Link = (p: { href?: string; children: JSX.Element }) => (
     )}
   </Show>
 );
-export function blocksInTemplateOrder(blocks: Block[], regions: { name: string }[]) {
+export function componentsInTemplateOrder(components: Component[], regions: { name: string }[]) {
   const order = new Map(regions.map((region, index) => [region.name, index]));
-  return blocks
-    .map((block, index) => ({ block, index }))
+  return components
+    .map((component, index) => ({ component, index }))
     .sort(
       (a, b) =>
-        (order.get(a.block.region) ?? regions.length) -
-          (order.get(b.block.region) ?? regions.length) || a.index - b.index,
+        (order.get(a.component.region) ?? regions.length) -
+          (order.get(b.component.region) ?? regions.length) || a.index - b.index,
     )
-    .map(({ block }) => block);
+    .map(({ component }) => component);
 }
 export const renderers: Record<RendererName, (p: Props) => JSX.Element> = {
   hero: (p) => (
@@ -238,7 +238,7 @@ export const renderers: Record<RendererName, (p: Props) => JSX.Element> = {
         <FieldValue {...p} name="title" inline fallback="Untitled hero" />
       </h1>
       <Body {...p} />
-      <Link href={text(p.block.fields.button_url)}>
+      <Link href={text(p.component.fields.button_url)}>
         <FieldValue {...p} name="button_label" inline />
       </Link>
     </section>
@@ -261,7 +261,7 @@ export const renderers: Record<RendererName, (p: Props) => JSX.Element> = {
         </h2>
         <Body {...p} callout />
       </div>
-      <Link href={text(p.block.fields.button_url)}>
+      <Link href={text(p.component.fields.button_url)}>
         <FieldValue {...p} name="button_label" inline />
       </Link>
     </section>
@@ -278,7 +278,7 @@ export const renderers: Record<RendererName, (p: Props) => JSX.Element> = {
           <Show
             when={!group()}
             fallback={
-              <For each={items(p.block.fields[group()!.name])} fallback={<p>Add a card</p>}>
+              <For each={items(p.component.fields[group()!.name])} fallback={<p>Add a card</p>}>
                 {(card) => <Card {...p} card={card} group={group()!} />}
               </For>
             }
@@ -287,7 +287,7 @@ export const renderers: Record<RendererName, (p: Props) => JSX.Element> = {
             <Show
               when={body()?.kind !== "richtext"}
               fallback={
-                <For each={richTextDocument(text(p.block.fields.body)).content}>
+                <For each={richTextDocument(text(p.component.fields.body)).content}>
                   {(node) => (
                     <article {...stylex.attrs(styles.card)}>
                       <RichTextNode node={node} config={body()?.richtext} />
@@ -298,8 +298,8 @@ export const renderers: Record<RendererName, (p: Props) => JSX.Element> = {
             >
               <For
                 each={
-                  text(p.block.fields.body).split("\n").filter(Boolean).length
-                    ? text(p.block.fields.body).split("\n").filter(Boolean)
+                  text(p.component.fields.body).split("\n").filter(Boolean).length
+                    ? text(p.component.fields.body).split("\n").filter(Boolean)
                     : ["Add one card per line"]
                 }
               >
@@ -320,7 +320,7 @@ export const renderers: Record<RendererName, (p: Props) => JSX.Element> = {
       </p>
       <FieldValues
         fields={p.definition.fields}
-        values={p.block.fields}
+        values={p.component.fields}
         media={p.media}
         links={p.links}
         items={p.items}
@@ -386,6 +386,6 @@ function Card(p: Props & { card: Fields; group: Field }) {
     </article>
   );
 }
-export function BlockRenderer(p: Props) {
+export function ComponentRenderer(p: Props) {
   return <>{renderers[p.definition.renderer](p)}</>;
 }

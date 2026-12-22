@@ -3,7 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import type { HistoryEntry, HistoryEvent, Page, Version } from "../types";
 import { api } from "../lib/api";
 import { formatTime } from "../lib/time";
-import { BlockRenderer, blocksInTemplateOrder } from "../components/Renderer";
+import { ComponentRenderer, componentsInTemplateOrder } from "../components/Renderer";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 const styles = stylex.create({
@@ -141,16 +141,18 @@ export function PageHistory(p: Props) {
               </p>
               <div {...stylex.attrs(styles.preview)} data-site="">
                 <For
-                  each={blocksInTemplateOrder(
-                    v().content.page.blocks,
+                  each={componentsInTemplateOrder(
+                    v().content.page.components,
                     v().content.template.regions,
                   )}
                 >
-                  {(block) => (
-                    <Show when={v().content.components.find((c) => c.id === block.component_id)}>
+                  {(component) => (
+                    <Show
+                      when={v().content.component_types.find((c) => c.id === component.type_id)}
+                    >
                       {(definition) => (
-                        <BlockRenderer
-                          block={block}
+                        <ComponentRenderer
+                          component={component}
                           definition={definition()}
                           media={v().content.media}
                           links={v().content.links}
@@ -162,9 +164,9 @@ export function PageHistory(p: Props) {
                 </For>
               </div>
               <div {...stylex.attrs(common.notice)}>
-                Restoring copies this version's title, template, blocks and search details into the
-                draft. The path and aliases stay as they are. Nothing goes live until you save and
-                publish or submit for review.
+                Restoring copies this version's title, template, components and search details into
+                the draft. The path and aliases stay as they are. Nothing goes live until you save
+                and publish or submit for review.
               </div>
               <div {...stylex.attrs(styles.actions)}>
                 <button {...stylex.attrs(common.button)} onClick={() => dialog.close()}>

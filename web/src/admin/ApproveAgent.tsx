@@ -144,7 +144,7 @@ export function ApproveAgent() {
                       <strong>Read and write</strong>
                       <span {...stylex.attrs(styles.detail)}>
                         Change drafts and submit them for review. For an administrator, also change
-                        templates and components. It cannot publish or delete.
+                        templates and component types. It cannot publish or delete.
                       </span>
                     </span>
                   </label>

@@ -18,12 +18,13 @@ use tower_http::{limit::RequestBodyLimitLayer, services::ServeDir};
 
 use db::{Database, TransactionMode, db_error, load_all, load_data, migrate};
 use definitions::{
-    create_component, create_item_type, create_template, delete_component, delete_item_type,
-    delete_template, update_component, update_item_type, update_template,
+    create_component_type, create_item_type, create_template, delete_component_type,
+    delete_item_type, delete_template, update_component_type, update_item_type, update_template,
 };
-pub use ids::{ComponentId, ItemId, ItemTypeId, PageId, SitePath, TemplateId};
+pub use ids::{ComponentTypeId, ItemId, ItemTypeId, PageId, SitePath, TemplateId};
 use pages::{
-    content, create_page, delete_page, publish_page, unpublish_block, unpublish_page, update_page,
+    content, create_page, delete_page, publish_page, unpublish_component, unpublish_page,
+    update_page,
 };
 use seed::seed;
 
@@ -123,7 +124,7 @@ pub enum FieldKind {
 }
 /// Values by field name. Sorted, so exports and hashes are stable.
 pub type Fields = BTreeMap<String, FieldValue>;
-/// A block or group-item field value. Its JSON shape follows the field kind:
+/// A component or group-item field value. Its JSON shape follows the field kind:
 /// a string, a boolean, a number, or an array of items. Objects are left
 /// unused so that a later version can store per-language values as one.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -172,8 +173,8 @@ impl PartialEq<String> for FieldValue {
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct Component {
-    pub id: ComponentId,
+pub struct ComponentType {
+    pub id: ComponentTypeId,
     pub name: String,
     pub description: String,
     pub renderer: Renderer,
@@ -191,7 +192,7 @@ pub enum Renderer {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Region {
     pub name: String,
-    pub allowed_components: Vec<ComponentId>,
+    pub allowed_component_types: Vec<ComponentTypeId>,
     pub max_components: usize,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -205,9 +206,9 @@ pub struct Template {
     pub fields: Vec<Field>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct Block {
+pub struct Component {
     pub id: String,
-    pub component_id: ComponentId,
+    pub type_id: ComponentTypeId,
     pub region: String,
     pub fields: Fields,
     /// Kept in the draft but left out of every publication. See workflow::current_content.
@@ -222,7 +223,7 @@ pub struct Page {
     #[serde(default)]
     pub aliases: Vec<SitePath>,
     pub template_id: TemplateId,
-    pub blocks: Vec<Block>,
+    pub components: Vec<Component>,
     #[serde(default)]
     pub seo: seo::Seo,
     /// Values of the template's page fields.
@@ -237,11 +238,11 @@ pub struct Bootstrap {
     pub previously_published: Vec<String>,
     pub recent_edits: Vec<(String, i64)>,
     pub templates: Vec<Template>,
-    pub components: Vec<Component>,
+    pub component_types: Vec<ComponentType>,
     pub item_types: Vec<ItemType>,
     pub items: Vec<Item>,
     pub item_reviews: Vec<item_admin::ItemReview>,
-    /// Revisions by `templates/<id>`, `components/<id>` and `item-types/<id>`; see `definitions::revision`.
+    /// Revisions by `templates/<id>`, `component-types/<id>` and `item-types/<id>`; see `definitions::revision`.
     pub definition_revisions: BTreeMap<String, String>,
     pub access: workflow::Access,
     pub reviews: Vec<workflow::Review>,
@@ -255,8 +256,8 @@ pub struct Bootstrap {
 pub struct Content {
     pub page: Page,
     pub template: Template,
-    pub components: Vec<Component>,
-    /// Metadata of the media the page's blocks reference, sorted by ID.
+    pub component_types: Vec<ComponentType>,
+    /// Metadata of the media the page's components reference, sorted by ID.
     #[serde(default)]
     pub media: Vec<media::Media>,
     /// The published pages that the page's page fields reference, sorted by ID,
@@ -432,8 +433,8 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         .route("/pages/{id}/publish", post(publish_page))
         .route("/pages/{id}/unpublish", post(unpublish_page))
         .route(
-            "/pages/{id}/blocks/{block_id}/unpublish",
-            post(unpublish_block),
+            "/pages/{id}/components/{component_id}/unpublish",
+            post(unpublish_component),
         )
         .route(
             "/pages/{id}/schedule",
@@ -466,10 +467,10 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
             "/templates/{id}",
             put(update_template).delete(delete_template),
         )
-        .route("/components", post(create_component))
+        .route("/component-types", post(create_component_type))
         .route(
-            "/components/{id}",
-            put(update_component).delete(delete_component),
+            "/component-types/{id}",
+            put(update_component_type).delete(delete_component_type),
         )
         .route("/item-types", post(create_item_type))
         .route(
@@ -705,9 +706,9 @@ async fn bootstrap(
                 let revision = definitions::revision(item)?;
                 definition_revisions.insert(format!("templates/{}", item.id), revision);
             }
-            for item in &data.components {
+            for item in &data.component_types {
                 let revision = definitions::revision(item)?;
-                definition_revisions.insert(format!("components/{}", item.id), revision);
+                definition_revisions.insert(format!("component-types/{}", item.id), revision);
             }
             for item in &data.item_types {
                 let revision = definitions::revision(item)?;
@@ -721,7 +722,7 @@ async fn bootstrap(
                 previously_published,
                 recent_edits,
                 templates: data.templates,
-                components: data.components,
+                component_types: data.component_types,
                 definition_revisions,
                 access,
                 reviews,

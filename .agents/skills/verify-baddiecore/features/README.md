@@ -5,7 +5,7 @@ This directory is the maintained list of user-facing behavior to verify in Baddi
 ## Baseline preconditions
 
 - A run launched with `.agents/skills/verify-baddiecore/scripts/launch.sh <run-id>`, its env file sourced with `set -a; source /tmp/verify-baddiecore/<run-id>/env; set +a`, and `doctor.sh <run-id>` all `ok`.
-- Fresh seed: unpublished Home draft at `/` (revision 1, hero title "Build your site", text block "Start publishing"), components Hero/Text/Callout/Cards, template Homepage, a single member `admin`.
+- Fresh seed: unpublished Home draft at `/` (revision 1, hero title "Build your site", text component "Start publishing"), component types Hero/Text/Callout/Cards, template Homepage, a single member `admin`.
 - `AB="agent-browser --session $BROWSER_SESSION"` for browser steps.
 - Never drive an instance this run did not start.
 
@@ -34,4 +34,4 @@ Each feature file has an H1 and one paragraph, then four H2s in order: `Sub-feat
 - [Review workflow](./review.md) covers adding an editor, submitting for review, and approving or requesting changes.
 - [Headless API](./headless.md) covers content key reads and component key registration.
 - [Agents](./agents.md) covers browser sign-in for MCP clients, personal tokens, tool calls and disconnecting.
-- [Content CLI](./content-cli.md) covers `status`, `pull`, `push --dry-run` and `push` for components and templates.
+- [Content CLI](./content-cli.md) covers `status`, `pull`, `push --dry-run` and `push` for component types and templates.

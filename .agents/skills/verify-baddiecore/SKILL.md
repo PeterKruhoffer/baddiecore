@@ -25,7 +25,7 @@ set -a; source /tmp/verify-baddiecore/<run-id>/env; set +a
 4. Starts `target/debug/baddiecore` on a free loopback port with a generated `BADDIE_ADMIN_PASSWORD` and both headless keys. It **unsets every inherited `BADDIE_*` variable** first: the orb's project env sets `BADDIE_SECURE_COOKIE=true`, which makes browser sign-in fail with 403 "origin does not match host".
 5. Waits for `/health`, then runs doctor. It prints `ready:` only when doctor passes.
 
-A new database migrates and seeds itself: components hero/text/callout/cards, template `homepage`, and an **unpublished** Home draft at `/` (id `home`, revision 1, hero title "Build your site"). Public `/` returns 404 until Home is published.
+A new database migrates and seeds itself: component types hero/text/callout/cards, template `homepage`, and an **unpublished** Home draft at `/` (id `home`, revision 1, hero title "Build your site"). Public `/` returns 404 until Home is published.
 
 The env file defines `BASE_URL`, `PORT`, `ADMIN_USER` (`admin`), `ADMIN_PASSWORD`, `CONTENT_API_KEY`, `COMPONENT_API_KEY`, `DATABASE_URL`, `BIN`, `BROWSER_SESSION`, `EVIDENCE`, `STATE`, `MYSQL_CONTAINER` and `SERVER_PID`. Read secrets from it; don't print them.
 
@@ -44,7 +44,7 @@ Run it first whenever something looks off. Every line must be `ok`: our PID runs
 - **Browser** (admin editor, public site): `agent-browser --session "$BROWSER_SESSION" …`. After `open`, run `set viewport 1280 800 2`. Find elements by role and accessible name (`find role button click --name "Publish" --exact`, `find label "Username" fill admin`). When labels repeat on a screen, such as the member forms on Organization, take `@eN` refs from `snapshot -i` and use them right away; refs change on every snapshot.
 - **HTTP**: `curl` against `$BASE_URL`. Cookie mutations need `-H "Origin: $BASE_URL"` or no Origin at all. Headless routes need `Authorization: Bearer $CONTENT_API_KEY` or `$COMPONENT_API_KEY`.
 - **CLI**: `$BIN status|pull|push <dir>` with `DATABASE_URL` exported (that's why the env file is sourced with `set -a`). Use a directory under `$STATE`.
-- **Database side effects**: `$S/sql.sh <run-id> "<SQL>"`. Page, review and component rows keep their model as JSON in `data`, e.g. `SELECT id, JSON_EXTRACT(data,'$.revision'), JSON_EXTRACT(data,'$.published_revision') FROM pages`. Published content lives in `snapshots`.
+- **Database side effects**: `$S/sql.sh <run-id> "<SQL>"`. Page, review and component type rows keep their model as JSON in `data`, e.g. `SELECT id, JSON_EXTRACT(data,'$.revision'), JSON_EXTRACT(data,'$.published_revision') FROM pages`. Published content lives in `snapshots`.
 
 Feature recipes are in [features/README.md](features/README.md). That map is the list of what to cover; a proof that drives one convenient path is incomplete when the map lists others.
 

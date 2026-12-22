@@ -100,7 +100,7 @@ export interface ItemContent {
   media: Media[];
 }
 export type RendererName = "hero" | "text" | "callout" | "cards" | "external";
-export interface ComponentDef {
+export interface ComponentType {
   id: string;
   name: string;
   description: string;
@@ -109,7 +109,7 @@ export interface ComponentDef {
 }
 export interface Region {
   name: string;
-  allowed_components: string[];
+  allowed_component_types: string[];
   max_components: number;
 }
 export interface Template {
@@ -120,9 +120,9 @@ export interface Template {
   /** Fields on the page itself, such as a teaser or date, that headless listings filter and sort by. */
   fields?: Field[];
 }
-export interface Block {
+export interface Component {
   id: string;
-  component_id: string;
+  type_id: string;
   region: string;
   fields: Fields;
   /** Kept in the draft but left out of every publication. */
@@ -134,7 +134,7 @@ export interface Page {
   slug: string;
   aliases: string[];
   template_id: string;
-  blocks: Block[];
+  components: Component[];
   /** Search and link-preview metadata. Empty title falls back to the page title. */
   seo: Seo;
   /** Values of the template's page fields. */
@@ -152,11 +152,11 @@ export interface Bootstrap {
   pages: Page[];
   recent_edits: [pageId: string, editedAt: number][];
   templates: Template[];
-  components: ComponentDef[];
+  component_types: ComponentType[];
   item_types: ItemType[];
   items: Item[];
   item_reviews: ItemReview[];
-  /** Revisions by `templates/<id>`, `components/<id>` and `item-types/<id>`. */
+  /** Revisions by `templates/<id>`, `component-types/<id>` and `item-types/<id>`. */
   definition_revisions: Record<string, string>;
   access: Access;
   reviews: Review[];
@@ -177,7 +177,7 @@ export interface Schedule {
 export interface Content {
   page: Page;
   template: Template;
-  components: ComponentDef[];
+  component_types: ComponentType[];
   /** Metadata of the media the page uses. */
   media: Media[];
   /** Published pages that page fields reference, with their current paths. */
@@ -261,7 +261,7 @@ export interface PackageResult {
   created: string[];
   updated: string[];
   unchanged: string[];
-  components_added: number;
+  component_types_added: number;
   templates_added: number;
   item_types_added: number;
   items_created: number;
@@ -283,7 +283,7 @@ export interface WebhookDelivery {
     event:
       | "page.published"
       | "page.unpublished"
-      | "block.unpublished"
+      | "component.unpublished"
       | "item.published"
       | "item.unpublished";
     page_id?: string;
@@ -291,7 +291,7 @@ export interface WebhookDelivery {
     revision: number | null;
     slug: string | null;
     paths: string[];
-    block_id?: string;
+    component_id?: string;
   };
   attempts: number;
   /** Unix seconds; null once delivered or failed for good. */

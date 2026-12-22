@@ -1,5 +1,5 @@
 {
-  "instructions": "Baddiecore is a CMS. One server is one website: a tree of pages, each built from a template and holding blocks, which are instances of components. Shared items, such as teachers or a footer, are content that several pages use by ID; publishing one changes all of them. Every change you make is a draft. Nothing reaches the live site until a person approves it, so finish page work with submit_for_review when the user wants it published. Start with get_site to find pages, and call get_schema before writing fields.",
+  "instructions": "Baddiecore is a CMS. One server is one website: a tree of pages, each built from a template and holding components, which are instances of component types. Shared items, such as teachers or a footer, are content that several pages use by ID; publishing one changes all of them. Every change you make is a draft. Nothing reaches the live site until a person approves it, so finish page work with submit_for_review when the user wants it published. Start with get_site to find pages, and call get_schema before writing fields.",
   "tools": [
     {
       "annotations": {
@@ -23,7 +23,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Reads one page's current draft: its blocks, page fields, SEO, aliases and revision, and its latest review with any feedback. The draft can be newer than the live page. Pass the revision back when you save.",
+      "description": "Reads one page's current draft: its components, page fields, SEO, aliases and revision, and its latest review with any feedback. The draft can be newer than the live page. Pass the revision back when you save.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -46,7 +46,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Finds draft pages, blocks and shared items that contain every word of the query, ignoring case. Returns page and block IDs, or item IDs, with a snippet, at most 50.",
+      "description": "Finds draft pages, components and shared items that contain every word of the query, ignoring case. Returns page and component IDs, or item IDs, with a snippet, at most 50.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -69,12 +69,12 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Returns templates (the regions of a page, which components each allows, and its page fields) components (the fields of a block) and item types (the fields of a shared item), with the value each field kind takes. Call it before writing fields or blocks, and before changing a definition, for its revision.",
+      "description": "Returns templates (the regions of a page, which component types each allows, and its page fields) component types (the fields of a component) and item types (the fields of a shared item), with the value each field kind takes. Call it before writing fields or components, and before changing a definition, for its revision.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "template_id": {
-            "description": "Return only this template and the components it allows, with every item type. Omit for everything.",
+            "description": "Return only this template and the component types it allows, with every item type. Omit for everything.",
             "type": "string"
           }
         },
@@ -82,7 +82,7 @@
         "type": "object"
       },
       "name": "get_schema",
-      "title": "Read templates, components and item types"
+      "title": "Read templates, component types and item types"
     },
     {
       "annotations": {
@@ -182,7 +182,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Creates a draft page without blocks and returns its ID and revision. Add content with save_page.",
+      "description": "Creates a draft page without components and returns its ID and revision. Add content with save_page.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -218,7 +218,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Replaces a page's whole draft. Use it to add, remove, reorder or hide blocks, or to change the title, path, aliases, template or SEO. Start from get_page and send everything back, changed or not; what you leave out of blocks, fields or aliases is removed. Changing slug also moves all pages below it. To change only field values, use set_fields.",
+      "description": "Replaces a page's whole draft. Use it to add, remove, reorder or hide components, or to change the title, path, aliases, template or SEO. Start from get_page and send everything back, changed or not; what you leave out of components, fields or aliases is removed. Changing slug also moves all pages below it. To change only field values, use set_fields.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -229,33 +229,33 @@
             },
             "type": "array"
           },
-          "blocks": {
-            "description": "All blocks, in display order within each region.",
+          "components": {
+            "description": "All components, in display order within each region.",
             "items": {
               "properties": {
-                "component_id": {
-                  "type": "string"
-                },
                 "fields": {
                   "description": "Values by field name. get_schema lists the fields and the value each kind takes.",
                   "type": "object"
                 },
                 "hidden": {
-                  "description": "Keeps the block in the draft but out of publication.",
+                  "description": "Keeps the component in the draft but out of publication.",
                   "type": "boolean"
                 },
                 "id": {
-                  "description": "Keep an existing block's ID. For a new block, any text unique on the page, such as faq-1.",
+                  "description": "Keep an existing component's ID. For a new component, any text unique on the page, such as faq-1.",
                   "type": "string"
                 },
                 "region": {
-                  "description": "A region name of the template that allows the component.",
+                  "description": "A region name of the template that allows the component type.",
+                  "type": "string"
+                },
+                "type_id": {
                   "type": "string"
                 }
               },
               "required": [
                 "id",
-                "component_id",
+                "type_id",
                 "region",
                 "fields"
               ],
@@ -264,7 +264,7 @@
             "type": "array"
           },
           "fields": {
-            "description": "Page fields. Values as in blocks.",
+            "description": "Page fields. Values as in components.",
             "type": "object"
           },
           "id": {
@@ -319,7 +319,7 @@
           "slug",
           "aliases",
           "template_id",
-          "blocks",
+          "components",
           "seo",
           "fields"
         ],
@@ -334,12 +334,12 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Changes some field values of one block, or the page's own fields, and leaves the rest of the draft as it is. Use it for text edits, swapping an image or changing a link. Returns the new revision, which the next save of this page needs.",
+      "description": "Changes some field values of one component, or the page's own fields, and leaves the rest of the draft as it is. Use it for text edits, swapping an image or changing a link. Returns the new revision, which the next save of this page needs.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
-          "block_id": {
-            "description": "The block to change. Null changes the page's own fields.",
+          "component_id": {
+            "description": "The component to change. Null changes the page's own fields.",
             "type": [
               "string",
               "null"
@@ -361,7 +361,7 @@
         "required": [
           "page",
           "revision",
-          "block_id",
+          "component_id",
           "fields"
         ],
         "type": "object"
@@ -499,7 +499,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Creates a component or replaces its definition. Fails, naming the problem, if an existing draft would become invalid; call with dry_run first when pages use it. A new component can be placed on pages once a template region allows it, which save_template changes.",
+      "description": "Creates a component type or replaces its definition. Fails, naming the problem, if an existing draft would become invalid; call with dry_run first when pages use it. A new component type can be placed on pages once a template region allows it, which save_template changes.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -512,7 +512,7 @@
             "type": "boolean"
           },
           "fields": {
-            "description": "All fields of a block of this component, in editing order.",
+            "description": "All fields of a component of this type, in editing order.",
             "items": {
               "properties": {
                 "fields": {
@@ -593,14 +593,14 @@
             "type": "array"
           },
           "id": {
-            "description": "For a component the frontend renders, the ID its code looks up, such as ProductPromo. Omit to have one made.",
+            "description": "For a component type the frontend renders, the ID its code looks up, such as ProductPromo. Omit to have one made.",
             "type": "string"
           },
           "name": {
             "type": "string"
           },
           "renderer": {
-            "description": "external for a component the site's own frontend renders. The others use Baddiecore's built-in rendering.",
+            "description": "external for a component type the site's own frontend renders. The others use Baddiecore's built-in rendering.",
             "enum": [
               "external",
               "hero",
@@ -611,7 +611,7 @@
             "type": "string"
           },
           "revision": {
-            "description": "From get_schema, to replace a component. Omit to create one.",
+            "description": "From get_schema, to replace a component type. Omit to create one.",
             "type": "string"
           }
         },
@@ -623,8 +623,8 @@
         ],
         "type": "object"
       },
-      "name": "save_component",
-      "title": "Save component"
+      "name": "save_component_type",
+      "title": "Save component type"
     },
     {
       "annotations": {
@@ -735,8 +735,8 @@
           "regions": {
             "items": {
               "properties": {
-                "allowed_components": {
-                  "description": "Component IDs.",
+                "allowed_component_types": {
+                  "description": "Component type IDs.",
                   "items": {
                     "type": "string"
                   },
@@ -753,7 +753,7 @@
               },
               "required": [
                 "name",
-                "allowed_components",
+                "allowed_component_types",
                 "max_components"
               ],
               "type": "object"

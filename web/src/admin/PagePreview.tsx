@@ -1,9 +1,9 @@
 import { For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { common } from "../common.stylex";
-import { BlockRenderer, blocksInTemplateOrder } from "../components/Renderer";
+import { ComponentRenderer, componentsInTemplateOrder } from "../components/Renderer";
 import { draftLinks } from "../lib/fields";
-import type { ComponentDef, Item, Media, Page, Template } from "../types";
+import type { ComponentType, Item, Media, Page, Template } from "../types";
 
 const styles = stylex.create({
   hidden: { display: "none" },
@@ -39,7 +39,7 @@ export function PagePreview(p: {
   page: Page;
   template?: Template;
   pages: Page[];
-  components: ComponentDef[];
+  componentTypes: ComponentType[];
   media: Media[];
   items: Item[];
   selected?: string;
@@ -59,25 +59,25 @@ export function PagePreview(p: {
           if ((e.target as HTMLElement).closest("a")) e.preventDefault();
         }}
       >
-        <For each={blocksInTemplateOrder(p.page.blocks, p.template?.regions ?? [])}>
-          {(block) => {
-            const def = untrack(() => p.components.find((c) => c.id === block.component_id));
+        <For each={componentsInTemplateOrder(p.page.components, p.template?.regions ?? [])}>
+          {(component) => {
+            const def = untrack(() => p.componentTypes.find((c) => c.id === component.type_id));
             return (
               <Show when={def}>
                 {(d) => (
                   <div
                     {...stylex.attrs(
                       styles.preview,
-                      p.selected === block.id && styles.previewSelected,
-                      block.hidden && styles.previewHidden,
+                      p.selected === component.id && styles.previewSelected,
+                      component.hidden && styles.previewHidden,
                     )}
-                    onClick={() => p.onSelect(block.id)}
+                    onClick={() => p.onSelect(component.id)}
                   >
-                    <Show when={block.hidden}>
+                    <Show when={component.hidden}>
                       <p {...stylex.attrs(styles.hiddenLabel)}>Hidden from the live site</p>
                     </Show>
-                    <BlockRenderer
-                      block={block}
+                    <ComponentRenderer
+                      component={component}
                       definition={d()}
                       media={p.media}
                       links={draftLinks(p.pages)}
@@ -89,7 +89,7 @@ export function PagePreview(p: {
             );
           }}
         </For>
-        <Show when={!p.page.blocks.length}>
+        <Show when={!p.page.components.length}>
           <div>
             <p {...stylex.attrs(common.eyebrow)}>Empty canvas</p>
             <h2>Add your first component</h2>

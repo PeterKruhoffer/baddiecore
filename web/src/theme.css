@@ -102,7 +102,7 @@ html #desk .work-grid h2 i {
 }
 html #workspace-navigation button[aria-current="page"],
 html #canvas [aria-label="Submissions"] button[aria-pressed="true"],
-html #canvas [data-block-id] button[aria-expanded="true"] {
+html #canvas [data-component-id] button[aria-expanded="true"] {
   box-shadow: inset 4px 0 0 var(--cut);
 }
 html #canvas .task-tabs button[aria-pressed="true"] {

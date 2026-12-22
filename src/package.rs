@@ -1,7 +1,7 @@
 //! Portable zip packages of page drafts, for moving content between installations.
 //!
 //! A package uses the same layout as a `pull` export: `pages/`, the `items/` those pages
-//! reach, and the `templates/`, `components/` and `item-types/` they all use. Installing
+//! reach, and the `templates/`, `component-types/` and `item-types/` they all use. Installing
 //! merges pages and items as drafts and only adds definitions the target lacks; existing
 //! definitions stay under Git's control.
 
@@ -21,7 +21,7 @@ use serde::Deserialize;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, result::ZipError, write::SimpleFileOptions};
 
 use crate::{
-    ApiError, AppState, ComponentId, Field, Json, Result, SitePath, auth,
+    ApiError, AppState, ComponentTypeId, Field, Json, Result, SitePath, auth,
     db::{StoredData, load_data},
     serialization::{
         self, DefinitionPolicy, Items, MAX_FILE_SIZE, Merged, export_files, export_path,
@@ -60,21 +60,21 @@ pub(crate) async fn export(
                 .map(|page| page.template_id.as_str())
                 .collect();
             data.templates.retain(|t| templates.contains(t.id.as_str()));
-            let components: HashSet<&str> = data
+            let component_types: HashSet<&str> = data
                 .templates
                 .iter()
                 .flat_map(|t| &t.regions)
-                .flat_map(|r| &r.allowed_components)
+                .flat_map(|r| &r.allowed_component_types)
                 .chain(
                     data.pages
                         .iter()
-                        .flat_map(|p| &p.blocks)
-                        .map(|b| &b.component_id),
+                        .flat_map(|p| &p.components)
+                        .map(|b| &b.type_id),
                 )
-                .map(ComponentId::as_str)
+                .map(ComponentTypeId::as_str)
                 .collect();
-            data.components
-                .retain(|c| components.contains(c.id.as_str()));
+            data.component_types
+                .retain(|c| component_types.contains(c.id.as_str()));
             // Items that no page references, such as a footer, belong to the whole site.
             if path != SitePath::root() {
                 keep_reached_items(&mut data);
@@ -107,8 +107,8 @@ pub(crate) async fn export(
 
 /// Drops items that `data.pages` do not reach, directly or through other items.
 fn keep_reached_items(data: &mut StoredData) {
-    let components: HashMap<_, _> = data
-        .components
+    let component_types: HashMap<_, _> = data
+        .component_types
         .iter()
         .map(|c| (c.id.clone(), c.clone()))
         .collect();
@@ -116,7 +116,7 @@ fn keep_reached_items(data: &mut StoredData) {
     for page in &data.pages {
         let template = data.templates.iter().find(|t| t.id == page.template_id);
         let page_fields = template.map_or(&[][..], |t| &t.fields);
-        next.extend(uses::of_page(page, page_fields, &components));
+        next.extend(uses::of_page(page, page_fields, &component_types));
     }
     let mut reached = BTreeSet::new();
     while let Some(id) = next.pop_first() {
@@ -143,7 +143,11 @@ fn keep_used_types(data: &mut StoredData) {
     }
     let mut next: BTreeSet<String> = data.items.iter().map(|i| i.type_id.to_string()).collect();
     next.extend(data.templates.iter().flat_map(|t| accepted(&t.fields)));
-    next.extend(data.components.iter().flat_map(|c| accepted(&c.fields)));
+    next.extend(
+        data.component_types
+            .iter()
+            .flat_map(|c| accepted(&c.fields)),
+    );
     let mut used = BTreeSet::new();
     while let Some(id) = next.pop_first() {
         if let Some(kind) = data.item_types.iter().find(|t| t.id == id.as_str())
@@ -275,7 +279,7 @@ mod tests {
         zip.finish().unwrap().into_inner()
     }
 
-    const PAGE: &str = "schema_version: 1\nkind: page\ndata:\n  id: about\n  title: About\n  slug: /about\n  template_id: homepage\n  blocks: []\n";
+    const PAGE: &str = "schema_version: 2\nkind: page\ndata:\n  id: about\n  title: About\n  slug: /about\n  template_id: homepage\n  components: []\n";
 
     #[test]
     fn filenames_follow_the_exported_path() {

@@ -1,6 +1,6 @@
 //! Identifiers and site paths. Each becomes its type only through `parse`, which
 //! deserialization uses too, so a value from a request, a file or the database is
-//! checked once at that boundary. Distinct ID types keep a component ID from being
+//! checked once at that boundary. Distinct ID types keep a component type ID from being
 //! used where a page ID belongs.
 use std::{fmt, str::FromStr};
 
@@ -78,8 +78,8 @@ macro_rules! item_id {
 item_id!(PageId, "page ids must contain 1 to 255 characters");
 item_id!(TemplateId, "template ids must contain 1 to 255 characters");
 item_id!(
-    ComponentId,
-    "component ids must contain 1 to 255 characters"
+    ComponentTypeId,
+    "component type ids must contain 1 to 255 characters"
 );
 item_id!(ItemTypeId, "item type ids must contain 1 to 255 characters");
 item_id!(ItemId, "item ids must contain 1 to 255 characters");
@@ -280,6 +280,6 @@ mod tests {
         for bad in ["", "  ", &"a".repeat(256)] {
             assert!(PageId::parse(bad).is_none());
         }
-        assert!(serde_json::from_str::<ComponentId>(r#""""#).is_err());
+        assert!(serde_json::from_str::<ComponentTypeId>(r#""""#).is_err());
     }
 }

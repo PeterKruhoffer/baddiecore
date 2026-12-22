@@ -1,9 +1,9 @@
 import { type Page as BrowserPage } from "@playwright/test";
 import { bootstrap, expect, test } from "./admin-fixture";
 import type {
-  Block,
+  Component,
   Bootstrap,
-  ComponentDef,
+  ComponentType,
   Item,
   Media,
   Page,
@@ -60,10 +60,10 @@ async function openWorkspace(page: BrowserPage, data: Bootstrap = bootstrap()) {
       data.pages[0].published_revision = null;
       return route.fulfill({ json: data.pages[0] });
     }
-    const hidden = /^\/api\/admin\/pages\/home\/blocks\/([^/]+)\/unpublish$/.exec(url)?.[1];
+    const hidden = /^\/api\/admin\/pages\/home\/components\/([^/]+)\/unpublish$/.exec(url)?.[1];
     if (hidden) {
       const home = data.pages[0];
-      home.blocks = home.blocks.map((b) => (b.id === hidden ? { ...b, hidden: true } : b));
+      home.components = home.components.map((b) => (b.id === hidden ? { ...b, hidden: true } : b));
       home.revision += 1;
       return route.fulfill({ json: home });
     }
@@ -144,7 +144,7 @@ async function openWorkspace(page: BrowserPage, data: Bootstrap = bootstrap()) {
       const old = structuredClone(data.pages[0]);
       old.title = "Old home";
       old.revision = 9;
-      old.blocks = [{ ...old.blocks[0], fields: { title: "Last spring's headline" } }];
+      old.components = [{ ...old.components[0], fields: { title: "Last spring's headline" } }];
       return route.fulfill({
         json: {
           entry: history[1],
@@ -157,7 +157,7 @@ async function openWorkspace(page: BrowserPage, data: Bootstrap = bootstrap()) {
         ...body,
         id: "new",
         aliases: [],
-        blocks: [],
+        components: [],
         seo: { title: "", description: "", image: null },
         revision: 1,
         published_revision: null,
@@ -174,8 +174,8 @@ async function openWorkspace(page: BrowserPage, data: Bootstrap = bootstrap()) {
       data.templates[1] = body;
       return route.fulfill({ json: body });
     }
-    if (url === "/api/admin/components/hero" && req.method() === "PUT") {
-      data.components[0] = body as ComponentDef;
+    if (url === "/api/admin/component-types/hero" && req.method() === "PUT") {
+      data.component_types[0] = body as ComponentType;
       return route.fulfill({ json: body });
     }
     return route.fulfill({ status: 500, json: { error: `Unexpected test request: ${url}` } });
@@ -253,7 +253,7 @@ const showPreview = (page: BrowserPage) =>
 const showContent = (page: BrowserPage) =>
   page.getByRole("button", { name: "Content", exact: true }).click();
 
-test("a rejected draft links to the missing field even after switching blocks", async ({
+test("a rejected draft links to the missing field even after switching components", async ({
   page,
 }) => {
   await openWorkspace(page);
@@ -329,18 +329,18 @@ test("preview selection, reordering and removal preserve component identity and 
   await page.getByRole("textbox", { name: "Title", exact: true }).fill("New aside copy");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByText("Saved draft · Revision 13", { exact: true })).toBeVisible();
-  const blocks = state.writes[0].body.blocks;
-  expect(blocks.slice(0, 3).map((block: { id: string }) => block.id)).toEqual([
+  const components = state.writes[0].body.components;
+  expect(components.slice(0, 3).map((component: { id: string }) => component.id)).toEqual([
     "copy",
     "intro",
     "note",
   ]);
-  expect(blocks[0].fields.title).toBe("Reordered copy");
-  expect(blocks[1].fields.title).toBe("A home for your next idea.");
-  expect(blocks[2].fields.title).toBe("A separate region");
-  expect(blocks).toHaveLength(4);
-  expect(blocks[3]).toMatchObject({
-    component_id: "text",
+  expect(components[0].fields.title).toBe("Reordered copy");
+  expect(components[1].fields.title).toBe("A home for your next idea.");
+  expect(components[2].fields.title).toBe("A separate region");
+  expect(components).toHaveLength(4);
+  expect(components[3]).toMatchObject({
+    type_id: "text",
     region: "aside",
     fields: { title: "New aside copy", body: "" },
   });
@@ -367,7 +367,7 @@ test("confirmation cancels without writes; publishing saves first and uses the n
     "/api/admin/pages/home",
     "/api/admin/pages/home/publish",
   ]);
-  expect(state.writes[0].body.blocks[0].fields.title).toBe("Ready to publish");
+  expect(state.writes[0].body.components[0].fields.title).toBe("Ready to publish");
   expect(state.writes[1].body).toEqual({ revision: 13 });
   expect(state.data.pages[1].published_revision).toBeNull();
   await expect(page.getByText("Saved draft · Revision 13", { exact: true })).toBeVisible();
@@ -403,10 +403,10 @@ test("history lists publications and review decisions, previews a version and re
   await expect(page.getByText("Saved draft · Revision 13", { exact: true })).toBeVisible();
   expect(state.writes.map((w) => w.url)).toEqual(["/api/admin/pages/home"]);
   expect(state.writes[0].body).toMatchObject({ title: "Old home", slug: "/", revision: 12 });
-  expect(state.writes[0].body.blocks.map((b: { id: string }) => b.id)).toEqual(["intro"]);
+  expect(state.writes[0].body.components.map((b: { id: string }) => b.id)).toEqual(["intro"]);
 });
 
-test("editors hide a block from the live site and unpublish a page without losing unsaved edits", async ({
+test("editors hide a component from the live site and unpublish a page without losing unsaved edits", async ({
   page,
 }) => {
   const state = await openWorkspace(page);
@@ -415,10 +415,10 @@ test("editors hide a block from the live site and unpublish a page without losin
   await expect(page.getByText("Hidden", { exact: true })).toBeVisible();
   await showPreview(page);
   await expect(page.getByText("Hidden from the live site", { exact: true })).toBeVisible();
-  await capture(page, "hidden-block");
+  await capture(page, "hidden-component");
   await showContent(page);
   expect(state.writes.at(-1)).toEqual({
-    url: `/api/admin/pages/home/blocks/${state.data.pages[0].blocks[0].id}/unpublish`,
+    url: `/api/admin/pages/home/components/${state.data.pages[0].components[0].id}/unpublish`,
     body: { revision: 12 },
   });
 
@@ -536,7 +536,7 @@ test("review decisions target the selected submitted snapshot, require change fe
   page,
 }) => {
   const data = bootstrap("reviewer");
-  data.pages[0].blocks[0].fields.title = "A newer draft that is not submitted";
+  data.pages[0].components[0].fields.title = "A newer draft that is not submitted";
   data.pages[0].revision = 13;
   const state = await openWorkspace(page, data);
   await page.getByRole("button", { name: /Reviews .*pending/ }).click();
@@ -629,8 +629,8 @@ test("templates preview each region's own allowlist and limits, then remain open
   await page.getByRole("button", { name: "Save template", exact: true }).first().click();
   await expect(page.getByRole("heading", { name: "Campaign page", exact: true })).toBeVisible();
   expect(state.writes[0].body.regions).toEqual([
-    { name: "main", allowed_components: ["hero", "cards"], max_components: 8 },
-    { name: "aside", allowed_components: ["callout"], max_components: 2 },
+    { name: "main", allowed_component_types: ["hero", "cards"], max_components: 8 },
+    { name: "aside", allowed_component_types: ["callout"], max_components: 2 },
   ]);
   await page.getByRole("textbox", { name: "Description", exact: true }).fill("Updated description");
   await page.getByRole("button", { name: "Save template", exact: true }).first().click();
@@ -672,7 +672,7 @@ test("admins export page branches and install packages as drafts", async ({ page
         created: ["/news", "/news/story"],
         updated: ["/about"],
         unchanged: [],
-        components_added: 0,
+        component_types_added: 0,
         templates_added: 1,
       },
     });
@@ -847,8 +847,8 @@ test("rich text preserves legacy copy, formatting, links, icons and undo across 
   page,
 }) => {
   const data = bootstrap();
-  data.components[0].fields[2].kind = "richtext";
-  data.components[0].fields[2].richtext = {
+  data.component_types[0].fields[2].kind = "richtext";
+  data.component_types[0].fields[2].richtext = {
     icons: [{ id: "star", label: "Site star", src: "/assets/star.svg" }],
   };
   await page.route("**/assets/star.svg", (route) =>
@@ -920,7 +920,7 @@ test("rich text preserves legacy copy, formatting, links, icons and undo across 
   await expect(preview.locator("ul li")).toContainText("A CMS you own.");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByText("Saved draft · Revision 13", { exact: true })).toBeVisible();
-  const doc = JSON.parse(state.writes[0].body.blocks[0].fields.body);
+  const doc = JSON.parse(state.writes[0].body.components[0].fields.body);
   expect(doc.content[0].type).toBe("bulletList");
   expect(doc.content[0].content[0].content[0].content).toContainEqual({
     type: "icon",
@@ -941,8 +941,8 @@ test("editors can pick a site page, add an external link, and edit or remove lin
   page,
 }) => {
   const data = bootstrap("editor");
-  data.components[0].fields[2].kind = "richtext";
-  data.pages[0].blocks[0].fields.body = "Meet our team. Read the guide.";
+  data.component_types[0].fields[2].kind = "richtext";
+  data.pages[0].components[0].fields.body = "Meet our team. Read the guide.";
   await openWorkspace(page, data);
   await page.getByRole("button", { name: "Home", exact: true }).click();
   const body = page.getByRole("textbox", { name: "Body", exact: true });
@@ -1088,8 +1088,8 @@ test("restricted rich text removes disabled paste formatting and shortcuts and f
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const data = bootstrap();
-  data.components[0].fields[2] = {
-    ...data.components[0].fields[2],
+  data.component_types[0].fields[2] = {
+    ...data.component_types[0].fields[2],
     kind: "richtext",
     richtext: { features: ["italic"], icons: [] },
   };
@@ -1117,7 +1117,7 @@ test("restricted rich text removes disabled paste formatting and shortcuts and f
   await expect(body.locator("strong, a, img")).toHaveCount(0);
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByText("Saved draft · Revision 13", { exact: true })).toBeVisible();
-  expect(JSON.parse(state.writes[0].body.blocks[0].fields.body).content[0].content).toEqual([
+  expect(JSON.parse(state.writes[0].body.components[0].fields.body).content[0].content).toEqual([
     { type: "text", text: "Pasted bold " },
     { type: "text", text: "and italic", marks: [{ type: "italic" }] },
     { type: "text", text: " unsafe link" },
@@ -1132,10 +1132,10 @@ test("restricted rich text removes disabled paste formatting and shortcuts and f
 
 test("published rich text renders semantic content and escapes literal HTML", async ({ page }) => {
   const data = bootstrap();
-  const field = data.components[0].fields[2];
+  const field = data.component_types[0].fields[2];
   field.kind = "richtext";
   field.richtext = { icons: [{ id: "star", label: "Site star", src: "/assets/star.svg" }] };
-  data.pages[0].blocks[0].fields.body = JSON.stringify({
+  data.pages[0].components[0].fields.body = JSON.stringify({
     type: "doc",
     content: [
       {
@@ -1184,7 +1184,11 @@ test("published rich text renders semantic content and escapes literal HTML", as
   });
   await page.route("**/api/content?**", (route) =>
     route.fulfill({
-      json: { page: data.pages[0], template: data.templates[0], components: data.components },
+      json: {
+        page: data.pages[0],
+        template: data.templates[0],
+        component_types: data.component_types,
+      },
     }),
   );
   await page.route("**/assets/star.svg", (route) =>
@@ -1270,7 +1274,12 @@ test("the library and picker both page, search and filter a large image collecti
   page,
 }) => {
   const data = bootstrap();
-  data.components[0].fields.push({ name: "image", label: "Image", kind: "media", required: false });
+  data.component_types[0].fields.push({
+    name: "image",
+    label: "Image",
+    kind: "media",
+    required: false,
+  });
   data.media = Array.from(
     { length: 25 },
     (_, i) =>
@@ -1315,7 +1324,12 @@ test("editors upload an image from the page editor's picker, see it previewed an
   page,
 }) => {
   const data = bootstrap("editor");
-  data.components[0].fields.push({ name: "image", label: "Image", kind: "media", required: false });
+  data.component_types[0].fields.push({
+    name: "image",
+    label: "Image",
+    kind: "media",
+    required: false,
+  });
   const state = await openWorkspace(page, data);
   const uploaded = {
     id: "8f0c2b7e-1d1a-4c55-9a3e-2f8b9c0d1e2f",
@@ -1349,7 +1363,9 @@ test("editors upload an image from the page editor's picker, see it previewed an
   ).toHaveAttribute("src", `/media/${uploaded.id}`);
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect
-    .poll(() => state.writes.find((w) => w.url === "/api/admin/pages/home")?.body.blocks[0].fields)
+    .poll(
+      () => state.writes.find((w) => w.url === "/api/admin/pages/home")?.body.components[0].fields,
+    )
     .toMatchObject({ image: uploaded.id });
   await showContent(page);
   await field.getByRole("button", { name: "Remove" }).click();
@@ -1360,7 +1376,7 @@ test("editors add, fill, reorder and remove group items with typed fields, and c
   page,
 }) => {
   const data = bootstrap("editor");
-  data.components[3].fields = [
+  data.component_types[3].fields = [
     { name: "title", label: "Title", kind: "text", required: true },
     { name: "featured", label: "Featured", kind: "boolean", required: false },
     { name: "columns", label: "Columns", kind: "number", required: false },
@@ -1418,7 +1434,8 @@ test("editors add, fill, reorder and remove group items with typed fields, and c
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect
     .poll(
-      () => state.writes.find((w) => w.url === "/api/admin/pages/home")?.body.blocks.at(-1).fields,
+      () =>
+        state.writes.find((w) => w.url === "/api/admin/pages/home")?.body.components.at(-1).fields,
     )
     .toEqual({
       title: "Vores tilbud",
@@ -1548,13 +1565,13 @@ test("editors change the app's own page by working on it, and each change saves 
     const url = new URL(route.request().url());
     if (url.pathname.startsWith("/kit/"))
       return route.fulfill({ path: `..${url.pathname}`, contentType: "text/javascript" });
-    const blocks = data.pages[0].blocks.map(
+    const components = data.pages[0].components.map(
       ({ id, fields }) =>
         `<section data-baddie-component="${id}"><h2><a href="/services" data-baddie-field="title">${fields.title}</a></h2></section>`,
     );
     return route.fulfill({
       contentType: "text/html",
-      body: `<!doctype html><title>App</title>${blocks.join("")}
+      body: `<!doctype html><title>App</title>${components.join("")}
         <section data-baddie-component="unknown"><h2>Not on this page</h2></section>
         <script type="module">
           import { startBridge } from "/kit/bridge.js";
@@ -1562,7 +1579,7 @@ test("editors change the app's own page by working on it, and each change saves 
         </script>`,
     });
   });
-  const saved = () => state.writes.at(-1)?.body.blocks as Block[];
+  const saved = () => state.writes.at(-1)?.body.components as Component[];
   const app = page.frameLocator('iframe[title="Your app\'s preview of this draft"]');
   const tools = app.getByRole("toolbar", { name: "Component" });
 
@@ -1578,7 +1595,7 @@ test("editors change the app's own page by working on it, and each change saves 
   await expect(app.getByRole("link", { name: "Typed on the page" })).toBeVisible();
   await capture(page, "edit-on-page");
 
-  // Blocks move within their region, and undo puts them back.
+  // Components move within their region, and undo puts them back.
   await tools.getByRole("button", { name: "Move Hero down" }).click();
   await expect.poll(() => saved().map((b) => b.id)).toEqual(["copy", "intro", "note"]);
   await expect(app.locator("[data-baddie-component]").first()).toHaveAttribute(
@@ -1589,7 +1606,7 @@ test("editors change the app's own page by working on it, and each change saves 
   await expect.poll(() => saved().map((b) => b.id)).toEqual(["intro", "copy", "note"]);
   await expect(page.getByText("Draft saved")).toBeVisible();
 
-  // A block dragged by its name lands beside the block it is dropped on.
+  // A component dragged by its name lands beside the component it is dropped on.
   const drag = async (name: string, target: string) => {
     await tools.getByText(name).hover();
     await page.mouse.down();
@@ -1617,16 +1634,24 @@ test("editors change the app's own page by working on it, and each change saves 
   await page.keyboard.type("Back again");
   await page.keyboard.press("Enter");
   await expect.poll(() => saved()[0].fields.title).toBe("Back again");
-  expect(state.writes.slice(writes).map((w) => w.body.blocks[0].fields.title)).not.toContain("");
+  expect(state.writes.slice(writes).map((w) => w.body.components[0].fields.title)).not.toContain(
+    "",
+  );
 
-  // Fields the page does not have, unknown blocks and other windows change nothing.
+  // Fields the page does not have, unknown components and other windows change nothing.
   await expect(page.getByText("Draft saved")).toBeVisible();
   const settled = state.writes.length;
-  const edit = { source: "baddiecore", type: "edit", block: "copy", field: "title", value: "x" };
+  const edit = {
+    source: "baddiecore",
+    type: "edit",
+    component: "copy",
+    field: "title",
+    value: "x",
+  };
   await page.evaluate((message) => window.postMessage(message, "*"), edit);
   await app.locator("body").evaluate((_, message) => {
     window.parent.postMessage({ ...message, field: "constructor" }, "*");
-    window.parent.postMessage({ ...message, block: "unknown" }, "*");
+    window.parent.postMessage({ ...message, component: "unknown" }, "*");
   }, edit);
   await page.waitForTimeout(800); // longer than the autosave delay
   expect(state.writes.length).toBe(settled);
@@ -1763,7 +1788,7 @@ test("shared text edited on a page saves to the item, not the page, and can be u
     return route.fulfill({
       contentType: "text/html",
       body: `<!doctype html><title>App</title>
-        <section data-baddie-component="intro"><h2 data-baddie-field="title">${data.pages[0].blocks[0].fields.title}</h2>
+        <section data-baddie-component="intro"><h2 data-baddie-field="title">${data.pages[0].components[0].fields.title}</h2>
           <div data-baddie-item="${mette.id}"><h3 data-baddie-field="name">${mette.name}</h3><p data-baddie-field="job">${mette.fields.job}</p></div>
         </section>
         <script type="module">

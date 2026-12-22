@@ -150,10 +150,10 @@ export function PackageInstall(p: { onInstalled: () => Promise<void> }) {
                 {pages("Created", installed().created)}
                 {pages("Updated", installed().updated)}
                 {pages("Unchanged", installed().unchanged)}
-                <Show when={installed().templates_added + installed().components_added}>
+                <Show when={installed().templates_added + installed().component_types_added}>
                   <li>
-                    Added {installed().templates_added} templates and {installed().components_added}{" "}
-                    component types
+                    Added {installed().templates_added} templates and{" "}
+                    {installed().component_types_added} component types
                   </li>
                 </Show>
                 <Show when={installed().items_created + installed().items_updated}>

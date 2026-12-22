@@ -1,8 +1,8 @@
-import type { ComponentDef, Field, Fields, Item, ItemType, Page, Template } from "../types";
+import type { ComponentType, Field, Fields, Item, ItemType, Page, Template } from "../types";
 import { items, text } from "../lib/fields";
 import { richTextPlainText, safeHref } from "../lib/richtext";
 
-export type FieldIssue = { path: string; label: string; message: string; block?: string };
+export type FieldIssue = { path: string; label: string; message: string; component?: string };
 
 /** Locates errors in one set of values. Paths start with `prefix`, labels with `section`. */
 export function valueIssues(
@@ -10,7 +10,7 @@ export function valueIssues(
   values: Fields,
   prefix: string,
   section: string,
-  block?: string,
+  component?: string,
 ): FieldIssue[] {
   const issues: FieldIssue[] = [];
   for (const field of fields) {
@@ -24,12 +24,12 @@ export function valueIssues(
       (typeof value === "string" && !copy.trim()) ||
       (Array.isArray(value) && !value.length);
     if (missing && field.required)
-      issues.push({ path, label, block, message: "This field is required." });
+      issues.push({ path, label, component, message: "This field is required." });
     if (!missing && field.kind === "url" && !safeHref(copy.trim()))
       issues.push({
         path,
         label,
-        block,
+        component,
         message: "Use a path starting with / or an HTTP or HTTPS URL.",
       });
     if (field.kind === "group")
@@ -40,7 +40,7 @@ export function valueIssues(
             item,
             `${path}/${index}`,
             `${label} ${index + 1}`,
-            block,
+            component,
           ),
         ),
       );
@@ -56,11 +56,11 @@ export const itemIssues = (item: Item, type: ItemType | undefined): FieldIssue[]
   ...valueIssues(type?.fields ?? [], item.fields, "item", item.name),
 ];
 
-/** Locate errors in the rejected draft, including fields in collapsed blocks. */
+/** Locate errors in the rejected draft, including fields in collapsed components. */
 export function fieldIssues(
   page: Page,
   template: Template | undefined,
-  components: ComponentDef[],
+  componentTypes: ComponentType[],
 ) {
   const issues: FieldIssue[] = [];
   if (!page.title.trim())
@@ -83,16 +83,16 @@ export function fieldIssues(
       message: "Use unique, non-reserved paths different from the page URL.",
     });
   issues.push(...valueIssues(template?.fields ?? [], page.fields ?? {}, "page", "Page fields"));
-  page.blocks.forEach((block, index) => {
-    const def = components.find((c) => c.id === block.component_id);
+  page.components.forEach((component, index) => {
+    const def = componentTypes.find((c) => c.id === component.type_id);
     if (def)
       issues.push(
         ...valueIssues(
           def.fields,
-          block.fields,
-          `block/${block.id}`,
+          component.fields,
+          `component/${component.id}`,
           `${def.name} ${index + 1}`,
-          block.id,
+          component.id,
         ),
       );
   });

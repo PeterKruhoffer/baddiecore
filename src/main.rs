@@ -246,7 +246,7 @@ fn print_status(changes: &[serialization::Change]) {
 fn print_serialization_help() {
     println!(
         "baddiecore status [directory]
-  Show which components, templates and item types changed in the database and in the files
+  Show which component types, templates and item types changed in the database and in the files
   since the last pull or push.
 
 baddiecore pull [directory] [--force]

@@ -5,7 +5,7 @@ import { api, ApiError } from "../lib/api";
 import { setDiagnosticsContext } from "../lib/diagnostics";
 import type {
   Bootstrap,
-  ComponentDef,
+  ComponentType,
   Fields,
   ItemType,
   Media,
@@ -174,19 +174,19 @@ const styles = stylex.create({
 /** Creates the definition, or updates the one at `revision`. */
 function saveDefinition(
   kind: DefinitionKind,
-  value: Template | ComponentDef | ItemType,
+  value: Template | ComponentType | ItemType,
   revision?: string,
-): Promise<Template | ComponentDef | ItemType> {
+): Promise<Template | ComponentType | ItemType> {
   const isNew = revision === undefined;
   switch (kind) {
     case "templates":
       return isNew
         ? api.createTemplate(value as Template)
         : api.updateTemplate(value as Template, revision);
-    case "components":
+    case "component-types":
       return isNew
-        ? api.createComponent(value as ComponentDef)
-        : api.updateComponent(value as ComponentDef, revision);
+        ? api.createComponentType(value as ComponentType)
+        : api.updateComponentType(value as ComponentType, revision);
     case "item-types":
       return isNew
         ? api.createItemType(value as ItemType)
@@ -195,7 +195,7 @@ function saveDefinition(
 }
 const deleteDefinition: Record<DefinitionKind, (id: string) => Promise<void>> = {
   templates: api.deleteTemplate,
-  components: api.deleteComponent,
+  "component-types": api.deleteComponentType,
   "item-types": api.deleteItemType,
 };
 export function AdminApp() {
@@ -216,7 +216,7 @@ export function AdminApp() {
     | "account";
   const [section, setSection] = createSignal<Section>("queue");
   const [pageId, setPageId] = createSignal<string>();
-  const [blockId, setBlockId] = createSignal<string>();
+  const [componentId, setComponentId] = createSignal<string>();
   const [definitionId, setDefinitionId] = createSignal<string>();
   const [itemId, setItemId] = createSignal<string>();
   const [navigation, setNavigation] = createSignal(0);
@@ -224,11 +224,11 @@ export function AdminApp() {
   const [loggedOut, setLoggedOut] = createSignal(false);
   const [navigationOpen, setNavigationOpen] = createSignal(false);
   const guard = () => !dirty() || confirm("Discard your unsaved changes?");
-  function choose(id?: string, selectedBlock?: string) {
+  function choose(id?: string, selectedComponent?: string) {
     if (guard()) {
       setSection("pages");
       setPageId(id);
-      setBlockId(selectedBlock);
+      setComponentId(selectedComponent);
       setDefinitionId();
       setItemId();
       setNavigation(navigation() + 1);
@@ -240,7 +240,7 @@ export function AdminApp() {
     if (!guard()) return;
     setSection(next);
     setPageId();
-    setBlockId();
+    setComponentId();
     setDefinitionId(selectedDefinition);
     setItemId(selectedItem);
     setNavigation(navigation() + 1);
@@ -313,14 +313,14 @@ export function AdminApp() {
         >
           <ContentSidebar
             pages={data()?.pages ?? []}
-            components={data()?.components ?? []}
+            componentTypes={data()?.component_types ?? []}
             templates={data()?.templates ?? []}
             items={shared.items}
             itemTypes={shared.types}
             canManageDefinitions={data()?.access.role === "admin"}
             selectedSection={section()}
             selectedPageId={pageId()}
-            selectedBlockId={blockId()}
+            selectedComponentId={componentId()}
             selectedDefinitionId={definitionId()}
             selectedItemId={itemId()}
             onNavigatePage={choose}
@@ -531,7 +531,7 @@ export function AdminApp() {
                                   kind={section() as DefinitionKind}
                                   initialId={definitionId()}
                                   templates={d().templates}
-                                  components={d().components}
+                                  componentTypes={d().component_types}
                                   itemTypes={d().item_types}
                                   onDirty={setDirty}
                                   onSave={async (value, isNew) => {
@@ -590,10 +590,10 @@ export function AdminApp() {
                                 <PageEditor
                                   page={page()!}
                                   previouslyPublished={d().previously_published.includes(id())}
-                                  initialBlockId={blockId()}
+                                  initialComponentId={componentId()}
                                   pages={d().pages}
                                   templates={d().templates}
-                                  components={d().components}
+                                  componentTypes={d().component_types}
                                   media={d().media}
                                   shared={shared}
                                   onMediaUploaded={refresh}
@@ -665,8 +665,8 @@ export function AdminApp() {
                                     await refresh();
                                     return result;
                                   }}
-                                  onUnpublishBlock={async (value, blockId) => {
-                                    const result = await api.unpublishBlock(value, blockId);
+                                  onUnpublishComponent={async (value, componentId) => {
+                                    const result = await api.unpublishComponent(value, componentId);
                                     await refresh();
                                     return result;
                                   }}

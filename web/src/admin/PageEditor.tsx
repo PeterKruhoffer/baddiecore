@@ -1,8 +1,8 @@
 import { createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type {
-  Block,
-  ComponentDef,
+  Component,
+  ComponentType,
   FieldValue,
   Item,
   Media,
@@ -101,9 +101,9 @@ const styles = stylex.create({
   },
   between: { display: "flex", justifyContent: "space-between" },
   small: { color: "var(--muted)" },
-  blockRow: { display: "flex", backgroundColor: "var(--surface)", gap: 4 },
-  blockMain: { flex: 1, textAlign: "left" },
-  block: {
+  componentRow: { display: "flex", backgroundColor: "var(--surface)", gap: 4 },
+  componentMain: { flex: 1, textAlign: "left" },
+  component: {
     margin: "10px 0",
     backgroundColor: "var(--paper)",
     borderWidth: 1,
@@ -112,7 +112,7 @@ const styles = stylex.create({
     borderRadius: "var(--radius)",
     overflow: "hidden",
   },
-  selectedBlock: { borderColor: "var(--accent)" },
+  selectedComponent: { borderColor: "var(--accent)" },
   fields: { padding: "4px 16px 14px" },
   settings: {
     backgroundColor: "var(--paper)",
@@ -145,7 +145,7 @@ const styles = stylex.create({
   metadata: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, margin: "24px 0" },
   metadataValue: { margin: 0, overflowWrap: "anywhere" },
   review: { marginTop: 16 },
-  blockStatus: { display: "flex", alignItems: "center", gap: 6, padding: "6px 8px" },
+  componentStatus: { display: "flex", alignItems: "center", gap: 6, padding: "6px 8px" },
   pathHelp: { fontSize: 12, lineHeight: 1.45, color: "var(--muted)" },
   pathPreview: { overflowWrap: "anywhere", color: "var(--accent)" },
   when: { borderWidth: 0, padding: 0, margin: "0 0 16px", display: "grid", gap: 8 },
@@ -171,10 +171,10 @@ const styles = stylex.create({
 type Props = {
   page: Page;
   previouslyPublished: boolean;
-  initialBlockId?: string;
+  initialComponentId?: string;
   pages: Page[];
   templates: Template[];
-  components: ComponentDef[];
+  componentTypes: ComponentType[];
   media: Media[];
   shared: SharedContent;
   onMediaUploaded: () => Promise<void>;
@@ -190,7 +190,7 @@ type Props = {
   onSaveItem: (item: Item) => Promise<Item>;
   onPublish: (p: Page) => Promise<Page>;
   onUnpublish: (p: Page) => Promise<Page>;
-  onUnpublishBlock: (p: Page, blockId: string) => Promise<Page>;
+  onUnpublishComponent: (p: Page, componentId: string) => Promise<Page>;
   onSchedule: (p: Page, publishAt: number) => Promise<Page>;
   onCancelSchedule: (p: Page) => Promise<void>;
   onSubmit: (p: Page, publishAt?: number) => Promise<Page>;
@@ -211,7 +211,7 @@ export function PageEditor(p: Props) {
   const [segment, setSegment] = createSignal(pathSegment(page.slug));
   const [aliasesText, setAliasesText] = createSignal((page.aliases ?? []).join("\n"));
   const [selected, setSelected] = createSignal<string | undefined>(
-    untrack(() => p.initialBlockId ?? (p.appPreview ? undefined : page.blocks[0]?.id)),
+    untrack(() => p.initialComponentId ?? (p.appPreview ? undefined : page.components[0]?.id)),
   );
   const [experience, setExperience] = createSignal(untrack(() => p.appPreview));
   const [width, setWidth] = createSignal(0);
@@ -222,11 +222,11 @@ export function PageEditor(p: Props) {
   const [mode, setMode] = createSignal<"publish" | "submit">("publish");
   const [later, setLater] = createSignal(false);
   const [publishAt, setPublishAt] = createSignal("");
-  /** The settings panel beside the page: the selected block's fields, or the page's. */
+  /** The settings panel beside the page: the selected component's fields, or the page's. */
   const [panel, setPanel] = createSignal(false);
   const [adding, setAdding] = createSignal<{ region?: string; after?: string }>();
   const [image, setImage] = createSignal<{
-    block?: string;
+    component?: string;
     item?: string;
     field: string;
     value: string;
@@ -254,15 +254,15 @@ export function PageEditor(p: Props) {
   const template = () => p.templates.find((t) => t.id === draft().template_id);
   const [rejected, setRejected] = createSignal(false);
   const issues = createMemo(() =>
-    rejected() ? fieldIssues(draft(), template(), p.components) : [],
+    rejected() ? fieldIssues(draft(), template(), p.componentTypes) : [],
   );
   const message = (path: string) => issues().find((i) => i.path === path)?.message;
   function showField(issue: FieldIssue) {
     // The page itself shows the shared item; the message below names the field.
     if (issue.path.startsWith("item/")) return;
-    if (onPage() && (issue.block || issue.path.startsWith("page/"))) setPanel(true);
+    if (onPage() && (issue.component || issue.path.startsWith("page/"))) setPanel(true);
     else setExperience(false);
-    setSelected(issue.block);
+    setSelected(issue.component);
     requestAnimationFrame(() => {
       const target = document.querySelector<HTMLElement>(
         `[data-field-path="${CSS.escape(issue.path)}"]:not([hidden] *)`,
@@ -283,7 +283,7 @@ export function PageEditor(p: Props) {
       if (e instanceof ApiError && e.status === 400) {
         setRejected(true);
         // Signal writes are batched, so issues() is still empty here.
-        if (fieldIssues(draft(), template(), p.components).length) {
+        if (fieldIssues(draft(), template(), p.componentTypes).length) {
           publishDialog.close();
           setExperience(false);
         }
@@ -350,9 +350,9 @@ export function PageEditor(p: Props) {
       setTo([...to, { item: current }]);
       return applyItem({ ...current, name: before.item.name, fields: before.item.fields });
     }
-    const { title, template_id, blocks, seo, fields } = before.page;
+    const { title, template_id, components, seo, fields } = before.page;
     setTo([...to, { page: draft() }]);
-    apply({ ...draft(), title, template_id, blocks, seo, fields });
+    apply({ ...draft(), title, template_id, components, seo, fields });
   }
   const undo = () => step(past(), setPast, future(), setFuture);
   const redo = () => step(future(), setFuture, past(), setPast);
@@ -373,7 +373,7 @@ export function PageEditor(p: Props) {
   /** Why the draft cannot be saved yet, such as a required field that is still empty. */
   const blocked = createMemo(() =>
     onPage()
-      ? (dirty() ? fieldIssues(draft(), template(), p.components) : []).concat(
+      ? (dirty() ? fieldIssues(draft(), template(), p.componentTypes) : []).concat(
           Object.values(itemEdits()).flatMap((item) => itemIssues(item, typeOf(item))),
         )[0]
       : undefined,
@@ -407,7 +407,7 @@ export function PageEditor(p: Props) {
   async function autosave() {
     if (!dirty()) return;
     const sent = draft();
-    if (busy() || fieldIssues(sent, template(), p.components).length) return;
+    if (busy() || fieldIssues(sent, template(), p.componentTypes).length) return;
     setSaving(true);
     try {
       const saved = await p.onAutosave(sent);
@@ -438,32 +438,32 @@ export function PageEditor(p: Props) {
     clearTimeout(timer);
   }
   const seo = () => draft().seo ?? { title: "", description: "", image: null };
-  const blocks = (r: string) => draft().blocks.filter((b) => b.region === r);
+  const components = (r: string) => draft().components.filter((b) => b.region === r);
   function add(region: Region, id: string, after?: string) {
-    if (blocks(region.name).length >= region.max_components)
+    if (components(region.name).length >= region.max_components)
       return setError(`${region.name} allows up to ${region.max_components} components.`);
-    const def = p.components.find((c) => c.id === id);
-    if (!def || !region.allowed_components.includes(id))
+    const def = p.componentTypes.find((c) => c.id === id);
+    if (!def || !region.allowed_component_types.includes(id))
       return setError("That component is not allowed in this region.");
-    const block: Block = {
+    const component: Component = {
       id: crypto.randomUUID(),
-      component_id: id,
+      type_id: id,
       region: region.name,
       fields: onPage() ? starterFields(def.fields) : emptyFields(def.fields),
     };
-    const list = [...draft().blocks];
+    const list = [...draft().components];
     const at = list.findIndex((b) => b.id === after);
-    list.splice(at < 0 ? list.length : at + 1, 0, block);
-    update({ ...draft(), blocks: list });
-    setSelected(block.id);
+    list.splice(at < 0 ? list.length : at + 1, 0, component);
+    update({ ...draft(), components: list });
+    setSelected(component.id);
     setError("");
   }
   function openAdd(after?: string) {
-    setAdding({ region: draft().blocks.find((b) => b.id === after)?.region, after });
+    setAdding({ region: draft().components.find((b) => b.id === after)?.region, after });
     addDialog.showModal();
   }
   /** Runs a tool the editor used on the page. */
-  function actOnPage({ action, block, item, field }: PageAction) {
+  function actOnPage({ action, component, item, field }: PageAction) {
     lastEdit = 0; // each tool is its own step to undo
     if (action === "undo") return undo();
     if (action === "redo") return redo();
@@ -476,85 +476,85 @@ export function PageEditor(p: Props) {
       if (action === "image" && target) setImage({ item, field, value: target.value });
       return;
     }
-    if (!block) return;
-    setSelected(block);
+    if (!component) return;
+    setSelected(component);
     switch (action) {
       case "up":
-        return move(block, -1);
+        return move(component, -1);
       case "down":
-        return move(block, 1);
+        return move(component, 1);
       case "remove":
-        return remove(block);
+        return remove(component);
       case "add":
-        return openAdd(block);
+        return openAdd(component);
       case "settings":
         return setPanel(true);
       case "image": {
-        const values = draft().blocks.find((b) => b.id === block);
-        const def = p.components.find((c) => c.id === values?.component_id);
+        const values = draft().components.find((b) => b.id === component);
+        const def = p.componentTypes.find((c) => c.id === values?.type_id);
         if (!values || !def || !field) return;
         const target = pageFields(def.fields, values.fields)[field];
-        return target && setImage({ block, field, value: target.value });
+        return target && setImage({ component, field, value: target.value });
       }
     }
   }
   function move(id: string, delta: number) {
-    const region = draft().blocks.find((b) => b.id === id)?.region;
+    const region = draft().components.find((b) => b.id === id)?.region;
     if (!region) return;
     const indexes = draft()
-        .blocks.map((b, i) => (b.region === region ? i : -1))
+        .components.map((b, i) => (b.region === region ? i : -1))
         .filter((i) => i >= 0),
-      at = indexes.findIndex((i) => draft().blocks[i].id === id),
+      at = indexes.findIndex((i) => draft().components[i].id === id),
       swap = indexes[at + delta];
     if (swap === undefined) return;
-    const copy = [...draft().blocks],
+    const copy = [...draft().components],
       own = indexes[at];
     [copy[own], copy[swap]] = [copy[swap], copy[own]];
-    update({ ...draft(), blocks: copy });
+    update({ ...draft(), components: copy });
   }
-  /** The regions a block may be dropped in: its own, and others that allow it and have room. */
-  const regionsFor = (block: Block) =>
+  /** The regions a component may be dropped in: its own, and others that allow it and have room. */
+  const regionsFor = (component: Component) =>
     (template()?.regions ?? [])
       .filter(
         (region) =>
-          region.name === block.region ||
-          (region.allowed_components.includes(block.component_id) &&
-            blocks(region.name).length < region.max_components),
+          region.name === component.region ||
+          (region.allowed_component_types.includes(component.type_id) &&
+            components(region.name).length < region.max_components),
       )
       .map((region) => region.name);
-  /** Puts a dragged block before or after another one, in that block's region. */
+  /** Puts a dragged component before or after another one, in that component's region. */
   function drop(id: string, target: string, after: boolean) {
-    const block = draft().blocks.find((b) => b.id === id);
-    const region = draft().blocks.find((b) => b.id === target)?.region;
-    if (!block || !region || id === target) return;
-    if (!regionsFor(block).includes(region))
+    const component = draft().components.find((b) => b.id === id);
+    const region = draft().components.find((b) => b.id === target)?.region;
+    if (!component || !region || id === target) return;
+    if (!regionsFor(component).includes(region))
       return setError(`That component is not allowed in ${region}, or ${region} is full.`);
-    const list = draft().blocks.filter((b) => b.id !== id);
+    const list = draft().components.filter((b) => b.id !== id);
     const at = list.findIndex((b) => b.id === target) + (after ? 1 : 0);
-    list.splice(at, 0, { ...block, region });
-    const order = (all: Block[]) =>
+    list.splice(at, 0, { ...component, region });
+    const order = (all: Component[]) =>
       all
         .filter((b) => b.region === region)
         .map((b) => b.id)
         .join();
-    if (order(list) === order(draft().blocks)) return;
+    if (order(list) === order(draft().components)) return;
     lastEdit = 0; // its own step to undo
-    update({ ...draft(), blocks: list });
+    update({ ...draft(), components: list });
     setSelected(id);
     setError("");
   }
-  /** Selects a block clicked on the canvas and brings its fields into view. */
+  /** Selects a component clicked on the canvas and brings its fields into view. */
   function selectOnCanvas(id: string) {
     setExperience(false);
     setSelected(id);
     requestAnimationFrame(() =>
       document
-        .querySelector(`[data-block-id="${CSS.escape(id)}"]`)
+        .querySelector(`[data-component-id="${CSS.escape(id)}"]`)
         ?.scrollIntoView({ block: "nearest" }),
     );
   }
   function remove(id: string) {
-    update({ ...draft(), blocks: draft().blocks.filter((b) => b.id !== id) });
+    update({ ...draft(), components: draft().components.filter((b) => b.id !== id) });
     setSelected(undefined);
   }
   async function act(name: string, fn: () => Promise<Page>) {
@@ -638,10 +638,10 @@ export function PageEditor(p: Props) {
       setBusy("");
     }
   }
-  function showBlock(id: string) {
+  function showComponent(id: string) {
     update({
       ...draft(),
-      blocks: draft().blocks.map((b) => (b.id === id ? { ...b, hidden: false } : b)),
+      components: draft().components.map((b) => (b.id === id ? { ...b, hidden: false } : b)),
     });
   }
   async function deletePage() {
@@ -672,25 +672,25 @@ export function PageEditor(p: Props) {
   function changeField(id: string, name: string, value: FieldValue | undefined) {
     update({
       ...draft(),
-      blocks: draft().blocks.map((b) =>
+      components: draft().components.map((b) =>
         b.id === id ? { ...b, fields: setField(b.fields, name, value) } : b,
       ),
     });
   }
-  const blockFields = (id: string) => (
+  const componentFields = (id: string) => (
     <For
       each={
-        p.components.find(
-          (c) => c.id === untrack(() => draft().blocks.find((b) => b.id === id)?.component_id),
+        p.componentTypes.find(
+          (c) => c.id === untrack(() => draft().components.find((b) => b.id === id)?.type_id),
         )?.fields
       }
     >
       {(field) => (
         <FieldInput
-          path={`block/${id}/${field.name}`}
+          path={`component/${id}/${field.name}`}
           issues={issues()}
           field={field}
-          value={draft().blocks.find((b) => b.id === id)?.fields[field.name]}
+          value={draft().components.find((b) => b.id === id)?.fields[field.name]}
           pages={p.pages}
           media={p.media}
           shared={p.shared}
@@ -722,8 +722,8 @@ export function PageEditor(p: Props) {
     </For>
   );
   const selectedDefinition = () => {
-    const block = draft().blocks.find((b) => b.id === selected());
-    return block && p.components.find((c) => c.id === block.component_id);
+    const component = draft().components.find((b) => b.id === selected());
+    return component && p.componentTypes.find((c) => c.id === component.type_id);
   };
   return (
     <section {...stylex.attrs(styles.editor)}>
@@ -1175,25 +1175,28 @@ export function PageEditor(p: Props) {
                 <div {...stylex.attrs(styles.between)}>
                   <strong>{region.name}</strong>
                   <small {...stylex.attrs(styles.small)}>
-                    {blocks(region.name).length}/{region.max_components}
+                    {components(region.name).length}/{region.max_components}
                   </small>
                 </div>
-                <For each={blocks(region.name).map((b) => b.id)}>
+                <For each={components(region.name).map((b) => b.id)}>
                   {(id) => {
-                    const block = () => draft().blocks.find((b) => b.id === id)!;
+                    const component = () => draft().components.find((b) => b.id === id)!;
                     const def = untrack(() =>
-                      p.components.find((c) => c.id === block().component_id)!,
+                      p.componentTypes.find((c) => c.id === component().type_id)!,
                     );
                     return (
                       <div
-                        {...stylex.attrs(styles.block, selected() === id && styles.selectedBlock)}
-                        data-block-id={id}
+                        {...stylex.attrs(
+                          styles.component,
+                          selected() === id && styles.selectedComponent,
+                        )}
+                        data-component-id={id}
                       >
-                        <div {...stylex.attrs(styles.blockRow)}>
+                        <div {...stylex.attrs(styles.componentRow)}>
                           <button
                             {...stylex.attrs(
                               common.button,
-                              styles.blockMain,
+                              styles.componentMain,
                               selected() === id && common.selected,
                             )}
                             draggable="true"
@@ -1201,7 +1204,7 @@ export function PageEditor(p: Props) {
                             onDragOver={(e) => e.preventDefault()}
                             onDrop={() => {
                               if (!dragged) return;
-                              const ids = draft().blocks.map((b) => b.id);
+                              const ids = draft().components.map((b) => b.id);
                               drop(dragged, id, ids.indexOf(dragged) < ids.indexOf(id));
                             }}
                             aria-expanded={selected() === id ? "true" : "false"}
@@ -1227,22 +1230,22 @@ export function PageEditor(p: Props) {
                             ↓
                           </button>
                         </div>
-                        <Show when={block().hidden}>
-                          <div {...stylex.attrs(styles.blockStatus)}>
+                        <Show when={component().hidden}>
+                          <div {...stylex.attrs(styles.componentStatus)}>
                             <span {...stylex.attrs(common.badge)}>Hidden</span>
                             <button
                               {...stylex.attrs(common.button)}
                               type="button"
                               disabled={!!busy()}
                               aria-label={`Show ${def?.name} on live site`}
-                              onClick={() => showBlock(id)}
+                              onClick={() => showComponent(id)}
                             >
                               Show on live site
                             </button>
                           </div>
                         </Show>
-                        <Show when={!block().hidden && draft().published_revision != null}>
-                          <div {...stylex.attrs(styles.blockStatus)}>
+                        <Show when={!component().hidden && draft().published_revision != null}>
+                          <div {...stylex.attrs(styles.componentStatus)}>
                             <button
                               {...stylex.attrs(common.button)}
                               type="button"
@@ -1250,7 +1253,9 @@ export function PageEditor(p: Props) {
                               title={dirty() ? "Save the draft first" : undefined}
                               aria-label={`Unpublish ${def?.name}`}
                               onClick={() =>
-                                act("unpublish-block", () => p.onUnpublishBlock(draft(), id))
+                                act("unpublish-component", () =>
+                                  p.onUnpublishComponent(draft(), id),
+                                )
                               }
                             >
                               Unpublish component
@@ -1259,7 +1264,7 @@ export function PageEditor(p: Props) {
                         </Show>
                         <Show when={selected() === id}>
                           <div {...stylex.attrs(styles.fields)}>
-                            {blockFields(id)}
+                            {componentFields(id)}
                             <button
                               {...stylex.attrs(common.button, common.danger)}
                               onClick={() => remove(id)}
@@ -1282,7 +1287,11 @@ export function PageEditor(p: Props) {
                   }}
                 >
                   <option value="">+ Add component</option>
-                  <For each={p.components.filter((c) => region.allowed_components.includes(c.id))}>
+                  <For
+                    each={p.componentTypes.filter((c) =>
+                      region.allowed_component_types.includes(c.id),
+                    )}
+                  >
                     {(c) => <option value={c.id}>{c.name}</option>}
                   </For>
                 </select>
@@ -1292,16 +1301,16 @@ export function PageEditor(p: Props) {
           <PageHistory
             page={draft()}
             onRestore={({ content }) => {
-              // Keep the current path and aliases; saving checks the blocks against today's definitions.
+              // Keep the current path and aliases; saving checks the components against today's definitions.
               update({
                 ...draft(),
                 title: content.page.title,
                 template_id: content.page.template_id,
-                blocks: structuredClone(content.page.blocks),
+                components: structuredClone(content.page.components),
                 seo: structuredClone(content.page.seo),
                 fields: structuredClone(content.page.fields ?? {}),
               });
-              setSelected(content.page.blocks[0]?.id);
+              setSelected(content.page.components[0]?.id);
               setError("");
             }}
           />
@@ -1313,7 +1322,7 @@ export function PageEditor(p: Props) {
               page={draft()}
               template={template()}
               pages={p.pages}
-              components={p.components}
+              componentTypes={p.componentTypes}
               media={p.media}
               items={items()}
               selected={selected()}
@@ -1328,7 +1337,7 @@ export function PageEditor(p: Props) {
             itemTypes={p.shared.types}
             itemSaves={itemSaves()}
             dirty={unsaved()}
-            components={p.components}
+            componentTypes={p.componentTypes}
             selected={selected()}
             onSelect={setSelected}
             onEdit={changeField}
@@ -1357,7 +1366,8 @@ export function PageEditor(p: Props) {
                   when={template()?.fields?.length}
                   fallback={
                     <p {...stylex.attrs(common.muted)}>
-                      This page's template has no page fields. Click a block to see its settings.
+                      This page's template has no page fields. Click a component to see its
+                      settings.
                     </p>
                   }
                 >
@@ -1365,7 +1375,7 @@ export function PageEditor(p: Props) {
                 </Show>
               }
             >
-              <For each={[selected()!]}>{(id) => blockFields(id)}</For>
+              <For each={[selected()!]}>{(id) => componentFields(id)}</For>
             </Show>
           </section>
         </Show>
@@ -1391,7 +1401,7 @@ export function PageEditor(p: Props) {
         onChoose={(id) => {
           const target = image();
           if (target?.item) changeItem(target.item, target.field, id);
-          else if (target?.block) changeField(target.block, target.field, id);
+          else if (target?.component) changeField(target.component, target.field, id);
         }}
         onUploaded={p.onMediaUploaded}
       />
@@ -1418,17 +1428,19 @@ export function PageEditor(p: Props) {
               <p {...stylex.attrs(common.muted)}>
                 {adding()?.after ? "Below the selected component" : `At the end of ${region.name}`}
               </p>
-              <For each={p.components.filter((c) => region.allowed_components.includes(c.id))}>
-                {(component) => (
+              <For
+                each={p.componentTypes.filter((c) => region.allowed_component_types.includes(c.id))}
+              >
+                {(componentType) => (
                   <button
                     {...stylex.attrs(common.button, styles.componentChoice)}
                     onClick={() => {
-                      add(region, component.id, adding()?.after);
+                      add(region, componentType.id, adding()?.after);
                       addDialog.close();
                     }}
                   >
-                    <strong>{component.name}</strong>
-                    <span {...stylex.attrs(common.muted)}>{component.description}</span>
+                    <strong>{componentType.name}</strong>
+                    <span {...stylex.attrs(common.muted)}>{componentType.description}</span>
                   </button>
                 )}
               </For>
@@ -1513,7 +1525,7 @@ export function PageEditor(p: Props) {
             {draft().published_revision ?? "Not published"}
           </dd>
         </dl>
-        <NotLiveNotice ids={pageItems(draft(), p.templates, p.components)} items={items()} />
+        <NotLiveNotice ids={pageItems(draft(), p.templates, p.componentTypes)} items={items()} />
         <Show when={dirty()}>
           <p {...stylex.attrs(common.muted)}>
             Unsaved changes will be saved as a new revision first.

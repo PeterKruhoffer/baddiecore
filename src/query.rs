@@ -25,7 +25,7 @@ use crate::{
 const DEFAULT_LIMIT: usize = 20;
 const MAX_LIMIT: usize = 100;
 
-/// One published snapshot summary, which has no blocks or components.
+/// One published snapshot summary, which has no components or component types.
 #[derive(Deserialize)]
 struct Snapshot {
     page: PublishedPage,

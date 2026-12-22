@@ -1,5 +1,5 @@
 import type {
-  ComponentDef,
+  ComponentType,
   Field,
   FieldKind,
   FieldValue,
@@ -27,7 +27,7 @@ export function itemIds(value: FieldValue | undefined): string[] {
   return typeof value === "string" && value ? [value] : [];
 }
 
-/** Starting values for a new block, shared item or group item: empty strings, false and empty lists. */
+/** Starting values for a new component, shared item or group item: empty strings, false and empty lists. */
 export function emptyFields(fields: Field[]): Fields {
   const values: Fields = {};
   for (const field of fields) {
@@ -38,7 +38,7 @@ export function emptyFields(fields: Field[]): Fields {
   return values;
 }
 
-/** Values that make a new block visible at once: required text shows its label until edited. */
+/** Values that make a new component visible at once: required text shows its label until edited. */
 export function starterFields(fields: Field[]): Fields {
   const values = emptyFields(fields);
   for (const field of fields) {
@@ -125,11 +125,14 @@ export const usedItems = (fields: Field[], values: Fields): string[] =>
   });
 
 /** The shared items that a page's draft names directly, each once. */
-export const pageItems = (page: Page, templates: Template[], components: ComponentDef[]) => [
+export const pageItems = (page: Page, templates: Template[], componentTypes: ComponentType[]) => [
   ...new Set([
     ...usedItems(templates.find((t) => t.id === page.template_id)?.fields ?? [], page.fields ?? {}),
-    ...page.blocks.flatMap((block) =>
-      usedItems(components.find((c) => c.id === block.component_id)?.fields ?? [], block.fields),
+    ...page.components.flatMap((component) =>
+      usedItems(
+        componentTypes.find((c) => c.id === component.type_id)?.fields ?? [],
+        component.fields,
+      ),
     ),
   ]),
 ];

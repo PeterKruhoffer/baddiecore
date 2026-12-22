@@ -1,4 +1,4 @@
-//! Server-to-server published content, draft preview and external component registration.
+//! Server-to-server published content, draft preview and external component type registration.
 
 use axum::{
     Extension, Router,
@@ -16,10 +16,12 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::{
-    ApiError, AppState, Component, Content, Fields, Json, PageId, Renderer, Result, SitePath,
+    ApiError, AppState, ComponentType, Content, Fields, Json, PageId, Renderer, Result, SitePath,
     TemplateId, auth,
     db::{db_error, json, parse, require_page},
-    definitions::{SchemaChange, check_accepted_types, validate_component, validate_schema_change},
+    definitions::{
+        SchemaChange, check_accepted_types, validate_component_type, validate_schema_change,
+    },
     items::{self, PublishedItem, View},
     pages::{content, resolve},
     path_id,
@@ -35,7 +37,7 @@ const PREVIEW_SECONDS: i64 = 60 * 60;
 #[derive(Clone, Default)]
 pub struct ApiKeys {
     content: Option<[u8; 32]>,
-    components: Option<[u8; 32]>,
+    component_types: Option<[u8; 32]>,
     /// The consuming app's preview route; see `with_preview_url`.
     preview_url: Option<url::Url>,
 }
@@ -45,7 +47,7 @@ impl ApiKeys {
     /// Use independent random secrets. Empty values disable that capability.
     pub fn new(
         content: Option<String>,
-        components: Option<String>,
+        component_types: Option<String>,
     ) -> std::result::Result<Self, String> {
         fn hash(key: Option<String>) -> std::result::Result<Option<[u8; 32]>, String> {
             match key.filter(|key| !key.is_empty()) {
@@ -60,11 +62,11 @@ impl ApiKeys {
         }
         let keys = Self {
             content: hash(content)?,
-            components: hash(components)?,
+            component_types: hash(component_types)?,
             preview_url: None,
         };
-        if keys.content.is_some() && keys.content == keys.components {
-            return Err("headless content and component keys must be different".into());
+        if keys.content.is_some() && keys.content == keys.component_types {
+            return Err("headless content and component type keys must be different".into());
         }
         Ok(keys)
     }
@@ -167,7 +169,7 @@ pub(crate) fn routes(state: AppState) -> Router<AppState> {
         .route("/items", get(crate::query::items))
         .route("/items/{id}", get(item))
         .route("/preview", get(preview))
-        .route("/components/{id}", put(register_component))
+        .route("/component-types/{id}", put(register_component_type))
         .route_layer(middleware::from_fn_with_state(state, require_key))
 }
 
@@ -175,7 +177,7 @@ async fn require_key(State(state): State<AppState>, request: Request, next: Next
     let expected = if matches!(*request.method(), Method::GET | Method::HEAD) {
         state.headless.content
     } else {
-        state.headless.components
+        state.headless.component_types
     };
     let supplied = auth::bearer(request.headers());
     let authorized = expected.zip(supplied).is_some_and(|(expected, supplied)| {
@@ -341,11 +343,11 @@ async fn item(
         .await
 }
 
-async fn register_component(
+async fn register_component_type(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Json(item): Json<Component>,
-) -> Result<(StatusCode, Json<Component>)> {
+    Json(item): Json<ComponentType>,
+) -> Result<(StatusCode, Json<ComponentType>)> {
     if item.id != id.as_str()
         || id.is_empty()
         || id.len() > 200
@@ -354,39 +356,39 @@ async fn register_component(
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
     {
         return Err(ApiError::bad(
-            "component id must match the path and use 1–200 letters, numbers, underscores or hyphens",
+            "component type id must match the path and use 1–200 letters, numbers, underscores or hyphens",
         ));
     }
     if item.renderer != Renderer::External {
         return Err(ApiError::bad(
-            "headless components must use the external renderer",
+            "headless component types must use the external renderer",
         ));
     }
-    validate_component(&item)?;
+    validate_component_type(&item)?;
     state
         .db
         .run(move |db| {
-            check_accepted_types(db, SchemaChange::Component(&item))?;
+            check_accepted_types(db, SchemaChange::ComponentType(&item))?;
             let existing: Option<String> = db
-                .exec_first("SELECT data FROM components WHERE id=?", (&id,))
+                .exec_first("SELECT data FROM component_types WHERE id=?", (&id,))
                 .map_err(db_error)?;
             let status = if let Some(raw) = existing {
-                let previous: Component = parse(&raw)?;
+                let previous: ComponentType = parse(&raw)?;
                 if previous.renderer != Renderer::External {
                     return Err(ApiError::conflict(
-                        "cannot replace a CMS-rendered component",
+                        "cannot replace a CMS-rendered component type",
                     ));
                 }
-                validate_schema_change(db, SchemaChange::Component(&item))?;
+                validate_schema_change(db, SchemaChange::ComponentType(&item))?;
                 db.exec_drop(
-                    "UPDATE components SET data=? WHERE id=?",
+                    "UPDATE component_types SET data=? WHERE id=?",
                     (json(&item)?, &id),
                 )
                 .map_err(db_error)?;
                 StatusCode::OK
             } else {
                 db.exec_drop(
-                    "INSERT INTO components(id,data) VALUES(?,?)",
+                    "INSERT INTO component_types(id,data) VALUES(?,?)",
                     (&id, json(&item)?),
                 )
                 .map_err(db_error)?;

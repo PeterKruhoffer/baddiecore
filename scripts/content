@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run the content CLI inside the CMS container against a host directory, so templates and
-# components can be pulled into Git without a local Rust toolchain.
+# component types can be pulled into Git without a local Rust toolchain.
 #   scripts/content status
 #   scripts/content pull [--force]
 #   scripts/content push [--force] [--dry-run]

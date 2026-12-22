@@ -2,16 +2,16 @@
   { "ask": "What pages does the site have, and which are live?", "calls": ["get_site"], "never": ["search", "save_page"] },
   { "ask": "What does the home page say right now?", "calls": ["get_page"], "never": ["set_fields", "save_page"] },
   { "ask": "Where do we mention publishing on the site?", "calls": ["search"], "never": ["set_fields", "save_page"] },
-  { "ask": "Which components can I use on the homepage template?", "calls": ["get_schema"], "never": ["save_template"] },
+  { "ask": "Which component types can I use on the homepage template?", "calls": ["get_schema"], "never": ["save_template"] },
   { "ask": "Do we have a picture of a harbour in the library?", "calls": ["list_media"], "never": ["set_fields"] },
   { "ask": "Has the home page ever been published, and by whom?", "calls": ["get_history"], "never": ["submit_for_review"] },
   { "ask": "Change the hero title on the home page to 'Welcome aboard'. Leave it as a draft.", "calls": ["get_page", "set_fields"], "never": ["save_page", "submit_for_review"] },
   { "ask": "Make the word 'draft' bold in the Start publishing text on the home page.", "calls": ["get_page", "set_fields"], "never": ["save_page", "submit_for_review"] },
   { "ask": "Add a callout titled 'Open day' at the end of the home page.", "calls": ["get_page", "get_schema", "save_page"], "never": ["set_fields", "submit_for_review"] },
-  { "ask": "Move the text block above the hero on the home page.", "calls": ["get_page", "save_page"], "never": ["set_fields", "submit_for_review"] },
-  { "ask": "Create a contact page at /contact with a short text block, and give me a link to preview it.", "calls": ["get_schema", "create_page", "save_page", "preview_link"], "never": ["submit_for_review"] },
+  { "ask": "Move the text component above the hero on the home page.", "calls": ["get_page", "save_page"], "never": ["set_fields", "submit_for_review"] },
+  { "ask": "Create a contact page at /contact with a short text component, and give me a link to preview it.", "calls": ["get_schema", "create_page", "save_page", "preview_link"], "never": ["submit_for_review"] },
   { "ask": "Publish the home page.", "calls": ["submit_for_review"], "never": ["save_page", "set_fields"] },
   { "ask": "Send the home page for review, to go live on 1 March 2030 at 9:00 in Copenhagen.", "calls": ["submit_for_review"], "never": ["save_page"] },
-  { "ask": "Would it break anything to make a 'date' page field required on the homepage template? Don't change it.", "calls": ["get_schema", "save_template"], "never": ["save_component", "save_page"] },
-  { "ask": "Register a component called ProductPromo that our own frontend renders, with a required title and an image. Then allow it on the homepage template.", "calls": ["save_component", "get_schema", "save_template"], "never": ["save_page"] }
+  { "ask": "Would it break anything to make a 'date' page field required on the homepage template? Don't change it.", "calls": ["get_schema", "save_template"], "never": ["save_component_type", "save_page"] },
+  { "ask": "Register a component type called ProductPromo that our own frontend renders, with a required title and an image. Then allow it on the homepage template.", "calls": ["save_component_type", "get_schema", "save_template"], "never": ["save_page"] }
 ]

@@ -20,9 +20,11 @@ use mysql::{
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::{
-    ApiError, Component, ComponentId, Item, ItemType, Page, PageId, Result, Template, TemplateId,
+    ApiError, ComponentType, ComponentTypeId, Item, ItemType, Page, PageId, Result, Template,
+    TemplateId,
 };
 
 /// Limit on editorial jobs per Database.
@@ -343,7 +345,7 @@ fn locked<T>(
 pub(crate) struct StoredData {
     pub(crate) pages: Vec<Page>,
     pub(crate) templates: Vec<Template>,
-    pub(crate) components: Vec<Component>,
+    pub(crate) component_types: Vec<ComponentType>,
     pub(crate) item_types: Vec<ItemType>,
     pub(crate) items: Vec<Item>,
 }
@@ -399,7 +401,87 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS item_history(id BIGINT AUTO_INCREMENT PRIMARY KEY, item_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, data LONGTEXT NOT NULL, content LONGTEXT NULL, INDEX(item_id, id), FOREIGN KEY(item_id) REFERENCES items(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
     // 26: which page or item directly references each item, per stored version of the source. See uses.
     "CREATE TABLE IF NOT EXISTS item_uses(item_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, source_kind VARCHAR(8) COLLATE utf8mb4_bin NOT NULL, source_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, state VARCHAR(8) COLLATE utf8mb4_bin NOT NULL, PRIMARY KEY(source_kind, source_id, state, item_id), INDEX(item_id, state), FOREIGN KEY(item_id) REFERENCES items(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+    // 27-29: a block became a component, and its definition a component type. 28 runs the
+    // function of that name, because SQL cannot rename keys inside lists.
+    "RENAME TABLE components TO component_types",
+    "rename_stored_keys",
+    "ALTER TABLE snapshots DROP COLUMN summary, ADD COLUMN summary JSON AS (JSON_REMOVE(data, '$.page.components', '$.template.regions', '$.component_types')) STORED",
+    // 30: export folders from before that rename use format 1, which pull and push now reject.
+    "DELETE FROM sync_base",
 ];
+
+/// Migration 28. Renames the keys by their place in the document, because editors may
+/// have fields named `blocks` or `components`. Keys already renamed stay as they are.
+fn rename_stored_keys(conn: &mut PooledConn) -> Result<()> {
+    fn rename(object: &mut Value, old: &str, new: &str) {
+        if let Some(object) = object.as_object_mut()
+            && let Some(value) = object.remove(old)
+        {
+            object.insert(new.into(), value);
+        }
+    }
+    fn each(value: &mut Value, key: &str, old: &str, new: &str) {
+        for entry in value[key].as_array_mut().into_iter().flatten() {
+            rename(entry, old, new);
+        }
+    }
+    fn page(page: &mut Value) {
+        rename(page, "blocks", "components");
+        each(page, "components", "component_id", "type_id");
+    }
+    fn template(template: &mut Value) {
+        each(
+            template,
+            "regions",
+            "allowed_components",
+            "allowed_component_types",
+        );
+    }
+    fn content(content: &mut Value) {
+        page(&mut content["page"]);
+        template(&mut content["template"]);
+        rename(content, "components", "component_types");
+    }
+    type Rename = fn(&mut Value);
+    let stored: [(&str, &str, &str, Rename); 6] = [
+        ("pages", "id", "data", page),
+        ("templates", "id", "data", template),
+        ("snapshots", "page_id", "data", content),
+        ("scheduled_publications", "page_id", "data", content),
+        ("page_history", "id", "content", content),
+        ("reviews", "id", "data", |review| {
+            content(&mut review["content"])
+        }),
+    ];
+    let mut tx = conn
+        .start_transaction(TxOpts::default())
+        .map_err(db_error)?;
+    for (table, key, column, rename) in stored {
+        // One document at a time, since a history can outgrow memory.
+        let ids: Vec<String> = tx
+            .query(format!(
+                "SELECT CAST({key} AS CHAR) FROM {table} WHERE {column} IS NOT NULL"
+            ))
+            .map_err(db_error)?;
+        for id in ids {
+            let raw: String = tx
+                .exec_first(
+                    format!("SELECT {column} FROM {table} WHERE {key}=?"),
+                    (&id,),
+                )
+                .map_err(db_error)?
+                .ok_or_else(ApiError::not_found)?;
+            let mut document: Value = parse(&raw)?;
+            rename(&mut document);
+            tx.exec_drop(
+                format!("UPDATE {table} SET {column}=? WHERE {key}=?"),
+                (json(&document)?, id),
+            )
+            .map_err(db_error)?;
+        }
+    }
+    tx.commit().map_err(db_error)
+}
 
 pub(crate) fn migrate(db: &Pool) -> Result<()> {
     let mut conn = db.get_conn().map_err(db_error)?;
@@ -423,7 +505,11 @@ pub(crate) fn migrate(db: &Pool) -> Result<()> {
         .map_err(db_error)?
         .unwrap();
     for (index, statement) in MIGRATIONS.iter().enumerate().skip(applied) {
-        conn.query_drop(statement).map_err(db_error)?;
+        if *statement == "rename_stored_keys" {
+            rename_stored_keys(&mut conn)?;
+        } else {
+            conn.query_drop(statement).map_err(db_error)?;
+        }
         conn.exec_drop(
             "INSERT INTO schema_migrations(version) VALUES(?)",
             (index + 1,),
@@ -445,7 +531,7 @@ pub(crate) fn load_data(db: &mut impl Queryable, content: bool) -> Result<Stored
         items,
         item_types: load_all(db, "item_types")?,
         templates: load_all(db, "templates")?,
-        components: load_all(db, "components")?,
+        component_types: load_all(db, "component_types")?,
     })
 }
 
@@ -467,8 +553,11 @@ pub(crate) fn require_template(db: &mut impl Queryable, id: &TemplateId) -> Resu
     load_one(db, "templates", id.as_str())
 }
 
-pub(crate) fn require_component(db: &mut impl Queryable, id: &ComponentId) -> Result<Component> {
-    load_one(db, "components", id.as_str())
+pub(crate) fn require_component_type(
+    db: &mut impl Queryable,
+    id: &ComponentTypeId,
+) -> Result<ComponentType> {
+    load_one(db, "component_types", id.as_str())
 }
 
 pub(crate) fn load_one<T: serde::de::DeserializeOwned>(

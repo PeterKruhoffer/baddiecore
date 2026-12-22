@@ -17,20 +17,20 @@ const richText = (text) =>
     content: [{ type: "paragraph", content: [{ type: "text", text }] }],
   });
 const image = { id: "sample-image", filename: "sample.png", alt: "Sample image" };
-const block = (component_id, fields) => ({ id: component_id, component_id, region: "main", fields });
+const component = (type_id, fields) => ({ id: type_id, type_id, region: "main", fields });
 const content = {
   page: {
     id: "sample",
     title: "Sample",
     slug: "/",
-    blocks: [
-      block("hero", { title: "Hero title", body: richText("Hero body"), image: image.id }),
-      block("text", { title: "Text title", body: richText("Text body") }),
-      block("teachers", { teachers: ["mette"] }),
+    components: [
+      component("hero", { title: "Hero title", body: richText("Hero body"), image: image.id }),
+      component("text", { title: "Text title", body: richText("Text body") }),
+      component("teachers", { teachers: ["mette"] }),
     ],
   },
   template: { id: "sample", regions: [{ name: "main" }] },
-  components: [],
+  component_types: [],
   media: [image],
   links: [],
   items: [

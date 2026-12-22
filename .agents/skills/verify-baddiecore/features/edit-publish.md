@@ -4,7 +4,7 @@ An admin opens a page in the editor at `/admin`, changes a field, sees the previ
 
 ## Sub-features
 
-- `edit-field` changes a block field and updates the preview.
+- `edit-field` changes a component field and updates the preview.
 - `publish-now` saves the draft and publishes it from the Publish dialog.
 - `public-render` serves the published snapshot at the page's public path.
 - `draft-private` keeps unpublished draft edits off the public site.

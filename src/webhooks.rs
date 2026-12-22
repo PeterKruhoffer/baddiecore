@@ -115,10 +115,10 @@ impl Webhooks {
 /// changed: the published slug and aliases before and after, sorted.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Event {
-    /// `page.published`, `page.unpublished`, `block.unpublished`,
+    /// `page.published`, `page.unpublished`, `component.unpublished`,
     /// `item.published` or `item.unpublished`.
     pub event: String,
-    /// Set on page and block events.
+    /// Set on page and component events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_id: Option<PageId>,
     /// Set on item events.
@@ -130,7 +130,7 @@ pub struct Event {
     pub slug: Option<String>,
     pub paths: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub block_id: Option<String>,
+    pub component_id: Option<String>,
 }
 
 impl Event {
@@ -145,7 +145,7 @@ impl Event {
             revision: None,
             slug: None,
             paths,
-            block_id: None,
+            component_id: None,
         }
     }
 
@@ -161,7 +161,7 @@ impl Event {
             revision: None,
             slug: None,
             paths,
-            block_id: None,
+            component_id: None,
         }
     }
 }
