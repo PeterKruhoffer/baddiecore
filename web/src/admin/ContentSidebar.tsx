@@ -34,7 +34,7 @@ const styles = stylex.create({
     borderWidth: 1,
     borderStyle: "solid",
     borderColor: "var(--line)",
-    borderRadius: 8,
+    borderRadius: "var(--radius)",
     outlineColor: "var(--accent)",
     outlineOffset: 2,
   },
@@ -60,7 +60,7 @@ const styles = stylex.create({
   button: {
     font: "inherit",
     borderWidth: 0,
-    borderRadius: 8,
+    borderRadius: "var(--radius)",
     padding: "8px",
     width: "100%",
     minWidth: 0,

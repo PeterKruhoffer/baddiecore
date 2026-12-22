@@ -17,7 +17,7 @@ const styles = stylex.create({
     borderWidth: 1,
     borderStyle: "solid",
     borderColor: "var(--line)",
-    borderRadius: 8,
+    borderRadius: "var(--radius)",
     padding: 12,
     marginBottom: 14,
   },

@@ -28,7 +28,7 @@ const styles = stylex.create({
     borderRadius: 7,
     marginTop: 12,
   },
-  hero: { backgroundColor: "#f0eaf9", paddingBlock: 100 },
+  hero: { backgroundColor: "var(--site-tint)", paddingBlock: 100 },
   text: { maxWidth: 850, margin: "auto" },
   callout: {
     margin: 35,

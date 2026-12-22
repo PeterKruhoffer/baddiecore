@@ -23,8 +23,8 @@ const styles = stylex.create({
     borderWidth: 1,
     borderStyle: "solid",
     borderColor: "var(--line)",
-    borderRadius: 14,
-    backgroundColor: "#fff",
+    borderRadius: "var(--radius-lg)",
+    backgroundColor: "var(--paper)",
   },
   row: {
     display: "grid",
@@ -50,7 +50,12 @@ const styles = stylex.create({
     fontSize: 12,
     overflowWrap: "anywhere",
   },
-  failed: { color: "#92352f", backgroundColor: "#fff2ec", borderRadius: 8, padding: "8px 12px" },
+  failed: {
+    color: "var(--error-ink)",
+    backgroundColor: "var(--error-wash)",
+    borderRadius: "var(--radius)",
+    padding: "8px 12px",
+  },
 });
 
 function outcome(d: WebhookDelivery) {

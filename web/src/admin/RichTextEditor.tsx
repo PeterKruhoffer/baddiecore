@@ -15,11 +15,11 @@ import { ErrorAlert } from "./ErrorAlert";
 
 const styles = stylex.create({
   frame: {
-    backgroundColor: "#fff",
+    backgroundColor: "var(--paper)",
     borderWidth: 1,
     borderStyle: "solid",
     borderColor: "var(--line)",
-    borderRadius: 8,
+    borderRadius: "var(--radius)",
     position: "relative",
   },
   toolbar: {
@@ -82,7 +82,7 @@ const styles = stylex.create({
     width: 340,
     maxWidth: "100%",
     padding: 16,
-    backgroundColor: "#fff",
+    backgroundColor: "var(--paper)",
     borderWidth: 1,
     borderStyle: "solid",
     borderColor: "var(--line)",

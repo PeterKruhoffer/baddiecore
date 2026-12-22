@@ -7,7 +7,7 @@ import { ErrorAlert } from "./ErrorAlert";
 
 const styles = stylex.create({
   form: { maxWidth: 540 },
-  status: { color: "#166534" },
+  status: { color: "var(--live-ink)" },
 });
 
 export function AccountEditor(p: { id: string; isAdmin: boolean; passwords: boolean }) {

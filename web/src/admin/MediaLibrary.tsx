@@ -41,7 +41,7 @@ const styles = stylex.create({
     aspectRatio: "4 / 3",
     objectFit: "contain",
     backgroundColor: "var(--surface)",
-    borderRadius: 8,
+    borderRadius: "var(--radius)",
     display: "block",
   },
   name: { fontSize: 13, fontWeight: 600, overflowWrap: "anywhere" },

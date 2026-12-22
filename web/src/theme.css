@@ -1,0 +1,261 @@
+/* The admin's look: near-black, bone and hot pink, dark or light by the device's setting.
+   desk.css and the StyleX files read these tokens. --cut marks where you are: the selected
+   item, open tab, focus ring and logo. */
+html {
+  --site-tint: #f1ece6;
+  --site-accent: #b3005e;
+  --accent: var(--site-accent);
+}
+:is(#desk, #sign-in) {
+  color-scheme: dark;
+  --canvas: #151313;
+  --paper: #1e1b1b;
+  --surface: #191616;
+  --surface-editor: #151313;
+  --field: #0c0b0b;
+  --ink: #ece5dc;
+  --muted: #b8ada4;
+  --line: #3b3535;
+  --field-line: #8a7e78;
+  --accent: #f4eee6;
+  --accent-strong: #f4eee6;
+  --wash: #2d2727;
+  --tint: #544a4a;
+  --fill: #f4eee6;
+  --on-fill: #110f0f;
+  --notice-ink: #ebe2d8;
+  --on-mark: #110f0f;
+  --rail: #0c0b0b;
+  --rail-ink: #ece4db;
+  --rail-muted: #aca199;
+  --rail-line: #3b3535;
+  --rail-field: #151313;
+  --rail-field-line: #8a7e78;
+  --rail-hover: #211d1d;
+  --rail-on-ink: #fff;
+  --row-hover: #221e1e;
+  --hover-brightness: 1.12;
+  --hover-ring: #f4eee640;
+  --count: #2d2727;
+  --count-on: #f4eee6;
+  --agenda: #1e1b1b;
+  --agenda-line: #3b3535;
+  --error-wash: #351c10;
+  --error-edge: #7a4426;
+  --error-line: #ff9a62;
+  --error-ink: #ffb68d;
+  --danger: #ffa67a;
+  --warn-wash: #352a0c;
+  --warn-ink: #ffd36e;
+  --live-wash: #10301f;
+  --live-ink: #83e5ab;
+  --info-wash: #12293b;
+  --info-ink: #93cdfb;
+  --quiet-wash: #393333;
+  --quiet-ink: #e0d7ce;
+  --review-wash: #f4eee6;
+  --review-ink: #110f0f;
+  --dot-review: #f4eee6;
+  --dot-draft: #ffd36e;
+  --shadow-card: none;
+  --shadow-dialog: 0 0 0 1px #544a4a, 0 30px 90px #000;
+  --fill-shadow: none;
+  --scrim: #000000b8;
+  --radius: 0px;
+  --radius-button: 0px;
+  --radius-sm: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-pill: 0px;
+  --cut: #ff5c9e;
+  --focus: var(--cut);
+  --mark: var(--cut);
+  --rail-on: #34131f;
+}
+@media (prefers-color-scheme: light) {
+  :is(#desk, #sign-in) {
+    color-scheme: light;
+    --canvas: #f3efe9;
+    --paper: #fffdfa;
+    --surface: #f7f3ed;
+    --surface-editor: #ebe5dc;
+    --field: #fffdfa;
+    --ink: #171313;
+    --muted: #5f5650;
+    --line: #d6cdc2;
+    --field-line: #7d7269;
+    --accent: #171313;
+    --accent-strong: #171313;
+    --wash: #ece5db;
+    --tint: #c9beb1;
+    --fill: #171313;
+    --on-fill: #fffdfa;
+    --notice-ink: #2b2421;
+    --on-mark: #fffdfa;
+    --rail: #e5ddd2;
+    --rail-ink: #231d1a;
+    --rail-muted: #564c46;
+    --rail-line: #c3b8aa;
+    --rail-field: #fffdfa;
+    --rail-field-line: #7d7269;
+    --rail-hover: #d8cec1;
+    --rail-on-ink: #171313;
+    --row-hover: #f5f0e9;
+    --hover-brightness: 0.97;
+    --hover-ring: #8f837a;
+    --count: #e6dfd5;
+    --count-on: #171313;
+    --agenda: #fffdfa;
+    --agenda-line: #d6cdc2;
+    --error-wash: #ffe3d6;
+    --error-edge: #efb79d;
+    --error-line: #c2410c;
+    --error-ink: #8a2c08;
+    --danger: #98330b;
+    --warn-wash: #ffe9ad;
+    --warn-ink: #6b4000;
+    --live-wash: #cdeed9;
+    --live-ink: #0b5230;
+    --info-wash: #d3e8fa;
+    --info-ink: #0c4672;
+    --quiet-wash: #e2dad0;
+    --quiet-ink: #463d38;
+    --review-wash: #171313;
+    --review-ink: #fffdfa;
+    --dot-review: #171313;
+    --dot-draft: #d18a00;
+    --shadow-dialog: 0 0 0 1px #171313, 0 30px 90px #17131359;
+    --scrim: #17131399;
+    --cut: #d4006f;
+    --rail-on: #ffd3e3;
+  }
+}
+html :is(#desk, #sign-in) svg {
+  stroke-width: 2;
+  stroke-linecap: butt;
+  stroke-linejoin: miter;
+}
+html #desk :is(.work-head h1, #canvas > section > header h1) {
+  font-weight: 850;
+  letter-spacing: -0.055em;
+}
+html #desk .work-grid h2 {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+html #desk .work-grid h2 small {
+  text-transform: none;
+}
+html #desk .work-grid h2 i {
+  border-radius: 0;
+  transform: skew(-14deg);
+}
+html #workspace-navigation button[aria-current="page"],
+html #canvas [aria-label="Submissions"] button[aria-pressed="true"],
+html #canvas [data-block-id] button[aria-expanded="true"] {
+  box-shadow: inset 4px 0 0 var(--cut);
+}
+html #canvas .task-tabs button[aria-pressed="true"] {
+  border-bottom: 3px solid var(--cut);
+  padding-bottom: 13px;
+}
+html #canvas .task-tabs [aria-pressed="true"] span {
+  color: var(--on-fill);
+}
+html .wordmark svg {
+  color: var(--mark);
+}
+html #workspace-navigation b {
+  background: var(--ink);
+  border-radius: 0;
+}
+
+/* ---------- Focus, statuses and the edited page ---------- */
+html #workspace-navigation :is(button, a, input):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+html #canvas button:focus-visible {
+  outline-offset: 2px;
+}
+html #canvas :is(.task, .recent button):focus-visible {
+  outline-offset: -3px;
+}
+html :is(#desk, #sign-in) :is(input, textarea)::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+/* Each status has its own color and its own mark, so it reads without color too. */
+html #canvas span[data-status] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+html #canvas span[data-status]::before {
+  content: "";
+  flex: none;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid;
+}
+html #canvas span[data-status="published"]::before,
+html #canvas span[data-status="approved"]::before {
+  background: currentColor;
+}
+html #canvas span:is([data-status="draft"], [data-status="newer"])::before {
+  background: linear-gradient(90deg, currentColor 50%, #0000 0);
+}
+html #canvas span[data-status="unpublished"]::before {
+  height: 2px;
+  border: 0;
+  border-radius: 0;
+  background: currentColor;
+}
+html #canvas span:is([data-status="scheduled"], [data-status="submitted"])::before {
+  border-radius: 0;
+  transform: rotate(45deg) scale(0.85);
+}
+html #canvas span[data-status="submitted"]::before {
+  background: currentColor;
+}
+html #canvas span:is([data-status="failed"], [data-status="changes_requested"])::before {
+  border-radius: 0;
+  background: currentColor;
+}
+html #canvas span[data-status="never"] {
+  background: transparent;
+  color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--field-line);
+}
+html #canvas span[data-status="unpublished"] {
+  background: var(--quiet-wash);
+  color: var(--quiet-ink);
+}
+html #canvas span[data-status="scheduled"] {
+  background: var(--info-wash);
+  color: var(--info-ink);
+}
+html #canvas span[data-status="submitted"] {
+  background: var(--review-wash);
+  color: var(--review-ink);
+}
+html #canvas span[data-status="failed"] {
+  background: var(--error-wash);
+  color: var(--error-ink);
+}
+/* The page being edited keeps the site's own paper and ink, whatever the admin looks like. */
+html #canvas [data-site] {
+  color-scheme: light;
+  background: #fff;
+  color: #182235;
+  --accent: var(--site-accent);
+  --fill: var(--site-accent);
+  --on-fill: #fff;
+  --fill-shadow: none;
+  --focus: var(--site-accent);
+}

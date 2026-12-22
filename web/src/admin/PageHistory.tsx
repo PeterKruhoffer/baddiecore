@@ -7,7 +7,12 @@ import { BlockRenderer, blocksInTemplateOrder } from "../components/Renderer";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 const styles = stylex.create({
-  panel: { backgroundColor: "#fff", padding: 14, borderRadius: 8, marginTop: 20 },
+  panel: {
+    backgroundColor: "var(--paper)",
+    padding: 14,
+    borderRadius: "var(--radius)",
+    marginTop: 20,
+  },
   summary: { cursor: "pointer", fontWeight: 600 },
   list: { listStyle: "none", padding: 0, margin: "12px 0 0", display: "grid", gap: 10 },
   entry: { fontSize: 13, lineHeight: 1.5, display: "grid", gap: 4 },
@@ -135,7 +140,7 @@ export function PageHistory(p: Props) {
                 Revision {v().entry.revision} at <code>{v().content.page.slug}</code>, published by{" "}
                 {v().entry.by} {formatTime(v().entry.at)}
               </p>
-              <div {...stylex.attrs(styles.preview)}>
+              <div {...stylex.attrs(styles.preview)} data-site="">
                 <For
                   each={blocksInTemplateOrder(
                     v().content.page.blocks,

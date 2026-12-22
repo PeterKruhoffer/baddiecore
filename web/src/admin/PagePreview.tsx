@@ -30,8 +30,8 @@ const styles = stylex.create({
     margin: 0,
     padding: "4px 8px",
     fontSize: 12,
-    backgroundColor: "#fef3c7",
-    color: "#92400e",
+    backgroundColor: "var(--warn-wash)",
+    color: "var(--warn-ink)",
   },
 });
 
@@ -52,6 +52,7 @@ export function PagePreview(p: {
     >
       <div
         {...stylex.attrs(styles.canvas)}
+        data-site=""
         style={{ width: "var(--preview-width)", "container-type": "inline-size" }}
         onClick={(e) => {
           if ((e.target as HTMLElement).closest("a")) e.preventDefault();

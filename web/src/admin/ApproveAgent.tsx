@@ -32,7 +32,7 @@ const styles = stylex.create({
     borderWidth: 1,
     borderStyle: "solid",
     borderColor: "var(--line)",
-    borderRadius: 8,
+    borderRadius: "var(--radius)",
     fontSize: 13,
     lineHeight: 1.5,
     cursor: "pointer",

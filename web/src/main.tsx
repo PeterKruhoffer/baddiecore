@@ -1,5 +1,6 @@
 import { render } from "@solidjs/web";
 import "./styles.css";
+import "./theme.css";
 import { AdminApp } from "./admin/AdminApp";
 import { ApproveAgent } from "./admin/ApproveAgent";
 import { PublicPage } from "./PublicPage";

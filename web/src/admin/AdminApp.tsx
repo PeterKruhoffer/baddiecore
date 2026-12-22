@@ -34,14 +34,14 @@ const styles = stylex.create({
     height: "100vh",
   },
   topbar: {
-    color: "#fff",
+    color: "var(--rail-on-ink)",
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 16,
   },
   role: {
-    color: "#eceaf6",
+    color: "var(--rail-ink)",
     fontSize: 13,
     textTransform: "capitalize",
     display: "flex",
@@ -94,9 +94,9 @@ const styles = stylex.create({
     borderWidth: 1,
     borderStyle: "solid",
     borderColor: "var(--line)",
-    borderRadius: 8,
+    borderRadius: "var(--radius)",
     overflow: "hidden",
-    backgroundColor: "#fff",
+    backgroundColor: "var(--paper)",
   },
   tableHead: {
     fontSize: 11,
@@ -142,13 +142,13 @@ const styles = stylex.create({
   preview: { fontFamily: "monospace", color: "var(--accent)", overflowWrap: "anywhere" },
   pill: {
     fontSize: 12,
-    backgroundColor: "#fef3c7",
-    color: "#92400e",
+    backgroundColor: "var(--warn-wash)",
+    color: "var(--warn-ink)",
     maxWidth: "100%",
     padding: "4px 8px",
-    borderRadius: 20,
+    borderRadius: "var(--radius-pill)",
   },
-  live: { backgroundColor: "#dcfce7", color: "#166534" },
+  live: { backgroundColor: "var(--live-wash)", color: "var(--live-ink)" },
   scheduled: { backgroundColor: "var(--wash)", color: "var(--accent)" },
   statusCell: { display: "flex", flexWrap: "wrap", gap: 6 },
   footer: {
@@ -866,6 +866,15 @@ function PageTreeRows(p: {
                   styles.pill,
                   page().published_revision === page().revision && styles.live,
                 )}
+                data-status={
+                  page().published_revision === null
+                    ? p.previouslyPublished.includes(page().id)
+                      ? "unpublished"
+                      : "never"
+                    : page().published_revision === page().revision
+                      ? "published"
+                      : "draft"
+                }
               >
                 {page().published_revision === null
                   ? p.previouslyPublished.includes(page().id)
@@ -877,7 +886,10 @@ function PageTreeRows(p: {
               </span>
               <Show when={p.schedules.find((s) => s.page_id === page().id)}>
                 {(schedule) => (
-                  <span {...stylex.attrs(styles.pill, styles.scheduled)}>
+                  <span
+                    {...stylex.attrs(styles.pill, styles.scheduled)}
+                    data-status={schedule().error ? "failed" : "scheduled"}
+                  >
                     {schedule().error
                       ? "Schedule failed"
                       : `Scheduled ${formatTime(schedule().publish_at)}`}

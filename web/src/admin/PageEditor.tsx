@@ -35,7 +35,7 @@ const styles = stylex.create({
   },
   head: {
     minHeight: 83,
-    backgroundColor: "#fff",
+    backgroundColor: "var(--paper)",
     borderBottomWidth: 1,
     borderBottomStyle: "solid",
     borderBottomColor: "var(--line)",
@@ -95,23 +95,28 @@ const styles = stylex.create({
   blockMain: { flex: 1, textAlign: "left" },
   block: {
     margin: "10px 0",
-    backgroundColor: "#fff",
+    backgroundColor: "var(--paper)",
     borderWidth: 1,
     borderStyle: "solid",
     borderColor: "var(--line)",
-    borderRadius: 8,
+    borderRadius: "var(--radius)",
     overflow: "hidden",
   },
   selectedBlock: { borderColor: "var(--accent)" },
   fields: { padding: "4px 16px 14px" },
-  settings: { backgroundColor: "#fff", padding: 14, borderRadius: 8, marginBottom: 20 },
+  settings: {
+    backgroundColor: "var(--paper)",
+    padding: 14,
+    borderRadius: "var(--radius)",
+    marginBottom: 20,
+  },
   summary: { cursor: "pointer", fontWeight: 600 },
   tabs: {
     display: "flex",
     flexWrap: "wrap",
     alignItems: "center",
     gap: 6,
-    backgroundColor: "#fff",
+    backgroundColor: "var(--paper)",
     padding: "8px 20px",
   },
   footer: {
@@ -120,7 +125,7 @@ const styles = stylex.create({
     flexWrap: "wrap",
     gap: 12,
     padding: "12px 20px",
-    backgroundColor: "#fff",
+    backgroundColor: "var(--paper)",
     fontSize: 12,
     color: "var(--muted)",
     borderTopWidth: 1,
@@ -429,7 +434,18 @@ export function PageEditor(p: Props) {
           <code {...stylex.attrs(styles.slug)}>{draft().slug}</code>
         </div>
         <div {...stylex.attrs(styles.actions)}>
-          <span {...stylex.attrs(common.badge, draft().published_revision !== null && common.live)}>
+          <span
+            {...stylex.attrs(common.badge, draft().published_revision !== null && common.live)}
+            data-status={
+              draft().published_revision !== null
+                ? draft().published_revision === draft().revision
+                  ? "published"
+                  : "newer"
+                : p.previouslyPublished
+                  ? "unpublished"
+                  : "never"
+            }
+          >
             {draft().published_revision === null
               ? p.previouslyPublished
                 ? "Unpublished"
@@ -439,7 +455,7 @@ export function PageEditor(p: Props) {
                 : "Published · Newer draft"}
           </span>
           <Show when={dirty()}>
-            <span {...stylex.attrs(common.badge)} role="status">
+            <span {...stylex.attrs(common.badge)} role="status" data-status="unsaved">
               Unsaved changes
             </span>
           </Show>

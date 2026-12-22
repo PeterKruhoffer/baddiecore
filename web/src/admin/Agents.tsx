@@ -19,7 +19,7 @@ const styles = stylex.create({
     fontSize: 12,
     lineHeight: 1.6,
     padding: "9px 12px",
-    borderRadius: 8,
+    borderRadius: "var(--radius)",
     backgroundColor: "var(--wash)",
     overflowWrap: "anywhere",
     whiteSpace: "pre-wrap",

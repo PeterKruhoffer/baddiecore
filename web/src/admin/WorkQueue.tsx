@@ -155,7 +155,7 @@ export function WorkQueue(p: {
           </Show>
           <Show when={show("Reviews") && waiting().length}>
             <h2>
-              <i class="violet" />
+              <i class="review" />
               Waiting for review <small>{waiting().length}</small>
             </h2>
             <div class="task-list">

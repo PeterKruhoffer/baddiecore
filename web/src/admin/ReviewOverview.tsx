@@ -172,6 +172,7 @@ export function ReviewOverview(p: {
                   ·{" "}
                   <span
                     {...stylex.attrs(common.badge, review.status === "approved" && common.live)}
+                    data-status={review.status}
                   >
                     {review.status === "submitted"
                       ? "In review"
@@ -194,6 +195,7 @@ export function ReviewOverview(p: {
                     <h3>Submitted preview</h3>
                     <div
                       {...stylex.attrs(styles.preview)}
+                      data-site=""
                       onClick={(e) => {
                         if ((e.target as HTMLElement).closest("a")) e.preventDefault();
                       }}
