@@ -21,6 +21,6 @@ for (const [name, value] of Object.entries(previewHeaders(cmsUrl))) Astro.respon
   </head>
   <body>
     <BaddieBridge cmsOrigin={cmsUrl} />
-    <main><Blocks content={content} /></main>
+    <main><Blocks content={content} cmsUrl={cmsUrl} /></main>
   </body>
 </html>

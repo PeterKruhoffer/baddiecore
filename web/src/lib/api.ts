@@ -31,6 +31,9 @@ async function failure(response: Response) {
   try {
     message = (await response.json()).error || message;
   } catch {}
+  if (message === "stale revision")
+    message =
+      "Not saved: someone else saved a newer version after you opened this. Copy any text you want to keep, then reload your browser to continue from their version.";
   return new ApiError(message, response.status);
 }
 /** Fetches and records the outcome for diagnostics; throws an ApiError on a non-2xx response. */

@@ -2,7 +2,7 @@ import { createEffect, createSignal, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import { pageFields } from "../lib/fields";
-import type { ComponentDef, Page, PreviewLink } from "../types";
+import type { Block, ComponentDef, Page, PreviewLink } from "../types";
 
 const styles = stylex.create({
   hidden: { display: "none" },
@@ -42,7 +42,7 @@ type Frame = { revision: number; url: string };
  * type and use tools on the page and reports what they did.
  *
  * Each saved revision renders in a second, hidden frame that takes over once it is ready,
- * so the page changes without a flash. It waits while someone is typing on the page.
+ * so the page changes without a flash. It waits while someone types or drags on the page.
  */
 export function AppPreview(p: {
   page: Page;
@@ -52,12 +52,16 @@ export function AppPreview(p: {
   onSelect: (id?: string) => void;
   onEdit: (block: string, field: string, value: string) => void;
   onAction: (action: PageAction) => void;
+  /** A block was dropped before or after another one. */
+  onMove: (block: string, target: string, after: boolean) => void;
+  /** The regions a block may be dropped in. */
+  regionsFor: (block: Block) => string[];
   onPreview: (p: Page) => Promise<PreviewLink>;
   visible: boolean;
 }) {
   /** The shown frame, then the one that is loading, if any. */
   const [frames, setFrames] = createSignal<Frame[]>([]);
-  const [typing, setTyping] = createSignal(false);
+  const [working, setWorking] = createSignal(false);
   const [error, setError] = createSignal("");
   const elements = new Map<Frame, HTMLIFrameElement>();
   let wanted = 0;
@@ -89,6 +93,8 @@ export function AppPreview(p: {
         return {
           id: block.id,
           name: p.components.find((c) => c.id === block.component_id)?.name ?? block.component_id,
+          region: block.region,
+          regions: p.regionsFor(block),
           up: region[0] !== block,
           down: region.at(-1) !== block,
           fields: editableFields(block.id),
@@ -102,7 +108,7 @@ export function AppPreview(p: {
   };
 
   createEffect(
-    () => ({ revision: p.page.revision, ready: !p.dirty && !typing() }),
+    () => ({ revision: p.page.revision, ready: !p.dirty && !working() }),
     ({ revision, ready }) => {
       const shown = untrack(frames)[0];
       if (!ready) {
@@ -136,14 +142,17 @@ export function AppPreview(p: {
           show(frame);
         }
         if (frame !== untrack(frames)[0]) return;
-        const known = untrack(() => p.page.blocks.some((b) => b.id === data.block));
+        const has = (id: unknown) => untrack(() => p.page.blocks.some((b) => b.id === id));
+        const known = has(data.block);
         if (data.type === "scroll" && typeof data.y === "number") scroll = data.y;
-        if (data.type === "editing") setTyping(data.on === true);
+        if (data.type === "editing") setWorking(data.on === true);
         if (data.type === "select" && (known || data.block === undefined)) p.onSelect(data.block);
         if (data.type === "edit" && known && typeof data.value === "string")
           // An app can only change the fields it was told about.
           if (untrack(() => Object.hasOwn(editableFields(data.block), data.field)))
             p.onEdit(data.block, data.field, data.value);
+        if (data.type === "move" && known && has(data.target))
+          p.onMove(data.block, data.target, data.after === true);
         if (data.type === "act" && isAction(data) && (known || data.block === undefined))
           p.onAction(data);
       };

@@ -19,7 +19,7 @@ export default function Preview({ content, cmsUrl }) {
   return (
     <main>
       <BaddieBridge cmsOrigin={cmsUrl} />
-      <Blocks content={content} />
+      <Blocks content={content} cmsUrl={cmsUrl} />
     </main>
   );
 }

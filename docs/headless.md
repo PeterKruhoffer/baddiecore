@@ -73,15 +73,16 @@ The response is the same Content JSON as `/api/headless/content`, built from the
 When `BADDIE_PREVIEW_URL` is set, the page editor opens on your app's own rendering of the draft, and editors work on it directly:
 
 - They click text and type. Rich text gets a small formatting toolbar.
-- They change an image, move, add or remove a block, and open a block's settings from a toolbar on the block. Settings hold the fields that are not text on the page, such as a color choice stored in a select field.
+- They drag a block by its name in the toolbar on the block. A line shows where it lands. It can go to another region when the template allows the component there and the region has room and already shows a block.
+- They change an image, move a block up or down, add or remove one, and open its settings from the same toolbar. Settings hold the fields that are not text on the page, such as a color choice stored in a select field.
 - Every edit saves to the draft by itself, about half a second after the last change. Visitors see nothing until someone publishes. While a required field is empty the draft is not saved, and the editor says which field is missing.
 
-After each save the CMS loads your page again in a hidden frame and swaps it in when it is ready, so your app always does the rendering. It waits while someone is typing. **Form** shows the same draft as fields.
+After each save the CMS loads your page again in a hidden frame and swaps it in when it is ready, so your app always does the rendering. It waits while someone types or drags. **Form** shows the same draft as fields.
 
 Your app needs two things, whatever framework it uses:
 
 1. A **preview route**, such as `/cms-preview`, set as `BADDIE_PREVIEW_URL`. On the server it reads the `token` query parameter, fetches the draft as above, and renders the page with your usual components. Its response must let the CMS frame it, with `Content-Security-Policy: frame-ancestors <CMS origin>`, and stay out of caches. The route keeps the token in its own URL, so it works even when the CMS and your app are on different sites and browsers block cookies in frames.
-2. **Marks on what you render**, and the bridge script started once on the preview route. `data-baddie-block="<block id>"` goes on each block's root element, and `data-baddie-field="<field name>"` on each element that shows a text, textarea, rich-text or media field. The marked element must hold that field and nothing else. For a field of a group item, use `<group>/<index>/<field>`, such as `cards/0/title`. Blocks without marked fields still work; editors change those fields in the block's settings.
+2. **Marks on what you render**, and the bridge script started once on the preview route. The kit's components write the marks for you; see [Show fields with the kit](#show-fields-with-the-kit). To write them yourself, `data-baddie-block="<block id>"` goes on each block's root element, and `data-baddie-field="<field name>"` on each element that shows a text, textarea, rich-text or media field. The marked element must hold that field and nothing else. For a field of a group item, use `<group>/<index>/<field>`, such as `cards/0/title`. Blocks without marked fields still work; editors change those fields in the block's settings.
 
 The bridge is browser JavaScript built on `postMessage`. It talks only to the CMS origin you give it and ignores other windows. It never saves anything: the CMS checks each change and saves it as the signed-in editor. Links and buttons inside the preview are edited instead of followed.
 
@@ -91,8 +92,9 @@ The [`kit`](../kit) folder holds the bridge and thin adapters. Install it into y
 | --- | --- |
 | `@baddiecore/kit/server` | `fetchPreview({cmsUrl, key, token})` returns the draft, or null for an invalid or expired token. `previewHeaders(cmsUrl)` returns the framing and cache headers. Server code only. |
 | `@baddiecore/kit/rich-text` | `richTextHtml(value, {icons})` turns a rich-text field into HTML with all text escaped. |
-| `@baddiecore/kit/react` | `<BaddieBlock block={block}>` and `<BaddieBridge cmsOrigin={cmsUrl} />` for Next.js and TanStack Start. |
-| `@baddiecore/kit/BaddieBlock.astro`, `@baddiecore/kit/BaddieBridge.astro` | The same pair for Astro. |
+| `@baddiecore/kit/fields` | `text`, `richText`, `image`, `items` and `blockAttributes`: plain functions to build your own components with, in any framework. |
+| `@baddiecore/kit/react` | `<BaddieBlock>`, `<BaddieBridge>`, `<Text>`, `<RichText>` and `<Image>` for Next.js and TanStack Start. |
+| `@baddiecore/kit/<name>.astro` | The same five components for Astro, one file each, such as `@baddiecore/kit/Text.astro`. |
 | `@baddiecore/kit/bridge` | `startBridge({cmsOrigin})` for any other framework. Bundle it with your app: it loads the rich-text editor (Tiptap) as a separate file, and only on preview pages. |
 
 Each reference app in [`examples`](../examples) is a preview route plus a `Blocks` component that renders regions in order and wraps each block:
@@ -104,15 +106,80 @@ Each reference app in [`examples`](../examples) is a preview route plus a `Block
 | [TanStack Start](../examples/tanstack-start) | `src/routes/cms-preview.tsx` with a server function | the route's `headers` |
 | [Astro](../examples/astro) | `src/pages/cms-preview.astro`, rendered on demand | `Astro.response.headers` |
 
-Run one with `CMS_URL` and `BADDIE_CONTENT_API_KEY` set, then set `BADDIE_PREVIEW_URL=http://localhost:3000/cms-preview` (or the app's port) on the CMS. Reuse the `Blocks` component on your published routes; the marks do nothing there. If a wrapping `div` breaks your layout, put `data-baddie-block` on the block's own root element instead.
+Run one with `CMS_URL` and `BADDIE_CONTENT_API_KEY` set, then set `BADDIE_PREVIEW_URL=http://localhost:3000/cms-preview` (or the app's port) on the CMS. Reuse the `Blocks` component on your published routes; the marks do nothing there. If a wrapping `div` breaks your layout, spread `blockAttributes(block)` on the block's own root element instead.
+
+## Show fields with the kit
+
+`Text`, `RichText` and `Image` show one field each and let editors change it on the page. They work the same on published pages, where the marks do nothing:
+
+```jsx
+import { BaddieBlock, Image, RichText, Text } from "@baddiecore/kit/react";
+
+function Hero({ block, content, cmsUrl }) {
+  return (
+    <BaddieBlock block={block}>
+      <Text as="h1" className="title" block={block} field="title" />
+      <RichText block={block} field="body" />
+      <Image block={block} field="photo" media={content.media} cmsUrl={cmsUrl} />
+    </BaddieBlock>
+  );
+}
+```
+
+`as` picks the element or component to render, a `span` for `Text` and a `div` for `RichText` by default. Every other prop goes to that element, so `<Text as="a" href="/book" …>` is a link whose label is edited on the page. `Image` takes its alt text from the media library; pass `alt` to replace it. `cmsUrl` is the public address of the CMS, because visitors' browsers load images from there. Pass `RichText` the field's `icons` when it has any.
+
+**An empty field is hidden from visitors and shown to editors**, as its label or as a box to put an image in.
+
+For a group field, `items` turns each item into something you pass on as if it were a block:
+
+```jsx
+import { items } from "@baddiecore/kit/fields";
+
+items(block, "cards").map((card) => (
+  <li key={card.path}>
+    <Text as="h3" block={card} field="title" />
+  </li>
+))
+```
+
+In TypeScript, name your component's fields and a misspelled one, or one that does not hold text, is a type error. A plain `Block` accepts any name.
+
+```tsx
+import type { Block } from "@baddiecore/kit/server";
+
+type Hero = Block<{ title: string; body?: string; photo?: string }, "hero">;
+```
+
+### Build your own components
+
+The components above are thin wrappers around the functions in `@baddiecore/kit/fields`. When they do not fit, or your framework has none, use the functions. Each returns what to show and the `attributes` to spread on the element that shows it:
+
+| Function | Returns |
+| --- | --- |
+| `text(block, field)` | `{value, attributes}` |
+| `richText(block, field, {icons})` | `{html, attributes}`, with all text escaped |
+| `image(block, field, {media, cmsUrl})` | `{src, alt, attributes}`; `src` is undefined while no image is chosen |
+| `items(block, field)` | A group's items, each usable as a `block` above |
+| `blockAttributes(block)` | The attributes for a block's root element, instead of `BaddieBlock`'s `div` |
+
+For example, a picture that uses Next.js image optimization, with the CMS host allowed in `images.remotePatterns`:
+
+```jsx
+import NextImage from "next/image";
+import { image } from "@baddiecore/kit/fields";
+
+function Photo({ block, field, media, cmsUrl }) {
+  const { src, alt, attributes } = image(block, field, { media, cmsUrl });
+  if (!src) return <span {...attributes} />;
+  return <NextImage src={src} alt={alt} width={1200} height={800} {...attributes} />;
+}
+```
+
+Or a heading in Svelte: `<h1 {...title.attributes}>{title.value}</h1>`, with `title` from `text(block, "title")`.
 
 ## Rich text
 
-A rich-text field holds a JSON document, or plain text if it was last saved before the field was rich text. Do not print the value as it is. Pass it to `richTextHtml` from `@baddiecore/kit/rich-text`, which handles both and accepts only site paths and http(s) links:
-
-```jsx
-<div data-baddie-field="body" dangerouslySetInnerHTML={{ __html: richTextHtml(body) }} />
-```
+A rich-text field holds a JSON document, or plain text if it was last saved before the field was rich text. Do not print the value as it is. `RichText` and `richText` above handle both and accept only site paths and http(s) links. For rich text outside a block, such as a page field, call `richTextHtml(value)` from `@baddiecore/kit/rich-text`.
 
 See [rich-text configuration](editing.md#configure-rich-text) for the document format, if you want to render it yourself.
 
@@ -184,6 +251,6 @@ An administrator then opens System → Templates and allows the component in the
 
 ## Limits
 
-The headless API does not provide embedded external renderers or a full SDK; the kit covers fetching drafts and selecting blocks in your app. Listings sort strings by code point, not by language, so Danish titles starting with Æ, Ø or Å sort in code point order (Å before Æ); sort by a number field when order matters. There is one webhook endpoint per installation, with no per-event filtering or manual redelivery; a delivery that exhausts its retries stays failed in the log, so rebuild by hand if one shows there. Published content is not private. The existing `/api/content` endpoint and built-in public site remain unauthenticated. Headless API keys control the integration endpoints, not confidentiality of published pages.
+The headless API does not provide embedded external renderers or a full SDK; the kit covers fetching drafts, and showing and editing blocks in your app. Listings sort strings by code point, not by language, so Danish titles starting with Æ, Ø or Å sort in code point order (Å before Æ); sort by a number field when order matters. There is one webhook endpoint per installation, with no per-event filtering or manual redelivery; a delivery that exhausts its retries stays failed in the log, so rebuild by hand if one shows there. Published content is not private. The existing `/api/content` endpoint and built-in public site remain unauthenticated. Headless API keys control the integration endpoints, not confidentiality of published pages.
 
 Headless consumers receive [route aliases](editing.md#route-aliases) in published Page JSON and must implement redirects on their own frontend host.

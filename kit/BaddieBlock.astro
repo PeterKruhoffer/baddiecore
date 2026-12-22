@@ -1,6 +1,11 @@
 ---
 // Wraps one rendered block so the editor can select it.
+import { blockAttributes } from "./fields.js";
+
+interface Props {
+  block: { id: string };
+}
 const { block } = Astro.props;
 ---
 
-<div data-baddie-block={block.id}><slot /></div>
+<div {...blockAttributes(block)}><slot /></div>

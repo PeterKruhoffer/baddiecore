@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { image, items, richText, text } from "../kit/fields.js";
+
+const block = {
+  id: "intro",
+  fields: {
+    title: "Fish & chips",
+    note: "",
+    body: '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"<b>"}]}]}',
+    blank: '{"type":"doc","content":[{"type":"paragraph"}]}',
+    photo: "m2",
+    gone: "m9",
+    cards: [{ title: "First" }, { title: "Second", note: "" }],
+  },
+};
+const options = {
+  media: [
+    { id: "m1", alt: "One" },
+    { id: "m2", alt: "Two" },
+  ],
+  cmsUrl: "https://cms.example/",
+};
+
+test("a field comes with the name the editor saves it under", () => {
+  assert.deepEqual(text(block, "title"), {
+    value: "Fish & chips",
+    attributes: { "data-baddie-field": "title" },
+  });
+  const second = items(block, "cards")[1];
+  assert.deepEqual(text(second, "title"), {
+    value: "Second",
+    attributes: { "data-baddie-field": "cards/1/title" },
+  });
+  assert.deepEqual(items(block, "missing"), []);
+  assert.equal(richText(block, "body").html, "<p>&lt;b&gt;</p>");
+  assert.deepEqual(image(block, "photo", options), {
+    src: "https://cms.example/media/m2",
+    alt: "Two",
+    attributes: { "data-baddie-field": "photo" },
+  });
+});
+
+test("a field with nothing to show is hidden from visitors", () => {
+  const hidden = (name) => ({ "data-baddie-field": name, hidden: true });
+  assert.deepEqual(text(block, "note"), { value: "", attributes: hidden("note") });
+  assert.deepEqual(text(block, "missing").attributes, hidden("missing"));
+  assert.deepEqual(text(items(block, "cards")[1], "note").attributes, hidden("cards/1/note"));
+  assert.deepEqual(richText(block, "blank"), { html: "", attributes: hidden("blank") });
+  assert.deepEqual(image(block, "gone", options), {
+    src: undefined,
+    alt: "",
+    attributes: hidden("gone"),
+  });
+});

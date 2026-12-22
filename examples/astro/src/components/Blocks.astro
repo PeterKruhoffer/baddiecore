@@ -1,9 +1,11 @@
 ---
 // Renders a page's blocks region by region. Use it on published pages too.
 import BaddieBlock from "@baddiecore/kit/BaddieBlock.astro";
-import { richTextHtml } from "@baddiecore/kit/rich-text";
+import Image from "@baddiecore/kit/Image.astro";
+import RichText from "@baddiecore/kit/RichText.astro";
+import Text from "@baddiecore/kit/Text.astro";
 
-const { content } = Astro.props;
+const { content, cmsUrl } = Astro.props;
 ---
 
 {
@@ -14,16 +16,17 @@ const { content } = Astro.props;
         .map((block) => (
           <BaddieBlock block={block}>
             {/* Map each component ID to your own component. Unknown IDs render visibly.
-                data-baddie-field names the field an element shows, so editors can type in it. */}
+                Text, RichText and Image show a field and let editors change it on the page. */}
             {block.component_id === "hero" ? (
               <header>
-                <h1 data-baddie-field="title">{block.fields.title}</h1>
-                <div data-baddie-field="body" set:html={richTextHtml(block.fields.body)} />
+                <Text as="h1" block={block} field="title" />
+                <RichText block={block} field="body" />
+                <Image block={block} field="image" media={content.media} cmsUrl={cmsUrl} style="max-width: 100%" />
               </header>
             ) : block.component_id === "text" ? (
               <section>
-                <h2 data-baddie-field="title">{block.fields.title}</h2>
-                <div data-baddie-field="body" set:html={richTextHtml(block.fields.body)} />
+                <Text as="h2" block={block} field="title" />
+                <RichText block={block} field="body" />
               </section>
             ) : (
               <p>No renderer for {block.component_id}</p>

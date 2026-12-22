@@ -1,5 +1,24 @@
-import type { ReactNode } from "react";
-import type { Block } from "./server";
+import type { ComponentPropsWithoutRef, ElementType, ReactNode } from "react";
+import type { FieldSource, ImageOptions, RichTextOptions, TextField } from "./fields";
 
-export function BaddieBlock(props: { block: Pick<Block, "id">; children?: ReactNode }): ReactNode;
+/** The element or component to render, and its own props. */
+type As<Element extends ElementType, Own> = { as?: Element } & Own &
+  Omit<ComponentPropsWithoutRef<Element>, keyof Own | "as" | "children" | "dangerouslySetInnerHTML">;
+type Shows<Fields extends object> = { block: FieldSource<Fields>; field: TextField<Fields> };
+
+export function BaddieBlock(props: { block: { id: string }; children?: ReactNode }): ReactNode;
 export function BaddieBridge(props: { cmsOrigin: string }): null;
+/** A text or textarea field, in a `span` unless `as` says otherwise. */
+export function Text<Fields extends object, Element extends ElementType = "span">(
+  props: As<Element, Shows<Fields>>,
+): ReactNode;
+/** A rich-text field, in a `div` unless `as` says otherwise. */
+export function RichText<Fields extends object, Element extends ElementType = "div">(
+  props: As<Element, Shows<Fields> & RichTextOptions>,
+): ReactNode;
+/** A media field, with its alt text from the library. Other props go to the `img`. */
+export function Image<Fields extends object>(
+  props: Shows<Fields> &
+    ImageOptions &
+    Omit<ComponentPropsWithoutRef<"img">, "src" | "children" | keyof ImageOptions>,
+): ReactNode;

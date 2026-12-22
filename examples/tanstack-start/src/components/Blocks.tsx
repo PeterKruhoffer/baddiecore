@@ -1,42 +1,55 @@
-import type { ComponentType } from "react";
-import { BaddieBlock } from "@baddiecore/kit/react";
-import { richTextHtml } from "@baddiecore/kit/rich-text";
-import type { Content } from "@baddiecore/kit/server";
+import { BaddieBlock, Image, RichText, Text } from "@baddiecore/kit/react";
+import type { Block, Content } from "@baddiecore/kit/server";
 
-type Fields = { title?: string; body?: string };
+// Your components' fields, as defined in the CMS. A misspelled field below is a type error.
+type Hero = Block<{ title: string; body?: string; image?: string }, "hero">;
+type TextBlock = Block<{ title: string; body?: string }, "text">;
 
-// Map each component ID to your own component. Unknown IDs render visibly, so
-// a missing renderer never hides content silently. data-baddie-field names the
-// field an element shows, so editors can type in it on the page.
-const components: Record<string, ComponentType<Fields>> = {
-  hero: ({ title, body }) => (
-    <header>
-      <h1 data-baddie-field="title">{title}</h1>
-      <div data-baddie-field="body" dangerouslySetInnerHTML={{ __html: richTextHtml(body) }} />
-    </header>
-  ),
-  text: ({ title, body }) => (
-    <section>
-      <h2 data-baddie-field="title">{title}</h2>
-      <div data-baddie-field="body" dangerouslySetInnerHTML={{ __html: richTextHtml(body) }} />
-    </section>
-  ),
-};
+type Props = { content: Content; cmsUrl: string };
+
+/**
+ * Renders one block with your own component. Text, RichText and Image show a field
+ * and let editors change it on the page.
+ */
+function render(block: Hero | TextBlock, { content, cmsUrl }: Props) {
+  switch (block.component_id) {
+    case "hero":
+      return (
+        <header>
+          <Text as="h1" block={block} field="title" />
+          <RichText block={block} field="body" />
+          <Image
+            block={block}
+            field="image"
+            media={content.media}
+            cmsUrl={cmsUrl}
+            style={{ maxWidth: "100%" }}
+          />
+        </header>
+      );
+    case "text":
+      return (
+        <section>
+          <Text as="h2" block={block} field="title" />
+          <RichText block={block} field="body" />
+        </section>
+      );
+  }
+}
 
 /** Renders a page's blocks region by region. Use it on published pages too. */
-export function Blocks({ content }: { content: Content }) {
-  return content.template.regions.map((region) => (
+export function Blocks(props: Props) {
+  const { page, template } = props.content;
+  return template.regions.map((region) => (
     <div key={region.name}>
-      {content.page.blocks
+      {page.blocks
         .filter((block) => block.region === region.name)
-        .map((block) => {
-          const Component = components[block.component_id];
-          return (
-            <BaddieBlock key={block.id} block={block}>
-              {Component ? <Component {...(block.fields as Fields)} /> : <p>No renderer for {block.component_id}</p>}
-            </BaddieBlock>
-          );
-        })}
+        .map((block) => (
+          <BaddieBlock key={block.id} block={block}>
+            {/* Unknown IDs render visibly, so a missing renderer never hides content silently. */}
+            {render(block as Hero | TextBlock, props) ?? <p>No renderer for {block.component_id}</p>}
+          </BaddieBlock>
+        ))}
     </div>
   ));
 }

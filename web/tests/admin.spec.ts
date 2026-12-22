@@ -1576,6 +1576,25 @@ test("editors change the app's own page by working on it, and each change saves 
   await expect.poll(() => saved().map((b) => b.id)).toEqual(["intro", "copy", "note"]);
   await expect(page.getByText("Draft saved")).toBeVisible();
 
+  // A block dragged by its name lands beside the block it is dropped on.
+  const drag = async (name: string, target: string) => {
+    await tools.getByText(name).hover();
+    await page.mouse.down();
+    const box = (await app.locator(`[data-baddie-block="${target}"]`).boundingBox())!;
+    await page.mouse.move(box.x + 20, box.y + box.height - 2, { steps: 4 });
+  };
+  await expect(app.locator("[data-baddie-block]").first()).toHaveAttribute(
+    "data-baddie-block",
+    "intro",
+  );
+  await drag("Hero", "copy");
+  await capture(page, "drag-on-page");
+  await page.mouse.up();
+  await expect.poll(() => saved().map((b) => b.id)).toEqual(["copy", "intro", "note"]);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(() => saved().map((b) => b.id)).toEqual(["intro", "copy", "note"]);
+  await expect(page.getByText("Draft saved")).toBeVisible();
+
   // An empty required field is not saved, and the editor names it.
   const writes = state.writes.length;
   await app.getByRole("link", { name: "Typed on the page" }).click();

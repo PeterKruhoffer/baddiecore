@@ -1,0 +1,16 @@
+---
+// A rich-text field, in a div unless `as` says otherwise.
+import type { HTMLTag, Polymorphic } from "astro/types";
+import { richText } from "./fields.js";
+import type { FieldSource, RichTextOptions, TextField } from "./fields.js";
+
+type Props<Fields extends object, Tag extends HTMLTag = "div"> = Polymorphic<{ as: Tag }> &
+  RichTextOptions & {
+    block: FieldSource<Fields>;
+    field: TextField<Fields>;
+  };
+const { as: Tag = "div", block, field, icons, ...props } = Astro.props;
+const { html, attributes } = richText(block, field, { icons });
+---
+
+<Tag {...props} {...attributes} set:html={html} />

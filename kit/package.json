@@ -7,10 +7,14 @@
   "exports": {
     "./bridge": { "types": "./bridge.d.ts", "default": "./bridge.js" },
     "./server": { "types": "./server.d.ts", "default": "./server.js" },
+    "./fields": { "types": "./fields.d.ts", "default": "./fields.js" },
     "./rich-text": { "types": "./rich-text.d.ts", "default": "./rich-text.js" },
     "./react": { "types": "./react.d.ts", "default": "./react.js" },
     "./BaddieBlock.astro": "./BaddieBlock.astro",
-    "./BaddieBridge.astro": "./BaddieBridge.astro"
+    "./BaddieBridge.astro": "./BaddieBridge.astro",
+    "./Text.astro": "./Text.astro",
+    "./RichText.astro": "./RichText.astro",
+    "./Image.astro": "./Image.astro"
   },
   "dependencies": {
     "@tiptap/core": "^3.31.4",

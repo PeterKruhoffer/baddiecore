@@ -7,11 +7,14 @@
 // and each element that shows a field with data-baddie-field="<field name>".
 // Text is then typed in place, and images get a button that opens the media
 // library. A group item's field is "<group>/<index>/<field>", as in "cards/0/title".
+// fields.js writes these attributes for you. A field marked `hidden` because it is
+// empty is shown here, so editors can fill it.
 //
 // The bridge never saves. It reports what the editor did, and the CMS answers
 // with a fresh render of your page. Messages are {source: "baddiecore", type, …}:
 //   to the CMS    ready | select {block?} | edit {block, field, value}
-//                 editing {on} | act {action, block?, field?} | scroll {y}
+//                 move {block, target, after} | editing {on} | scroll {y}
+//                 act {action, block?, field?}
 //   from the CMS  page {blocks, selected?, scroll, reveal} | select {block?}
 // The bridge talks only to the editor at cmsOrigin.
 
@@ -24,12 +27,20 @@ const pageStyle = `
 [data-baddie-text][contenteditable] { outline: 2px solid #d4006f; outline-offset: 3px; white-space: pre-wrap; }
 [data-baddie-text]:empty { min-width: 4em; min-height: 1.2em; }
 [data-baddie-text]:empty::before { content: attr(data-baddie-text); opacity: .45; }
+[data-baddie-image]:empty:not(img) { display: grid; place-items: center; min-width: 8em; min-height: 6em; outline: 2px dashed; outline-offset: -2px; opacity: .45; }
+[data-baddie-image]:empty:not(img)::before { content: attr(data-baddie-image); }
+[data-baddie-dragging] { opacity: .35; }
 `;
 const toolStyle = `
 .bar { position: fixed; display: flex; align-items: center; z-index: 2147483647; max-width: 100vw;
   background: #171313; color: #fffdfa; font: 600 12px/1 system-ui, sans-serif; box-shadow: 0 4px 16px #0004; }
 .bar[hidden] { display: none; }
-b { padding: 0 10px; white-space: nowrap; }
+b { padding: 0 10px; line-height: 32px; white-space: nowrap; user-select: none; }
+b.handle { cursor: grab; touch-action: none; }
+.dragging .handle { cursor: grabbing; }
+.dragging button { display: none; }
+.line { position: fixed; z-index: 2147483646; background: #d4006f; pointer-events: none; }
+.line[hidden] { display: none; }
 button { all: unset; box-sizing: border-box; min-width: 32px; height: 32px; padding: 0 10px; text-align: center;
   cursor: pointer; white-space: nowrap; }
 button:hover, button[aria-pressed="true"] { background: #d4006f; }
@@ -70,17 +81,21 @@ export function startBridge({ cmsOrigin }) {
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `<style>${toolStyle}</style>
     <div class="bar" role="toolbar" aria-label="Block" hidden></div>
-    <div class="bar" role="toolbar" aria-label="Text formatting" hidden></div>`;
+    <div class="bar" role="toolbar" aria-label="Text formatting" hidden></div>
+    <div class="line" hidden></div>`;
   const [blockBar, textBar] = root.querySelectorAll(".bar");
+  const line = root.querySelector(".line");
   document.body.append(host);
 
-  /** What the CMS says about each block: {id, name, up, down, fields}. */
+  /** What the CMS says about each block: {id, name, region, regions, up, down, fields}. */
   let blocks = new Map();
   let selected;
   /** The image the editor clicked last; the toolbar's image button changes it. */
   let image;
   /** The text being typed: {element, stop, rich?}. */
   let editing;
+  /** Stops the drag that is going on. */
+  let stopDrag;
 
   const blockElement = (id) =>
     [...document.querySelectorAll("[data-baddie-block]")].find((e) => e.dataset.baddieBlock === id);
@@ -111,6 +126,12 @@ export function startBridge({ cmsOrigin }) {
     const act = (action, field) => () => send({ type: "act", action, block: block.id, field });
     const name = document.createElement("b");
     name.textContent = block.name;
+    if (dropPlaces(block).length) {
+      name.textContent = `⠿ ${block.name}`;
+      name.className = "handle";
+      name.title = `Drag to move ${block.name}`;
+      name.addEventListener("pointerdown", (event) => startDrag(block, event));
+    }
     const up = button(`Move ${block.name} up`, "↑", act("up"));
     const down = button(`Move ${block.name} down`, "↓", act("down"));
     up.disabled = !block.up;
@@ -130,6 +151,93 @@ export function startBridge({ cmsOrigin }) {
       button(`Remove ${block.name}`, "Remove", act("remove")),
     );
     place();
+  }
+
+  /** The blocks on the page that `block` may be dropped beside. */
+  const dropPlaces = (block) =>
+    [...blocks.values()]
+      .filter(({ id, region }) => id !== block.id && block.regions.includes(region))
+      .map(({ id }) => ({ id, element: blockElement(id) }))
+      .filter(({ element }) => element);
+
+  /** Drags a block by its name in the toolbar, with a line where it would land. */
+  function startDrag(block, { button, currentTarget: handle, pointerId, clientX, clientY }) {
+    if (button !== 0) return;
+    stopText();
+    const element = blockElement(block.id);
+    const places = [...dropPlaces(block), { id: block.id, element }];
+    const ended = new AbortController();
+    let [x, y] = [clientX, clientY];
+    let drop;
+    let frame;
+
+    function follow() {
+      if (y < 60) scrollBy({ top: -14, behavior: "instant" });
+      if (y > innerHeight - 60) scrollBy({ top: 14, behavior: "instant" });
+      const boxes = places.map((place) => ({ ...place, box: place.element.getBoundingClientRect() }));
+      const distance = ({ box }) =>
+        Math.hypot(
+          Math.max(box.left - x, 0, x - box.right),
+          Math.max(box.top - y, 0, y - box.bottom),
+        );
+      const { box, ...near } = boxes.reduce((a, b) => (distance(b) < distance(a) ? b : a));
+      // Blocks that share a row are dropped to the left or right of each other.
+      const row = boxes.some(
+        ({ box: other }) =>
+          (other.left >= box.right - 1 || other.right <= box.left + 1) &&
+          Math.min(other.bottom, box.bottom) - Math.max(other.top, box.top) > box.height / 2,
+      );
+      const after = row ? x > box.left + box.width / 2 : y > box.top + box.height / 2;
+      drop = near.id === block.id ? undefined : { ...near, after };
+      line.hidden = !drop;
+      const edge = row ? (after ? box.right : box.left) : after ? box.bottom : box.top;
+      const at = Math.max(0, Math.min(edge - 2, (row ? innerWidth : innerHeight) - 4));
+      line.style.left = `${row ? at : box.left}px`;
+      line.style.top = `${row ? box.top : at}px`;
+      line.style.width = `${row ? 4 : box.width}px`;
+      line.style.height = `${row ? box.height : 4}px`;
+      blockBar.style.left = `${x + 12}px`;
+      blockBar.style.top = `${y + 12}px`;
+      frame = requestAnimationFrame(follow);
+    }
+    const on = (target, type, handler) =>
+      target.addEventListener(type, handler, { capture: true, signal: ended.signal });
+    stopDrag = () => {
+      ended.abort();
+      stopDrag = undefined;
+      if (!frame) return;
+      cancelAnimationFrame(frame);
+      line.hidden = true;
+      blockBar.classList.remove("dragging");
+      element.removeAttribute("data-baddie-dragging");
+      place();
+      send({ type: "editing", on: false });
+    };
+    handle.setPointerCapture(pointerId);
+    on(handle, "pointermove", (event) => {
+      x = event.clientX;
+      y = event.clientY;
+      if (frame || Math.hypot(x - clientX, y - clientY) < 4) return;
+      // The CMS keeps this page in place while the block is held, as it does for typing.
+      send({ type: "editing", on: true });
+      blockBar.classList.add("dragging");
+      element.setAttribute("data-baddie-dragging", "");
+      follow();
+    });
+    on(handle, "pointerup", () => {
+      if (drop) {
+        send({ type: "move", block: block.id, target: drop.id, after: drop.after });
+        // Show the new order at once; the page as your app renders it follows.
+        drop.element[drop.after ? "after" : "before"](element);
+      }
+      stopDrag();
+    });
+    on(handle, "lostpointercapture", () => stopDrag());
+    on(window, "keydown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") stopDrag();
+    });
   }
 
   function showTextBar() {
@@ -175,6 +283,7 @@ export function startBridge({ cmsOrigin }) {
 
   /** Keeps the toolbars at their block and text while the page scrolls or grows. */
   function place() {
+    if (blockBar.classList.contains("dragging")) return;
     const at = (bar, element, right) => {
       if (bar.hidden || !element) return;
       const box = element.getBoundingClientRect();
@@ -351,7 +460,12 @@ export function startBridge({ cmsOrigin }) {
       blocks = new Map(data.blocks.map((block) => [block.id, block]));
       for (const element of document.querySelectorAll("[data-baddie-field]")) {
         const field = fieldAt(element)?.field;
-        if (field && field.kind !== "media") element.setAttribute("data-baddie-text", field.label);
+        if (!field) continue;
+        element.hidden = false;
+        element.setAttribute(
+          field.kind === "media" ? "data-baddie-image" : "data-baddie-text",
+          field.label,
+        );
       }
       select(data.selected);
       if (data.scroll) scrollTo({ top: data.scroll, behavior: "instant" });
@@ -369,6 +483,7 @@ export function startBridge({ cmsOrigin }) {
   });
   send({ type: "ready" });
   return () => {
+    stopDrag?.();
     stopText();
     stopped.abort();
     resized.disconnect();

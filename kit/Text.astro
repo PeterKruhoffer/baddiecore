@@ -1,0 +1,15 @@
+---
+// A text or textarea field, in a span unless `as` says otherwise.
+import type { HTMLTag, Polymorphic } from "astro/types";
+import { text } from "./fields.js";
+import type { FieldSource, TextField } from "./fields.js";
+
+type Props<Fields extends object, Tag extends HTMLTag = "span"> = Polymorphic<{ as: Tag }> & {
+  block: FieldSource<Fields>;
+  field: TextField<Fields>;
+};
+const { as: Tag = "span", block, field, ...props } = Astro.props;
+const { value, attributes } = text(block, field);
+---
+
+<Tag {...props} {...attributes}>{value}</Tag>

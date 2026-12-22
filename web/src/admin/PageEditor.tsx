@@ -414,6 +414,37 @@ export function PageEditor(p: Props) {
     [copy[own], copy[swap]] = [copy[swap], copy[own]];
     update({ ...draft(), blocks: copy });
   }
+  /** The regions a block may be dropped in: its own, and others that allow it and have room. */
+  const regionsFor = (block: Block) =>
+    (template()?.regions ?? [])
+      .filter(
+        (region) =>
+          region.name === block.region ||
+          (region.allowed_components.includes(block.component_id) &&
+            blocks(region.name).length < region.max_components),
+      )
+      .map((region) => region.name);
+  /** Puts a dragged block before or after another one, in that block's region. */
+  function drop(id: string, target: string, after: boolean) {
+    const block = draft().blocks.find((b) => b.id === id);
+    const region = draft().blocks.find((b) => b.id === target)?.region;
+    if (!block || !region || id === target) return;
+    if (!regionsFor(block).includes(region))
+      return setError(`That component is not allowed in ${region}, or ${region} is full.`);
+    const list = draft().blocks.filter((b) => b.id !== id);
+    const at = list.findIndex((b) => b.id === target) + (after ? 1 : 0);
+    list.splice(at, 0, { ...block, region });
+    const order = (all: Block[]) =>
+      all
+        .filter((b) => b.region === region)
+        .map((b) => b.id)
+        .join();
+    if (order(list) === order(draft().blocks)) return;
+    lastEdit = 0; // its own step to undo
+    update({ ...draft(), blocks: list });
+    setSelected(id);
+    setError("");
+  }
   /** Selects a block clicked on the canvas and brings its fields into view. */
   function selectOnCanvas(id: string) {
     setExperience(false);
@@ -1069,13 +1100,9 @@ export function PageEditor(p: Props) {
                             onDragStart={() => (dragged = id)}
                             onDragOver={(e) => e.preventDefault()}
                             onDrop={() => {
-                              if (dragged && dragged !== id) {
-                                const from = draft().blocks.findIndex((b) => b.id === dragged),
-                                  to = draft().blocks.findIndex((b) => b.id === id),
-                                  copy = [...draft().blocks];
-                                copy.splice(to, 0, ...copy.splice(from, 1));
-                                update({ ...draft(), blocks: copy });
-                              }
+                              if (!dragged) return;
+                              const ids = draft().blocks.map((b) => b.id);
+                              drop(dragged, id, ids.indexOf(dragged) < ids.indexOf(id));
                             }}
                             aria-expanded={selected() === id ? "true" : "false"}
                             onClick={() => setSelected(selected() === id ? undefined : id)}
@@ -1202,6 +1229,8 @@ export function PageEditor(p: Props) {
             onSelect={setSelected}
             onEdit={changeField}
             onAction={actOnPage}
+            onMove={drop}
+            regionsFor={regionsFor}
             onPreview={p.onPreview}
             visible={experience()}
           />
