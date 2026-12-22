@@ -84,7 +84,15 @@ pub(crate) async fn shell(
         (status, [(header::CONTENT_TYPE, "text/html")], html).into_response()
     };
     if path == "/admin" || path.starts_with("/admin/") {
-        return Ok(html_response(StatusCode::OK, html));
+        // Another site must not frame the editor and trick a member into clicking in it.
+        let mut response = html_response(StatusCode::OK, html);
+        let headers = response.headers_mut();
+        headers.insert(header::X_FRAME_OPTIONS, "DENY".parse().unwrap());
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            "frame-ancestors 'none'".parse().unwrap(),
+        );
+        return Ok(response);
     }
     let content = match SitePath::parse(path) {
         Some(slug) => {

@@ -409,11 +409,13 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         .route("/package", get(package::export).post(package::install))
         .route("/webhooks", get(webhooks::log))
         .route("/media/{id}", put(media::update).delete(media::delete))
-        .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_auth))
+        .layer(middleware::map_response(no_store));
     // Merged after the 1 MiB layer below, which would otherwise cap uploads too.
     let upload = Router::new()
         .route("/api/admin/media", post(media::upload))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth))
+        .layer(middleware::map_response(no_store))
         .layer(DefaultBodyLimit::max(media::MAX_BYTES))
         .with_state(state.clone());
     let static_dir = static_dir.as_ref();
@@ -475,6 +477,16 @@ async fn request_id(request: Request, next: Next) -> Response {
     headers.insert(
         "x-baddiecore-version",
         header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
+    );
+    response
+}
+
+/// Admin responses hold drafts, members and library data for one signed-in member,
+/// so no browser or shared cache may keep them.
+async fn no_store(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
     );
     response
 }

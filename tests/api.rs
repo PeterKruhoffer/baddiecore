@@ -92,6 +92,21 @@ async fn spa_routes_serve_html_with_success_status() {
         // The shell names this deploy's assets, so browsers must not reuse an old copy.
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
         assert!(response.headers().get(header::LAST_MODIFIED).is_none());
+        // Other sites may not frame the editor; public pages stay embeddable.
+        let admin = path == "/admin";
+        assert_eq!(
+            response.headers().get(header::X_FRAME_OPTIONS).is_some(),
+            admin,
+            "{path}"
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_SECURITY_POLICY)
+                .map(|v| v.to_str().unwrap()),
+            admin.then_some("frame-ancestors 'none'"),
+            "{path}"
+        );
         let body = response.into_body().collect().await.unwrap().to_bytes();
         if path == "/admin" {
             assert_eq!(body.as_ref(), b"<html>CMS</html>");
@@ -302,6 +317,7 @@ async fn admin_api_rejects_unauthorized_requests() {
         response.headers()["x-baddiecore-version"],
         env!("CARGO_PKG_VERSION")
     );
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
     let response = call(
         &app.app,
         "POST",
@@ -311,6 +327,23 @@ async fn admin_api_rejects_unauthorized_requests() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
+    // Admin data belongs to one signed-in member; no cache may keep a copy.
+    for path in ["/api/admin/bootstrap", "/api/admin/organization"] {
+        let response = call(&app.app, "GET", path, Some(&app.cookie), None::<&Value>).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "no-store",
+            "{path}"
+        );
+    }
+    let upload = Request::post("/api/admin/media?filename=x.png")
+        .header(header::COOKIE, &app.cookie)
+        .body(Body::from(&b"\x89PNG\r\n\x1a\n...."[..]))
+        .unwrap();
+    let response = app.app.clone().oneshot(upload).await.unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
 }
 
 #[tokio::test]
