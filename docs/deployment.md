@@ -18,7 +18,7 @@ Origin checks compare the scheme, host, and effective port. Set `BADDIE_ORIGIN=h
 
 ## Deploy to Railway
 
-The root Dockerfile builds both the server and frontend. `.railway/railway.ts` declares a `baddiecore` service and a `MySQL` database in the linked project, connects `DATABASE_URL` to MySQL's private `MYSQL_URL`, enables secure cookies, and configures `/health`. The server listens on Railway's `PORT`; do not set `BADDIE_BIND` on Railway.
+The root Dockerfile builds both the server and frontend. `.railway/railway.ts` declares a `baddiecore` service and a `MySQL` 8.4 database in the linked project, connects `DATABASE_URL` to MySQL's private `MYSQL_URL`, sets `BADDIE_ORIGIN` to the service's Railway domain, enables secure cookies, lets members [connect AI agents](agents.md) with `BADDIE_MCP`, and configures `/health`. The server listens on port 8080; do not set `BADDIE_BIND` on Railway.
 
 With a current Railway CLI, authenticate with `railway login` and create or link the intended project. Set a long unique `BADDIE_ADMIN_PASSWORD` as a shared variable in that project's environment. Keep it out of source control and chat logs. Then review and apply the configuration:
 
@@ -26,11 +26,13 @@ With a current Railway CLI, authenticate with `railway login` and create or link
 npm ci --prefix .railway
 railway config plan
 railway config apply
+railway domain --service baddiecore --port 8080
 railway up --service baddiecore
-railway domain --service baddiecore
 ```
 
-Review the target project/environment and plan before applying, especially when linking an existing project. This creates billable services. The configuration has no GitHub source, so uploads deploy the current checkout rather than an older remote branch. Open the resulting HTTPS domain at `/admin` and sign in as `admin`. The configuration also creates a Railway Bucket named `media` for uploaded images and points the CMS at it through `BADDIE_MEDIA_STORE` and the `AWS_*` variables. Railway buckets are private; the CMS serves images itself at `/media/{id}`. Enable database backups in Railway and test restores. The CMS needs no volume.
+Create the domain before the first `railway up`: without one, `BADDIE_ORIGIN` is invalid and the server refuses to start. If you add a custom domain, check that `BADDIE_ORIGIN` names the address your visitors use, and redeploy.
+
+Review the target project/environment and plan before applying, especially when linking an existing project. **Do not apply this to a project whose database already runs MySQL 9**: MySQL 8.4 cannot open its data. Export the data with `mysqldump` and import it into a new 8.4 database instead. Applying creates billable services. The configuration has no GitHub source, so uploads deploy the current checkout rather than an older remote branch. Open the resulting HTTPS domain at `/admin` and sign in as `admin`. The configuration also creates a Railway Bucket named `media` for uploaded images and points the CMS at it through `BADDIE_MEDIA_STORE` and the `AWS_*` variables. Railway buckets are private; the CMS serves images itself at `/media/{id}`. Enable database backups in Railway and test restores. The CMS needs no volume.
 
 Railway's current [Infrastructure as Code](https://docs.railway.com/infrastructure-as-code) replaces the deprecated `railway.toml` format. See [Railway's agent setup guide](https://railway.com/agents) for CLI authentication and agent integration.
 
