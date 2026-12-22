@@ -10,7 +10,7 @@
     "./fields": { "types": "./fields.d.ts", "default": "./fields.js" },
     "./rich-text": { "types": "./rich-text.d.ts", "default": "./rich-text.js" },
     "./react": { "types": "./react.d.ts", "default": "./react.js" },
-    "./BaddieBlock.astro": "./BaddieBlock.astro",
+    "./BaddieComponent.astro": "./BaddieComponent.astro",
     "./BaddieBridge.astro": "./BaddieBridge.astro",
     "./SharedItem.astro": "./SharedItem.astro",
     "./Text.astro": "./Text.astro",

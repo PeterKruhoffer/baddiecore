@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { image, items, richText, sharedItems, text } from "../kit/fields.js";
+import { groupEntries, image, richText, sharedItems, text } from "../kit/fields.js";
 
-const block = {
+const component = {
   id: "intro",
   fields: {
     title: "Fish & chips",
@@ -23,18 +23,18 @@ const options = {
 };
 
 test("a field comes with the name the editor saves it under", () => {
-  assert.deepEqual(text(block, "title"), {
+  assert.deepEqual(text(component, "title"), {
     value: "Fish & chips",
     attributes: { "data-baddie-field": "title" },
   });
-  const second = items(block, "cards")[1];
+  const second = groupEntries(component, "cards")[1];
   assert.deepEqual(text(second, "title"), {
     value: "Second",
     attributes: { "data-baddie-field": "cards/1/title" },
   });
-  assert.deepEqual(items(block, "missing"), []);
-  assert.equal(richText(block, "body").html, "<p>&lt;b&gt;</p>");
-  assert.deepEqual(image(block, "photo", options), {
+  assert.deepEqual(groupEntries(component, "missing"), []);
+  assert.equal(richText(component, "body").html, "<p>&lt;b&gt;</p>");
+  assert.deepEqual(image(component, "photo", options), {
     src: "https://cms.example/media/m2",
     alt: "Two",
     attributes: { "data-baddie-field": "photo" },
@@ -43,11 +43,11 @@ test("a field comes with the name the editor saves it under", () => {
 
 test("a field with nothing to show is hidden from visitors", () => {
   const hidden = (name) => ({ "data-baddie-field": name, hidden: true });
-  assert.deepEqual(text(block, "note"), { value: "", attributes: hidden("note") });
-  assert.deepEqual(text(block, "missing").attributes, hidden("missing"));
-  assert.deepEqual(text(items(block, "cards")[1], "note").attributes, hidden("cards/1/note"));
-  assert.deepEqual(richText(block, "blank"), { html: "", attributes: hidden("blank") });
-  assert.deepEqual(image(block, "gone", options), {
+  assert.deepEqual(text(component, "note"), { value: "", attributes: hidden("note") });
+  assert.deepEqual(text(component, "missing").attributes, hidden("missing"));
+  assert.deepEqual(text(groupEntries(component, "cards")[1], "note").attributes, hidden("cards/1/note"));
+  assert.deepEqual(richText(component, "blank"), { html: "", attributes: hidden("blank") });
+  assert.deepEqual(image(component, "gone", options), {
     src: undefined,
     alt: "",
     attributes: hidden("gone"),

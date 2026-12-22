@@ -3,7 +3,7 @@ import { createFileRoute, notFound } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 import { BaddieBridge } from "@baddiecore/kit/react";
 import { fetchPreview, previewHeaders } from "@baddiecore/kit/server";
-import { Blocks } from "../components/Blocks";
+import { Components } from "../components/Components";
 
 // Runs only on the server, so the content key never reaches the browser.
 const loadPreview = createServerFn({ method: "GET" })
@@ -29,7 +29,7 @@ function Preview() {
   return (
     <main>
       <BaddieBridge cmsOrigin={cmsUrl} />
-      <Blocks content={content} cmsUrl={cmsUrl} />
+      <Components content={content} cmsUrl={cmsUrl} />
     </main>
   );
 }

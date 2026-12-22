@@ -3,7 +3,7 @@
 // browser JavaScript, so any framework can load it. See
 // docs/headless.md#edit-on-the-page.
 //
-// Mark each rendered block's root element with data-baddie-block="<block id>",
+// Mark each rendered component's root element with data-baddie-component="<component id>",
 // and each element that shows a field with data-baddie-field="<field name>".
 // Text is then typed in place, and images get a button that opens the media
 // library. A group item's field is "<group>/<index>/<field>", as in "cards/0/title".
@@ -11,21 +11,21 @@
 // empty is shown here, so editors can fill it.
 //
 // Mark an element that shows a shared item with data-baddie-item="<item id>". Fields
-// inside it belong to that item, whose name is the field "name", instead of the block.
-// It works anywhere on the page, such as in a footer outside every block.
+// inside it belong to that item, whose name is the field "name", instead of the component.
+// It works anywhere on the page, such as in a footer outside every component.
 //
 // The bridge never saves. It reports what the editor did, and the CMS answers
 // with a fresh render of your page. Messages are {source: "baddiecore", type, …}:
-//   to the CMS    ready {items} | select {block?, item?} | edit {block | item, field, value}
-//                 move {block, target, after} | editing {on} | scroll {y}
-//                 act {action, block? | item?, field?}
-//   from the CMS  page {blocks, items, selected?, item?, scroll, reveal} | select {block?}
+//   to the CMS    ready {items} | select {component?, item?} | edit {component | item, field, value}
+//                 move {component, target, after} | editing {on} | scroll {y}
+//                 act {action, component? | item?, field?}
+//   from the CMS  page {components, items, selected?, item?, scroll, reveal} | select {component?}
 // The bridge talks only to the editor at cmsOrigin.
 
 const pageStyle = `
-[data-baddie-block] { cursor: pointer; }
-[data-baddie-block]:hover { outline: 2px dashed #d4006f; outline-offset: -2px; }
-[data-baddie-block][data-baddie-selected] { outline: 2px solid #d4006f; outline-offset: -2px; }
+[data-baddie-component] { cursor: pointer; }
+[data-baddie-component]:hover { outline: 2px dashed #d4006f; outline-offset: -2px; }
+[data-baddie-component][data-baddie-selected] { outline: 2px solid #d4006f; outline-offset: -2px; }
 [data-baddie-item]:hover { outline: 2px dashed #6b4000; outline-offset: -2px; }
 [data-baddie-item][data-baddie-selected] { outline: 2px solid #6b4000; outline-offset: -2px; }
 [data-baddie-text] { cursor: text; }
@@ -78,7 +78,12 @@ export function startBridge({ cmsOrigin }) {
   if (window.parent === window) return () => {};
   const origin = new URL(cmsOrigin).origin;
   const stopped = new AbortController();
-  const send = (message) => window.parent.postMessage({ source: "baddiecore", ...message }, origin);
+  // A CMS from before components were renamed reads the component's ID from `block`.
+  const send = (message) =>
+    window.parent.postMessage(
+      { source: "baddiecore", block: message.component, ...message },
+      origin,
+    );
   const listen = (target, type, handler, options) =>
     target.addEventListener(type, handler, { ...options, signal: stopped.signal });
 
@@ -93,12 +98,12 @@ export function startBridge({ cmsOrigin }) {
     <div class="bar shared" role="toolbar" aria-label="Shared content" hidden></div>
     <div class="bar" role="toolbar" aria-label="Text formatting" hidden></div>
     <div class="line" hidden></div>`;
-  const [blockBar, itemBar, textBar] = root.querySelectorAll(".bar");
+  const [componentBar, itemBar, textBar] = root.querySelectorAll(".bar");
   const line = root.querySelector(".line");
   document.body.append(host);
 
-  /** What the CMS says about each block: {id, name, region, regions, up, down, fields}. */
-  let blocks = new Map();
+  /** What the CMS says about each component: {id, name, region, regions, up, down, fields}. */
+  let components = new Map();
   /** The shared items on the page: {id, name, type, live, fields}. */
   let items = new Map();
   let selected;
@@ -111,16 +116,18 @@ export function startBridge({ cmsOrigin }) {
   /** Stops the drag that is going on. */
   let stopDrag;
 
-  const blockElement = (id) =>
-    [...document.querySelectorAll("[data-baddie-block]")].find((e) => e.dataset.baddieBlock === id);
+  const componentElement = (id) =>
+    [...document.querySelectorAll("[data-baddie-component]")].find(
+      (element) => element.dataset.baddieComponent === id,
+    );
   function fieldAt(target) {
     const element = target.closest("[data-baddie-field]");
-    const holder = element?.closest("[data-baddie-item], [data-baddie-block]");
-    const { baddieItem: item, baddieBlock: block } = holder?.dataset ?? {};
+    const holder = element?.closest("[data-baddie-item], [data-baddie-component]");
+    const { baddieItem: item, baddieComponent: component } = holder?.dataset ?? {};
     const name = element?.dataset.baddieField;
-    const field = (item ? items.get(item) : blocks.get(block))?.fields[name];
-    // Messages about the field name its owner, which is an item or a block.
-    return field && { element, owner: item ? { item } : { block }, name, field };
+    const field = (item ? items.get(item) : components.get(component))?.fields[name];
+    // Messages about the field name its owner, which is an item or a component.
+    return field && { element, owner: item ? { item } : { component }, name, field };
   }
 
   function button(label, text, onPress) {
@@ -135,53 +142,53 @@ export function startBridge({ cmsOrigin }) {
     return element;
   }
 
-  function showBlockBar() {
-    const block = blocks.get(selected);
-    blockBar.hidden = !block;
-    if (!block) return;
-    const act = (action, field) => () => send({ type: "act", action, block: block.id, field });
+  function showComponentBar() {
+    const component = components.get(selected);
+    componentBar.hidden = !component;
+    if (!component) return;
+    const act = (action, field) => () => send({ type: "act", action, component: component.id, field });
     const name = document.createElement("b");
-    name.textContent = block.name;
-    if (dropPlaces(block).length) {
-      name.textContent = `⠿ ${block.name}`;
+    name.textContent = component.name;
+    if (dropPlaces(component).length) {
+      name.textContent = `⠿ ${component.name}`;
       name.className = "handle";
-      name.title = `Drag to move ${block.name}`;
-      name.addEventListener("pointerdown", (event) => startDrag(block, event));
+      name.title = `Drag to move ${component.name}`;
+      name.addEventListener("pointerdown", (event) => startDrag(component, event));
     }
-    const up = button(`Move ${block.name} up`, "↑", act("up"));
-    const down = button(`Move ${block.name} down`, "↓", act("down"));
-    up.disabled = !block.up;
-    down.disabled = !block.down;
-    const field = block.fields[image]
+    const up = button(`Move ${component.name} up`, "↑", act("up"));
+    const down = button(`Move ${component.name} down`, "↓", act("down"));
+    up.disabled = !component.up;
+    down.disabled = !component.down;
+    const field = component.fields[image]
       ? image
-      : Object.keys(block.fields).find((key) => block.fields[key].kind === "media");
-    blockBar.replaceChildren(
+      : Object.keys(component.fields).find((key) => component.fields[key].kind === "media");
+    componentBar.replaceChildren(
       name,
       up,
       down,
       ...(field
-        ? [button(`Change ${block.fields[field].label}`, "Image", act("image", field))]
+        ? [button(`Change ${component.fields[field].label}`, "Image", act("image", field))]
         : []),
-      button(`${block.name} settings`, "Settings", act("settings")),
-      button(`Add a component below ${block.name}`, "+ Add", act("add")),
-      button(`Remove ${block.name}`, "Remove", act("remove")),
+      button(`${component.name} settings`, "Settings", act("settings")),
+      button(`Add a component below ${component.name}`, "+ Add", act("add")),
+      button(`Remove ${component.name}`, "Remove", act("remove")),
     );
     place();
   }
 
-  /** The blocks on the page that `block` may be dropped beside. */
-  const dropPlaces = (block) =>
-    [...blocks.values()]
-      .filter(({ id, region }) => id !== block.id && block.regions.includes(region))
-      .map(({ id }) => ({ id, element: blockElement(id) }))
+  /** The components on the page that `component` may be dropped beside. */
+  const dropPlaces = (component) =>
+    [...components.values()]
+      .filter(({ id, region }) => id !== component.id && component.regions.includes(region))
+      .map(({ id }) => ({ id, element: componentElement(id) }))
       .filter(({ element }) => element);
 
-  /** Drags a block by its name in the toolbar, with a line where it would land. */
-  function startDrag(block, { button, currentTarget: handle, pointerId, clientX, clientY }) {
+  /** Drags a component by its name in the toolbar, with a line where it would land. */
+  function startDrag(component, { button, currentTarget: handle, pointerId, clientX, clientY }) {
     if (button !== 0) return;
     stopText();
-    const element = blockElement(block.id);
-    const places = [...dropPlaces(block), { id: block.id, element }];
+    const element = componentElement(component.id);
+    const places = [...dropPlaces(component), { id: component.id, element }];
     const ended = new AbortController();
     let [x, y] = [clientX, clientY];
     let drop;
@@ -197,14 +204,14 @@ export function startBridge({ cmsOrigin }) {
           Math.max(box.top - y, 0, y - box.bottom),
         );
       const { box, ...near } = boxes.reduce((a, b) => (distance(b) < distance(a) ? b : a));
-      // Blocks that share a row are dropped to the left or right of each other.
+      // Components that share a row are dropped to the left or right of each other.
       const row = boxes.some(
         ({ box: other }) =>
           (other.left >= box.right - 1 || other.right <= box.left + 1) &&
           Math.min(other.bottom, box.bottom) - Math.max(other.top, box.top) > box.height / 2,
       );
       const after = row ? x > box.left + box.width / 2 : y > box.top + box.height / 2;
-      drop = near.id === block.id ? undefined : { ...near, after };
+      drop = near.id === component.id ? undefined : { ...near, after };
       line.hidden = !drop;
       const edge = row ? (after ? box.right : box.left) : after ? box.bottom : box.top;
       const at = Math.max(0, Math.min(edge - 2, (row ? innerWidth : innerHeight) - 4));
@@ -212,8 +219,8 @@ export function startBridge({ cmsOrigin }) {
       line.style.top = `${row ? box.top : at}px`;
       line.style.width = `${row ? 4 : box.width}px`;
       line.style.height = `${row ? box.height : 4}px`;
-      blockBar.style.left = `${x + 12}px`;
-      blockBar.style.top = `${y + 12}px`;
+      componentBar.style.left = `${x + 12}px`;
+      componentBar.style.top = `${y + 12}px`;
       frame = requestAnimationFrame(follow);
     }
     const on = (target, type, handler) =>
@@ -224,7 +231,7 @@ export function startBridge({ cmsOrigin }) {
       if (!frame) return;
       cancelAnimationFrame(frame);
       line.hidden = true;
-      blockBar.classList.remove("dragging");
+      componentBar.classList.remove("dragging");
       element.removeAttribute("data-baddie-dragging");
       place();
       send({ type: "editing", on: false });
@@ -234,15 +241,15 @@ export function startBridge({ cmsOrigin }) {
       x = event.clientX;
       y = event.clientY;
       if (frame || Math.hypot(x - clientX, y - clientY) < 4) return;
-      // The CMS keeps this page in place while the block is held, as it does for typing.
+      // The CMS keeps this page in place while the component is held, as it does for typing.
       send({ type: "editing", on: true });
-      blockBar.classList.add("dragging");
+      componentBar.classList.add("dragging");
       element.setAttribute("data-baddie-dragging", "");
       follow();
     });
     on(handle, "pointerup", () => {
       if (drop) {
-        send({ type: "move", block: block.id, target: drop.id, after: drop.after });
+        send({ type: "move", component: component.id, target: drop.id, after: drop.after });
         // Show the new order at once; the page as your app renders it follows.
         drop.element[drop.after ? "after" : "before"](element);
       }
@@ -320,9 +327,9 @@ export function startBridge({ cmsOrigin }) {
     input.focus();
   }
 
-  /** Keeps the toolbars at their block and text while the page scrolls or grows. */
+  /** Keeps the toolbars at their component and text while the page scrolls or grows. */
   function place() {
-    if (blockBar.classList.contains("dragging")) return;
+    if (componentBar.classList.contains("dragging")) return;
     const at = (bar, element, right) => {
       if (bar.hidden || !element) return;
       const box = element.getBoundingClientRect();
@@ -332,8 +339,8 @@ export function startBridge({ cmsOrigin }) {
       bar.style.left = `${Math.max(0, Math.min(x, innerWidth - bar.offsetWidth))}px`;
       bar.style.top = `${above >= 0 ? above : Math.max(0, right ? Math.min(box.top, box.bottom) : below)}px`;
     };
-    at(blockBar, blockElement(selected), true);
-    // Below the item, where neither the block's tools nor the text's are.
+    at(componentBar, componentElement(selected), true);
+    // Below the item, where neither the component's tools nor the text's are.
     if (!itemBar.hidden && itemElement) {
       const box = itemElement.getBoundingClientRect();
       const x = Math.max(0, Math.min(box.left, innerWidth - itemBar.offsetWidth));
@@ -349,21 +356,21 @@ export function startBridge({ cmsOrigin }) {
     itemElement = item;
     for (const element of document.querySelectorAll("[data-baddie-selected]"))
       element.removeAttribute("data-baddie-selected");
-    // Inside a block, only the item is outlined, so it is clear what is being changed.
-    (item ?? blockElement(id))?.setAttribute("data-baddie-selected", "");
-    showBlockBar();
+    // Inside a component, only the item is outlined, so it is clear what is being changed.
+    (item ?? componentElement(id))?.setAttribute("data-baddie-selected", "");
+    showComponentBar();
     showItemBar();
   }
 
   function startText({ element, owner, name, field }, event) {
     if (editing?.element === element) return;
     stopText();
-    // Rich text replaces what was pressed, so the browser may send no click to select the block.
-    const block = element.closest("[data-baddie-block]")?.dataset.baddieBlock;
+    // Rich text replaces what was pressed, so the browser may send no click to select the component.
+    const component = element.closest("[data-baddie-component]")?.dataset.baddieComponent;
     const item = owner.item ? element.closest("[data-baddie-item]") : undefined;
-    if (selected !== block || itemElement !== item) {
-      select(block, item);
-      send({ type: "select", block, item: owner.item });
+    if (selected !== component || itemElement !== item) {
+      select(component, item);
+      send({ type: "select", component, item: owner.item });
     }
     const change = (value) => {
       field.value = value;
@@ -434,7 +441,7 @@ export function startBridge({ cmsOrigin }) {
   }
 
   // Capture events before the page's own handlers, so links and buttons inside
-  // blocks are edited instead of followed. Editing starts before the browser
+  // components are edited instead of followed. Editing starts before the browser
   // places the caret, so the caret lands where the editor clicked.
   listen(
     document,
@@ -455,16 +462,16 @@ export function startBridge({ cmsOrigin }) {
       if (event.composedPath().includes(host) || !(event.target instanceof Element)) return;
       event.preventDefault();
       event.stopPropagation();
-      const id = event.target.closest("[data-baddie-block]")?.dataset.baddieBlock;
+      const id = event.target.closest("[data-baddie-component]")?.dataset.baddieComponent;
       const item = event.target.closest("[data-baddie-item]");
       select(id, items.has(item?.dataset.baddieItem) ? item : undefined);
       const hit = fieldAt(event.target);
       if (hit?.field.kind === "media") {
         image = hit.name;
-        showBlockBar();
+        showComponentBar();
         showItemBar();
       }
-      send({ type: "select", block: id, item: itemElement?.dataset.baddieItem });
+      send({ type: "select", component: id, item: itemElement?.dataset.baddieItem });
     },
     { capture: true },
   );
@@ -506,11 +513,12 @@ export function startBridge({ cmsOrigin }) {
   resized.observe(document.body);
 
   listen(window, "message", (event) => {
-    const data = event.data;
-    if (event.origin !== origin || event.source !== window.parent || data?.source !== "baddiecore")
-      return;
+    if (event.origin !== origin || event.source !== window.parent) return;
+    if (event.data?.source !== "baddiecore") return;
+    // The same older CMS says `block` and `blocks`.
+    const { block, blocks, ...data } = { component: event.data.block, components: event.data.blocks, ...event.data };
     if (data.type === "page") {
-      blocks = new Map(data.blocks.map((block) => [block.id, block]));
+      components = new Map(data.components.map((component) => [component.id, component]));
       items = new Map(data.items.map((item) => [item.id, item]));
       for (const element of document.querySelectorAll("[data-baddie-field]")) {
         const field = fieldAt(element)?.field;
@@ -529,17 +537,17 @@ export function startBridge({ cmsOrigin }) {
       );
       if (data.scroll) scrollTo({ top: data.scroll, behavior: "instant" });
       if (data.reveal)
-        blockElement(selected)?.scrollIntoView({ block: "nearest", behavior: "instant" });
+        componentElement(selected)?.scrollIntoView({ block: "nearest", behavior: "instant" });
       if (
-        [...data.blocks, ...data.items].some((owner) =>
+        [...data.components, ...data.items].some((owner) =>
           Object.values(owner.fields).some((f) => f.kind === "richtext"),
         )
       )
         import("./rich-text-editor.js").catch(() => {}); // startText reports a failure
     }
-    if (data.type === "select" && data.block !== selected) {
-      select(data.block);
-      blockElement(data.block)?.scrollIntoView({ block: "nearest" });
+    if (data.type === "select" && data.component !== selected) {
+      select(data.component);
+      componentElement(data.component)?.scrollIntoView({ block: "nearest" });
     }
   });
   const shown = [...document.querySelectorAll("[data-baddie-item]")];

@@ -1,15 +1,15 @@
 /** JSON as the CMS sends it. */
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 /**
- * A block on a page; see Content in CONTRACT.md for every field. Name your
- * component's fields to have them checked, as in `Block<{title: string}, "hero">`.
+ * A component on a page; see Content in CONTRACT.md for every field. Name your
+ * component's fields to have them checked, as in `Component<{title: string}, "hero">`.
  */
-export interface Block<
+export interface Component<
   Fields extends object = { [name: string]: Json },
-  ComponentId extends string = string,
+  TypeId extends string = string,
 > {
   id: string;
-  component_id: ComponentId;
+  type_id: TypeId;
   region: string;
   fields: Fields;
 }
@@ -30,9 +30,9 @@ export interface SharedItem {
   unpublished?: boolean;
 }
 export interface Content {
-  page: { id: string; title: string; slug: string; blocks: Block[]; [field: string]: Json | Block[] };
+  page: { id: string; title: string; slug: string; components: Component[]; [field: string]: Json | Component[] };
   template: { id: string; regions: { name: string }[]; [field: string]: Json | { name: string }[] };
-  components: { id: string; [field: string]: Json }[];
+  component_types: { id: string; [field: string]: Json }[];
   media: Media[];
   links: { id: string; slug: string; title: string }[];
   /** Every shared item the page reaches. */

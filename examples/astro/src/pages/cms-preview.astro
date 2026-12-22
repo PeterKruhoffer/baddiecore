@@ -2,7 +2,7 @@
 // Set BADDIE_PREVIEW_URL on the CMS to https://<this app>/cms-preview.
 import BaddieBridge from "@baddiecore/kit/BaddieBridge.astro";
 import { fetchPreview, previewHeaders } from "@baddiecore/kit/server";
-import Blocks from "../components/Blocks.astro";
+import Components from "../components/Components.astro";
 
 const cmsUrl = process.env.CMS_URL;
 const content = await fetchPreview({
@@ -21,6 +21,6 @@ for (const [name, value] of Object.entries(previewHeaders(cmsUrl))) Astro.respon
   </head>
   <body>
     <BaddieBridge cmsOrigin={cmsUrl} />
-    <main><Blocks content={content} cmsUrl={cmsUrl} /></main>
+    <main><Components content={content} cmsUrl={cmsUrl} /></main>
   </body>
 </html>

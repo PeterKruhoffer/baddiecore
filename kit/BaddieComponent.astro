@@ -1,0 +1,11 @@
+---
+// Wraps one rendered component so the editor can select it.
+import { componentAttributes } from "./fields.js";
+
+interface Props {
+  component: { id: string };
+}
+const { component } = Astro.props;
+---
+
+<div {...componentAttributes(component)}><slot /></div>

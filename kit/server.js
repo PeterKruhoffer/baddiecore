@@ -15,7 +15,24 @@ export async function fetchPreview({ cmsUrl, key, token }) {
   });
   if (response.status === 403) return null;
   if (!response.ok) throw new Error(`Baddiecore preview returned ${response.status}`);
-  return response.json();
+  return newNames(await response.json());
+}
+
+/** Content from a CMS that still says block and component, in today's names. */
+function newNames({ components: component_types, ...content }) {
+  const { blocks, ...page } = content.page;
+  if (!blocks) return { component_types, ...content };
+  const components = blocks.map(({ component_id: type_id, ...block }) => ({ ...block, type_id }));
+  const regions = content.template.regions.map(({ allowed_components, ...region }) => ({
+    ...region,
+    allowed_component_types: allowed_components,
+  }));
+  return {
+    ...content,
+    page: { ...page, components },
+    template: { ...content.template, regions },
+    component_types,
+  };
 }
 
 /**

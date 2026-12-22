@@ -1,4 +1,4 @@
-// Reads a block's fields, together with the attributes that let editors change
+// Reads a component's fields, together with the attributes that let editors change
 // them on the page. Plain functions with no dependencies, so they run on the
 // server and in any framework. The React and Astro components only wrap them;
 // build your own the same way. See docs/headless.md#build-your-own-components.
@@ -15,8 +15,8 @@ const mark = (source, field, empty) => ({
   ...(empty && { hidden: true }),
 });
 
-/** Attributes for a block's root element. */
-export const blockAttributes = (block) => ({ "data-baddie-block": block.id });
+/** Attributes for a component's root element. */
+export const componentAttributes = (component) => ({ "data-baddie-component": component.id });
 
 /** A text or textarea field. */
 export function text(source, field) {
@@ -42,9 +42,9 @@ export function image(source, field, { media, cmsUrl }) {
   };
 }
 
-/** The items of a group field. Pass each one to the functions above as you would a block. */
-export function items(block, field) {
-  const value = block.fields[field];
+/** The entries of a group field. Pass each one to the functions above as you would a component. */
+export function groupEntries(source, field) {
+  const value = source.fields[field];
   return (Array.isArray(value) ? value : []).map((fields, index) => ({
     fields,
     path: `${field}/${index}/`,
@@ -56,7 +56,7 @@ export const sharedItemAttributes = (item) => ({ "data-baddie-item": item.id });
 
 /**
  * The live shared items that an item or items field names, in order. Pass `content.items`.
- * Use each one as you would a block; the field `name` is the item's name.
+ * Use each one as you would a component; the field `name` is the item's name.
  */
 export function sharedItems(source, field, items) {
   return [source.fields[field]].flat().flatMap((id) => {

@@ -1550,12 +1550,12 @@ test("editors change the app's own page by working on it, and each change saves 
       return route.fulfill({ path: `..${url.pathname}`, contentType: "text/javascript" });
     const blocks = data.pages[0].blocks.map(
       ({ id, fields }) =>
-        `<section data-baddie-block="${id}"><h2><a href="/services" data-baddie-field="title">${fields.title}</a></h2></section>`,
+        `<section data-baddie-component="${id}"><h2><a href="/services" data-baddie-field="title">${fields.title}</a></h2></section>`,
     );
     return route.fulfill({
       contentType: "text/html",
       body: `<!doctype html><title>App</title>${blocks.join("")}
-        <section data-baddie-block="unknown"><h2>Not on this page</h2></section>
+        <section data-baddie-component="unknown"><h2>Not on this page</h2></section>
         <script type="module">
           import { startBridge } from "/kit/bridge.js";
           startBridge({ cmsOrigin: "http://127.0.0.1:5173/admin" });
@@ -1581,8 +1581,8 @@ test("editors change the app's own page by working on it, and each change saves 
   // Blocks move within their region, and undo puts them back.
   await tools.getByRole("button", { name: "Move Hero down" }).click();
   await expect.poll(() => saved().map((b) => b.id)).toEqual(["copy", "intro", "note"]);
-  await expect(app.locator("[data-baddie-block]").first()).toHaveAttribute(
-    "data-baddie-block",
+  await expect(app.locator("[data-baddie-component]").first()).toHaveAttribute(
+    "data-baddie-component",
     "copy",
   );
   await page.getByRole("button", { name: "Undo", exact: true }).click();
@@ -1593,11 +1593,11 @@ test("editors change the app's own page by working on it, and each change saves 
   const drag = async (name: string, target: string) => {
     await tools.getByText(name).hover();
     await page.mouse.down();
-    const box = (await app.locator(`[data-baddie-block="${target}"]`).boundingBox())!;
+    const box = (await app.locator(`[data-baddie-component="${target}"]`).boundingBox())!;
     await page.mouse.move(box.x + 20, box.y + box.height - 2, { steps: 4 });
   };
-  await expect(app.locator("[data-baddie-block]").first()).toHaveAttribute(
-    "data-baddie-block",
+  await expect(app.locator("[data-baddie-component]").first()).toHaveAttribute(
+    "data-baddie-component",
     "intro",
   );
   await drag("Hero", "copy");
@@ -1763,7 +1763,7 @@ test("shared text edited on a page saves to the item, not the page, and can be u
     return route.fulfill({
       contentType: "text/html",
       body: `<!doctype html><title>App</title>
-        <section data-baddie-block="intro"><h2 data-baddie-field="title">${data.pages[0].blocks[0].fields.title}</h2>
+        <section data-baddie-component="intro"><h2 data-baddie-field="title">${data.pages[0].blocks[0].fields.title}</h2>
           <div data-baddie-item="${mette.id}"><h3 data-baddie-field="name">${mette.name}</h3><p data-baddie-field="job">${mette.fields.job}</p></div>
         </section>
         <script type="module">

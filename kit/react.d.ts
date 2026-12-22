@@ -4,10 +4,10 @@ import type { FieldSource, ImageOptions, RichTextOptions, TextField } from "./fi
 /** The element or component to render, and its own props. */
 type As<Element extends ElementType, Own> = { as?: Element } & Own &
   Omit<ComponentPropsWithoutRef<Element>, keyof Own | "as" | "children" | "dangerouslySetInnerHTML">;
-type Shows<Fields extends object> = { block: FieldSource<Fields>; field: TextField<Fields> };
+type Shows<Fields extends object> = { source: FieldSource<Fields>; field: TextField<Fields> };
 
-export function BaddieBlock(props: { block: { id: string }; children?: ReactNode }): ReactNode;
-/** Wraps one item from `sharedItems`, so edits inside it change the item instead of the block. */
+export function BaddieComponent(props: { component: { id: string }; children?: ReactNode }): ReactNode;
+/** Wraps one item from `sharedItems`, so edits inside it change the item instead of the component. */
 export function SharedItem(props: { item: { id: string }; children?: ReactNode }): ReactNode;
 export function BaddieBridge(props: { cmsOrigin: string }): null;
 /** A text or textarea field, in a `span` unless `as` says otherwise. */

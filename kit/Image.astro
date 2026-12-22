@@ -6,11 +6,11 @@ import type { FieldSource, ImageOptions, TextField } from "./fields.js";
 
 type Props<Fields extends object> = Omit<HTMLAttributes<"img">, "src"> &
   ImageOptions & {
-    block: FieldSource<Fields>;
+    source: FieldSource<Fields>;
     field: TextField<Fields>;
   };
-const { block, field, media, cmsUrl, ...props } = Astro.props;
-const { src, alt, attributes } = image(block, field, { media, cmsUrl });
+const { source, field, media, cmsUrl, ...props } = Astro.props;
+const { src, alt, attributes } = image(source, field, { media, cmsUrl });
 ---
 
 {src ? <img src={src} alt={alt} {...props} {...attributes} /> : <span {...attributes} />}
