@@ -197,10 +197,10 @@ export const api = {
       headers: { "Content-Type": "application/octet-stream" },
       body: file,
     }),
-  updateMedia: (id: MediaId, alt: string) =>
+  updateMedia: (id: MediaId, edit: { alt: string } | { folder: string }) =>
     request<Media>(`/api/admin/media/${encodeURIComponent(id)}`, {
       method: "PUT",
-      body: JSON.stringify({ alt }),
+      body: JSON.stringify(edit),
     }),
   deleteMedia: (id: MediaId) =>
     request<void>(`/api/admin/media/${encodeURIComponent(id)}`, { method: "DELETE" }),

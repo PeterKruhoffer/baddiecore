@@ -41,10 +41,13 @@ const styles = stylex.create({
     gap: 16,
   },
   role: {
-    color: "var(--line)",
+    color: "#eceaf6",
     fontSize: 13,
     textTransform: "capitalize",
-    display: { default: "block", "@media (max-width: 720px)": "none" },
+    display: "flex",
+    alignItems: "center",
+    gap: 12,
+    padding: "12px 10px",
   },
   navigationToggle: {
     display: { default: "none", "@media (max-width: 720px)": "block" },
@@ -472,6 +475,7 @@ export function AdminApp() {
                               queue={section() === "queue" ? d() : undefined}
                               onWebhooks={() => changeSection("webhooks")}
                               pages={d().pages}
+                              previouslyPublished={d().previously_published}
                               schedules={d().schedules}
                               templates={d().templates}
                               media={d().media}
@@ -493,6 +497,7 @@ export function AdminApp() {
                               {() => (
                                 <PageEditor
                                   page={page()!}
+                                  previouslyPublished={d().previously_published.includes(id())}
                                   initialBlockId={blockId()}
                                   pages={d().pages}
                                   templates={d().templates}
@@ -565,6 +570,7 @@ export function AdminApp() {
   );
 }
 function PageHome(p: {
+  previouslyPublished: string[];
   queue?: Bootstrap;
   onWebhooks: () => void;
   pages: Page[];
@@ -654,6 +660,7 @@ function PageHome(p: {
               </div>
               <ul {...stylex.attrs(styles.treeList)} aria-label="Page tree">
                 <PageTreeRows
+                  previouslyPublished={p.previouslyPublished}
                   node={tree()}
                   level={0}
                   isAdmin={p.isAdmin}
@@ -700,9 +707,8 @@ function PageHome(p: {
         }}
       >
         <form onSubmit={submit}>
-          <p {...stylex.attrs(common.eyebrow)}>New page</p>
           <h2 id="new-page-heading" {...stylex.attrs(common.heading)}>
-            Start with the basics
+            New page
           </h2>
           <label {...stylex.attrs(common.label)}>
             Title
@@ -802,6 +808,7 @@ function PageHome(p: {
 }
 
 function PageTreeRows(p: {
+  previouslyPublished: string[];
   node: PageTreeNode;
   level: number;
   isAdmin: boolean;
@@ -834,7 +841,12 @@ function PageTreeRows(p: {
             fallback={<span {...stylex.attrs(styles.virtualFolder)}>{p.node.name}</span>}
           >
             {(page) => (
-              <button {...stylex.attrs(styles.treePage)} onClick={() => p.onChoose(page().id)}>
+              <button
+                {...stylex.attrs(styles.treePage)}
+                aria-label={page().title}
+                aria-description={page().slug}
+                onClick={() => p.onChoose(page().id)}
+              >
                 <strong>{page().title}</strong> <code>{page().slug}</code>
               </button>
             )}
@@ -850,7 +862,9 @@ function PageTreeRows(p: {
                 )}
               >
                 {page().published_revision === null
-                  ? "Unpublished"
+                  ? p.previouslyPublished.includes(page().id)
+                    ? "Unpublished"
+                    : "Never published"
                   : page().published_revision === page().revision
                     ? "Published"
                     : "Draft changes"}

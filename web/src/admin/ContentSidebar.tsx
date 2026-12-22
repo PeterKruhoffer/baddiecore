@@ -23,7 +23,7 @@ export interface ContentSidebarProps {
 }
 
 const styles = stylex.create({
-  nav: { backgroundColor: "#fff", color: "var(--ink)", minWidth: 0, fontSize: 13 },
+  nav: { minWidth: 0, fontSize: 13 },
   label: { display: "block", color: "var(--muted)", fontSize: 11, marginBottom: 6 },
   search: {
     boxSizing: "border-box",
@@ -31,8 +31,6 @@ const styles = stylex.create({
     minWidth: 0,
     font: "inherit",
     padding: "9px 8px",
-    backgroundColor: "#fff",
-    color: "var(--ink)",
     borderWidth: 1,
     borderStyle: "solid",
     borderColor: "var(--line)",
@@ -69,12 +67,10 @@ const styles = stylex.create({
     textAlign: "left",
     cursor: "pointer",
     overflowWrap: "anywhere",
-    backgroundColor: { default: "transparent", ":hover": "var(--surface)" },
-    color: { default: "#334155", ":hover": "var(--accent)" },
     outlineColor: "var(--accent)",
     outlineOffset: -2,
   },
-  active: { backgroundColor: "var(--wash)", color: "var(--accent)", fontWeight: 600 },
+  active: { fontWeight: 600 },
   toggle: { width: 26, flexShrink: 0, padding: "8px 3px", textAlign: "center" },
   folder: { color: "var(--muted)", fontStyle: "italic" },
   detail: { display: "block", color: "var(--muted)", fontSize: 11, lineHeight: 1.5, marginTop: 3 },
@@ -239,30 +235,32 @@ export function ContentSidebar(props: ContentSidebarProps) {
         when={query().trim()}
         fallback={
           <>
-            <section {...stylex.attrs(styles.section)} aria-label="Site">
-              <h2 {...stylex.attrs(styles.heading)}>Page tree</h2>
-              <ul {...stylex.attrs(styles.list)}>
-                <Show when={tree().page}>
-                  {(page) => (
-                    <li>
-                      <button
-                        type="button"
-                        {...stylex.attrs(styles.button, pageSelected(page().id) && styles.active)}
-                        aria-current={pageSelected(page().id) ? "page" : undefined}
-                        title="/"
-                        onClick={() => props.onNavigatePage(page().id)}
-                      >
-                        {page().title || "Home"}
-                      </button>
-                    </li>
-                  )}
+            <Show when={props.selectedSection !== "pages" || props.selectedPageId}>
+              <section {...stylex.attrs(styles.section)} aria-label="Site">
+                <h2 {...stylex.attrs(styles.heading)}>Page tree</h2>
+                <ul {...stylex.attrs(styles.list)}>
+                  <Show when={tree().page}>
+                    {(page) => (
+                      <li>
+                        <button
+                          type="button"
+                          {...stylex.attrs(styles.button, pageSelected(page().id) && styles.active)}
+                          aria-current={pageSelected(page().id) ? "page" : undefined}
+                          title="/"
+                          onClick={() => props.onNavigatePage(page().id)}
+                        >
+                          {page().title || "Home"}
+                        </button>
+                      </li>
+                    )}
+                  </Show>
+                  <For each={tree().children}>{(node) => <PageNode node={node} />}</For>
+                </ul>
+                <Show when={!props.pages.length}>
+                  <p {...stylex.attrs(styles.hint)}>No pages available.</p>
                 </Show>
-                <For each={tree().children}>{(node) => <PageNode node={node} />}</For>
-              </ul>
-              <Show when={!props.pages.length}>
-                <p {...stylex.attrs(styles.hint)}>No pages available.</p>
-              </Show>
-            </section>
+              </section>
+            </Show>
             <Show when={props.canManageDefinitions}>
               <section {...stylex.attrs(styles.section)} aria-label="System">
                 <h2 {...stylex.attrs(styles.heading)}>System</h2>

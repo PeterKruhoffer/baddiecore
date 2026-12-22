@@ -4652,7 +4652,10 @@ async fn media_uploads_are_sniffed_bounded_and_served_immutably() {
     );
     let listed = bootstrap(&app).await.media;
     assert_eq!(listed.len(), 2);
-    assert!(listed.iter().any(|m| m.id == large.id) && listed.iter().any(|m| m.id == media.id));
+    assert!(
+        listed.iter().any(|m| m.media.id == large.id)
+            && listed.iter().any(|m| m.media.id == media.id)
+    );
 
     let page = json!({"title":"Media","slug":"/media","template_id":"homepage"});
     assert_eq!(
@@ -4773,6 +4776,15 @@ async fn media_fields_reference_uploads_and_block_deleting_used_media() {
     let stored = object_store::path::Path::from(uploaded.id.as_str());
     assert!(app.media.head(&stored).await.is_ok());
     let uri = format!("/api/admin/media/{}", uploaded.id.as_str());
+    let moved = call(
+        &members,
+        "PUT",
+        &uri,
+        Some("editor"),
+        Some(&json!({"folder":" Brand "})),
+    )
+    .await;
+    assert_eq!(moved.status(), StatusCode::OK);
     let response = call(
         &members,
         "PUT",
@@ -4786,6 +4798,13 @@ async fn media_fields_reference_uploads_and_block_deleting_used_media() {
         read::<baddiecore::media::Media>(response).await.alt,
         "A logo"
     );
+    let library = bootstrap(&app).await.media;
+    let item = library
+        .iter()
+        .find(|item| item.media.id == uploaded.id)
+        .unwrap();
+    assert_eq!(item.folder, "Brand");
+    assert_eq!(item.media.alt, "A logo");
     assert_eq!(
         call(&members, "DELETE", &uri, Some("editor"), None::<&Value>)
             .await
@@ -4888,6 +4907,12 @@ async fn unpublishing_a_page_takes_it_and_its_aliases_offline_and_keeps_the_draf
     let scoped = member_app(&app);
     let mut page = create_test_page(&app, "/news/story").await;
     let url = format!("/api/admin/pages/{}", page.id);
+    assert!(
+        !bootstrap(&app)
+            .await
+            .previously_published
+            .contains(&page.id.to_string())
+    );
     page.aliases = vec![path("/news/offer")];
     page = read(call(&app.app, "PUT", &url, Some(&app.cookie), Some(&page)).await).await;
     let revision = json!({"revision": page.revision});
@@ -4932,6 +4957,12 @@ async fn unpublishing_a_page_takes_it_and_its_aliases_offline_and_keeps_the_draf
         .await;
         assert_eq!(response.status(), StatusCode::OK);
         let unpublished: Page = read(response).await;
+        assert!(
+            bootstrap(&app)
+                .await
+                .previously_published
+                .contains(&page.id.to_string())
+        );
         assert_eq!(
             (unpublished.revision, unpublished.published_revision),
             (page.revision, None)

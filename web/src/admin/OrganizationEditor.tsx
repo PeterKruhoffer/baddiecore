@@ -33,6 +33,9 @@ export function OrganizationEditor(p: {
   onRefresh: () => Promise<void>;
 }) {
   const request = createRequest(api.organization);
+  const [search, setSearch] = createSignal("");
+  const matches = (m: Member) =>
+    `${m.name} ${m.id}`.toLowerCase().includes(search().trim().toLowerCase());
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
   async function save(org: Organization, after?: () => Promise<void>) {
@@ -132,6 +135,10 @@ export function OrganizationEditor(p: {
             placeholder="/news, /about/team"
             value={member?.paths.join(", ") || ""}
           />
+          <small {...stylex.attrs(common.muted)}>
+            For editors, leave blank to use group access only. No grants means no drafts. Use / for
+            all pages. Administrators and reviewers already have access to all pages.
+          </small>
         </label>
         <Show when={request.value()?.groups.length}>
           <fieldset {...stylex.attrs(styles.groups)}>
@@ -269,7 +276,31 @@ export function OrganizationEditor(p: {
       <Show when={request.value()}>
         <div inert={busy()}>
           <h2>Members</h2>
-          <For each={request.value()?.members}>{(member) => memberForm(member)}</For>
+          <div class="collection-tools">
+            <input
+              type="search"
+              {...stylex.attrs(common.control)}
+              aria-label="Search members"
+              placeholder="Search by name or user ID"
+              onInput={(e) => setSearch(e.currentTarget.value)}
+            />
+          </div>
+          <Show when={!request.value()?.members.some(matches)}>
+            <p>No matching members.</p>
+          </Show>
+          <For each={request.value()?.members}>
+            {(member) => (
+              <details class="member-row" hidden={!matches(member)}>
+                <summary>
+                  {member.name}{" "}
+                  <small>
+                    {member.id} · {member.role}
+                  </small>
+                </summary>
+                {memberForm(member)}
+              </details>
+            )}
+          </For>
           {memberForm()}
           <h2>Groups</h2>
           <For each={request.value()?.groups}>{(group) => groupForm(group)}</For>

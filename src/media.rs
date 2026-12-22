@@ -210,7 +210,20 @@ pub(crate) fn referenced(
     page.seo.image.clone().into_iter().chain(blocks).collect()
 }
 
+/// Folder names belong to the admin library, never to published snapshots.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LibraryItem {
+    #[serde(flatten)]
+    pub media: Media,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub folder: String,
+}
+
 pub(crate) fn find(db: &mut impl Queryable, id: &MediaId) -> Result<Option<Media>> {
+    Ok(library_item(db, id)?.map(|item| item.media))
+}
+
+fn library_item(db: &mut impl Queryable, id: &MediaId) -> Result<Option<LibraryItem>> {
     let raw: Option<String> = db
         .exec_first("SELECT data FROM media WHERE id=?", (id.as_str(),))
         .map_err(db_error)?;
@@ -218,9 +231,14 @@ pub(crate) fn find(db: &mut impl Queryable, id: &MediaId) -> Result<Option<Media
 }
 
 /// Every media item, newest first, without bytes.
-pub(crate) fn list(db: &mut impl Queryable) -> Result<Vec<Media>> {
-    let mut media: Vec<Media> = load_all(db, "media")?;
-    media.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(a.id.cmp(&b.id)));
+pub(crate) fn list(db: &mut impl Queryable) -> Result<Vec<LibraryItem>> {
+    let mut media: Vec<LibraryItem> = load_all(db, "media")?;
+    media.sort_by_key(|item| {
+        (
+            std::cmp::Reverse(item.media.created_at),
+            item.media.id.clone(),
+        )
+    });
     Ok(media)
 }
 
@@ -280,21 +298,32 @@ pub(super) async fn upload(
 }
 
 #[derive(Deserialize)]
-pub(super) struct Alt {
-    alt: String,
+#[serde(untagged)]
+pub(super) enum MediaEdit {
+    Description { alt: String },
+    Move { folder: String },
 }
 
 pub(super) async fn update(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
     AxumPath(id): AxumPath<String>,
-    Json(input): Json<Alt>,
-) -> Result<Json<Media>> {
+    Json(input): Json<MediaEdit>,
+) -> Result<Json<LibraryItem>> {
     let id = MediaId::parse(&id).ok_or_else(ApiError::not_found)?;
     state
         .run_as(editor, move |db, _| {
-            let mut media = find(db, &id)?.ok_or_else(ApiError::not_found)?;
-            media.alt = input.alt;
+            let mut media = library_item(db, &id)?.ok_or_else(ApiError::not_found)?;
+            match input {
+                MediaEdit::Description { alt } => media.media.alt = alt,
+                MediaEdit::Move { folder } => {
+                    let folder = folder.trim();
+                    if folder.chars().count() > 80 || folder.contains(char::is_control) {
+                        return Err(ApiError::bad("Use up to 80 characters for a folder name"));
+                    }
+                    media.folder = folder.to_owned();
+                }
+            }
             db.exec_drop(
                 "UPDATE media SET data=? WHERE id=?",
                 (json(&media)?, id.as_str()),

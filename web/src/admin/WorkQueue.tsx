@@ -217,7 +217,7 @@ export function WorkQueue(p: {
           <section class="agenda">
             <h2>
               <Icon name="calendar" />
-              Scheduled <small>{timeZone}</small>
+              Upcoming publications <small>{timeZone}</small>
             </h2>
             <Show when={error()}>
               <p role="alert">{error()}</p>

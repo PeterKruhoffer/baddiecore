@@ -199,13 +199,14 @@ pub struct Page {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bootstrap {
     pub pages: Vec<Page>,
+    pub previously_published: Vec<String>,
     pub recent_edits: Vec<(String, i64)>,
     pub templates: Vec<Template>,
     pub components: Vec<Component>,
     pub access: workflow::Access,
     pub reviews: Vec<workflow::Review>,
     pub schedules: Vec<schedule::Schedule>,
-    pub media: Vec<media::Media>,
+    pub media: Vec<media::LibraryItem>,
     /// Whether `BADDIE_PREVIEW_URL` is set, so the editor frames the app as its canvas.
     pub app_preview: bool,
 }
@@ -599,8 +600,17 @@ async fn bootstrap(
                 .filter(|(id, _)| visible.contains(id.as_str()))
                 .take(5)
                 .collect();
+            let previously_published = db
+                .query::<String, _>(
+                    "SELECT DISTINCT page_id FROM page_history WHERE content IS NOT NULL",
+                )
+                .map_err(db_error)?
+                .into_iter()
+                .filter(|id| visible.contains(id.as_str()))
+                .collect();
             Ok(Json(Bootstrap {
                 pages: data.pages,
+                previously_published,
                 recent_edits,
                 templates: data.templates,
                 components: data.components,

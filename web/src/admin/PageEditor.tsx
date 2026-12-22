@@ -1,4 +1,4 @@
-import { createSignal, For, Show, untrack } from "solid-js";
+import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type {
   Block,
@@ -15,11 +15,14 @@ import type {
 } from "../types";
 import { formatTime, localInputSeconds, localInputValue, timeZone } from "../lib/time";
 import { PagePreview } from "./PagePreview";
+import { PreviewWidths } from "./PreviewWidths";
 import { AppPreview } from "./AppPreview";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import { joinPath, pageParentPaths, parentPath, pathSegment } from "./pageTree";
 import { FieldInput } from "./FieldInput";
+import { fieldIssues, type FieldIssue } from "./fieldIssues";
+import { ApiError } from "../lib/api";
 import { MediaField } from "./MediaLibrary";
 import { emptyFields } from "../lib/fields";
 import { PageHistory } from "./PageHistory";
@@ -67,11 +70,7 @@ const styles = stylex.create({
   },
   grid: {
     display: "grid",
-    gridTemplateColumns: {
-      default: "minmax(320px, 0.85fr) minmax(0, 1.15fr)",
-      "@media (max-width: 1050px)": "minmax(280px, 1fr) minmax(0, 1fr)",
-      "@media (max-width: 720px)": "1fr",
-    },
+    gridTemplateColumns: "minmax(0, 1fr)",
     minHeight: 0,
     flex: 1,
   },
@@ -107,8 +106,14 @@ const styles = stylex.create({
   fields: { padding: "4px 16px 14px" },
   settings: { backgroundColor: "#fff", padding: 14, borderRadius: 8, marginBottom: 20 },
   summary: { cursor: "pointer", fontWeight: 600 },
-  contentOnly: { gridTemplateColumns: "1fr" },
-  tabs: { display: "flex", gap: 6, backgroundColor: "#fff", padding: "8px 20px" },
+  tabs: {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#fff",
+    padding: "8px 20px",
+  },
   footer: {
     display: "flex",
     justifyContent: "space-between",
@@ -135,6 +140,7 @@ const styles = stylex.create({
 });
 type Props = {
   page: Page;
+  previouslyPublished: boolean;
   initialBlockId?: string;
   pages: Page[];
   templates: Template[];
@@ -169,7 +175,8 @@ export function PageEditor(p: Props) {
   const [selected, setSelected] = createSignal<string | undefined>(
     untrack(() => p.initialBlockId) ?? page.blocks[0]?.id,
   );
-  const [experience, setExperience] = createSignal(true);
+  const [experience, setExperience] = createSignal(false);
+  const [width, setWidth] = createSignal(0);
   const [busy, setBusy] = createSignal("");
   const [error, setError] = createSignal("");
   const [dirty, setDirty] = createSignal(false);
@@ -188,6 +195,42 @@ export function PageEditor(p: Props) {
   }
   let dragged: string | undefined;
   const template = () => p.templates.find((t) => t.id === draft().template_id);
+  const [rejected, setRejected] = createSignal(false);
+  const issues = createMemo(() =>
+    rejected() ? fieldIssues(draft(), template(), p.components) : [],
+  );
+  const message = (path: string) => issues().find((i) => i.path === path)?.message;
+  function showField(issue: FieldIssue) {
+    setExperience(false);
+    if (issue.block) setSelected(issue.block);
+    requestAnimationFrame(() => {
+      const target = document.querySelector<HTMLElement>(
+        `[data-field-path="${CSS.escape(issue.path)}"]`,
+      );
+      if (!target) return;
+      const details = target.closest("details");
+      if (details) details.open = true;
+      target.scrollIntoView({ block: "center" });
+      const control = "input,textarea,select,[contenteditable=true],button";
+      (target.matches(control) ? target : target.querySelector<HTMLElement>(control))?.focus();
+    });
+  }
+  async function saveDraft() {
+    setRejected(false);
+    try {
+      return await p.onSave(draft());
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 400) {
+        setRejected(true);
+        // Signal writes are batched, so issues() is still empty here.
+        if (fieldIssues(draft(), template(), p.components).length) {
+          publishDialog.close();
+          setExperience(false);
+        }
+      }
+      throw e;
+    }
+  }
   const isRoot = () => p.page.slug === "/";
   const availableParents = () =>
     [...new Set([...pageParentPaths(p.pages), ...p.paths, parentPath(p.page.slug)])]
@@ -195,6 +238,7 @@ export function PageEditor(p: Props) {
       .filter((path) => path !== p.page.slug && !path.startsWith(`${p.page.slug}/`));
   const validPath = () => isRoot() || /^[A-Za-z0-9_-]+$/.test(segment());
   const update = (value: Page) => {
+    if (rejected()) setError("");
     setDraft(value);
     setDirty(true);
     p.onDirty(true);
@@ -233,6 +277,7 @@ export function PageEditor(p: Props) {
   }
   /** Selects a block clicked on the canvas and brings its fields into view. */
   function selectOnCanvas(id: string) {
+    setExperience(false);
     setSelected(id);
     requestAnimationFrame(() =>
       document
@@ -270,7 +315,7 @@ export function PageEditor(p: Props) {
     setBusy(submit ? "submit" : "publish");
     setError("");
     try {
-      const saved = dirty() ? await p.onSave(draft()) : draft();
+      const saved = dirty() ? await saveDraft() : draft();
       setDraft(structuredClone(saved));
       setDirty(false);
       p.onDirty(false);
@@ -296,7 +341,7 @@ export function PageEditor(p: Props) {
     setError("");
     try {
       if (dirty()) {
-        setDraft(structuredClone(await p.onSave(draft())));
+        setDraft(structuredClone(await saveDraft()));
         setDirty(false);
         p.onDirty(false);
       }
@@ -372,25 +417,36 @@ export function PageEditor(p: Props) {
           <input
             {...stylex.attrs(common.control, styles.bareInput, styles.title)}
             aria-label="Page title"
+            data-field-path="title"
+            aria-invalid={message("title") ? "true" : "false"}
             disabled={!!busy()}
             value={draft().title}
             onInput={(e) => update({ ...draft(), title: e.currentTarget.value })}
           />
+          <Show when={message("title")}>
+            {(text) => <small class="field-error">{text()}</small>}
+          </Show>
           <code {...stylex.attrs(styles.slug)}>{draft().slug}</code>
         </div>
         <div {...stylex.attrs(styles.actions)}>
-          <span
-            {...stylex.attrs(
-              common.badge,
-              draft().published_revision === draft().revision && !dirty() && common.live,
-            )}
-          >
-            {draft().published_revision === draft().revision && !dirty() ? "Published" : "Draft"}
+          <span {...stylex.attrs(common.badge, draft().published_revision !== null && common.live)}>
+            {draft().published_revision === null
+              ? p.previouslyPublished
+                ? "Unpublished"
+                : "Never published"
+              : draft().published_revision === draft().revision
+                ? "Published"
+                : "Published · Newer draft"}
           </span>
+          <Show when={dirty()}>
+            <span {...stylex.attrs(common.badge)} role="status">
+              Unsaved changes
+            </span>
+          </Show>
           <button
             {...stylex.attrs(common.button)}
             disabled={!!busy() || !validPath()}
-            onClick={() => act("save", () => p.onSave(draft()))}
+            onClick={() => act("save", saveDraft)}
           >
             {busy() === "save" ? "Saving…" : "Save draft"}
           </button>
@@ -453,10 +509,49 @@ export function PageEditor(p: Props) {
           aria-pressed={experience() ? "true" : "false"}
           onClick={() => setExperience(true)}
         >
-          Experience
+          Preview
         </button>
+        <Show when={experience()}>
+          <PreviewWidths width={width()} onChange={setWidth} />
+        </Show>
       </div>
+      <Show when={p.review}>
+        {(review) => (
+          <div class="review-strip" data-status={review().status} role="status">
+            <strong>
+              {review().status === "submitted"
+                ? "In review"
+                : review().status === "approved"
+                  ? review().publish_at
+                    ? "Approved"
+                    : "Approved and published"
+                  : "Changes requested"}
+            </strong>
+            <span>Submitted revision {review().content.page.revision}</span>
+            <Show when={review().publish_at}>
+              {(at) => <span>Requested publish time: {formatTime(at())}</span>}
+            </Show>
+            <Show when={dirty() || review().content.page.revision !== draft().revision}>
+              <span>Draft changed. Save your changes, then submit again for review.</span>
+            </Show>
+            <Show when={review().feedback}>
+              <p>{review().feedback}</p>
+            </Show>
+          </div>
+        )}
+      </Show>
       {error() && <ErrorAlert message={error()} screen="Page editor" />}
+      <Show when={issues().length}>
+        <div class="issue-links" aria-label="Fields to correct" role="group">
+          <For each={issues()}>
+            {(issue) => (
+              <button type="button" onClick={() => showField(issue)}>
+                {issue.label}: {issue.message}
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
       <Show when={preview()}>
         {(link) => (
           <div {...stylex.attrs(common.notice, styles.previewNotice)} role="status">
@@ -499,8 +594,12 @@ export function PageEditor(p: Props) {
           </div>
         )}
       </Show>
-      <div {...stylex.attrs(styles.grid, !experience() && styles.contentOnly)} inert={!!busy()}>
-        <aside {...stylex.attrs(styles.side)}>
+      <div
+        {...stylex.attrs(styles.grid)}
+        style={{ "--preview-width": width() ? `${width()}px` : "100%" }}
+        inert={!!busy()}
+      >
+        <aside {...stylex.attrs(styles.side)} hidden={experience()}>
           <Show when={p.schedule}>
             {(schedule) => (
               <div
@@ -554,6 +653,8 @@ export function PageEditor(p: Props) {
                   const field = untrack(() => template()!.fields!.find((f) => f.name === name)!);
                   return (
                     <FieldInput
+                      path={`page/${name}`}
+                      issues={issues()}
                       field={field}
                       value={draft().fields?.[name]}
                       pages={p.pages}
@@ -614,6 +715,8 @@ export function PageEditor(p: Props) {
                   {...stylex.attrs(common.control)}
                   required
                   pattern="[A-Za-z0-9_\-]+"
+                  data-field-path="slug"
+                  aria-invalid={message("slug") ? "true" : "false"}
                   value={segment()}
                   onInput={(e) => {
                     setSegment(e.currentTarget.value);
@@ -624,6 +727,9 @@ export function PageEditor(p: Props) {
                   }}
                 />
               </label>
+              <Show when={message("slug")}>
+                {(text) => <small class="field-error">{text()}</small>}
+              </Show>
               <p {...stylex.attrs(styles.pathHelp)}>
                 Path preview: <code {...stylex.attrs(styles.pathPreview)}>{draft().slug}</code>
               </p>
@@ -641,6 +747,8 @@ export function PageEditor(p: Props) {
                 {...stylex.attrs(common.control)}
                 rows={3}
                 placeholder="/summer-sale"
+                data-field-path="aliases"
+                aria-invalid={message("aliases") ? "true" : "false"}
                 aria-describedby="route-alias-help"
                 value={aliasesText()}
                 onInput={(e) => {
@@ -655,6 +763,9 @@ export function PageEditor(p: Props) {
                 }}
               />
             </label>
+            <Show when={message("aliases")}>
+              {(text) => <small class="field-error">{text()}</small>}
+            </Show>
             <p id="route-alias-help" {...stylex.attrs(styles.pathHelp)}>
               One absolute path per line, using letters, numbers, hyphens or underscores. After
               publication, each alias permanently redirects (301) to this page's published path.
@@ -798,6 +909,8 @@ export function PageEditor(p: Props) {
                             <For each={def?.fields}>
                               {(field) => (
                                 <FieldInput
+                                  path={`block/${id}/${field.name}`}
+                                  issues={issues()}
                                   field={field}
                                   value={block().fields[field.name]}
                                   pages={p.pages}
@@ -836,38 +949,6 @@ export function PageEditor(p: Props) {
               </div>
             )}
           </For>
-          <Show when={p.review}>
-            {(review) => (
-              <div
-                {...stylex.attrs(
-                  common.notice,
-                  review().status === "changes_requested" && common.warning,
-                  styles.review,
-                )}
-                role="status"
-              >
-                <strong>
-                  {review().status === "submitted"
-                    ? "In review"
-                    : review().status === "approved"
-                      ? review().publish_at
-                        ? "Approved"
-                        : "Approved and published"
-                      : "Changes requested"}
-                </strong>
-                <p>Submitted revision {review().content.page.revision}</p>
-                <Show when={review().publish_at}>
-                  {(at) => <p>Requested publish time: {formatTime(at())}</p>}
-                </Show>
-                <Show when={review().feedback}>
-                  <p>{review().feedback}</p>
-                </Show>
-                <Show when={dirty() || review().content.page.revision !== draft().revision}>
-                  <p>Draft changed. Save your changes, then submit again for review.</p>
-                </Show>
-              </div>
-            )}
-          </Show>
           <PageHistory
             page={draft()}
             onRestore={({ content }) => {
@@ -915,7 +996,7 @@ export function PageEditor(p: Props) {
           {busy()
             ? "Working…"
             : dirty()
-              ? "Unsaved changes"
+              ? `Editing revision ${draft().revision}`
               : `Saved draft · Revision ${draft().revision}`}
         </span>
         <span>Draft changes are private until published.</span>

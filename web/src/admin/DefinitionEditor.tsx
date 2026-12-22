@@ -91,7 +91,7 @@ const styles = stylex.create({
   fieldGrid: {
     display: "grid",
     gridTemplateColumns: {
-      default: "1fr 1fr 130px 90px auto",
+      default: "minmax(0, 1fr) 130px 90px auto",
       "@media (max-width: 1200px)": "1fr",
     },
     alignItems: "end",
@@ -118,7 +118,7 @@ const blankComponent = (): ComponentDef => ({
   name: "",
   description: "",
   renderer: "text",
-  fields: [{ name: "title", label: "Title", kind: "text", required: true }],
+  fields: [newField("Title")],
 });
 export function DefinitionEditor(p: Props) {
   const initial = untrack(() =>
@@ -143,12 +143,15 @@ export function DefinitionEditor(p: Props) {
   function choose(id: string) {
     if (dirty() && !confirm("Discard your unsaved changes?")) return;
     setSelected(id);
+    const existing = list().find((x) => x.id === id);
     setDraft(
-      structuredClone(
-        list().find((x) => x.id === id) ??
-          (p.kind === "templates" ? blankTemplate() : blankComponent()),
-      ),
+      existing
+        ? structuredClone(existing)
+        : p.kind === "templates"
+          ? blankTemplate()
+          : blankComponent(),
     );
+    setError("");
     markDirty(false);
   }
   function patch(values: Partial<Template & ComponentDef>) {
@@ -528,10 +531,35 @@ const fieldKinds: { kind: FieldKind; label: string }[] = [
   { kind: "page", label: "Page link" },
   { kind: "group", label: "Group" },
 ];
+// Saved definitions are cloned, so only newly added fields follow their label.
+const automaticKeys = new WeakSet<Field>();
+function newField(label = ""): Field {
+  const field: Field = { name: label.toLowerCase(), label, kind: "text", required: !!label };
+  automaticKeys.add(field);
+  return field;
+}
+
 /** Edits a list of fields. Group items use it again for their own fields, without groups. */
 function FieldList(p: { fields: Field[]; onChange: (fields: Field[]) => void; inGroup?: boolean }) {
-  const edit = (index: number, change: Partial<Field>) =>
-    p.onChange(p.fields.map((f, n) => (n === index ? { ...f, ...change } : f)));
+  function edit(index: number, change: Partial<Field>) {
+    const previous = p.fields[index];
+    const next = { ...previous, ...change };
+    if (automaticKeys.has(previous) && change.name === undefined) {
+      automaticKeys.add(next);
+      const slug = next.label
+        .toLowerCase()
+        .normalize("NFKD")
+        .replace(/\p{M}/gu, "")
+        .replace(/[^a-z0-9]+/g, "_")
+        .replace(/^_+|_+$/g, "");
+      const base = (/^[a-z]/.test(slug) ? slug : `field_${slug}`).slice(0, 60);
+      next.name = base;
+      let suffix = 2;
+      while (p.fields.some((f, i) => i !== index && f.name === next.name))
+        next.name = `${base}_${suffix++}`;
+    }
+    p.onChange(p.fields.map((field, i) => (i === index ? next : field)));
+  }
   return (
     <>
       <For each={p.fields.map((_, index) => index)}>
@@ -540,16 +568,6 @@ function FieldList(p: { fields: Field[]; onChange: (fields: Field[]) => void; in
           return (
             <div {...stylex.attrs(styles.rule)}>
               <div {...stylex.attrs(styles.fieldGrid)}>
-                <label {...stylex.attrs(common.label)}>
-                  Key
-                  <input
-                    {...stylex.attrs(common.control)}
-                    required
-                    pattern="[a-z][a-z0-9_]*"
-                    value={field().name}
-                    onInput={(e) => edit(index, { name: e.currentTarget.value })}
-                  />
-                </label>
                 <label {...stylex.attrs(common.label)}>
                   Label
                   <input
@@ -581,7 +599,7 @@ function FieldList(p: { fields: Field[]; onChange: (fields: Field[]) => void; in
                           kind === "group"
                             ? f.fields?.length
                               ? f.fields
-                              : [{ name: "title", label: "Title", kind: "text", required: true }]
+                              : [newField("Title")]
                             : undefined,
                       });
                     }}
@@ -610,6 +628,22 @@ function FieldList(p: { fields: Field[]; onChange: (fields: Field[]) => void; in
                   Remove
                 </button>
               </div>
+              <details class="field-key">
+                <summary>
+                  Key: <code>{field().name || "Generated from label"}</code>
+                </summary>
+                <label {...stylex.attrs(common.label)}>
+                  Key
+                  <input
+                    {...stylex.attrs(common.control)}
+                    required
+                    pattern="[a-z][a-z0-9_]*"
+                    maxlength={64}
+                    value={field().name}
+                    onInput={(e) => edit(index, { name: e.currentTarget.value })}
+                  />
+                </label>
+              </details>
               <Show when={field().kind === "richtext"}>
                 <RichTextOptions
                   field={field()}
@@ -623,8 +657,8 @@ function FieldList(p: { fields: Field[]; onChange: (fields: Field[]) => void; in
                 />
               </Show>
               <Show when={field().kind === "group"}>
-                <fieldset {...stylex.attrs(styles.fieldset)}>
-                  <legend {...stylex.attrs(styles.small)}>Fields of each item</legend>
+                <fieldset class="nested-fields">
+                  <legend>Fields in each {field().label || "group"} item</legend>
                   <FieldList
                     fields={field().fields ?? []}
                     inGroup
@@ -639,12 +673,7 @@ function FieldList(p: { fields: Field[]; onChange: (fields: Field[]) => void; in
       <button
         {...stylex.attrs(common.button)}
         type="button"
-        onClick={() =>
-          p.onChange([
-            ...p.fields,
-            { name: "field", label: "Field", kind: "text", required: false },
-          ])
-        }
+        onClick={() => p.onChange([...p.fields, newField()])}
       >
         {p.inGroup ? "Add item field" : "Add field"}
       </button>
@@ -713,27 +742,48 @@ function RichTextOptions(p: { field: Field; onChange: (config: RichTextConfig) =
       <p {...stylex.attrs(styles.small)}>
         Choose the formatting editors can use. Remove formatting from drafts before disabling it.
       </p>
-      <div {...stylex.attrs(styles.checks)}>
-        <For each={richTextFeatures}>
-          {(feature) => (
-            <label {...stylex.attrs(common.label, styles.check)}>
-              <input
-                type="checkbox"
-                checked={features().includes(feature.id)}
-                onChange={(e) =>
+      <details class="format-picker">
+        <summary>
+          {richTextFeatures
+            .filter((f) => features().includes(f.id))
+            .map((f) => f.label)
+            .join(", ") || "No formatting"}
+        </summary>
+        <div {...stylex.attrs(styles.checks)}>
+          <For each={richTextFeatures}>
+            {(feature) => (
+              <button
+                type="button"
+                {...stylex.attrs(common.button, features().includes(feature.id) && common.selected)}
+                aria-pressed={features().includes(feature.id) ? "true" : "false"}
+                onClick={() =>
                   p.onChange({
                     ...p.field.richtext,
-                    features: e.currentTarget.checked
-                      ? [...features(), feature.id]
-                      : features().filter((id) => id !== feature.id),
+                    features: features().includes(feature.id)
+                      ? features().filter((id) => id !== feature.id)
+                      : [...features(), feature.id],
                   })
                 }
-              />
-              {feature.label}
-            </label>
-          )}
-        </For>
-      </div>
+              >
+                {feature.label}
+              </button>
+            )}
+          </For>
+          <button
+            type="button"
+            {...stylex.attrs(common.button)}
+            onClick={() =>
+              p.onChange({
+                ...p.field.richtext,
+                features:
+                  features().length === richTextFeatures.length ? [] : defaultRichTextFeatures,
+              })
+            }
+          >
+            {features().length === richTextFeatures.length ? "Clear all" : "Select all"}
+          </button>
+        </div>
+      </details>
       <p {...stylex.attrs(styles.small)}>
         Site icons use images you host, including SVG. Use a stable ID, a readable label, and a site
         path or HTTPS URL.

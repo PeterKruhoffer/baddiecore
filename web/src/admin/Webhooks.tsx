@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { api } from "../lib/api";
 import { createRequest } from "../lib/resource";
@@ -53,6 +53,12 @@ const styles = stylex.create({
   failed: { color: "#92352f", backgroundColor: "#fff2ec", borderRadius: 8, padding: "8px 12px" },
 });
 
+function outcome(d: WebhookDelivery) {
+  if (d.delivered_at !== null) return "Delivered";
+  if (!d.attempts) return "Waiting";
+  return d.next_attempt_at === null ? "Failed" : "Retrying";
+}
+
 function status(d: WebhookDelivery) {
   if (d.delivered_at !== null) return `Delivered ${formatTime(d.delivered_at)}`;
   if (d.attempts === 0) return "Waiting to send";
@@ -64,6 +70,8 @@ function status(d: WebhookDelivery) {
 /** The latest publication webhooks the server sent, for administrators. */
 export function Webhooks() {
   const log = createRequest(api.webhooks);
+  const [result, setResult] = createSignal("");
+  const [event, setEvent] = createSignal("");
   return (
     <section {...stylex.attrs(common.screen)}>
       <header {...stylex.attrs(styles.header)}>
@@ -112,8 +120,43 @@ export function Webhooks() {
                   when={value().deliveries.length}
                   fallback={<p {...stylex.attrs(common.muted)}>Nothing has been sent yet.</p>}
                 >
+                  <div class="collection-tools">
+                    <select
+                      aria-label="Outcome"
+                      {...stylex.attrs(common.control)}
+                      onChange={(e) => setResult(e.currentTarget.value)}
+                    >
+                      <option value="">All outcomes</option>
+                      <For each={["Delivered", "Waiting", "Retrying", "Failed"]}>
+                        {(s) => <option>{s}</option>}
+                      </For>
+                    </select>
+                    <select
+                      aria-label="Event type"
+                      {...stylex.attrs(common.control)}
+                      onChange={(e) => setEvent(e.currentTarget.value)}
+                    >
+                      <option value="">All events</option>
+                      <For
+                        each={[
+                          ...new Set([...value().deliveries.map((d) => d.payload.event), event()]),
+                        ]
+                          .filter(Boolean)
+                          .sort()}
+                      >
+                        {(s) => <option>{s}</option>}
+                      </For>
+                    </select>
+                  </div>
                   <ul {...stylex.attrs(styles.list)} aria-label="Recent deliveries">
-                    <For each={value().deliveries}>
+                    <For
+                      each={value().deliveries.filter(
+                        (d) =>
+                          (!result() || outcome(d) === result()) &&
+                          (!event() || d.payload.event === event()),
+                      )}
+                      fallback={<li {...stylex.attrs(styles.row)}>No matching deliveries.</li>}
+                    >
                       {(d) => (
                         <li {...stylex.attrs(styles.row)}>
                           <span {...stylex.attrs(common.muted)}>

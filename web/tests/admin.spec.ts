@@ -238,6 +238,31 @@ async function capture(page: BrowserPage, name: string) {
   }
 }
 
+const showPreview = (page: BrowserPage) =>
+  page.getByRole("button", { name: "Preview", exact: true }).click();
+const showContent = (page: BrowserPage) =>
+  page.getByRole("button", { name: "Content", exact: true }).click();
+
+test("a rejected draft links to the missing field even after switching blocks", async ({
+  page,
+}) => {
+  await openWorkspace(page);
+  await expect(page.getByRole("navigation").getByText("Page tree")).toHaveCount(0);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.route("**/api/admin/pages/home", (route) =>
+    route.fulfill({ status: 400, json: { error: "field title is required" } }),
+  );
+  const title = page.getByRole("textbox", { name: "Title *", exact: true });
+  await title.clear();
+  await showPreview(page);
+  await page.getByRole("heading", { name: "Built around your content." }).click();
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await page.getByRole("button", { name: /Hero 1 · Title:/ }).click();
+  await expect(title).toBeFocused();
+  await title.fill("Corrected");
+  await expect(page.getByRole("group", { name: "Fields to correct" })).toHaveCount(0);
+});
+
 test("fields retain focus, update the preview, and keep edits across modes and guarded navigation", async ({
   page,
 }) => {
@@ -248,17 +273,26 @@ test("fields retain focus, update the preview, and keep edits across modes and g
   await title.pressSequentially(" for ideas");
   await expect(title).toBeFocused();
   await expect(title).toHaveValue("A better home for ideas");
+  await showPreview(page);
   await expect(page.getByRole("heading", { name: "A better home for ideas" })).toBeVisible();
   await capture(page, "blue-editor");
   await page.getByRole("button", { name: "Content", exact: true }).click();
   await expect(page.getByRole("main")).toBeHidden();
   await expect(title).toHaveValue("A better home for ideas");
-  await page.getByRole("button", { name: "Experience", exact: true }).click();
+  await showPreview(page);
   await expect(page.getByRole("main")).toBeVisible();
   page.once("dialog", (dialog) => dialog.dismiss());
   await page.getByRole("button", { name: "Team", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Page title" })).toHaveValue("Home");
+  await showContent(page);
   await expect(title).toHaveValue("A better home for ideas");
+  await showPreview(page);
+  const canvas = page.getByRole("main").locator(":scope > div").first();
+  await page.getByRole("button", { name: "Tablet" }).click();
+  await expect(canvas).toHaveCSS("width", "768px");
+  await page.getByLabel("Custom width in pixels").fill("543");
+  await page.getByRole("button", { name: "Add width" }).click();
+  await expect(canvas).toHaveCSS("width", "543px");
   await page.getByRole("button", { name: "Mobile", exact: true }).click();
   await expect(page.getByRole("button", { name: "Mobile", exact: true })).toHaveAttribute(
     "aria-pressed",
@@ -271,6 +305,7 @@ test("preview selection, reordering and removal preserve component identity and 
 }) => {
   const state = await openWorkspace(page);
   await page.getByRole("button", { name: "Home", exact: true }).click();
+  await showPreview(page);
   await page.getByRole("main").getByRole("heading", { name: "Built around your content." }).click();
   await page.getByRole("textbox", { name: "Title", exact: true }).fill("Reordered copy");
   await page.getByRole("button", { name: "Move Hero down", exact: true }).click();
@@ -368,8 +403,10 @@ test("editors hide a block from the live site and unpublish a page without losin
   await page.getByRole("button", { name: "Home", exact: true }).click();
   await page.getByRole("button", { name: "Unpublish Hero", exact: true }).click();
   await expect(page.getByText("Hidden", { exact: true })).toBeVisible();
+  await showPreview(page);
   await expect(page.getByText("Hidden from the live site", { exact: true })).toBeVisible();
   await capture(page, "hidden-block");
+  await showContent(page);
   expect(state.writes.at(-1)).toEqual({
     url: `/api/admin/pages/home/blocks/${state.data.pages[0].blocks[0].id}/unpublish`,
     body: { revision: 12 },
@@ -387,6 +424,7 @@ test("editors hide a block from the live site and unpublish a page without losin
   await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Show Hero on live site", exact: true }).click();
+  await showPreview(page);
   await expect(page.getByText("Hidden from the live site", { exact: true })).toHaveCount(0);
 });
 
@@ -499,8 +537,10 @@ test("review decisions target the selected submitted snapshot, require change fe
     "A newer draft",
   );
   await capture(page, "blue-approvals");
-  await page.getByRole("button", { name: "Request changes", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("Feedback is required");
+  const requestChanges = page.getByRole("button", { name: "Request changes", exact: true });
+  await expect(requestChanges).toBeDisabled();
+  await page.getByRole("textbox", { name: /Feedback/ }).fill("   ");
+  await expect(requestChanges).toBeDisabled();
   expect(state.writes).toEqual([]);
   const queue = page.getByRole("navigation", { name: "Submissions" });
   await queue.getByRole("button", { name: /Team/ }).click();
@@ -747,6 +787,12 @@ test("members change their own password and admins add members with passwords", 
   });
 
   await page.getByRole("button", { name: "Organization", exact: true }).click();
+  const search = page.getByRole("searchbox", { name: "Search members" });
+  await search.fill("Casey");
+  await expect(page.getByText("No matching members.")).toBeVisible();
+  await search.fill("ADM");
+  await page.locator("summary").filter({ hasText: "Admin" }).click();
+  await expect(page.getByRole("button", { name: "Remove member" })).toBeVisible();
   const add = page.locator("form").filter({ hasText: "Add member" });
   await add.getByLabel("Username").fill("casey");
   await add.getByLabel("Display name").fill("Casey");
@@ -781,11 +827,11 @@ test("rich text preserves legacy copy, formatting, links, icons and undo across 
   await expect(body).toBeFocused();
   await body.press("Control+a");
   await page.getByRole("button", { name: "Bold", exact: true }).click();
-  await expect(preview.locator("strong")).toHaveText("A CMS you own.");
+  await expect(body.locator("strong")).toHaveText("A CMS you own.");
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(preview.locator("strong")).toHaveCount(0);
+  await expect(body.locator("strong")).toHaveCount(0);
   await page.getByRole("button", { name: "Redo", exact: true }).click();
-  await expect(preview.locator("strong")).toHaveText("A CMS you own.");
+  await expect(body.locator("strong")).toHaveText("A CMS you own.");
   await page.getByRole("button", { name: "Link", exact: true }).click();
   await page.getByRole("radio", { name: "External link", exact: true }).check();
   await page.getByRole("textbox", { name: "Link URL", exact: true }).fill("javascript:alert(1)");
@@ -800,14 +846,14 @@ test("rich text preserves legacy copy, formatting, links, icons and undo across 
   await page.getByRole("combobox", { name: "Site page", exact: true }).selectOption("custom");
   await page.getByRole("textbox", { name: "Link URL", exact: true }).fill("/about");
   await page.getByRole("button", { name: "Apply link", exact: true }).click();
-  await expect(preview.getByRole("link", { name: "A CMS you own." })).toHaveAttribute(
+  await expect(body.getByRole("link", { name: "A CMS you own." })).toHaveAttribute(
     "href",
     "/about",
   );
   await page.getByRole("combobox", { name: "Text style" }).selectOption("3");
-  await expect(preview.getByRole("heading", { name: "A CMS you own.", level: 3 })).toBeVisible();
+  await expect(body.getByRole("heading", { name: "A CMS you own.", level: 3 })).toBeVisible();
   await page.getByRole("combobox", { name: "Text style" }).selectOption("paragraph");
-  await expect(preview.getByRole("heading", { name: "A CMS you own.", level: 3 })).toHaveCount(0);
+  await expect(body.getByRole("heading", { name: "A CMS you own.", level: 3 })).toHaveCount(0);
   await expect(body).toBeFocused();
   await body.locator("strong").click();
   await body.press("End");
@@ -827,9 +873,10 @@ test("rich text preserves legacy copy, formatting, links, icons and undo across 
   const iconPicker = page.getByRole("combobox", { name: "Insert site icon" });
   await iconPicker.focus();
   await iconPicker.selectOption("star");
-  await expect(preview.getByRole("img", { name: "Site star" })).toBeVisible();
   await expect(body).toBeFocused();
   await page.getByRole("button", { name: "Bullet list", exact: true }).click();
+  await showPreview(page);
+  await expect(preview.getByRole("img", { name: "Site star" })).toBeVisible();
   await expect(preview.locator("ul li")).toContainText("A CMS you own.");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByText("Saved draft · Revision 13", { exact: true })).toBeVisible();
@@ -841,6 +888,7 @@ test("rich text preserves legacy copy, formatting, links, icons and undo across 
   });
   await capture(page, "richtext-editor");
   await preview.getByRole("heading", { name: "Built around your content." }).click();
+  await showPreview(page);
   await preview.getByRole("heading", { name: "A home for your next idea." }).click();
   await expect(body.locator("strong")).toHaveText("A CMS you own.");
   await expect(body.getByRole("img", { name: "Site star" })).toBeVisible();
@@ -952,8 +1000,9 @@ test("rich text configuration saves disabled controls and site icons without los
   await page.getByRole("button", { name: "Hero", exact: true }).click();
   await page.getByRole("combobox", { name: "Type", exact: true }).nth(2).selectOption("richtext");
   const options = page.getByRole("group", { name: "Body rich text options" });
-  await options.getByRole("checkbox", { name: "Headings", exact: true }).uncheck();
-  await options.getByRole("checkbox", { name: "Strikethrough", exact: true }).uncheck();
+  await options.locator("summary").click();
+  await options.getByRole("button", { name: "Headings", exact: true }).click();
+  await options.getByRole("button", { name: "Strikethrough", exact: true }).click();
   await options.getByRole("button", { name: "Add site icon" }).click();
   await options.getByRole("textbox", { name: "Icon ID" }).fill("brand-star");
   await options.getByRole("textbox", { name: "Icon label" }).fill("Brand star");
@@ -1173,6 +1222,51 @@ test.describe("in a daylight-saving time zone", () => {
   });
 });
 
+test("the library and picker both page, search and filter a large image collection", async ({
+  page,
+}) => {
+  const data = bootstrap();
+  data.components[0].fields.push({ name: "image", label: "Image", kind: "media", required: false });
+  data.media = Array.from(
+    { length: 25 },
+    (_, i) =>
+      ({
+        id: `image-${i}`,
+        filename: `studio-${i}.jpg`,
+        content_type: "image/jpeg",
+        size: 1024,
+        uploaded_by: "admin",
+        created_at: i,
+        folder: i === 24 ? "People" : "Studio",
+        alt: i === 24 ? "Design team" : "Office",
+      }) as Media,
+  );
+  await page.route("**/media/image-*", (route) =>
+    route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>',
+    }),
+  );
+  await openWorkspace(page, data);
+  await page.getByRole("button", { name: "Media 25" }).click();
+  for (const picker of [false, true]) {
+    if (picker) {
+      await page.getByRole("button", { name: "Home", exact: true }).click();
+      await page.getByRole("button", { name: "Choose media" }).click();
+    }
+    const list = page.getByRole("list", { name: "Media library" });
+    await expect(list.getByRole("listitem")).toHaveCount(12);
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(list).toContainText("studio-12.jpg");
+    await page.getByLabel("Filter by folder").selectOption({ label: "People" });
+    await expect(list.getByRole("listitem")).toHaveCount(1);
+    await page.getByLabel("Search images").fill("office");
+    await expect(list).toHaveText("No matching images.");
+    await page.getByLabel("Search images").fill("TEAM");
+    await expect(list).toContainText("studio-24.jpg");
+  }
+});
+
 test("editors upload an image from the page editor's picker, see it previewed and save its ID", async ({
   page,
 }) => {
@@ -1205,6 +1299,7 @@ test("editors upload an image from the page editor's picker, see it previewed an
   await expect(picker).toBeHidden();
   const field = page.getByRole("group", { name: "Image" });
   await expect(field).toContainText("team.png");
+  await showPreview(page);
   await expect(
     page.getByRole("main").getByRole("img", { name: "The team at work" }),
   ).toHaveAttribute("src", `/media/${uploaded.id}`);
@@ -1212,6 +1307,7 @@ test("editors upload an image from the page editor's picker, see it previewed an
   await expect
     .poll(() => state.writes.find((w) => w.url === "/api/admin/pages/home")?.body.blocks[0].fields)
     .toMatchObject({ image: uploaded.id });
+  await showContent(page);
   await field.getByRole("button", { name: "Remove" }).click();
   await expect(field).toContainText("No image selected");
 });
@@ -1268,6 +1364,7 @@ test("editors add, fill, reorder and remove group items with typed fields, and c
     "Workshops",
   );
   // The preview renders each item as a card, linking by the page's current path.
+  await showPreview(page);
   const preview = page.getByRole("main").getByRole("article");
   await expect(preview).toHaveCount(2);
   await expect(preview.nth(1).getByRole("link", { name: "Rådgivning" })).toHaveAttribute(
@@ -1288,6 +1385,7 @@ test("editors add, fill, reorder and remove group items with typed fields, and c
         { title: "Rådgivning", date: "", tone: "warm", link: "team" },
       ],
     });
+  await showContent(page);
   await group.getByRole("button", { name: "Remove item 1" }).click();
   await expect(group.getByRole("group", { name: "Item 1" }).getByLabel("Title *")).toHaveValue(
     "Rådgivning",
@@ -1425,8 +1523,12 @@ test("the app's own preview is the canvas: clicking a block selects it, saving r
   const text = page.locator('[data-block-id="copy"] [draggable]');
 
   // A link inside a block selects the block instead of navigating the preview.
+  await showPreview(page);
+  await expect(app.locator("[data-baddie-selected]")).toHaveCount(1);
   await app.getByRole("link", { name: "Explore" }).click();
+  await expect(hero).toBeVisible();
   await expect(hero).toHaveAttribute("aria-expanded", "true");
+  await showPreview(page);
   await expect(app.getByRole("heading", { name: "Headline" })).toBeVisible();
   await app.getByRole("heading", { name: "Copy" }).click();
   await expect(text).toHaveAttribute("aria-expanded", "true");
@@ -1437,6 +1539,7 @@ test("the app's own preview is the canvas: clicking a block selects it, saving r
 
   // Selecting in the outline outlines the block in the app.
   await hero.click();
+  await showPreview(page);
   await expect(app.locator('[data-baddie-block="intro"]')).toHaveAttribute(
     "data-baddie-selected",
     "",
@@ -1451,10 +1554,12 @@ test("the app's own preview is the canvas: clicking a block selects it, saving r
   );
   await expect(hero).toHaveAttribute("aria-expanded", "true");
 
+  await showContent(page);
   await page
     .locator('[data-block-id="intro"]')
     .getByRole("textbox", { name: /^Title/ })
     .fill("Edited in the inspector");
+  await showPreview(page);
   await expect(page.getByText("Save to see your changes here")).toBeVisible();
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByText("Save to see your changes here")).toHaveCount(0);
@@ -1480,6 +1585,10 @@ test("admins see recent webhook deliveries and which ones are failing", async ({
   await expect(rows.nth(0)).toContainText("HTTP 503 after 3 attempts. Retrying");
   await expect(rows.nth(1)).toContainText("Delivered");
   await capture(page, "webhook-log");
+  await page.getByLabel("Outcome").selectOption("Retrying");
+  await expect(rows).toHaveCount(1);
+  await page.getByLabel("Event type").selectOption("page.published");
+  await expect(rows).toHaveText(["No matching deliveries."]);
 });
 
 test("templates define page fields that editors fill in and save with the draft", async ({
@@ -1524,8 +1633,8 @@ test("templates define page fields that editors fill in and save with the draft"
   await page.getByRole("textbox", { name: "Name", exact: true }).fill("Article");
   const pageFields = page.getByRole("group", { name: "Page fields", exact: true });
   await pageFields.getByRole("button", { name: "Add field", exact: true }).click();
-  await pageFields.getByRole("textbox", { name: "Key", exact: true }).fill("date");
   await pageFields.getByRole("textbox", { name: "Label", exact: true }).fill("Date");
+  await expect(pageFields.getByText("Key: date")).toBeVisible();
   await pageFields.getByRole("combobox", { name: "Type", exact: true }).selectOption("date");
   await expect(page.getByRole("complementary", { name: "Structure preview" })).toContainText(
     "Date · date",
@@ -1536,4 +1645,26 @@ test("templates define page fields that editors fill in and save with the draft"
   expect(saved?.body.fields).toEqual([
     { name: "date", label: "Date", kind: "date", required: false },
   ]);
+});
+
+test("a save rejected while publishing closes the dialog and shows the fields to correct", async ({
+  page,
+}) => {
+  await openWorkspace(page);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.route("**/api/admin/pages/home", (route) =>
+    route.fulfill({ status: 400, json: { error: "field title is required" } }),
+  );
+  await page.getByRole("textbox", { name: "Title *", exact: true }).clear();
+  await showPreview(page);
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Save and publish" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("group", { name: "Fields to correct" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Content", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
 });

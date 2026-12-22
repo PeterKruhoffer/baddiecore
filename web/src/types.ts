@@ -24,6 +24,7 @@ export type Fields = Record<string, FieldValue>;
 export type MediaId = string & { readonly __brand: "MediaId" };
 export interface Media {
   id: MediaId;
+  folder?: string;
   filename: string;
   content_type: string;
   size: number;
@@ -111,6 +112,7 @@ export interface Seo {
   image: MediaId | null;
 }
 export interface Bootstrap {
+  previously_published: string[];
   pages: Page[];
   recent_edits: [pageId: string, editedAt: number][];
   templates: Template[];

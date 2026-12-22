@@ -142,6 +142,7 @@ export function bootstrap(role: Role = "admin"): Bootstrap {
     schedules: [],
     media: [],
     app_preview: false,
+    previously_published: ["home"],
     reviews: pages.map((page) => ({
       id: page.id,
       submission_id: `submission-${page.id}`,

@@ -1,4 +1,5 @@
-import { createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import { api, findMedia, mediaUrl } from "../lib/api";
 import { common } from "../common.stylex";
@@ -110,6 +111,111 @@ function UploadButton(p: { busy: boolean; onFiles: (files: File[]) => void }) {
   );
 }
 
+function folders(media: Media[]) {
+  return [...new Set(media.flatMap((item) => (item.folder ? [item.folder] : [])))].sort();
+}
+
+function MediaBrowser(p: {
+  media: Media[];
+  picker?: boolean;
+  children: (item: Media) => JSX.Element;
+}) {
+  const [search, setSearch] = createSignal("");
+  const [folder, setFolder] = createSignal("");
+  const [page, setPage] = createSignal(1);
+  const size = 12;
+  const matches = createMemo(() => {
+    const query = search().trim().toLowerCase();
+    return p.media.filter(
+      (item) =>
+        (!folder() || `folder:${item.folder ?? ""}` === folder()) &&
+        `${item.filename} ${item.alt}`.toLowerCase().includes(query),
+    );
+  });
+  const last = () => Math.max(1, Math.ceil(matches().length / size));
+  const current = () => Math.min(last(), page());
+  let grid!: HTMLUListElement;
+  function go(n: number) {
+    setPage(n);
+    grid.scrollTop = 0;
+  }
+  return (
+    <>
+      <div class="collection-tools">
+        <input
+          {...stylex.attrs(common.control)}
+          type="search"
+          aria-label="Search images"
+          placeholder="Search filenames or alt text"
+          onInput={(e) => {
+            setSearch(e.currentTarget.value);
+            go(1);
+          }}
+        />
+        <select
+          {...stylex.attrs(common.control)}
+          aria-label="Filter by folder"
+          onChange={(e) => {
+            setFolder(e.currentTarget.value);
+            go(1);
+          }}
+        >
+          <option value="">All folders</option>
+          <option value="folder:">Unfiled</option>
+          <For each={folders(p.media)}>
+            {(name) => <option value={`folder:${name}`}>{name}</option>}
+          </For>
+          <Show
+            when={
+              folder() && folder() !== "folder:" && !folders(p.media).includes(folder().slice(7))
+            }
+          >
+            <option value={folder()}>{folder().slice(7)}</option>
+          </Show>
+        </select>
+        <span role="status">
+          {matches().length === 1 ? "1 image" : `${matches().length} images`}
+        </span>
+        <Show when={last() > 1}>
+          <button
+            type="button"
+            {...stylex.attrs(common.button)}
+            disabled={current() === 1}
+            onClick={() => go(current() - 1)}
+          >
+            Previous
+          </button>
+          <span>
+            {current()} / {last()}
+          </span>
+          <button
+            type="button"
+            {...stylex.attrs(common.button)}
+            disabled={current() === last()}
+            onClick={() => go(current() + 1)}
+          >
+            Next
+          </button>
+        </Show>
+      </div>
+      <ul
+        ref={(el) => {
+          grid = el;
+        }}
+        {...stylex.attrs(styles.grid, p.picker && styles.pickerGrid)}
+        aria-label="Media library"
+      >
+        <For
+          each={matches().slice((current() - 1) * size, current() * size)}
+          fallback={<li>No matching images.</li>}
+        >
+          {p.children}
+        </For>
+      </ul>
+    </>
+  );
+}
+
 /** The library screen: every member uploads and describes media; admins delete it. */
 export function MediaLibrary(p: {
   media: Media[];
@@ -165,46 +271,61 @@ export function MediaLibrary(p: {
         <ErrorAlert message={error()} screen="Media library" style={styles.lines} />
       </Show>
       <Show when={p.media.length} fallback={<p {...stylex.attrs(common.muted)}>No media yet.</p>}>
-        <ul {...stylex.attrs(styles.grid)} aria-label="Media library">
-          <For each={p.media}>
-            {(item) => (
-              <li {...stylex.attrs(common.panel, styles.card)}>
-                <img
-                  loading="lazy"
-                  {...stylex.attrs(styles.thumb)}
-                  src={mediaUrl(item.id)}
-                  alt={item.alt}
+        <datalist id="media-folders">
+          <For each={folders(p.media)}>{(name) => <option value={name} />}</For>
+        </datalist>
+        <MediaBrowser media={p.media}>
+          {(item) => (
+            <li {...stylex.attrs(common.panel, styles.card)}>
+              <img
+                loading="lazy"
+                {...stylex.attrs(styles.thumb)}
+                src={mediaUrl(item.id)}
+                alt={item.alt}
+              />
+              <span {...stylex.attrs(styles.name)}>{item.filename}</span>
+              <span {...stylex.attrs(common.muted, styles.meta)}>{kilobytes(item.size)}</span>
+              <label {...stylex.attrs(common.label)}>
+                Alt text
+                <input
+                  {...stylex.attrs(common.control)}
+                  value={item.alt}
+                  placeholder="Describe the image"
+                  onChange={(e) => {
+                    const alt = e.currentTarget.value;
+                    void act(() => api.updateMedia(item.id, { alt }));
+                  }}
                 />
-                <span {...stylex.attrs(styles.name)}>{item.filename}</span>
-                <span {...stylex.attrs(common.muted, styles.meta)}>{kilobytes(item.size)}</span>
-                <label {...stylex.attrs(common.label)}>
-                  Alt text
-                  <input
-                    {...stylex.attrs(common.control)}
-                    value={item.alt}
-                    placeholder="Describe the image"
-                    onChange={(e) => {
-                      const alt = e.currentTarget.value;
-                      void act(() => api.updateMedia(item.id, alt));
-                    }}
-                  />
-                </label>
-                <Show when={p.isAdmin}>
-                  <button
-                    {...stylex.attrs(common.button, common.danger)}
-                    type="button"
-                    onClick={() => {
-                      if (confirm(`Delete ${item.filename}?`))
-                        void act(() => api.deleteMedia(item.id));
-                    }}
-                  >
-                    Delete
-                  </button>
-                </Show>
-              </li>
-            )}
-          </For>
-        </ul>
+              </label>
+              <label {...stylex.attrs(common.label)}>
+                Folder
+                <input
+                  {...stylex.attrs(common.control)}
+                  list="media-folders"
+                  maxlength={80}
+                  placeholder="Choose or create"
+                  value={item.folder ?? ""}
+                  onChange={(e) => {
+                    const folder = e.currentTarget.value.trim();
+                    void act(() => api.updateMedia(item.id, { folder }));
+                  }}
+                />
+              </label>
+              <Show when={p.isAdmin}>
+                <button
+                  {...stylex.attrs(common.button, common.danger)}
+                  type="button"
+                  onClick={() => {
+                    if (confirm(`Delete ${item.filename}?`))
+                      void act(() => api.deleteMedia(item.id));
+                  }}
+                >
+                  Delete
+                </button>
+              </Show>
+            </li>
+          )}
+        </MediaBrowser>
       </Show>
     </section>
   );
@@ -219,6 +340,7 @@ export function MediaField(p: {
   onUploaded: () => Promise<void>;
 }) {
   let dialog!: HTMLDialogElement;
+  const [open, setOpen] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
   const selected = () => findMedia(p.media, p.value);
@@ -264,6 +386,7 @@ export function MediaField(p: {
           type="button"
           onClick={() => {
             setError("");
+            setOpen(true);
             dialog.showModal();
           }}
         >
@@ -285,6 +408,7 @@ export function MediaField(p: {
         }}
         {...stylex.attrs(common.dialog, styles.wideDialog)}
         aria-labelledby={headingId}
+        onClose={() => setOpen(false)}
       >
         <div {...stylex.attrs(styles.header)}>
           <h2 id={headingId} {...stylex.attrs(common.heading)}>
@@ -295,12 +419,12 @@ export function MediaField(p: {
         <Show when={error()}>
           <ErrorAlert message={error()} screen="Media field picker" style={styles.lines} />
         </Show>
-        <Show
-          when={p.media.length}
-          fallback={<p {...stylex.attrs(common.muted)}>No media yet. Upload an image.</p>}
-        >
-          <ul {...stylex.attrs(styles.grid, styles.pickerGrid)} aria-label="Media library">
-            <For each={p.media}>
+        <Show when={open()}>
+          <Show
+            when={p.media.length}
+            fallback={<p {...stylex.attrs(common.muted)}>No media yet. Upload an image.</p>}
+          >
+            <MediaBrowser media={p.media} picker>
               {(item) => (
                 <li>
                   <button
@@ -318,8 +442,8 @@ export function MediaField(p: {
                   </button>
                 </li>
               )}
-            </For>
-          </ul>
+            </MediaBrowser>
+          </Show>
         </Show>
         <div {...stylex.attrs(styles.actions)}>
           <button {...stylex.attrs(common.button)} type="button" onClick={() => dialog.close()}>

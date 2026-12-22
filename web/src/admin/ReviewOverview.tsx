@@ -162,138 +162,142 @@ export function ReviewOverview(p: {
           </nav>
         </Show>
         <For each={current() ? [current()!] : []}>
-          {(review) => (
-            <article {...stylex.attrs(common.panel)}>
-              <h2 {...stylex.attrs(common.heading)}>{review.content.page.title}</h2>
-              <p>
-                <code>{review.content.page.slug}</code> · Revision {review.content.page.revision} ·{" "}
-                <span {...stylex.attrs(common.badge, review.status === "approved" && common.live)}>
-                  {review.status === "submitted"
-                    ? "In review"
-                    : review.status === "approved"
-                      ? review.publish_at
-                        ? "Approved"
-                        : "Approved and published"
-                      : "Changes requested"}
-                </span>
-              </p>
-              <Show when={review.publish_at}>
-                {(at) => <p>Requested publish time: {formatTime(at())}</p>}
-              </Show>
-              <p {...stylex.attrs(styles.meta)}>
-                Submitted by {review.submitted_by}
-                {review.reviewed_by ? ` · Reviewed by ${review.reviewed_by}` : ""}
-              </p>
-              <div {...stylex.attrs(styles.detail)}>
-                <section aria-label="Submitted preview">
-                  <h3>Submitted preview</h3>
-                  <div
-                    {...stylex.attrs(styles.preview)}
-                    onClick={(e) => {
-                      if ((e.target as HTMLElement).closest("a")) e.preventDefault();
-                    }}
+          {(review) => {
+            const [feedback, setFeedback] = createSignal("");
+            return (
+              <article {...stylex.attrs(common.panel)}>
+                <h2 {...stylex.attrs(common.heading)}>{review.content.page.title}</h2>
+                <p>
+                  <code>{review.content.page.slug}</code> · Revision {review.content.page.revision}{" "}
+                  ·{" "}
+                  <span
+                    {...stylex.attrs(common.badge, review.status === "approved" && common.live)}
                   >
-                    <For
-                      each={blocksInTemplateOrder(
-                        review.content.page.blocks,
-                        review.content.template.regions,
-                      )}
-                    >
-                      {(block) => {
-                        const definition = review.content.components.find(
-                          (c) => c.id === block.component_id,
-                        );
-                        return (
-                          <Show when={definition}>
-                            {(d) => (
-                              <BlockRenderer
-                                block={block}
-                                definition={d()}
-                                media={review.content.media}
-                                links={draftLinks(p.pages)}
-                              />
-                            )}
-                          </Show>
-                        );
-                      }}
-                    </For>
-                  </div>
-                  <details>
-                    <summary>Exact submitted data</summary>
-                    <pre {...stylex.attrs(styles.data)}>
-                      {JSON.stringify(review.content, null, 2)}
-                    </pre>
-                  </details>
-                </section>
-                <aside {...stylex.attrs(styles.decision)} aria-label="Review decision">
-                  <h3>Review decision</h3>
-                  <Show when={review.feedback}>
-                    <p {...stylex.attrs(common.notice, common.warning)}>
-                      <strong>Feedback</strong>
-                      <br />
-                      {review.feedback}
-                    </p>
-                  </Show>
-                  <Show when={p.role !== "editor" && review.status === "submitted"}>
-                    <p {...stylex.attrs(common.notice)}>
-                      {scheduled(review)
-                        ? `Approving schedules this submitted revision to publish ${formatTime(review.publish_at!)}.`
-                        : "Approving publishes this submitted revision immediately."}
-                    </p>
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const feedback = String(
-                          new FormData(e.currentTarget).get("feedback") || "",
-                        );
-                        const approve = (e.submitter as HTMLButtonElement)?.value === "approve";
-                        if (!approve && !feedback.trim()) {
-                          setError("Feedback is required when requesting changes.");
-                          return;
-                        }
-                        void decide(review, approve, feedback);
+                    {review.status === "submitted"
+                      ? "In review"
+                      : review.status === "approved"
+                        ? review.publish_at
+                          ? "Approved"
+                          : "Approved and published"
+                        : "Changes requested"}
+                  </span>
+                </p>
+                <Show when={review.publish_at}>
+                  {(at) => <p>Requested publish time: {formatTime(at())}</p>}
+                </Show>
+                <p {...stylex.attrs(styles.meta)}>
+                  Submitted by {review.submitted_by}
+                  {review.reviewed_by ? ` · Reviewed by ${review.reviewed_by}` : ""}
+                </p>
+                <div {...stylex.attrs(styles.detail)}>
+                  <section aria-label="Submitted preview">
+                    <h3>Submitted preview</h3>
+                    <div
+                      {...stylex.attrs(styles.preview)}
+                      onClick={(e) => {
+                        if ((e.target as HTMLElement).closest("a")) e.preventDefault();
                       }}
                     >
-                      <label {...stylex.attrs(common.label)}>
-                        Feedback
-                        <textarea
-                          name="feedback"
-                          {...stylex.attrs(common.control, common.textarea)}
-                          disabled={busy()}
-                        />
-                        <small {...stylex.attrs(common.muted)}>
-                          Required when requesting changes.
-                        </small>
-                      </label>
-                      <div {...stylex.attrs(styles.actions)}>
-                        <button {...stylex.attrs(common.button)} value="changes" disabled={busy()}>
-                          Request changes
-                        </button>
-                        <button
-                          {...stylex.attrs(common.button, common.primary)}
-                          value="approve"
-                          disabled={busy()}
-                        >
-                          {scheduled(review) ? "Approve and schedule" : "Approve and publish"}
-                        </button>
-                      </div>
-                    </form>
-                  </Show>
-                  <p {...stylex.attrs(styles.meta)}>
-                    Reviewing a submitted snapshot, not unsaved edits. If the page or its
-                    definitions change after submission, it must be submitted again.
-                  </p>
-                  <button
-                    {...stylex.attrs(common.button)}
-                    disabled={busy()}
-                    onClick={() => p.onOpen(review.id)}
-                  >
-                    Open current draft
-                  </button>
-                </aside>
-              </div>
-            </article>
-          )}
+                      <For
+                        each={blocksInTemplateOrder(
+                          review.content.page.blocks,
+                          review.content.template.regions,
+                        )}
+                      >
+                        {(block) => {
+                          const definition = review.content.components.find(
+                            (c) => c.id === block.component_id,
+                          );
+                          return (
+                            <Show when={definition}>
+                              {(d) => (
+                                <BlockRenderer
+                                  block={block}
+                                  definition={d()}
+                                  media={review.content.media}
+                                  links={draftLinks(p.pages)}
+                                />
+                              )}
+                            </Show>
+                          );
+                        }}
+                      </For>
+                    </div>
+                    <details>
+                      <summary>Exact submitted data</summary>
+                      <pre {...stylex.attrs(styles.data)}>
+                        {JSON.stringify(review.content, null, 2)}
+                      </pre>
+                    </details>
+                  </section>
+                  <aside {...stylex.attrs(styles.decision)} aria-label="Review decision">
+                    <h3>Review decision</h3>
+                    <Show when={review.feedback}>
+                      <p {...stylex.attrs(common.notice, common.warning)}>
+                        <strong>Feedback</strong>
+                        <br />
+                        {review.feedback}
+                      </p>
+                    </Show>
+                    <Show when={p.role !== "editor" && review.status === "submitted"}>
+                      <p {...stylex.attrs(common.notice)}>
+                        {scheduled(review)
+                          ? `Approving schedules this submitted revision to publish ${formatTime(review.publish_at!)}.`
+                          : "Approving publishes this submitted revision immediately."}
+                      </p>
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const approve = (e.submitter as HTMLButtonElement)?.value === "approve";
+                          void decide(review, approve, feedback());
+                        }}
+                      >
+                        <label {...stylex.attrs(common.label)}>
+                          Feedback
+                          <textarea
+                            name="feedback"
+                            onInput={(e) => setFeedback(e.currentTarget.value)}
+                            {...stylex.attrs(common.control, common.textarea)}
+                            disabled={busy()}
+                          />
+                          <small {...stylex.attrs(common.muted)}>
+                            Required when requesting changes.
+                          </small>
+                        </label>
+                        <div {...stylex.attrs(styles.actions)}>
+                          <button
+                            {...stylex.attrs(common.button)}
+                            value="changes"
+                            disabled={busy() || !feedback().trim()}
+                          >
+                            Request changes
+                          </button>
+                          <button
+                            {...stylex.attrs(common.button, common.primary)}
+                            value="approve"
+                            disabled={busy()}
+                          >
+                            {scheduled(review) ? "Approve and schedule" : "Approve and publish"}
+                          </button>
+                        </div>
+                      </form>
+                    </Show>
+                    <p {...stylex.attrs(styles.meta)}>
+                      Reviewing a submitted snapshot, not unsaved edits. If the page or its
+                      definitions change after submission, it must be submitted again.
+                    </p>
+                    <button
+                      {...stylex.attrs(common.button)}
+                      disabled={busy()}
+                      onClick={() => p.onOpen(review.id)}
+                    >
+                      Open current draft
+                    </button>
+                  </aside>
+                </div>
+              </article>
+            );
+          }}
         </For>
       </div>
     </section>

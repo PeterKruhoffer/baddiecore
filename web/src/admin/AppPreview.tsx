@@ -1,6 +1,5 @@
 import { createEffect, createMemo, createSignal, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
-import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import type { Page, PreviewLink } from "../types";
 
@@ -10,7 +9,7 @@ const styles = stylex.create({
     display: "flex",
     flexDirection: "column",
     backgroundColor: "var(--surface)",
-    padding: "0 20px 30px",
+    overflow: "auto",
     minHeight: { default: null, "@media (max-width: 1050px)": "80vh" },
   },
   tools: {
@@ -26,13 +25,11 @@ const styles = stylex.create({
   frame: {
     flexGrow: 1,
     width: "100%",
-    maxWidth: 1280,
     margin: "0 auto",
     borderWidth: 0,
     backgroundColor: "#fff",
     boxShadow: "0 2px 10px #0f172a0d",
   },
-  mobile: { maxWidth: 390 },
 });
 
 /** The editing canvas when BADDIE_PREVIEW_URL is set: the app's own preview of the saved
@@ -46,7 +43,6 @@ export function AppPreview(p: {
   onPreview: (p: Page) => Promise<PreviewLink>;
   visible: boolean;
 }) {
-  const [mobile, setMobile] = createSignal(false);
   const [origin, setOrigin] = createSignal<string>();
   const [error, setError] = createSignal("");
   let frame!: HTMLIFrameElement;
@@ -100,22 +96,6 @@ export function AppPreview(p: {
             <span {...stylex.attrs(styles.unsaved)}>· Save to see your changes here</span>
           </Show>
         </span>
-        <div>
-          <button
-            {...stylex.attrs(common.button, !mobile() && common.selected)}
-            aria-pressed={!mobile() ? "true" : "false"}
-            onClick={() => setMobile(false)}
-          >
-            Desktop
-          </button>
-          <button
-            {...stylex.attrs(common.button, mobile() && common.selected)}
-            aria-pressed={mobile() ? "true" : "false"}
-            onClick={() => setMobile(true)}
-          >
-            Mobile
-          </button>
-        </div>
       </div>
       <Show when={error()}>
         <ErrorAlert message={error()} screen="Page editor: app preview" />
@@ -124,7 +104,8 @@ export function AppPreview(p: {
         ref={(element) => {
           frame = element;
         }}
-        {...stylex.attrs(styles.frame, mobile() && styles.mobile)}
+        {...stylex.attrs(styles.frame)}
+        style={{ width: "var(--preview-width)" }}
         title="Your app's preview of this draft"
         sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
       />

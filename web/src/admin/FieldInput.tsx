@@ -4,6 +4,7 @@ import type { Field, FieldValue, Fields, Media, Page } from "../types";
 import { common } from "../common.stylex";
 import { emptyFields, items, text } from "../lib/fields";
 import { MediaField } from "./MediaLibrary";
+import type { FieldIssue } from "./fieldIssues";
 const RichTextEditor = lazy(() => import("./RichTextEditor"), { export: "RichTextEditor" });
 const styles = stylex.create({
   check: { display: "flex", alignItems: "center", gap: 8 },
@@ -39,6 +40,8 @@ const styles = stylex.create({
   add: { marginTop: 10 },
 });
 type Props = {
+  path?: string;
+  issues?: FieldIssue[];
   field: Field;
   value: FieldValue | undefined;
   pages: Page[];
@@ -49,6 +52,15 @@ type Props = {
 };
 /** The editor input for one field of any kind. Group items repeat it for their own fields. */
 export function FieldInput(p: Props) {
+  const issue = () => p.issues?.find((i) => i.path === p.path);
+  return (
+    <div data-field-path={p.path} class={issue() ? "field-error" : undefined}>
+      <FieldControl {...p} />
+      <Show when={issue()}>{(i) => <small>{i().message}</small>}</Show>
+    </div>
+  );
+}
+function FieldControl(p: Props) {
   const label = () => `${p.field.label}${p.field.required ? " *" : ""}`;
   const input = (type: string) => (
     <label {...stylex.attrs(common.label)}>
@@ -236,6 +248,8 @@ function GroupInput(p: Props) {
             <For each={p.field.fields ?? []}>
               {(field) => (
                 <FieldInput
+                  path={`${p.path}/${index}/${field.name}`}
+                  issues={p.issues}
                   field={field}
                   value={list()[index]?.[field.name]}
                   pages={p.pages}

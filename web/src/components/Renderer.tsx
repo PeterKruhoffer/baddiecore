@@ -250,7 +250,7 @@ export const renderers: Record<RendererName, (p: Props) => JSX.Element> = {
         <h2 {...stylex.attrs(styles.heading, styles.h2)}>
           <FieldValue {...p} name="title" inline fallback="Cards" />
         </h2>
-        <div {...stylex.attrs(styles.cardGrid)}>
+        <div {...stylex.attrs(styles.cardGrid)} data-card-grid="">
           <Show
             when={!group()}
             fallback={
