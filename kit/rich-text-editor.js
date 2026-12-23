@@ -55,6 +55,8 @@ export function editRichText({ element, field, at, onChange, onSelection }) {
         code: false,
         codeBlock: false,
         horizontalRule: false,
+        // Otherwise an empty paragraph after a closing list or quote moves the page and is saved.
+        trailingNode: false,
       }),
       ...(field.icons.length ? [icon] : []),
     ],
