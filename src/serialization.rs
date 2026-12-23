@@ -959,6 +959,20 @@ fn check_version(label: &str, bytes: &[u8]) -> Result<(), Error> {
     }
 }
 
+/// Whether `kept` has everything the file wrote. It may have more: optional keys the file left out.
+fn holds(kept: &serde_yaml_ng::Value, written: &serde_yaml_ng::Value) -> bool {
+    use serde_yaml_ng::Value::{Mapping, Sequence};
+    match (kept, written) {
+        (Mapping(kept), Mapping(written)) => written
+            .iter()
+            .all(|(key, value)| kept.get(key).is_some_and(|kept| holds(kept, value))),
+        (Sequence(kept), Sequence(written)) => {
+            kept.len() == written.len() && kept.iter().zip(written).all(|(k, w)| holds(k, w))
+        }
+        _ => kept == written,
+    }
+}
+
 /// Parse one export file. `label` names it in errors; `name` is its filename, which must match the id.
 fn parse_item<T: DeserializeOwned + Serialize + HasId>(
     label: &str,
@@ -973,9 +987,9 @@ fn parse_item<T: DeserializeOwned + Serialize + HasId>(
         .map_err(|e| Error(format!("invalid file: {label}: {e}")))?;
     // Keep API models reusable while rejecting ignored or misspelled YAML keys,
     // including keys inside fields and regions.
-    if serde_yaml_ng::to_value(&file).map_err(|e| Error(format!("invalid file: {label}: {e}")))?
-        != value
-    {
+    let kept =
+        serde_yaml_ng::to_value(&file).map_err(|e| Error(format!("invalid file: {label}: {e}")))?;
+    if !holds(&kept, &value) {
         return Err(Error(format!("unknown fields or invalid types: {label}")));
     }
     if file.kind != kind {

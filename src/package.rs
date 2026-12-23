@@ -296,6 +296,14 @@ mod tests {
     }
 
     #[test]
+    fn optional_keys_may_be_left_out_but_not_misspelled() {
+        let page = |extra: &str| format!("{PAGE}{extra}");
+        let read = |page: &str| unzip(&package(&[("pages/about.yaml", page)]));
+        assert!(read(&page("  seo:\n    title: About us\n")).is_ok());
+        assert!(read(&page("  soe:\n    title: About us\n")).is_err());
+    }
+
+    #[test]
     fn rejects_unexpected_paths_and_mismatched_ids() {
         for name in [
             "../pages/about.yaml",
