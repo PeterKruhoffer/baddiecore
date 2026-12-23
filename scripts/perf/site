@@ -5,10 +5,13 @@
 #   scripts/perf/site               build target/release/baddiecore and measure it
 #   scripts/perf/site BIN [BIN...]  measure prebuilt binaries on the same data, alternating
 # seed_site.py describes the site and its traffic. ARTICLES (500), CONCURRENCY ("10 50 100
-# 200"), ROUNDS (5) and SECONDS_EACH (10) change the run. Every response must be a 200, or
-# the line says how many were not. Prints one line per load, then the median of the rounds.
+# 200"), ROUNDS (5), SECONDS_EACH (10) and PUBLISH_EVERY (2) change the run. An editor
+# publishes an article every PUBLISH_EVERY seconds throughout, because a publication clears
+# the responses that the server keeps in memory. Every response must be a 200, or the line
+# says how many were not. Prints one line per load, then the median of the rounds.
 # The CPU columns show cores used by the server, MySQL and the load generator, which share
 # the machine: a separate load generator would leave its share to the server.
+# Memory is the server's resident memory after startup, and its peak over all the loads.
 # Raw results go to $PERF_OUT (default /tmp/baddiecore-perf/site-<time>).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -28,7 +31,8 @@ fi
 
 RUN_ID=site-$$
 PID=
-trap '[ -n "$PID" ] && kill "$PID" 2>/dev/null; "$SKILL/cleanup.sh" "$RUN_ID" >/dev/null' EXIT
+EDITOR_PID=
+trap '[ -n "$EDITOR_PID" ] && kill "$EDITOR_PID" 2>/dev/null; [ -n "$PID" ] && kill "$PID" 2>/dev/null; "$SKILL/cleanup.sh" "$RUN_ID" >/dev/null' EXIT
 "$SKILL/launch.sh" "$RUN_ID" >/dev/null
 set -a
 # shellcheck disable=SC1090
@@ -57,6 +61,25 @@ serve() {
   tail -5 "$OUT/server.log" >&2
   exit 1
 }
+edit() { # publishes articles until killed; exits when a publication fails
+  BASE_URL=$URL exec python3 -I - "${PUBLISH_EVERY:-2}" <<'PY'
+import http.cookiejar, itertools, json, os, sys, time, urllib.request
+base = os.environ["BASE_URL"]
+opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+def call(path, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    with opener.open(urllib.request.Request(base + path, data, {"content-type": "application/json", "origin": base})) as r:
+        return r.read()
+call("/api/login", {"username": "admin", "password": os.environ["ADMIN_PASSWORD"]})
+articles = [page for page in json.loads(call("/api/admin/bootstrap"))["pages"] if page["slug"] != "/"]
+for page in itertools.cycle(articles):
+    time.sleep(float(sys.argv[1]))
+    call(f"/api/admin/pages/{page['id']}/publish", {"revision": page["revision"]})
+    print("published", page["slug"], flush=True)
+PY
+}
+kb() { awk -v k="$1" '$1 == k":" {print $2}' "/proc/$PID/status"; }
+mb() { awk -v b="$1" 'BEGIN {printf "%.1f", b / 1e6}'; }
 ticks() { awk '{print $14 + $15}' "/proc/$1/stat"; }
 
 {
@@ -64,7 +87,10 @@ ticks() { awk '{print $14 + $15}' "/proc/$1/stat"; }
   for round in $(seq "${ROUNDS:-5}"); do
     for bin in "$@"; do
       serve "$bin"
+      idle=$(kb VmRSS)
       "$OHA" --no-tui -n 5000 -c 10 -H "$KEY" --urls-from-file "$OUT/urls" >/dev/null # warm up
+      edit >>"$OUT/editor.log" 2>&1 &
+      EDITOR_PID=$!
       for c in ${CONCURRENCY:-10 50 100 200}; do
         raw=$OUT/$(basename "$bin")-$c-$round.json
         server=$(ticks "$PID") mysql=$(ticks "$MYSQL_PID")
@@ -77,6 +103,9 @@ ticks() { awk '{print $14 + $15}' "/proc/$1/stat"; }
           ([.statusCodeDistribution | to_entries[] | select(.key != "200") | .value] + [.errorDistribution[]] | add // 0) as $bad |
           "bin=\($bin) c=\($c) rps=\(.summary.requestsPerSec | round) p50_ms=\(.latencyPercentiles.p50 * 1e5 | round / 100) p99_ms=\(.latencyPercentiles.p99 * 1e5 | round / 100) failed=\($bad) server_cpu=\($server | tonumber / 100 | cores) mysql_cpu=\($mysql | tonumber / 100 | cores) load_cpu=\($load | split(" ") | map(tonumber) | add | cores)"' "$raw"
       done
+      kill "$EDITOR_PID" 2>/dev/null || { echo "the editor stopped; see $OUT/editor.log" >&2; exit 1; }
+      wait "$EDITOR_PID" 2>/dev/null || true; EDITOR_PID=
+      echo "memory bin=$(basename "$bin") size_mb=$(mb "$(stat -Lc %s "$bin")") idle_mb=$(mb $((idle * 1024))) peak_mb=$(mb $(($(kb VmHWM) * 1024)))"
       kill "$PID"; wait "$PID" 2>/dev/null || true; PID=
     done
   done
@@ -85,14 +114,24 @@ echo "== median (range) of ${ROUNDS:-5} rounds"
 python3 -I - "$OUT/runs.txt" <<'PY'
 import collections, statistics, sys
 runs = collections.defaultdict(list)
+memory = collections.defaultdict(list)
 for line in open(sys.argv[1]):
     if line.startswith("bin="):
         row = dict(part.split("=", 1) for part in line.split())
         runs[row.pop("bin"), int(row.pop("c"))].append({k: float(v) for k, v in row.items()})
+    if line.startswith("memory "):
+        row = dict(part.split("=", 1) for part in line.split()[1:])
+        memory[row.pop("bin")].append({k: float(v) for k, v in row.items()})
+
+
+def show(rows, key):
+    values = [row[key] for row in rows]
+    return f"{key}={statistics.median(values):g} ({min(values):g}-{max(values):g})"
+
+
 for (name, c), rows in sorted(runs.items()):
-    def show(key):
-        values = [row[key] for row in rows]
-        return f"{key}={statistics.median(values):g} ({min(values):g}-{max(values):g})"
-    print(name, f"c={c}", show("rps"), show("p50_ms"), show("p99_ms"), f"failed={sum(row['failed'] for row in rows):g}")
+    print(name, f"c={c}", show(rows, "rps"), show(rows, "p50_ms"), show(rows, "p99_ms"), f"failed={sum(row['failed'] for row in rows):g}")
+for name, rows in sorted(memory.items()):
+    print(name, f"size_mb={rows[0]['size_mb']:g}", show(rows, "idle_mb"), show(rows, "peak_mb"))
 PY
 echo "raw results: $OUT"

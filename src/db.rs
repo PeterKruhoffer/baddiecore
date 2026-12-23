@@ -422,6 +422,8 @@ const MIGRATIONS: &[&str] = &[
     // it goes when that does. On a scheduled version, NULL keeps the expiry of the version before it.
     "ALTER TABLE snapshots ADD COLUMN unpublish_at BIGINT NULL, ADD COLUMN expiry_set_by VARCHAR(255) COLLATE utf8mb4_bin NULL, ADD INDEX(unpublish_at)",
     "ALTER TABLE scheduled_publications ADD COLUMN unpublish_at BIGINT NULL",
+    // 33: one row, changed whenever live content changes. See cache.
+    "CREATE TABLE IF NOT EXISTS live_version(id INT PRIMARY KEY, version CHAR(36) NOT NULL) ENGINE=InnoDB",
 ];
 
 /// Migration 28. Renames the keys by their place in the document, because editors may

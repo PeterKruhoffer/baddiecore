@@ -1366,6 +1366,127 @@ async fn editorial_lock_contention_leaves_public_site_available() {
 }
 
 #[tokio::test]
+async fn live_content_is_served_from_memory_until_a_change_on_any_server() {
+    let app = headless_setup().await;
+    let keys =
+        baddiecore::headless::ApiKeys::new(Some(CONTENT_KEY.into()), Some(COMPONENT_KEY.into()))
+            .unwrap();
+    // Readers use another server than the one that editors change content on.
+    let dir = tempfile::tempdir().unwrap();
+    let state = AppState::open(&app.db.url, None, false, memory())
+        .unwrap()
+        .with_headless_keys(keys);
+    let reader = router(state.clone(), dir.path());
+    let get = async |uri: &str| {
+        let response = key_call(&reader, "GET", uri, CONTENT_KEY, None).await;
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        read::<Value>(response).await
+    };
+    let status = async |uri: &str| {
+        key_call(&reader, "GET", uri, CONTENT_KEY, None)
+            .await
+            .status()
+    };
+    let revision = |n: &Value| Some(json!({"revision": n}));
+    let titles = |pages: &Value| -> Vec<String> {
+        let pages = pages.as_array().unwrap().iter();
+        pages
+            .map(|page| page["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let mut page = serde_json::to_value(create_test_page(&app, "/news").await).unwrap();
+    page["title"] = json!("First");
+    let url = format!("/api/admin/pages/{}", page["id"].as_str().unwrap());
+    let mut page = admin_call(&app, "PUT", &url, Some(page)).await;
+    let publish = format!("{url}/publish");
+    admin_call(&app, "POST", &publish, revision(&page["revision"])).await;
+    let content = "/api/headless/content?slug=/news";
+    let built = key_call(&reader, "GET", content, CONTENT_KEY, None).await;
+    assert_eq!(titles(&get("/api/headless/pages").await), ["First"]);
+
+    // A change that bypasses Baddiecore shows whether MySQL is read again.
+    let pool = Pool::new(Opts::from_url(&app.db.url).unwrap()).unwrap();
+    pool.get_conn()
+        .unwrap()
+        .query_drop("UPDATE snapshots SET data=JSON_SET(data,'$.page.title','By hand')")
+        .unwrap();
+    page["title"] = json!("Second");
+    let page = admin_call(&app, "PUT", &url, Some(page)).await;
+    let stored = key_call(&reader, "GET", content, CONTENT_KEY, None).await;
+    for name in [header::CONTENT_TYPE, header::CACHE_CONTROL] {
+        assert_eq!(built.headers()[&name], stored.headers()[&name]);
+    }
+    let stored = read::<Value>(stored).await;
+    assert_eq!(stored, read::<Value>(built).await);
+    assert_eq!(stored["page"]["title"], "First", "a draft save cleared it");
+    let refused = key_call(&reader, "GET", content, COMPONENT_KEY, None).await;
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+
+    admin_call(&app, "POST", &publish, revision(&page["revision"])).await;
+    assert_eq!(get(content).await["page"]["title"], "Second");
+    assert_eq!(titles(&get("/api/headless/pages").await), ["Second"]);
+
+    // Items: publish, unpublish and delete.
+    let kind = json!({"name":"Footer", "description":"", "fields":[]});
+    admin_call(&app, "POST", "/api/admin/item-types", Some(kind)).await;
+    let item = json!({"type_id":"footer", "name":"Footer", "fields":{}});
+    let item = admin_call(&app, "POST", "/api/admin/items", Some(item)).await;
+    let id = item["id"].as_str().unwrap();
+    let (item_url, live_url) = (
+        format!("/api/admin/items/{id}"),
+        format!("/api/headless/items/{id}"),
+    );
+    let list = "/api/headless/items";
+    assert_eq!(get(list).await["total"], 0);
+    admin_call(
+        &app,
+        "POST",
+        &format!("{item_url}/publish"),
+        revision(&json!(1)),
+    )
+    .await;
+    assert_eq!(get(list).await["total"], 1);
+    get(&live_url).await;
+    admin_call(&app, "POST", &format!("{item_url}/unpublish"), None).await;
+    assert_eq!(status(&live_url).await, StatusCode::NOT_FOUND);
+    admin_call(
+        &app,
+        "POST",
+        &format!("{item_url}/publish"),
+        revision(&json!(1)),
+    )
+    .await;
+    get(&live_url).await;
+    assert_eq!(
+        send(&app, "DELETE", &item_url, None).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(status(&live_url).await, StatusCode::NOT_FOUND);
+
+    // Pages: unpublish, expiry and delete.
+    let again = async || {
+        admin_call(&app, "POST", &publish, revision(&page["revision"])).await;
+        get(content).await;
+    };
+    admin_call(&app, "POST", &format!("{url}/unpublish"), None).await;
+    assert_eq!(status(content).await, StatusCode::NOT_FOUND);
+    again().await;
+    pool.get_conn()
+        .unwrap()
+        .query_drop("UPDATE snapshots SET unpublish_at=1,expiry_set_by='admin'")
+        .unwrap();
+    assert_eq!(state.publish_due().await.unwrap(), 1);
+    assert_eq!(status(content).await, StatusCode::NOT_FOUND);
+    again().await;
+    assert_eq!(
+        send(&app, "DELETE", &url, None).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(status(content).await, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn bursts_of_public_reads_queue_and_a_stalled_database_answers_503() {
     let app = setup().await;
     let page = bootstrap(&app).await.pages.remove(0);
@@ -1377,24 +1498,23 @@ async fn bursts_of_public_reads_queue_and_a_stalled_database_answers_503() {
             .status(),
         StatusCode::OK
     );
-    let read_at_once = || {
+    // Each read has its own URL, so none is answered from memory.
+    let read_at_once = |round: &str| {
         let mut reads = tokio::task::JoinSet::new();
-        for _ in 0..60 {
+        for n in 0..60 {
             let app = app.app.clone();
-            reads.spawn(async move {
-                call(&app, "GET", "/api/content?slug=/", None, None::<&Value>)
-                    .await
-                    .status()
-            });
+            let uri = format!("/api/content?slug=/&n={round}{n}");
+            reads
+                .spawn(async move { call(&app, "GET", &uri, None, None::<&Value>).await.status() });
         }
         reads
     };
-    assert_eq!(read_at_once().join_all().await, [StatusCode::OK; 60]);
+    assert_eq!(read_at_once("a").join_all().await, [StatusCode::OK; 60]);
 
     let pool = Pool::new(Opts::from_url(&app.db.url).unwrap()).unwrap();
     let mut conn = pool.get_conn().unwrap();
     conn.query_drop("LOCK TABLES snapshots WRITE").unwrap();
-    let mut reads = read_at_once();
+    let mut reads = read_at_once("b");
     // The reads that hold no slot give up; the others wait for MySQL.
     let first = tokio::time::timeout(std::time::Duration::from_secs(5), reads.join_next())
         .await

@@ -8,7 +8,7 @@ use mysql::prelude::Queryable;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ApiError, Field, FieldKind, Fields, Item, ItemId, ItemType, ItemTypeId, Page, Result,
+    ApiError, Field, FieldKind, Fields, Item, ItemId, ItemType, ItemTypeId, Page, Result, cache,
     db::{Locked, db_error, json, load_all, load_one, parse},
     definitions::{Definitions, visit_values},
     media,
@@ -155,6 +155,7 @@ pub(crate) fn put_live(db: &mut Locked<'_>, content: &mut ItemContent) -> Result
         (&content.item.id, json(content)?),
     )
     .map_err(db_error)?;
+    cache::clear(db)?;
     replace_uses(db, State::Live, &content.item, &content.item_type)?;
     mark_published(db, &content.item.id, revision)
 }
@@ -163,6 +164,7 @@ pub(crate) fn put_live(db: &mut Locked<'_>, content: &mut ItemContent) -> Result
 pub(crate) fn take_down(db: &mut Locked<'_>, id: &ItemId) -> Result<Item> {
     db.exec_drop("DELETE FROM item_snapshots WHERE item_id=?", (id,))
         .map_err(db_error)?;
+    cache::clear(db)?;
     uses::clear(db, Source::Item(id), State::Live)?;
     mark_published(db, id, None)
 }
@@ -187,7 +189,8 @@ pub(crate) fn delete(db: &mut Locked<'_>, id: &ItemId) -> Result<()> {
     }
     uses::clear_all(db, Source::Item(id))?;
     db.exec_drop("DELETE FROM items WHERE id=?", (id,))
-        .map_err(db_error)
+        .map_err(db_error)?;
+    cache::clear(db)
 }
 
 /// Which version of each item a reader sees.

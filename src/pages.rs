@@ -13,7 +13,7 @@ use serde::Deserialize;
 
 use crate::{
     ApiError, AppState, Component, ComponentType, ComponentTypeId, Content, FieldKind, Fields,
-    Json, Page, PageId, PageLink, Result, SitePath, TemplateId, auth,
+    Json, Page, PageId, PageLink, Result, SitePath, TemplateId, auth, cache,
     db::{Locked, constraint_error, db_error, in_snapshot, json, load_all, parse, require_page},
     definitions,
     history::{self, Via},
@@ -228,6 +228,7 @@ pub(crate) fn take_offline(
     let mut entry = history::Entry::new(live, history::Event::Unpublished, by);
     entry.via = via;
     history::record(db, &entry, None)?;
+    cache::clear(db)?;
     store::mark_published(db, id, None)
 }
 /// Hides one component in the draft and removes it, with everything inside it, from the
@@ -279,6 +280,7 @@ pub(crate) async fn unpublish_component(
                     (json(&live)?, &id),
                 )
                 .map_err(db_error)?;
+                cache::clear(db)?;
                 uses::replace_content(db, uses::State::Live, &live)?;
                 if was_live {
                     let mut event = Event::new("component.unpublished", &id, live_paths(db, &id)?);
@@ -418,6 +420,7 @@ pub(crate) fn publish(
         ),
     )
     .map_err(constraint_error)?;
+    cache::clear(db)?;
     uses::clear(db, uses::Source::Page(&page.id), uses::State::Schedule)?;
     uses::replace_content(db, uses::State::Live, &snapshot)?;
     db.exec_drop("DELETE FROM route_aliases WHERE page_id=?", (&page.id,))

@@ -8,7 +8,7 @@ use mysql::prelude::Queryable;
 
 use crate::{
     ApiError, ComponentType, ComponentTypeId, FieldKind, Item, ItemType, ItemTypeId, Page, PageId,
-    Result, Template, TemplateId,
+    Result, Template, TemplateId, cache,
     db::Locked,
     db::{constraint_error, db_error, json, load_all, require_page},
     definitions::{Definitions, values_of_kind, visit_values},
@@ -127,7 +127,7 @@ pub(crate) fn delete_page(db: &mut Locked<'_>, id: &PageId) -> Result<()> {
     if db.affected_rows() == 0 {
         return Err(ApiError::not_found());
     }
-    Ok(())
+    cache::clear(db)
 }
 
 /// One-time index of existing drafts for databases created before page_paths existed.

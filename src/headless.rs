@@ -17,7 +17,7 @@ use subtle::ConstantTimeEq;
 
 use crate::{
     ApiError, AppState, ComponentType, Content, Fields, Json, PageId, Renderer, Result, SitePath,
-    TemplateId, auth,
+    TemplateId, auth, cache,
     db::{db_error, json, parse, require_page},
     definitions::{
         SchemaChange, check_accepted_types, validate_component_type, validate_schema_change,
@@ -170,6 +170,7 @@ pub(crate) fn routes(state: AppState) -> Router<AppState> {
         .route("/items/{id}", get(item))
         .route("/preview", get(preview))
         .route("/component-types/{id}", put(register_component_type))
+        .route_layer(middleware::from_fn_with_state(state.clone(), cache::serve))
         .route_layer(middleware::from_fn_with_state(state, require_key))
 }
 

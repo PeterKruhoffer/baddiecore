@@ -30,6 +30,7 @@ use seed::seed;
 
 mod agents;
 pub mod auth;
+mod cache;
 mod db;
 mod definitions;
 pub mod headless;
@@ -292,6 +293,7 @@ pub struct AppState {
     auth: Arc<dyn auth::AuthProvider>,
     origin: auth::OriginPolicy,
     headless: headless::ApiKeys,
+    cache: cache::Cache,
     webhooks: webhooks::Webhooks,
     media: media::Store,
     lang: seo::Language,
@@ -388,6 +390,7 @@ impl AppState {
             origin: auth.origin_policy()?,
             auth,
             headless: headless::ApiKeys::default(),
+            cache: cache::Cache::default(),
             webhooks: webhooks::Webhooks::default(),
             media,
             lang: seo::Language::default(),
@@ -529,7 +532,10 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         .route("/health", get(health))
         .route("/sitemap.xml", get(seo::sitemap))
         .route("/robots.txt", get(seo::robots))
-        .route("/api/content", get(content))
+        .route(
+            "/api/content",
+            get(content).layer(middleware::from_fn_with_state(state.clone(), cache::serve)),
+        )
         .route("/media/{id}", get(media::serve))
         .route("/media/{id}/{filename}", get(media::serve_named))
         .nest("/api/headless", headless::routes(state.clone()))
