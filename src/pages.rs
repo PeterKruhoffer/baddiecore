@@ -14,7 +14,7 @@ use serde::Deserialize;
 use crate::{
     ApiError, AppState, Component, ComponentType, ComponentTypeId, Content, FieldKind, Fields,
     Json, Page, PageId, PageLink, Result, SitePath, TemplateId, auth,
-    db::{Locked, constraint_error, db_error, json, load_all, parse, require_page},
+    db::{Locked, constraint_error, db_error, in_snapshot, json, load_all, parse, require_page},
     definitions,
     history::{self, Via},
     items, media, path_id, schedule, store, uses,
@@ -473,15 +473,62 @@ pub(crate) async fn content(
     let slug: SitePath = query.slug.parse().map_err(ApiError::bad)?;
     state
         .db
-        .read_snapshot(move |db| {
-            let raw: Option<String> = db
-                .exec_first("SELECT data FROM snapshots WHERE slug=?", (slug,))
-                .map_err(db_error)?;
-            let mut content: Content = parse(&raw.ok_or_else(ApiError::not_found)?)?;
-            resolve(db, items::View::Live, &mut content)?;
-            Ok(Json(content))
+        .read(move |db| {
+            // One statement sees one moment, so a page that references nothing needs no
+            // transaction, whose round trips would more than halve throughput.
+            let content = content_at(db, &slug)?;
+            if References::of(&content).is_empty() {
+                return Ok(Json(content));
+            }
+            in_snapshot(db, |db| {
+                let mut content = content_at(db, &slug)?;
+                resolve(db, items::View::Live, &mut content)?;
+                Ok(Json(content))
+            })
         })
         .await
+}
+
+/// The live version of the page at `slug`, before `resolve`.
+fn content_at(db: &mut impl Queryable, slug: &SitePath) -> Result<Content> {
+    let raw: Option<String> = db
+        .exec_first("SELECT data FROM snapshots WHERE slug=?", (slug,))
+        .map_err(db_error)?;
+    parse(&raw.ok_or_else(ApiError::not_found)?)
+}
+
+/// The IDs of the items and pages that a page's own fields and components reference.
+struct References {
+    items: BTreeSet<String>,
+    pages: BTreeSet<String>,
+}
+
+impl References {
+    fn of(content: &Content) -> Self {
+        let component_types: HashMap<ComponentTypeId, ComponentType> = content
+            .component_types
+            .iter()
+            .map(|c| (c.id.clone(), c.clone()))
+            .collect();
+        let page_fields = &content.template.fields;
+        Self {
+            items: uses::of_page(&content.page, page_fields, &component_types),
+            pages: definitions::values_of_kind(
+                &content.page,
+                page_fields,
+                &component_types,
+                FieldKind::Page,
+            )
+            .into_iter()
+            .filter(|id| !id.is_empty()) // an unset page field
+            .map(String::from)
+            .collect(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.items.is_empty() && self.pages.is_empty()
+    }
 }
 
 /// Fills in what is looked up on every read and never stored: the items that
@@ -492,26 +539,10 @@ pub(crate) fn resolve(
     view: items::View,
     content: &mut Content,
 ) -> Result<()> {
-    let component_types: HashMap<ComponentTypeId, ComponentType> = content
-        .component_types
-        .iter()
-        .map(|c| (c.id.clone(), c.clone()))
-        .collect();
-    let page_fields = &content.template.fields;
-    let used = uses::of_page(&content.page, page_fields, &component_types);
-    let items = items::resolve(db, view, used)?;
-    let mut ids = items::linked_pages(&items);
-    ids.extend(
-        definitions::values_of_kind(
-            &content.page,
-            page_fields,
-            &component_types,
-            FieldKind::Page,
-        )
-        .into_iter()
-        .map(String::from),
-    );
-    content.links = published_links(db, &ids)?;
+    let References { items, mut pages } = References::of(content);
+    let items = items::resolve(db, view, items)?;
+    pages.extend(items::linked_pages(&items));
+    content.links = published_links(db, &pages)?;
     content.items = items;
     Ok(())
 }
@@ -529,7 +560,7 @@ pub(crate) fn published_links(
     let rows: Vec<(String, String, String)> = db
         .exec(
             format!(
-                "SELECT page_id, slug, JSON_UNQUOTE(JSON_EXTRACT(data, '$.page.title')) FROM snapshots WHERE page_id IN ({marks}) ORDER BY page_id"
+                "SELECT page_id, slug, JSON_UNQUOTE(JSON_EXTRACT(summary, '$.page.title')) FROM snapshots WHERE page_id IN ({marks}) ORDER BY page_id"
             ),
             ids.iter().collect::<Vec<_>>(),
         )

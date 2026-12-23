@@ -13,8 +13,8 @@ use std::{
 
 use axum::http::StatusCode;
 use mysql::{
-    AccessMode, Binary, IsolationLevel, Opts, OptsBuilder, Params, Pool, PoolConstraints,
-    PooledConn, QueryResult, Statement, Text, Transaction, TxOpts,
+    Binary, Opts, OptsBuilder, Params, Pool, PoolConstraints, PooledConn, QueryResult, Statement,
+    Text, Transaction, TxOpts,
     prelude::{AsStatement, Queryable},
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -31,6 +31,9 @@ use crate::{
 const EDITORIAL_JOBS: usize = 16;
 /// Limit on public reads per Database.
 const PUBLIC_JOBS: usize = 12;
+/// How long a public read waits for a free slot. A burst of visitors then queues for
+/// some milliseconds instead of getting errors, while a stalled MySQL still fails fast.
+const PUBLIC_WAIT: Duration = Duration::from_secs(1);
 /// Limit on sign-in and session queries per Database.
 const SESSION_JOBS: usize = 4;
 
@@ -145,7 +148,7 @@ impl Database {
         T: Send + 'static,
         F: FnOnce(&mut Transaction<'_>) -> Result<T> + Send + 'static,
     {
-        self.job(slot(&self.public)?, move |conn| in_snapshot(conn, f))
+        self.job(self.public_slot().await?, move |conn| in_snapshot(conn, f))
             .await
     }
 
@@ -175,7 +178,14 @@ impl Database {
         T: Send + 'static,
         F: FnOnce(&mut PooledConn) -> Result<T> + Send + 'static,
     {
-        self.job(slot(&self.public)?, f).await
+        self.job(self.public_slot().await?, f).await
+    }
+
+    async fn public_slot(&self) -> Result<OwnedSemaphorePermit> {
+        match tokio::time::timeout(PUBLIC_WAIT, self.public.clone().acquire_owned()).await {
+            Ok(permit) => Ok(permit.unwrap()),
+            Err(_elapsed) => Err(busy()),
+        }
     }
 
     /// Runs `f` on a live pooled connection. See `checkout`.
@@ -213,17 +223,15 @@ impl Database {
 }
 
 /// Runs `f` in a read-only transaction that sees one consistent snapshot.
-fn in_snapshot<T>(
+pub(crate) fn in_snapshot<T>(
     conn: &mut PooledConn,
     f: impl FnOnce(&mut Transaction<'_>) -> Result<T>,
 ) -> Result<T> {
+    // The driver would send the isolation level and the access mode separately.
+    conn.query_drop("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .map_err(db_error)?;
     let mut tx = conn
-        .start_transaction(
-            TxOpts::default()
-                .set_isolation_level(Some(IsolationLevel::RepeatableRead))
-                .set_with_consistent_snapshot(true)
-                .set_access_mode(Some(AccessMode::ReadOnly)),
-        )
+        .start_transaction(TxOpts::default().set_with_consistent_snapshot(true))
         .map_err(db_error)?;
     let result = f(&mut tx)?;
     tx.commit().map_err(db_error)?;
@@ -250,12 +258,14 @@ fn checkout(db: &Pool) -> Result<PooledConn> {
 }
 
 fn slot(slots: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit> {
-    slots.clone().try_acquire_owned().map_err(|_full| {
-        ApiError(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "database is busy; retry later".into(),
-        )
-    })
+    slots.clone().try_acquire_owned().map_err(|_full| busy())
+}
+
+fn busy() -> ApiError {
+    ApiError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "database is busy; retry later".into(),
+    )
 }
 
 /// A transaction holding the `cms_lock` row. Only `transaction` creates one.

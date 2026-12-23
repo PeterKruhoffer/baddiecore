@@ -1366,6 +1366,45 @@ async fn editorial_lock_contention_leaves_public_site_available() {
 }
 
 #[tokio::test]
+async fn bursts_of_public_reads_queue_and_a_stalled_database_answers_503() {
+    let app = setup().await;
+    let page = bootstrap(&app).await.pages.remove(0);
+    let publish = format!("/api/admin/pages/{}/publish", page.id);
+    let body = json!({"revision":page.revision});
+    assert_eq!(
+        call(&app.app, "POST", &publish, Some(&app.cookie), Some(&body))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let read_at_once = || {
+        let mut reads = tokio::task::JoinSet::new();
+        for _ in 0..60 {
+            let app = app.app.clone();
+            reads.spawn(async move {
+                call(&app, "GET", "/api/content?slug=/", None, None::<&Value>)
+                    .await
+                    .status()
+            });
+        }
+        reads
+    };
+    assert_eq!(read_at_once().join_all().await, [StatusCode::OK; 60]);
+
+    let pool = Pool::new(Opts::from_url(&app.db.url).unwrap()).unwrap();
+    let mut conn = pool.get_conn().unwrap();
+    conn.query_drop("LOCK TABLES snapshots WRITE").unwrap();
+    let mut reads = read_at_once();
+    // The reads that hold no slot give up; the others wait for MySQL.
+    let first = tokio::time::timeout(std::time::Duration::from_secs(5), reads.join_next())
+        .await
+        .expect("a read queued without a limit");
+    assert_eq!(first.unwrap().unwrap(), StatusCode::SERVICE_UNAVAILABLE);
+    conn.query_drop("UNLOCK TABLES").unwrap();
+    assert!(reads.join_all().await.contains(&StatusCode::OK));
+}
+
+#[tokio::test]
 async fn stalled_session_writes_leave_public_site_available() {
     let app = setup().await;
     let page = bootstrap(&app).await.pages.remove(0);
