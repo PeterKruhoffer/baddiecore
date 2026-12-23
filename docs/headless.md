@@ -119,6 +119,8 @@ Your app needs two things, whatever framework it uses:
 
 The bridge is browser JavaScript built on `postMessage`. It talks only to the CMS origin you give it and ignores other windows. It never saves anything: the CMS checks each change and saves it as the signed-in editor. Links and buttons inside the preview are edited instead of followed.
 
+To keep a control of your own working while editors work on the page, such as a theme switch, put `data-baddie-interactive` on it or on an element around it. Clicks inside that element go to your app and select nothing. Leave it off content and links: a followed link takes the preview to another page. The CMS loads the page again after each save, so keep the control's state somewhere that survives a reload, such as `localStorage`.
+
 The [`kit`](../kit) folder holds the bridge and thin adapters. Install it into your app, for example with `npm install --install-links <path to this repository>/kit`, or copy the folder:
 
 | Module | Use |

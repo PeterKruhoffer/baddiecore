@@ -619,6 +619,8 @@ export function startBridge({ cmsOrigin }) {
     "click",
     (event) => {
       if (event.composedPath().includes(host) || !(event.target instanceof Element)) return;
+      // The app's own controls, such as a theme switch, keep working while editing.
+      if (event.target.closest("[data-baddie-interactive]")) return;
       event.preventDefault();
       event.stopPropagation();
       const id = componentAt(event.target);

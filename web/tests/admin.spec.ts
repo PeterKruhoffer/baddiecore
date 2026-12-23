@@ -1744,6 +1744,8 @@ test("editors change the app's own page by working on it, and each change saves 
       contentType: "text/html",
       body: `<!doctype html><title>App</title>${components.join("")}
         <section data-baddie-component="unknown"><h2>Not on this page</h2></section>
+        <button onclick="this.textContent = 'Bought'">Buy</button>
+        <div data-baddie-interactive><button onclick="this.textContent = 'Dark'">Light</button></div>
         <script type="module">
           import { startBridge } from "/kit/bridge.js";
           startBridge({ cmsOrigin: "http://127.0.0.1:5173/admin" });
@@ -1754,8 +1756,15 @@ test("editors change the app's own page by working on it, and each change saves 
   const app = page.frameLocator('iframe[title="Your app\'s preview of this draft"]');
   const tools = app.getByRole("toolbar", { name: "Component" });
 
-  // The page opens on the app. A link's text is edited instead of followed.
   await page.getByRole("button", { name: "Home", exact: true }).click();
+
+  // The app's own buttons do nothing while editing, except those it marks.
+  await app.getByRole("button", { name: "Buy" }).click();
+  await app.getByRole("button", { name: "Light" }).click();
+  await expect(app.getByRole("button", { name: "Dark" })).toBeVisible();
+  await expect(app.getByRole("button", { name: "Buy" })).toBeVisible();
+
+  // The page opens on the app. A link's text is edited instead of followed.
   await app.getByRole("link", { name: "A home for your next idea." }).click();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("Typed on the page");
