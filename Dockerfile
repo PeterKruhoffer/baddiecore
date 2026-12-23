@@ -2,7 +2,7 @@ FROM node:26.15.1-bookworm-slim AS web
 WORKDIR /build/web
 # pnpm's documented way to add it to another image: copy it from the official image at the
 # version web/package.json's packageManager names. scripts/check keeps the two in step.
-COPY --from=ghcr.io/pnpm/pnpm:12.6.0 /opt/pnpm /opt/pnpm
+COPY --from=ghcr.io/pnpm/pnpm:12.10.0 /opt/pnpm /opt/pnpm
 RUN for bin in pnpm pn pnpx pnx; do ln -s "/opt/pnpm/$bin" "/usr/local/bin/$bin"; done
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
