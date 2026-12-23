@@ -1,7 +1,7 @@
-import { For, Show, untrack } from "solid-js";
+import { Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { common } from "../common.stylex";
-import { ComponentRenderer, componentsInTemplateOrder } from "../components/Renderer";
+import { Components } from "../components/Renderer";
 import { draftLinks } from "../lib/fields";
 import type { ComponentType, Item, Media, Page, Template } from "../types";
 
@@ -56,39 +56,35 @@ export function PagePreview(p: {
         data-site=""
         style={{ width: "var(--preview-width)", "container-type": "inline-size" }}
         onClick={(e) => {
-          if ((e.target as HTMLElement).closest("a")) e.preventDefault();
+          const target = e.target as HTMLElement;
+          if (target.closest("a")) e.preventDefault();
+          const component = target.closest<HTMLElement>("[data-preview-component]");
+          if (component) p.onSelect(component.dataset.previewComponent!);
         }}
       >
-        <For each={componentsInTemplateOrder(p.page.components, p.template?.regions ?? [])}>
-          {(component) => {
-            const def = untrack(() => p.componentTypes.find((c) => c.id === component.type_id));
-            return (
-              <Show when={def}>
-                {(d) => (
-                  <div
-                    {...stylex.attrs(
-                      styles.preview,
-                      p.selected === component.id && styles.previewSelected,
-                      component.hidden && styles.previewHidden,
-                    )}
-                    onClick={() => p.onSelect(component.id)}
-                  >
-                    <Show when={component.hidden}>
-                      <p {...stylex.attrs(styles.hiddenLabel)}>Hidden from the live site</p>
-                    </Show>
-                    <ComponentRenderer
-                      component={component}
-                      definition={d()}
-                      media={p.media}
-                      links={draftLinks(p.pages)}
-                      items={p.items}
-                    />
-                  </div>
-                )}
+        <Components
+          components={p.page.components}
+          componentTypes={p.componentTypes}
+          regions={p.template?.regions ?? []}
+          media={p.media}
+          links={draftLinks(p.pages)}
+          items={p.items}
+          wrap={(component, shown) => (
+            <div
+              {...stylex.attrs(
+                styles.preview,
+                p.selected === component.id && styles.previewSelected,
+                component.hidden && styles.previewHidden,
+              )}
+              data-preview-component={component.id}
+            >
+              <Show when={component.hidden}>
+                <p {...stylex.attrs(styles.hiddenLabel)}>Hidden from the live site</p>
               </Show>
-            );
-          }}
-        </For>
+              {shown}
+            </div>
+          )}
+        />
         <Show when={!p.page.components.length}>
           <div>
             <p {...stylex.attrs(common.eyebrow)}>Empty canvas</p>

@@ -2,7 +2,8 @@ import { createEffect, createSignal, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import { itemPageFields, pageFields } from "../lib/fields";
-import type { Component, ComponentType, Item, ItemType, Page, PreviewLink } from "../types";
+import { componentsIn, placeKey, placesFor, without, type Place } from "../lib/components";
+import type { ComponentType, Item, ItemType, Page, PreviewLink } from "../types";
 
 const styles = stylex.create({
   hidden: { display: "none" },
@@ -27,7 +28,13 @@ const styles = stylex.create({
 });
 
 /** What an editor can do to a component or shared item with the tools on the page. */
-export type PageAction = { component?: string; item?: string; field?: string } & {
+export type PageAction = {
+  component?: string;
+  item?: string;
+  /** The key of the empty region to add to. */
+  region?: string;
+  field?: string;
+} & {
   action: "up" | "down" | "add" | "remove" | "settings" | "image" | "file" | "undo" | "redo";
 };
 const actions: string[] = [
@@ -68,10 +75,10 @@ export function AppPreview(p: {
   onEdit: (component: string, field: string, value: string) => void;
   onEditItem: (item: string, field: string, value: string) => void;
   onAction: (action: PageAction) => void;
-  /** A component was dropped before or after another one. */
-  onMove: (component: string, target: string, after: boolean) => void;
-  /** The regions a component may be dropped in. */
-  regionsFor: (component: Component) => string[];
+  /** A component was dropped before or after another one, or in the empty region with a key. */
+  onMove: (component: string, to: { target: string; after: boolean } | { region: string }) => void;
+  /** Every region on the page. */
+  places: Place[];
   onPreview: (p: Page) => Promise<PreviewLink>;
   visible: boolean;
 }) {
@@ -115,7 +122,7 @@ export function AppPreview(p: {
       }));
   }
   function describePage(items: string[]) {
-    const shown = p.page.components.filter((b) => !b.hidden);
+    const shown = without(p.page.components, (b) => b.hidden === true);
     const before = order;
     order = shown.map((b) => b.id).join();
     return {
@@ -126,13 +133,23 @@ export function AppPreview(p: {
       // A component that was just added or moved may have landed outside the view.
       reveal: before !== undefined && before !== order,
       items: describeItems(items),
+      regions: p.places.map(({ key, parent, region, label }) => ({
+        key,
+        parent,
+        name: region.name,
+        label,
+        empty:
+          region.allowed_component_types.length > 0 &&
+          !componentsIn(shown, region.name, parent).length,
+      })),
       components: shown.map((component) => {
-        const region = shown.filter((b) => b.region === component.region);
+        const region = componentsIn(shown, component.region, component.parent);
         return {
           id: component.id,
           name: p.componentTypes.find((c) => c.id === component.type_id)?.name ?? component.type_id,
-          region: component.region,
-          regions: p.regionsFor(component),
+          parent: component.parent,
+          region: placeKey(component),
+          regions: placesFor(component, p.page.components, p.places).map(({ key }) => key),
           up: region[0] !== component,
           down: region.at(-1) !== component,
           fields: editableFields(component.id),
@@ -198,8 +215,11 @@ export function AppPreview(p: {
           // An app can only change the fields it was told about.
           if (untrack(() => Object.hasOwn(editableFields(data.component), data.field)))
             p.onEdit(data.component, data.field, data.value);
+        const place = untrack(() => p.places.some(({ key }) => key === data.region));
         if (data.type === "move" && known && has(data.target))
-          p.onMove(data.component, data.target, data.after === true);
+          p.onMove(data.component, { target: data.target, after: data.after === true });
+        else if (data.type === "move" && known && place)
+          p.onMove(data.component, { region: data.region });
         const knownItem =
           shownItems.includes(data.item) && untrack(() => p.items.some((i) => i.id === data.item));
         if (data.type === "edit" && knownItem && typeof data.value === "string")
@@ -207,7 +227,7 @@ export function AppPreview(p: {
             p.onEditItem(data.item, data.field, data.value);
         if (data.type === "act" && isAction(data))
           if (data.item === undefined ? known || data.component === undefined : knownItem)
-            p.onAction(data);
+            if (data.region === undefined || place) p.onAction(data);
       };
       window.addEventListener("message", listen);
       return () => window.removeEventListener("message", listen);

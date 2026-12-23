@@ -1,4 +1,5 @@
 import { createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import type {
   Component,
@@ -9,7 +10,6 @@ import type {
   Media,
   MediaId,
   Page,
-  Region,
   Review,
   PreviewLink,
   Schedule,
@@ -38,6 +38,14 @@ import {
   setItemField,
   starterFields,
 } from "../lib/fields";
+import {
+  componentsIn,
+  placeKey,
+  placesFor,
+  placesOf,
+  without,
+  type Place,
+} from "../lib/components";
 import { PageHistory } from "./PageHistory";
 const styles = stylex.create({
   editor: {
@@ -105,18 +113,25 @@ const styles = stylex.create({
   between: { display: "flex", justifyContent: "space-between" },
   small: { color: "var(--muted)" },
   componentRow: { display: "flex", backgroundColor: "var(--surface)", gap: 4 },
-  componentMain: { flex: 1, textAlign: "left" },
+  componentMain: {
+    flex: 1,
+    textAlign: "left",
+    backgroundColor: "color-mix(in srgb, var(--level) 9%, var(--paper))",
+  },
   component: {
     margin: "10px 0",
     backgroundColor: "var(--paper)",
     borderWidth: 1,
     borderStyle: "solid",
     borderColor: "var(--line)",
+    borderLeftWidth: 4,
+    borderLeftColor: "var(--level)",
     borderRadius: "var(--radius)",
     overflow: "hidden",
   },
   selectedComponent: { borderColor: "var(--accent)" },
   fields: { padding: "4px 16px 14px" },
+  inside: { padding: "0 8px 0 14px" },
   settings: {
     backgroundColor: "var(--paper)",
     padding: 14,
@@ -145,6 +160,19 @@ const styles = stylex.create({
     borderTopStyle: "solid",
     borderTopColor: "var(--line)",
   },
+  // The margin makes up for the steps' padding, so the bar stays as tall as without a path.
+  path: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, margin: "-4px 0" },
+  step: {
+    borderWidth: 0,
+    borderBottomWidth: 3,
+    borderBottomStyle: "solid",
+    borderBottomColor: "var(--level)",
+    backgroundColor: { default: "transparent", ":hover": "var(--row-hover)" },
+    color: "var(--muted)",
+    cursor: "pointer",
+    padding: "1px 4px",
+  },
+  stepSelected: { color: "var(--ink)" },
   metadata: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, margin: "24px 0" },
   metadataValue: { margin: 0, overflowWrap: "anywhere" },
   review: { marginTop: 16 },
@@ -234,7 +262,7 @@ export function PageEditor(p: Props) {
   };
   /** The settings panel beside the page: the selected component's fields, or the page's. */
   const [panel, setPanel] = createSignal(false);
-  const [adding, setAdding] = createSignal<{ region?: string; after?: string }>();
+  const [adding, setAdding] = createSignal<{ place?: string; after?: string }>();
   /** The media or file field on the page that the picker is choosing for. */
   const [choosing, setChoosing] = createSignal<{
     component?: string;
@@ -456,9 +484,14 @@ export function PageEditor(p: Props) {
     clearTimeout(timer);
   }
   const seo = () => draft().seo ?? { title: "", description: "", image: null };
-  const components = (r: string) => draft().components.filter((b) => b.region === r);
-  function add(region: Region, id: string, after?: string) {
-    if (components(region.name).length >= region.max_components)
+  /** Every region on the page, with those inside its components. */
+  const places = createMemo(() => placesOf(draft().components, template(), p.componentTypes));
+  /** The components that publishing would include. */
+  const shown = createMemo(
+    () => new Set(without(draft().components, (b) => b.hidden === true).map((b) => b.id)),
+  );
+  function add({ region, parent }: Place, id: string, after?: string) {
+    if (componentsIn(draft().components, region.name, parent).length >= region.max_components)
       return setError(`${region.name} allows up to ${region.max_components} components.`);
     const def = p.componentTypes.find((c) => c.id === id);
     if (!def || !region.allowed_component_types.includes(id))
@@ -467,6 +500,7 @@ export function PageEditor(p: Props) {
       id: crypto.randomUUID(),
       type_id: id,
       region: region.name,
+      ...(parent && { parent }),
       fields: onPage() ? starterFields(def.fields) : emptyFields(def.fields),
     };
     const list = [...draft().components];
@@ -476,12 +510,23 @@ export function PageEditor(p: Props) {
     setSelected(component.id);
     setError("");
   }
-  function openAdd(after?: string) {
-    setAdding({ region: draft().components.find((b) => b.id === after)?.region, after });
+  /** Asks what to add: below a component or inside it, in one region, or anywhere on the page. */
+  function openAdd(to: { place?: string; after?: string }) {
+    setAdding(to);
     addDialog.showModal();
   }
+  /** The places that the add dialog offers. */
+  const offered = createMemo(() => {
+    const to = adding();
+    if (!to) return [];
+    if (to.place) return places().filter(({ key }) => key === to.place);
+    const after = draft().components.find((b) => b.id === to.after);
+    if (!after) return places().filter(({ parent }) => !parent);
+    const own = placeKey(after);
+    return places().filter(({ key, parent }) => key === own || parent === after.id);
+  });
   /** Runs a tool the editor used on the page. */
-  function actOnPage({ action, component, item, field }: PageAction) {
+  function actOnPage({ action, component, item, region, field }: PageAction) {
     lastEdit = 0; // each tool is its own step to undo
     if (action === "undo") return undo();
     if (action === "redo") return redo();
@@ -495,6 +540,7 @@ export function PageEditor(p: Props) {
         setChoosing({ item, field, value: target.value, kind: target.kind });
       return;
     }
+    if (region) return openAdd({ place: region });
     if (!component) return;
     setSelected(component);
     switch (action) {
@@ -505,7 +551,7 @@ export function PageEditor(p: Props) {
       case "remove":
         return remove(component);
       case "add":
-        return openAdd(component);
+        return openAdd({ after: component });
       case "settings":
         return setPanel(true);
       case "image":
@@ -519,42 +565,45 @@ export function PageEditor(p: Props) {
     }
   }
   function move(id: string, delta: number) {
-    const region = draft().components.find((b) => b.id === id)?.region;
-    if (!region) return;
+    const component = draft().components.find((b) => b.id === id);
+    if (!component) return;
+    const own = placeKey(component);
     const indexes = draft()
-        .components.map((b, i) => (b.region === region ? i : -1))
+        .components.map((b, i) => (placeKey(b) === own ? i : -1))
         .filter((i) => i >= 0),
       at = indexes.findIndex((i) => draft().components[i].id === id),
       swap = indexes[at + delta];
     if (swap === undefined) return;
     const copy = [...draft().components],
-      own = indexes[at];
-    [copy[own], copy[swap]] = [copy[swap], copy[own]];
+      from = indexes[at];
+    [copy[from], copy[swap]] = [copy[swap], copy[from]];
     update({ ...draft(), components: copy });
   }
-  /** The regions a component may be dropped in: its own, and others that allow it and have room. */
-  const regionsFor = (component: Component) =>
-    (template()?.regions ?? [])
-      .filter(
-        (region) =>
-          region.name === component.region ||
-          (region.allowed_component_types.includes(component.type_id) &&
-            components(region.name).length < region.max_components),
-      )
-      .map((region) => region.name);
-  /** Puts a dragged component before or after another one, in that component's region. */
-  function drop(id: string, target: string, after: boolean) {
+  /** Puts a dragged component before or after another one, or last in the region with a key. */
+  function drop(id: string, to: { target: string; after: boolean } | { region: string }) {
     const component = draft().components.find((b) => b.id === id);
-    const region = draft().components.find((b) => b.id === target)?.region;
-    if (!component || !region || id === target) return;
-    if (!regionsFor(component).includes(region))
-      return setError(`That component is not allowed in ${region}, or ${region} is full.`);
+    const target = "target" in to && draft().components.find((b) => b.id === to.target);
+    const key = "region" in to ? to.region : target && placeKey(target);
+    if (!component || !key || (target && target.id === id)) return;
+    const place = placesFor(component, draft().components, places()).find((x) => x.key === key);
+    if (!place) {
+      const label = places().find((x) => x.key === key)?.label ?? "that region";
+      return setError(
+        `That component is not allowed in ${label}, or ${label} is full or too deep.`,
+      );
+    }
+    const { parent: _, ...moved } = component;
     const list = draft().components.filter((b) => b.id !== id);
-    const at = list.findIndex((b) => b.id === target) + (after ? 1 : 0);
-    list.splice(at, 0, { ...component, region });
+    const at =
+      "target" in to ? list.findIndex((b) => b.id === to.target) + (to.after ? 1 : 0) : list.length;
+    list.splice(at, 0, {
+      ...moved,
+      region: place.region.name,
+      ...(place.parent && { parent: place.parent }),
+    });
     const order = (all: Component[]) =>
       all
-        .filter((b) => b.region === region)
+        .filter((b) => placeKey(b) === key)
         .map((b) => b.id)
         .join();
     if (order(list) === order(draft().components)) return;
@@ -574,7 +623,7 @@ export function PageEditor(p: Props) {
     );
   }
   function remove(id: string) {
-    update({ ...draft(), components: draft().components.filter((b) => b.id !== id) });
+    update({ ...draft(), components: without(draft().components, (b) => b.id === id) });
     setSelected(undefined);
   }
   async function act(name: string, fn: () => Promise<Page>) {
@@ -763,6 +812,176 @@ export function PageEditor(p: Props) {
       }}
     </For>
   );
+  /** The regions of the page, or of one component, with their components and tools. */
+  const structure = (parent?: string): JSX.Element => (
+    // Rows follow keys, since every edit makes new places.
+    <For
+      each={places()
+        .filter((place) => place.parent === parent)
+        .map(({ key }) => key)}
+    >
+      {(key) => {
+        const place = () => places().find((place) => place.key === key);
+        const { region, label, level } = untrack(place)!;
+        const inPlace = () => componentsIn(draft().components, region.name, parent);
+        return (
+          <div
+            {...stylex.attrs(styles.region)}
+            role="group"
+            aria-label={label}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.stopPropagation();
+              if (dragged) drop(dragged, { region: key });
+            }}
+          >
+            <div {...stylex.attrs(styles.between)}>
+              <strong>{region.name}</strong>
+              <small {...stylex.attrs(styles.small)}>
+                {inPlace().length}/{region.max_components}
+              </small>
+            </div>
+            <For each={inPlace().map((b) => b.id)}>
+              {(id) => {
+                const component = () => draft().components.find((b) => b.id === id)!;
+                const def = untrack(() =>
+                  p.componentTypes.find((c) => c.id === component().type_id)!,
+                );
+                return (
+                  <div
+                    {...stylex.attrs(
+                      styles.component,
+                      selected() === id && styles.selectedComponent,
+                    )}
+                    style={{ "--level": `var(--level-${level})` }}
+                    data-component-id={id}
+                  >
+                    <div {...stylex.attrs(styles.componentRow)}>
+                      <button
+                        {...stylex.attrs(
+                          common.button,
+                          styles.componentMain,
+                          selected() === id && common.selected,
+                        )}
+                        draggable="true"
+                        onDragStart={() => (dragged = id)}
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={(e) => {
+                          e.stopPropagation();
+                          if (!dragged) return;
+                          const ids = inPlace().map((b) => b.id);
+                          const from = ids.indexOf(dragged);
+                          drop(dragged, {
+                            target: id,
+                            after: from >= 0 && from < ids.indexOf(id),
+                          });
+                        }}
+                        aria-expanded={selected() === id ? "true" : "false"}
+                        onClick={() => setSelected(selected() === id ? undefined : id)}
+                      >
+                        <span>⠿</span>
+                        {def?.name}
+                      </button>
+                      <button
+                        {...stylex.attrs(common.button)}
+                        type="button"
+                        onClick={() => move(id, -1)}
+                        aria-label={`Move ${def?.name} up`}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        {...stylex.attrs(common.button)}
+                        type="button"
+                        onClick={() => move(id, 1)}
+                        aria-label={`Move ${def?.name} down`}
+                      >
+                        ↓
+                      </button>
+                    </div>
+                    <Show when={component().hidden}>
+                      <div {...stylex.attrs(styles.componentStatus)}>
+                        <span {...stylex.attrs(common.badge)}>Hidden</span>
+                        <button
+                          {...stylex.attrs(common.button)}
+                          type="button"
+                          disabled={!!busy()}
+                          aria-label={`Show ${def?.name} on live site`}
+                          onClick={() => showComponent(id)}
+                        >
+                          Show on live site
+                        </button>
+                      </div>
+                    </Show>
+                    <Show when={shown().has(id) && draft().published_revision != null}>
+                      <div {...stylex.attrs(styles.componentStatus)}>
+                        <button
+                          {...stylex.attrs(common.button)}
+                          type="button"
+                          disabled={!!busy() || dirty()}
+                          title={dirty() ? "Save the draft first" : undefined}
+                          aria-label={`Unpublish ${def?.name}`}
+                          onClick={() =>
+                            act("unpublish-component", () => p.onUnpublishComponent(draft(), id))
+                          }
+                        >
+                          Unpublish component
+                        </button>
+                      </div>
+                    </Show>
+                    <Show when={selected() === id}>
+                      <div {...stylex.attrs(styles.fields)}>
+                        {componentFields(id)}
+                        <button
+                          {...stylex.attrs(common.button, common.danger)}
+                          onClick={() => remove(id)}
+                        >
+                          Remove component
+                          {draft().components.some((b) => b.parent === id)
+                            ? " and what is inside"
+                            : ""}
+                        </button>
+                      </div>
+                    </Show>
+                    <Show when={places().some((place) => place.parent === id)}>
+                      <div {...stylex.attrs(styles.inside)}>{structure(id)}</div>
+                    </Show>
+                  </div>
+                );
+              }}
+            </For>
+            <select
+              {...stylex.attrs(common.control)}
+              aria-label={`Add to ${label}`}
+              value=""
+              onChange={(e) => {
+                add(place()!, e.currentTarget.value);
+                e.currentTarget.value = "";
+              }}
+            >
+              <option value="">+ Add component</option>
+              <For
+                each={p.componentTypes.filter((c) => region.allowed_component_types.includes(c.id))}
+              >
+                {(c) => <option value={c.id}>{c.name}</option>}
+              </For>
+            </select>
+          </div>
+        );
+      }}
+    </For>
+  );
+  /** The selected component and those it is inside, outermost first. */
+  const path = createMemo(() => {
+    const found: { id: string; name: string }[] = [];
+    let at = draft().components.find((b) => b.id === selected());
+    while (at) {
+      const { id, type_id, parent } = at;
+      found.unshift({ id, name: p.componentTypes.find((c) => c.id === type_id)?.name ?? type_id });
+      at = draft().components.find((b) => b.id === parent);
+    }
+    return found;
+  });
   const selectedDefinition = () => {
     const component = draft().components.find((b) => b.id === selected());
     return component && p.componentTypes.find((c) => c.id === component.type_id);
@@ -908,7 +1127,7 @@ export function PageEditor(p: Props) {
             <button {...stylex.attrs(common.button)} disabled={!future().length} onClick={redo}>
               Redo
             </button>
-            <button {...stylex.attrs(common.button)} onClick={() => openAdd(selected())}>
+            <button {...stylex.attrs(common.button)} onClick={() => openAdd({ after: selected() })}>
               + Add component
             </button>
             <button
@@ -1228,135 +1447,7 @@ export function PageEditor(p: Props) {
             </p>
           </details>
           <h3 {...stylex.attrs(styles.sideHeading)}>Page structure</h3>
-          <For each={template()?.regions}>
-            {(region) => (
-              <div {...stylex.attrs(styles.region)}>
-                <div {...stylex.attrs(styles.between)}>
-                  <strong>{region.name}</strong>
-                  <small {...stylex.attrs(styles.small)}>
-                    {components(region.name).length}/{region.max_components}
-                  </small>
-                </div>
-                <For each={components(region.name).map((b) => b.id)}>
-                  {(id) => {
-                    const component = () => draft().components.find((b) => b.id === id)!;
-                    const def = untrack(() =>
-                      p.componentTypes.find((c) => c.id === component().type_id)!,
-                    );
-                    return (
-                      <div
-                        {...stylex.attrs(
-                          styles.component,
-                          selected() === id && styles.selectedComponent,
-                        )}
-                        data-component-id={id}
-                      >
-                        <div {...stylex.attrs(styles.componentRow)}>
-                          <button
-                            {...stylex.attrs(
-                              common.button,
-                              styles.componentMain,
-                              selected() === id && common.selected,
-                            )}
-                            draggable="true"
-                            onDragStart={() => (dragged = id)}
-                            onDragOver={(e) => e.preventDefault()}
-                            onDrop={() => {
-                              if (!dragged) return;
-                              const ids = draft().components.map((b) => b.id);
-                              drop(dragged, id, ids.indexOf(dragged) < ids.indexOf(id));
-                            }}
-                            aria-expanded={selected() === id ? "true" : "false"}
-                            onClick={() => setSelected(selected() === id ? undefined : id)}
-                          >
-                            <span>⠿</span>
-                            {def?.name}
-                          </button>
-                          <button
-                            {...stylex.attrs(common.button)}
-                            type="button"
-                            onClick={() => move(id, -1)}
-                            aria-label={`Move ${def?.name} up`}
-                          >
-                            ↑
-                          </button>
-                          <button
-                            {...stylex.attrs(common.button)}
-                            type="button"
-                            onClick={() => move(id, 1)}
-                            aria-label={`Move ${def?.name} down`}
-                          >
-                            ↓
-                          </button>
-                        </div>
-                        <Show when={component().hidden}>
-                          <div {...stylex.attrs(styles.componentStatus)}>
-                            <span {...stylex.attrs(common.badge)}>Hidden</span>
-                            <button
-                              {...stylex.attrs(common.button)}
-                              type="button"
-                              disabled={!!busy()}
-                              aria-label={`Show ${def?.name} on live site`}
-                              onClick={() => showComponent(id)}
-                            >
-                              Show on live site
-                            </button>
-                          </div>
-                        </Show>
-                        <Show when={!component().hidden && draft().published_revision != null}>
-                          <div {...stylex.attrs(styles.componentStatus)}>
-                            <button
-                              {...stylex.attrs(common.button)}
-                              type="button"
-                              disabled={!!busy() || dirty()}
-                              title={dirty() ? "Save the draft first" : undefined}
-                              aria-label={`Unpublish ${def?.name}`}
-                              onClick={() =>
-                                act("unpublish-component", () =>
-                                  p.onUnpublishComponent(draft(), id),
-                                )
-                              }
-                            >
-                              Unpublish component
-                            </button>
-                          </div>
-                        </Show>
-                        <Show when={selected() === id}>
-                          <div {...stylex.attrs(styles.fields)}>
-                            {componentFields(id)}
-                            <button
-                              {...stylex.attrs(common.button, common.danger)}
-                              onClick={() => remove(id)}
-                            >
-                              Remove component
-                            </button>
-                          </div>
-                        </Show>
-                      </div>
-                    );
-                  }}
-                </For>
-                <select
-                  {...stylex.attrs(common.control)}
-                  aria-label={`Add to ${region.name}`}
-                  value=""
-                  onChange={(e) => {
-                    add(region, e.currentTarget.value);
-                    e.currentTarget.value = "";
-                  }}
-                >
-                  <option value="">+ Add component</option>
-                  <For
-                    each={p.componentTypes.filter((c) =>
-                      region.allowed_component_types.includes(c.id),
-                    )}
-                  >
-                    {(c) => <option value={c.id}>{c.name}</option>}
-                  </For>
-                </select>
-              </div>
-            )}
-          </For>
+          {structure()}
           <PageHistory
             page={draft()}
             expiry={p.expiry}
@@ -1404,7 +1495,7 @@ export function PageEditor(p: Props) {
             onEditItem={changeItem}
             onAction={actOnPage}
             onMove={drop}
-            regionsFor={regionsFor}
+            places={places()}
             onPreview={(page) => p.onPreview(page, true)}
             visible={experience()}
           />
@@ -1450,7 +1541,31 @@ export function PageEditor(p: Props) {
                 ? `Editing revision ${draft().revision}`
                 : `Saved draft · Revision ${draft().revision}`}
         </span>
-        <span>Draft changes are private until published.</span>
+        <Show
+          when={experience() && path().length > 1}
+          fallback={<span>Draft changes are private until published.</span>}
+        >
+          <nav {...stylex.attrs(styles.path)} aria-label="Selected component">
+            <For each={path()} keyed={(step) => step.id}>
+              {(step, i) => (
+                <>
+                  <Show when={i() > 0}>
+                    <span aria-hidden="true">›</span>
+                  </Show>
+                  <button
+                    {...stylex.attrs(styles.step, step().id === selected() && styles.stepSelected)}
+                    style={{ "--level": `var(--level-${i() + 1})` }}
+                    type="button"
+                    aria-current={step().id === selected() ? "true" : undefined}
+                    onClick={() => setSelected(step().id)}
+                  >
+                    {step().name}
+                  </button>
+                </>
+              )}
+            </For>
+          </nav>
+        </Show>
       </footer>
       <MediaPicker
         label={choosing()?.kind === "file" ? "File" : "Image"}
@@ -1477,36 +1592,36 @@ export function PageEditor(p: Props) {
         <h2 id="add-heading" {...stylex.attrs(common.heading)}>
           Add a component
         </h2>
-        <For
-          each={
-            adding()
-              ? template()?.regions.filter((r) => (adding()!.region ?? r.name) === r.name)
-              : []
-          }
-        >
-          {(region) => (
-            <div role="group" aria-label={region.name}>
-              <p {...stylex.attrs(common.muted)}>
-                {adding()?.after ? "Below the selected component" : `At the end of ${region.name}`}
-              </p>
-              <For
-                each={p.componentTypes.filter((c) => region.allowed_component_types.includes(c.id))}
-              >
-                {(componentType) => (
-                  <button
-                    {...stylex.attrs(common.button, styles.componentChoice)}
-                    onClick={() => {
-                      add(region, componentType.id, adding()?.after);
-                      addDialog.close();
-                    }}
-                  >
-                    <strong>{componentType.name}</strong>
-                    <span {...stylex.attrs(common.muted)}>{componentType.description}</span>
-                  </button>
-                )}
-              </For>
-            </div>
-          )}
+        <For each={offered()}>
+          {(place) => {
+            // Only the component's own region puts the new one below it; its others are inside it.
+            const below = () => (adding()?.after !== place.parent ? adding()?.after : undefined);
+            return (
+              <div role="group" aria-label={place.label}>
+                <p {...stylex.attrs(common.muted)}>
+                  {below() ? "Below the selected component" : `At the end of ${place.label}`}
+                </p>
+                <For
+                  each={p.componentTypes.filter((c) =>
+                    place.region.allowed_component_types.includes(c.id),
+                  )}
+                >
+                  {(componentType) => (
+                    <button
+                      {...stylex.attrs(common.button, styles.componentChoice)}
+                      onClick={() => {
+                        add(place, componentType.id, below());
+                        addDialog.close();
+                      }}
+                    >
+                      <strong>{componentType.name}</strong>
+                      <span {...stylex.attrs(common.muted)}>{componentType.description}</span>
+                    </button>
+                  )}
+                </For>
+              </div>
+            );
+          }}
         </For>
         <div {...stylex.attrs(styles.actions, styles.review)}>
           <button {...stylex.attrs(common.button)} onClick={() => addDialog.close()}>

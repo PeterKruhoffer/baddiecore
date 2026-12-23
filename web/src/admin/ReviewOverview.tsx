@@ -5,7 +5,7 @@ import { api } from "../lib/api";
 import { formatTime } from "../lib/time";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
-import { ComponentRenderer, componentsInTemplateOrder, FieldValues } from "../components/Renderer";
+import { Components, FieldValues } from "../components/Renderer";
 import { draftLinks, pageItems, usedItems } from "../lib/fields";
 import { createRequest } from "../lib/resource";
 import { NotLiveNotice } from "./ItemField";
@@ -136,21 +136,14 @@ export function ReviewOverview(p: {
         if ((e.target as HTMLElement).closest("a")) e.preventDefault();
       }}
     >
-      <For each={componentsInTemplateOrder(content.page.components, content.template.regions)}>
-        {(component) => (
-          <Show when={content.component_types.find((c) => c.id === component.type_id)}>
-            {(definition) => (
-              <ComponentRenderer
-                component={component}
-                definition={definition()}
-                media={content.media}
-                links={draftLinks(p.pages)}
-                items={p.items}
-              />
-            )}
-          </Show>
-        )}
-      </For>
+      <Components
+        components={content.page.components}
+        componentTypes={content.component_types}
+        regions={content.template.regions}
+        media={content.media}
+        links={draftLinks(p.pages)}
+        items={p.items}
+      />
     </div>
   );
   return (

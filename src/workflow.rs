@@ -333,7 +333,7 @@ pub(super) struct Submission {
 }
 
 pub(super) fn current_content(db: &mut impl Queryable, mut page: Page) -> Result<Content> {
-    page.components.retain(|component| !component.hidden);
+    page.remove_components(|component| component.hidden);
     let mut definitions = Definitions::load(db, std::slice::from_ref(&page))?;
     definitions.validate(&page)?;
     let template = definitions

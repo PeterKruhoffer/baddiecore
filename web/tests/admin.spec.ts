@@ -1824,6 +1824,208 @@ test("editors change the app's own page by working on it, and each change saves 
   expect(state.writes.length).toBe(settled);
 });
 
+/** An accordion with two closed, empty sections after the hero, and nothing in the aside. */
+function withAccordion(data: Bootstrap = bootstrap()): Bootstrap {
+  const title = { name: "title", label: "Title", kind: "text" as const, required: true };
+  const type = { description: "", renderer: "external" as const, fields: [title] };
+  const region = (name: string, ...allowed_component_types: string[]) => [
+    { name, allowed_component_types, max_components: 2 },
+  ];
+  data.component_types.push(
+    { ...type, id: "accordion", name: "Accordion", regions: region("sections", "section") },
+    { ...type, id: "section", name: "Section", regions: region("content", "text", "callout") },
+  );
+  data.templates[0].regions[0].allowed_component_types.push("accordion");
+  const home = data.pages[0];
+  const section = { type_id: "section", region: "sections", parent: "acc" };
+  home.components = [
+    ...home.components.slice(0, 2),
+    { id: "acc", type_id: "accordion", region: "main", fields: { title: "Questions" } },
+    { ...section, id: "one", fields: { title: "Prices" } },
+    { ...section, id: "two", fields: { title: "Opening hours" } },
+  ];
+  return data;
+}
+
+test("components go into, between and out of the regions of other components on the page", async ({
+  page,
+}) => {
+  const data = { ...withAccordion(), app_preview: true };
+  const state = await openWorkspace(page, data);
+  let tokens = 0;
+  await page.route("**/api/admin/pages/home/preview?edit=true", (route) =>
+    route.fulfill({
+      json: {
+        token: "t",
+        expires_at: 1_900_000_000,
+        url: `https://app.example/api/preview?token=${++tokens}`,
+      },
+    }),
+  );
+  await page.route("https://app.example/**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.startsWith("/kit/"))
+      return route.fulfill({ path: `..${url.pathname}`, contentType: "text/javascript" });
+    const region = (name: string, parent?: string): string =>
+      `<div data-baddie-region="${name}">${data.pages[0].components
+        .filter((c) => c.region === name && c.parent === parent)
+        .map(({ id, type_id, fields }) => {
+          const title = `<b data-baddie-field="title">${fields.title}</b>`;
+          const inside =
+            type_id === "accordion"
+              ? title + region("sections", id)
+              : type_id === "section"
+                ? `<details name="acc"><summary>${title}</summary>${region("content", id)}</details>`
+                : `<p style="margin: 16px 0">${title}</p>`;
+          return `<section data-baddie-component="${id}">${inside}</section>`;
+        })
+        .join("")}</div>`;
+    return route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><title>App</title>${region("main")}<hr>${region("aside")}
+        <script type="module">
+          import { startBridge } from "/kit/bridge.js";
+          startBridge({ cmsOrigin: "http://127.0.0.1:5173/admin" });
+        </script>`,
+    });
+  });
+  const app = page.frameLocator('iframe[title="Your app\'s preview of this draft"]');
+  const tools = app.getByRole("toolbar", { name: "Component" });
+  const box = (region: string) => app.locator(`[data-baddie-empty$=" ${region}"]`);
+  const at = (id: string) => {
+    const saved = state.writes.at(-1)?.body.components as Component[] | undefined;
+    const component = saved?.find((c) => c.id === id);
+    return component && [component.parent, component.region];
+  };
+  const settled = async () => {
+    await expect(page.getByText("Draft saved")).toBeVisible();
+    await expect(page.locator("iframe")).toHaveCount(1);
+  };
+  const undo = async () => {
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await settled();
+  };
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+
+  // An empty region of the page takes a component that is dropped on it.
+  const drag = async (id: string, name: string) => {
+    await app.locator(`[data-baddie-component="${id}"] [data-baddie-field]`).first().click();
+    await tools.getByText(`⠿ ${name}`).hover();
+    await page.mouse.down();
+  };
+  const over = async (target: ReturnType<typeof box>) => {
+    const { x, y, width, height } = (await target.boundingBox())!;
+    await page.mouse.move(x + width / 2, y + height / 2, { steps: 5 });
+  };
+  await drag("copy", "Text");
+  await over(box("aside"));
+  await page.mouse.up();
+  await expect.poll(() => at("copy")).toEqual([undefined, "aside"]);
+  await settled();
+  await undo();
+  await expect(box("aside")).toBeVisible();
+
+  // Selecting a closed section opens it, and its empty region offers what it allows.
+  await app.getByText("Prices").click();
+  await box("Section · content").first().click();
+  const dialog = page.getByRole("dialog", { name: "Add a component" });
+  await expect(dialog.getByRole("button")).toHaveText([/^Text/, /^Callout/, "Cancel"]);
+  await dialog.getByRole("button", { name: /^Text/ }).click();
+  const added = () =>
+    (state.writes.at(-1)?.body.components as Component[] | undefined)?.find(
+      (c) => c.parent === "one",
+    )?.id;
+  await expect.poll(added).toBeTruthy();
+  const inner = added()!;
+  expect(at(inner)).toEqual(["one", "content"]);
+  await settled();
+  // The page loads with every section closed, so this one was opened to show the new component.
+  await expect(app.locator(`[data-baddie-component="${inner}"]`)).toBeVisible();
+
+  // Resting on a closed section while dragging opens it.
+  await drag("copy", "Text");
+  await over(app.getByText("Opening hours"));
+  await expect(box("Section · content")).toBeVisible();
+  // Its title counts as inside it too.
+  await expect(app.locator(".line.into")).toBeVisible();
+  await over(box("Section · content"));
+  await capture(page, "drag-into-section");
+  await page.mouse.up();
+  await expect.poll(() => at("copy")).toEqual(["two", "content"]);
+  await settled();
+
+  // Out again, beside the accordion that it fills: that is what the accordion's edge is for.
+  await drag("copy", "Text");
+  const accordion = (await app.locator('[data-baddie-component="acc"]').boundingBox())!;
+  await page.mouse.move(accordion.x + 200, accordion.y + 3, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(() => at("copy")).toEqual([undefined, "main"]);
+  const order = (state.writes.at(-1)!.body.components as Component[]).filter((c) => !c.parent);
+  expect(order.map((c) => c.id)).toEqual(["intro", "copy", "acc"]);
+  await settled();
+
+  // The path below the page names what the selection is inside, and selects it.
+  await app.getByText("Prices").click();
+  const path = page.getByRole("navigation", { name: "Selected component" });
+  await expect(path.getByRole("button")).toHaveText(["Accordion", "Section"]);
+  await path.getByRole("button", { name: "Accordion" }).click();
+  await expect(tools.getByText("⠿ Accordion")).toBeVisible();
+  await expect(path).toBeHidden();
+
+  // Removing the accordion, reached from inside it, takes everything in it along.
+  await app.getByText("Prices").click();
+  await tools.getByRole("button", { name: "Select Accordion, which this is in" }).click();
+  await tools.getByRole("button", { name: "Remove Accordion" }).click();
+  await expect
+    .poll(() => (state.writes.at(-1)!.body.components as Component[]).map((c) => c.id))
+    .toEqual(["intro", "copy"]);
+  await settled();
+  await undo();
+  await expect.poll(() => at(inner)).toEqual(["one", "content"]);
+});
+
+test("the form shows components inside their parents, and a definition can gain regions", async ({
+  page,
+}) => {
+  // Tall enough to drag across the whole structure without scrolling.
+  await page.setViewportSize({ width: 1440, height: 1800 });
+  const state = await openWorkspace(page, withAccordion());
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  const region = (name: string) => page.getByRole("group", { name, exact: true });
+  const sections = region("Accordion · sections");
+  await expect(sections.getByText("2/2")).toBeVisible();
+  const contents = sections.getByRole("group", { name: "Section · content" });
+  await contents.nth(1).getByLabel("Add to Section · content").selectOption("text");
+  await contents.nth(1).getByLabel("Title").fill("Open all week");
+  await expect(contents.nth(0).getByText("0/2")).toBeVisible();
+  // A region that is empty takes a drop, and one that does not allow the component says so.
+  await contents.nth(1).getByRole("button", { name: "⠿Text" }).dragTo(contents.nth(0));
+  await expect(contents.nth(0).getByText("1/2")).toBeVisible();
+  await region("main").getByRole("button", { name: "⠿Hero" }).dragTo(contents.nth(1));
+  await expect(page.getByRole("alert")).toContainText("not allowed in Section · content");
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  const preview = page.getByRole("main", { name: "Live preview" });
+  await capture(page, "nested-preview");
+  await preview.getByRole("heading", { name: "Open all week" }).click();
+  await expect(contents.nth(0).getByLabel("Title")).toHaveValue("Open all week");
+  await capture(page, "nested-form");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect.poll(() => state.writes.length).toBe(1);
+  const saved = state.writes[0].body.components as Component[];
+  expect(saved.at(-1)).toMatchObject({ parent: "one", region: "content", type_id: "text" });
+
+  await page.getByRole("button", { name: "Expand Component types" }).click();
+  await page.getByRole("button", { name: "Hero", exact: true }).click();
+  await page.getByRole("button", { name: "Add region" }).click();
+  await page.getByLabel("Region name").fill("extra");
+  await page.getByLabel("Callout", { exact: true }).check();
+  await capture(page, "component-type-regions");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect
+    .poll(() => state.writes.at(-1)?.body.regions)
+    .toEqual([{ name: "extra", allowed_component_types: ["callout"], max_components: 10 }]);
+});
+
 /** One teacher that is live with a newer draft, one that never was, and a field for them on pages. */
 function withTeachers(data: Bootstrap = bootstrap()): Bootstrap {
   data.item_types = [

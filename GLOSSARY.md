@@ -17,9 +17,10 @@ Use the first column in the admin, the docs and conversation.
 | Say | It means | In the API | In Sitecore |
 | --- | --- | --- | --- |
 | Component | One piece of content placed on a page, such as this page's hero | `Component`, `page.components` | A rendering placed on a page |
-| Component type | The definition of a component: its fields and renderer | `ComponentType`, `component_types` | A rendering and its data template |
+| Component type | The definition of a component: its fields, renderer and any regions of its own | `ComponentType`, `component_types` | A rendering and its data template |
 | Template | The definition of a page: its page fields and regions | `Template` | A data template and its presentation details |
-| Region | A named place in a template that accepts chosen component types | `Region` | A placeholder and its Allowed Controls |
+| Region | A named place in a template, or in a component type, that accepts chosen component types | `Region` | A placeholder and its Allowed Controls |
+| Nested component | A component inside a region of another component, such as text in a tab | `parent` on `Component` | A rendering in a nested placeholder |
 | Shared item | Content that lives outside pages and shows on many of them | `Item` | A data source item |
 | Item type | The definition of a shared item, such as teacher | `ItemType` | A data template |
 | Entry | One row of a group field, such as one question in an FAQ | An object in the field's array | A child item |

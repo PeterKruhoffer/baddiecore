@@ -3,7 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import type { Expiry, HistoryEntry, HistoryEvent, Page, Version } from "../types";
 import { api } from "../lib/api";
 import { formatTime } from "../lib/time";
-import { ComponentRenderer, componentsInTemplateOrder } from "../components/Renderer";
+import { Components } from "../components/Renderer";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 const styles = stylex.create({
@@ -153,28 +153,14 @@ export function PageHistory(p: Props) {
                 {v().entry.by} {formatTime(v().entry.at)}
               </p>
               <div {...stylex.attrs(styles.preview)} data-site="">
-                <For
-                  each={componentsInTemplateOrder(
-                    v().content.page.components,
-                    v().content.template.regions,
-                  )}
-                >
-                  {(component) => (
-                    <Show
-                      when={v().content.component_types.find((c) => c.id === component.type_id)}
-                    >
-                      {(definition) => (
-                        <ComponentRenderer
-                          component={component}
-                          definition={definition()}
-                          media={v().content.media}
-                          links={v().content.links}
-                          items={v().content.items}
-                        />
-                      )}
-                    </Show>
-                  )}
-                </For>
+                <Components
+                  components={v().content.page.components}
+                  componentTypes={v().content.component_types}
+                  regions={v().content.template.regions}
+                  media={v().content.media}
+                  links={v().content.links}
+                  items={v().content.items}
+                />
               </div>
               <div {...stylex.attrs(common.notice)}>
                 Restoring copies this version's title, template, components and search details into

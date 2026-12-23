@@ -5,7 +5,7 @@
 ## Editing model
 
 - Pages have a path, template, ordered components, and a draft revision.
-- Templates define named regions, the component types each allows, and maximum counts. An empty allowlist permits nothing.
+- Templates define named regions, the component types each allows, and maximum counts. An empty allowlist permits nothing. Component types can have regions too; see [components inside components](#components-inside-components).
 - Component types have typed fields and a renderer. Field types are text, textarea, URL, rich text, media (an image), file (a PDF), yes/no, number, date, select (choose from fixed options), page link, shared item, shared items, and group. A group repeats a set of fields, such as the question and answer of each FAQ entry; editors add, reorder and remove entries. Groups cannot contain groups. A page link stores the page itself, not its path, so it follows the page when it moves; the live site links to the page's current published path and shows unpublished targets as plain text. A page cannot be deleted while another draft links to it. Hero, text, callout, and cards renderers ship with this version. Cards render one card per entry of the component's group, linking each card title when its page link is set. Cards definitions from before groups keep rendering one body line, or one top-level rich-text block, per card. External components use a content preview in the CMS and renderer code in your connected app.
 - The experience editor renders the page with the same renderer as the public site. Select a component to edit its fields, add allowed components, drag to reorder, or use the move buttons.
 - Save draft keeps edits private. Administrators can publish directly. Editors submit new or existing pages for review; reviewers approve and publish or request changes with feedback. Publication snapshots the page, template, and component types together. Later draft or schema edits do not alter that snapshot.
@@ -13,6 +13,19 @@
 - Concurrent page saves return a conflict instead of overwriting another revision. Template and component type changes that would invalidate existing drafts are rejected.
 
 The sidebar keeps the page tree under Site available while editing. Administrators also see templates, component types and item types under System. Search finds accessible saved pages by title or path, individual components by type name or field text, shared items by name or field text, and administrator-only definitions by name or description. Multiple search words must all match the same result. A component result opens that page with its properties selected; navigation asks before discarding unsaved edits. Search does not include unsaved changes or older published snapshots.
+
+## Components inside components
+
+Give a component type regions of its own when editors should choose what goes inside it, such as anything in a tab, an accordion section, a carousel slide or a card. When every entry has the same plain fields, such as a question and an answer, a **Group** field is simpler.
+
+An administrator opens System → Component types, chooses **Add region** and ticks what the region allows. An accordion, for example, takes two component types: Accordion, with a region that allows only Accordion section, and Accordion section, with a region that allows text, images or anything else. Your app has to render those regions, so [update it first](headless.md#components-inside-components).
+
+- **Adding.** On the page, click the box in an empty region, or select a component and choose **+ Add**. In **Form**, each component shows its regions below its name.
+- **Moving.** Drag a component by its name into, between and out of regions that allow it and have room. While you drag, rest on a closed accordion section to open it. To drop something before or after a component instead of inside it, aim for its top or bottom edge.
+- **Selecting the outer component.** The toolbar starts with the component around the selected one, such as **‹ Accordion section**. Click it to go one level out. The bar below the page shows the whole path, such as **Accordion › Accordion section › Text**; click a step to select it.
+- **Removing, hiding and unpublishing** a component include everything inside it. Showing it again brings back what is inside.
+
+Components nest at most five levels deep. Each level has its own color, the same in **Form**, in the path below the page and on the outline of the selected component. While you drag, the color of the line or box shows which level the component will land on.
 
 ## Shared content
 
@@ -145,7 +158,7 @@ If your site is rendered by a separate app, choose **Preview in app** in the pag
 
 Any member who can edit a page can take it offline. Choose **Unpublish** in the page editor and confirm. The page and its aliases stop working at once, and any scheduled publication is cancelled. To do it later, choose a time in the same dialog; see [Expiry](#expiry). The draft stays, including unsaved edits, so you can publish it again later. Child pages stay published.
 
-To take one component off the live page, save the draft, then choose **Unpublish component** on it. The component disappears from the live site at once and is marked **Hidden** in the editor, where it stays editable and shows dimmed in the preview. Hidden components are left out of every later publication and review. To bring a component back, choose **Show on live site**, save, then publish or submit for review.
+To take one component off the live page, save the draft, then choose **Unpublish component** on it. The component, with everything inside it, disappears from the live site at once and is marked **Hidden** in the editor, where it stays editable and shows dimmed in the preview. Hidden components are left out of every later publication and review. To bring a component back, choose **Show on live site**, save, then publish or submit for review.
 
 ## Move content pages between installations
 

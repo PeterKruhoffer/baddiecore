@@ -1,5 +1,5 @@
 import { sharedItems } from "@baddiecore/kit/fields";
-import { BaddieComponent, File, Image, RichText, SharedItem, Text } from "@baddiecore/kit/react";
+import { BaddieComponent, File, Image, Region, RichText, SharedItem, Text } from "@baddiecore/kit/react";
 import type { Component, Content } from "@baddiecore/kit/server";
 
 // Your components' fields, as defined in the CMS. A misspelled field below is a type error.
@@ -7,7 +7,10 @@ type Hero = Component<{ title: string; body?: string; image?: string }, "hero">;
 type TextComponent = Component<{ title: string; body?: string; file?: string }, "text">;
 type Teachers = Component<{ teachers?: string[] }, "teachers">;
 type Teacher = { job_title?: string; biography?: string; photo?: string };
-type KnownComponent = Hero | TextComponent | Teachers;
+// Components with regions of their own name those last.
+type Accordion = Component<{ title?: string }, "accordion", "sections">;
+type AccordionSection = Component<{ title: string }, "accordion-section", "content">;
+type KnownComponent = Hero | TextComponent | Teachers | Accordion | AccordionSection;
 
 type Props = { content: Content; cmsUrl: string };
 
@@ -15,7 +18,8 @@ type Props = { content: Content; cmsUrl: string };
  * Renders one component from the page with your own code. Text, RichText, Image and File show a
  * field and let editors change it on the page.
  */
-function render(component: KnownComponent, { content, cmsUrl }: Props) {
+function render(component: KnownComponent, page: Props) {
+  const { content, cmsUrl } = page;
   switch (component.type_id) {
     case "hero":
       return (
@@ -59,22 +63,48 @@ function render(component: KnownComponent, { content, cmsUrl }: Props) {
           ))}
         </section>
       );
+    // Components inside components: an accordion has a region for its sections, and each section
+    // one for whatever it shows. The editor opens a closed <details> when something in it is selected.
+    case "accordion":
+      return (
+        <section>
+          <Text as="h2" source={component} field="title" />
+          <Components {...page} region="sections" parent={component} />
+        </section>
+      );
+    case "accordion-section":
+      return (
+        <details>
+          <summary>
+            <Text source={component} field="title" />
+          </summary>
+          <Components {...page} region="content" parent={component} />
+        </details>
+      );
   }
 }
 
-/** Renders a page's components region by region. Use it on published pages too. */
-export function Components(props: Props) {
-  const { page, template } = props.content;
-  return template.regions.map((region) => (
-    <div key={region.name}>
-      {page.components
-        .filter((component) => component.region === region.name)
-        .map((component) => (
-          <BaddieComponent key={component.id} component={component}>
-            {/* Unknown types render visibly, so a missing renderer never hides content silently. */}
-            {render(component as KnownComponent, props) ?? <p>No renderer for {component.type_id}</p>}
-          </BaddieComponent>
-        ))}
-    </div>
+/** Renders the components in one region of the page, or of `parent`. */
+function Components<Names extends string = string>({
+  region,
+  parent,
+  ...page
+}: Props & { region: NoInfer<Names>; parent?: Component<object, string, Names> }) {
+  return (
+    <Region content={page.content} name={region} parent={parent}>
+      {(component) => (
+        <BaddieComponent component={component}>
+          {/* Unknown types render visibly, so a missing renderer never hides content silently. */}
+          {render(component as KnownComponent, page) ?? <p>No renderer for {component.type_id}</p>}
+        </BaddieComponent>
+      )}
+    </Region>
+  );
+}
+
+/** Renders a page region by region. Use it on published pages too. */
+export function Page(page: Props) {
+  return page.content.template.regions.map(({ name }) => (
+    <Components key={name} region={name} {...page} />
   ));
 }

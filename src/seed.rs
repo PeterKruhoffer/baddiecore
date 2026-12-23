@@ -85,6 +85,7 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
                         field
                     })
                     .collect(),
+                regions: vec![],
             };
             tx.exec_drop(
                 "INSERT INTO component_types(id,data) VALUES(?,?)",
@@ -114,6 +115,7 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
                 id: "welcome-hero".into(),
                 type_id: "hero".parse().expect("seed component type id"),
                 region: "main".into(),
+                parent: None,
                 fields: BTreeMap::from([
                     ("eyebrow".into(), "Welcome".into()),
                     ("title".into(), "Build your site".into()),
@@ -128,6 +130,7 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
                 id: "welcome-text".into(),
                 type_id: "text".parse().expect("seed component type id"),
                 region: "main".into(),
+                parent: None,
                 fields: BTreeMap::from([
                     ("title".into(), "Start publishing".into()),
                     (

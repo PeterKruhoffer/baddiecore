@@ -1,5 +1,6 @@
 import type { ComponentPropsWithoutRef, ElementType, ReactNode } from "react";
 import type { FieldSource, FileOptions, ImageOptions, RichTextOptions, TextField } from "./fields";
+import type { Component, Content, RegionNames } from "./server";
 
 /** The element or component to render, and its own props. */
 type As<Element extends ElementType, Own> = { as?: Element } & Own &
@@ -7,6 +8,21 @@ type As<Element extends ElementType, Own> = { as?: Element } & Own &
 type Shows<Fields extends object> = { source: FieldSource<Fields>; field: TextField<Fields> };
 
 export function BaddieComponent(props: { component: { id: string }; children?: ReactNode }): ReactNode;
+/**
+ * Renders the components in a region of the page, or of `parent`, in a `div` unless `as` says
+ * otherwise. `children` renders one component.
+ */
+export function Region<Names extends string = string, Element extends ElementType = "div">(
+  props: As<
+    Element,
+    {
+      content: Pick<Content, "page">;
+      name: NoInfer<Names>;
+      parent?: { id: string } & RegionNames<Names>;
+      children: (component: Component) => ReactNode;
+    }
+  >,
+): ReactNode;
 /** Wraps one item from `sharedItems`, so edits inside it change the item instead of the component. */
 export function SharedItem(props: { item: { id: string }; children?: ReactNode }): ReactNode;
 export function BaddieBridge(props: { cmsOrigin: string }): null;

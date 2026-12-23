@@ -69,12 +69,12 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Returns templates (the regions of a page, which component types each allows, and its page fields) component types (the fields of a component) and item types (the fields of a shared item), with the value each field kind takes. Call it before writing fields or components, and before changing a definition, for its revision.",
+      "description": "Returns templates (the regions of a page, which component types each allows, and its page fields), component types (the fields of a component, and its own regions when other components can go inside it) and item types (the fields of a shared item), with the value each field kind takes. Call it before writing fields or components, and before changing a definition, for its revision.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "template_id": {
-            "description": "Return only this template and the component types it allows, with every item type. Omit for everything.",
+            "description": "Return only this template and the component types it allows, directly or inside other components, with every item type. Omit for everything.",
             "type": "string"
           }
         },
@@ -226,7 +226,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Replaces a page's whole draft. Use it to add, remove, reorder or hide components, or to change the title, path, aliases, template or SEO. Start from get_page and send everything back, changed or not; what you leave out of components, fields or aliases is removed. Changing slug also moves all pages below it. To change only field values, use set_fields.",
+      "description": "Replaces a page's whole draft. Use it to add, remove, move, reorder or hide components, or to change the title, path, aliases, template or SEO. Start from get_page and send everything back, changed or not; what you leave out of components, fields or aliases is removed. Changing slug also moves all pages below it. To change only field values, use set_fields.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -238,7 +238,7 @@
             "type": "array"
           },
           "components": {
-            "description": "All components, in display order within each region.",
+            "description": "All components in one flat list, in display order within each region. One inside another component names it in parent.",
             "items": {
               "properties": {
                 "fields": {
@@ -246,15 +246,19 @@
                   "type": "object"
                 },
                 "hidden": {
-                  "description": "Keeps the component in the draft but out of publication.",
+                  "description": "Keeps the component, and everything inside it, in the draft but out of publication.",
                   "type": "boolean"
                 },
                 "id": {
                   "description": "Keep an existing component's ID. For a new component, any text unique on the page, such as faq-1.",
                   "type": "string"
                 },
+                "parent": {
+                  "description": "The ID of the component this one is inside. Omit for a component placed directly on the page. At most 5 levels.",
+                  "type": "string"
+                },
                 "region": {
-                  "description": "A region name of the template that allows the component type.",
+                  "description": "A region that allows the component type: one of the template's, or with parent, one of the parent's component type.",
                   "type": "string"
                 },
                 "type_id": {
@@ -511,7 +515,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Creates a component type or replaces its definition. Fails, naming the problem, if an existing draft would become invalid; call with dry_run first when pages use it. A new component type can be placed on pages once a template region allows it, which save_template changes.",
+      "description": "Creates a component type or replaces its definition. Fails, naming the problem, if an existing draft would become invalid; call with dry_run first when pages use it. A new component type can be placed on pages once a region of a template or another component type allows it.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -612,6 +616,35 @@
           "name": {
             "type": "string"
           },
+          "regions": {
+            "description": "Places inside a component of this type for other components, such as the content of a tab. Usually empty. Add one only when the site's own frontend renders it.",
+            "items": {
+              "properties": {
+                "allowed_component_types": {
+                  "description": "Component type IDs.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "max_components": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "name": {
+                  "description": "Such as main.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "allowed_component_types",
+                "max_components"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "renderer": {
             "description": "external for a component type the site's own frontend renders. The others use Baddiecore's built-in rendering.",
             "enum": [
@@ -632,7 +665,8 @@
           "name",
           "description",
           "renderer",
-          "fields"
+          "fields",
+          "regions"
         ],
         "type": "object"
       },
@@ -747,6 +781,7 @@
             "type": "string"
           },
           "regions": {
+            "description": "The places on the page for components.",
             "items": {
               "properties": {
                 "allowed_component_types": {

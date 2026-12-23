@@ -37,7 +37,7 @@ const pdf = {
   size: 2048,
   alt: "",
 };
-const component = (type_id, fields) => ({ id: type_id, type_id, region: "main", fields });
+const component = (type_id, fields, place = { region: "main" }) => ({ id: type_id, type_id, ...place, fields });
 const content = {
   page: {
     id: "sample",
@@ -51,9 +51,13 @@ const content = {
         file: pdf.id,
       }),
       component("teachers", { teachers: ["mette"] }),
+      component("accordion", { title: "Accordion title" }),
+      component("accordion-section", { title: "Section title" }, { region: "sections", parent: "accordion" }),
+      // The page has a region of this name too, so an app that ignores parent shows it twice.
+      { ...component("text", { title: "Nested title" }, { region: "content", parent: "accordion-section" }), id: "nested" },
     ],
   },
-  template: { id: "sample", regions: [{ name: "main" }] },
+  template: { id: "sample", regions: [{ name: "main" }, { name: "content" }] },
   component_types: [],
   media: [image, pdf],
   links: [],
@@ -75,6 +79,9 @@ const EXPECTED = [
   "Mette Holm",
   "Head teacher",
   "Teacher biography",
+  "Accordion title",
+  "Section title",
+  "Nested title",
   `/media/${image.id}`,
 ];
 
@@ -86,6 +93,8 @@ function problem(status, html) {
   if (visible.includes('"type":"doc"')) return "shows rich text as raw JSON";
   const missing = EXPECTED.filter((text) => !visible.includes(text));
   if (missing.length) return `does not show ${missing.join(", ")}`;
+  if (visible.split("Nested title").length !== 2) return "shows a nested component outside its parent";
+  if (!/data-baddie-region="content"[^>]*>\s*<\/div>/.test(visible)) return "leaves out an empty region";
 }
 
 const listen = (server) =>

@@ -181,6 +181,9 @@ pub struct ComponentType {
     pub description: String,
     pub renderer: Renderer,
     pub fields: Vec<Field>,
+    /// Where other components can go inside one of this type.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<Region>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -212,8 +215,12 @@ pub struct Component {
     pub id: String,
     pub type_id: ComponentTypeId,
     pub region: String,
+    /// The component whose region this is; `None` for a region of the page's template.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
     pub fields: Fields,
-    /// Kept in the draft but left out of every publication. See workflow::current_content.
+    /// Kept in the draft but left out of every publication, with everything inside it.
+    /// See workflow::current_content.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
 }

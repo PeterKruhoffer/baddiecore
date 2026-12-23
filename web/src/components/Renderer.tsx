@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { For, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import type {
@@ -9,6 +9,7 @@ import type {
   Item,
   Media,
   PageLink,
+  Region,
   RendererName,
 } from "../types";
 import { RichText, RichTextNode } from "./RichText";
@@ -61,6 +62,11 @@ const styles = stylex.create({
       "@media (max-width: 720px)": "1fr",
     },
     gap: 13,
+  },
+  // The connected app decides how nested components look; here an edge shows what is inside.
+  inside: {
+    paddingLeft: 24,
+    backgroundColor: "#f6f1e8",
   },
   card: {
     backgroundColor: "white",
@@ -238,7 +244,7 @@ const Link = (p: { href?: string; children: JSX.Element }) => (
     )}
   </Show>
 );
-export function componentsInTemplateOrder(components: Component[], regions: { name: string }[]) {
+function componentsInTemplateOrder(components: Component[], regions: { name: string }[]) {
   const order = new Map(regions.map((region, index) => [region.name, index]));
   return components
     .map((component, index) => ({ component, index }))
@@ -249,7 +255,7 @@ export function componentsInTemplateOrder(components: Component[], regions: { na
     )
     .map(({ component }) => component);
 }
-export const renderers: Record<RendererName, (p: Props) => JSX.Element> = {
+const renderers: Record<RendererName, (p: Props) => JSX.Element> = {
   hero: (p) => (
     <section {...stylex.attrs(styles.render, styles.hero)}>
       <Image {...p} name="image" />
@@ -411,6 +417,53 @@ function Card(p: Props & { card: Fields; group: Field }) {
     </article>
   );
 }
-export function ComponentRenderer(p: Props) {
-  return <>{renderers[p.definition.renderer](p)}</>;
+/**
+ * The components of a page, or those inside `parent`, region by region, each with its built-in
+ * renderer. `wrap` puts something around each one, such as the preview's selection outline.
+ */
+export function Components(
+  p: Resolved & {
+    components: Component[];
+    componentTypes: ComponentType[];
+    regions: Region[];
+    parent?: string;
+    wrap?: (component: Component, shown: JSX.Element) => JSX.Element;
+  },
+): JSX.Element {
+  const shown = () =>
+    componentsInTemplateOrder(
+      p.components.filter((component) => component.parent === p.parent),
+      p.regions,
+    );
+  return (
+    <For each={shown()}>
+      {(component) => {
+        const definition = untrack(() => p.componentTypes.find((c) => c.id === component.type_id));
+        if (!definition) return null;
+        const rendered = (
+          <>
+            {renderers[definition.renderer]({
+              component,
+              definition,
+              get media() {
+                return p.media;
+              },
+              get links() {
+                return p.links;
+              },
+              get items() {
+                return p.items;
+              },
+            })}
+            <Show when={definition.regions?.length}>
+              <div {...stylex.attrs(definition.renderer === "external" && styles.inside)}>
+                <Components {...p} regions={definition.regions ?? []} parent={component.id} />
+              </div>
+            </Show>
+          </>
+        );
+        return p.wrap ? p.wrap(component, rendered) : rendered;
+      }}
+    </For>
+  );
 }

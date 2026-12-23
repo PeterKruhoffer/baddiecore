@@ -1,4 +1,5 @@
 import { createSignal, For, Show, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import type {
   ComponentType,
@@ -292,16 +293,17 @@ export function DefinitionEditor(p: Props) {
               >
                 <ComponentTypeFields
                   value={draft() as ComponentType}
+                  componentTypes={p.componentTypes}
                   itemTypes={p.itemTypes}
                   onChange={change}
                 />
               </Show>
             }
           >
-            <TemplateRegions
-              value={draft() as Template}
+            <RegionList
+              regions={(draft() as Template).regions}
               componentTypes={p.componentTypes}
-              onChange={change}
+              onChange={(regions) => change({ ...(draft() as Template), regions })}
             />
             <fieldset {...stylex.attrs(styles.fieldset)}>
               <legend {...stylex.attrs(styles.legend)}>Page fields</legend>
@@ -356,7 +358,7 @@ export function DefinitionEditor(p: Props) {
                 </For>
                 <p {...stylex.attrs(common.notice)}>
                   {p.kind === "component-types"
-                    ? "Templates decide which regions allow this component type."
+                    ? "Templates and other component types decide which of their regions allow this one."
                     : "Pages and components use these shared items through a shared item field."}
                 </p>
               </>
@@ -410,21 +412,22 @@ export function DefinitionEditor(p: Props) {
     </section>
   );
 }
-function TemplateRegions(p: {
-  value: Template;
+/** Edits the regions of a template, or those inside a component. */
+function RegionList(p: {
+  regions: Region[];
   componentTypes: ComponentType[];
-  onChange: (v: Template) => void;
+  onChange: (regions: Region[]) => void;
+  children?: JSX.Element;
 }) {
-  function set(regions: Region[]) {
-    p.onChange({ ...p.value, regions });
-  }
+  const set = (regions: Region[]) => p.onChange(regions);
   return (
     <fieldset {...stylex.attrs(styles.fieldset)}>
       <legend {...stylex.attrs(styles.legend)}>Regions</legend>
-      <For each={p.value.regions.map((_, index) => index)}>
+      {p.children}
+      <For each={p.regions.map((_, index) => index)}>
         {(index) => {
           const i = () => index;
-          const region = () => p.value.regions[index];
+          const region = () => p.regions[index];
           return (
             <div {...stylex.attrs(styles.rule)}>
               <div {...stylex.attrs(styles.row)}>
@@ -436,7 +439,7 @@ function TemplateRegions(p: {
                     value={region().name}
                     onInput={(e) =>
                       set(
-                        p.value.regions.map((r, n) =>
+                        p.regions.map((r, n) =>
                           n === i() ? { ...r, name: e.currentTarget.value } : r,
                         ),
                       )
@@ -453,7 +456,7 @@ function TemplateRegions(p: {
                     value={region().max_components}
                     onInput={(e) =>
                       set(
-                        p.value.regions.map((r, n) =>
+                        p.regions.map((r, n) =>
                           n === i()
                             ? {
                                 ...r,
@@ -480,7 +483,7 @@ function TemplateRegions(p: {
                         checked={region().allowed_component_types.includes(c.id)}
                         onChange={(e) =>
                           set(
-                            p.value.regions.map((r, n) =>
+                            p.regions.map((r, n) =>
                               n === i()
                                 ? {
                                     ...r,
@@ -501,7 +504,7 @@ function TemplateRegions(p: {
               <button
                 type="button"
                 {...stylex.attrs(common.button, common.danger)}
-                onClick={() => set(p.value.regions.filter((_, n) => n !== i()))}
+                onClick={() => set(p.regions.filter((_, n) => n !== i()))}
               >
                 Remove region
               </button>
@@ -509,17 +512,19 @@ function TemplateRegions(p: {
           );
         }}
       </For>
-      <p {...stylex.attrs(common.notice)}>
-        A region with no allowed component types permits no components.
-      </p>
+      <Show when={p.regions.length}>
+        <p {...stylex.attrs(common.notice)}>
+          A region with no allowed component types permits no components.
+        </p>
+      </Show>
       <button
         {...stylex.attrs(common.button)}
         type="button"
         onClick={() =>
           set([
-            ...p.value.regions,
+            ...p.regions,
             {
-              name: `region_${p.value.regions.length + 1}`,
+              name: `region_${p.regions.length + 1}`,
               allowed_component_types: [],
               max_components: 10,
             },
@@ -533,6 +538,7 @@ function TemplateRegions(p: {
 }
 function ComponentTypeFields(p: {
   value: ComponentType;
+  componentTypes: ComponentType[];
   itemTypes: ItemType[];
   onChange: (v: ComponentType) => void;
 }) {
@@ -561,14 +567,24 @@ function ComponentTypeFields(p: {
       <Show when={p.value.renderer === "external"}>
         <p {...stylex.attrs(styles.small)}>
           The connected app renders component type ID {p.value.id || "assigned on save"}. Editors
-          see a content preview here. Allow this component type in a template region to use it on
-          pages.
+          see a content preview here. Allow this component type in a region of a template or another
+          component type to use it on pages.
         </p>
       </Show>
       <fieldset {...stylex.attrs(styles.fieldset)}>
         <legend {...stylex.attrs(styles.legend)}>Fields</legend>
         <FieldList fields={p.value.fields} itemTypes={p.itemTypes} onChange={set} />
       </fieldset>
+      <RegionList
+        regions={p.value.regions ?? []}
+        componentTypes={p.componentTypes}
+        onChange={(regions) => p.onChange({ ...p.value, regions })}
+      >
+        <p {...stylex.attrs(styles.small)}>
+          Places for other components inside this one, such as the content of a tab or an accordion
+          section. Most component types need none. An app has to render them, so update it first.
+        </p>
+      </RegionList>
     </>
   );
 }

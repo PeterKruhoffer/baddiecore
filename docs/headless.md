@@ -95,7 +95,8 @@ The response is the same Content JSON as `/api/headless/content`, built from the
 When `BADDIE_PREVIEW_URL` is set, the page editor opens on your app's own rendering of the draft, and editors work on it directly:
 
 - They click text and type. Rich text gets a small formatting toolbar.
-- They drag a component by its name in the toolbar on the component. A line shows where it lands. It can go to another region when the template allows the component there and the region has room and already shows a component.
+- They drag a component by its name in the toolbar on the component. A line shows where it lands. It can go to any region that allows it and has room, empty or not, also inside another component.
+- They click the box in an empty region to add a component there.
 - They change an image or a PDF, move a component up or down, add or remove one, and open its settings from the same toolbar. Settings hold the fields that are not text on the page, such as a color choice stored in a select field.
 - Every edit saves to the draft by itself, about half a second after the last change. Visitors see nothing until someone publishes. While a required field is empty the draft is not saved, and the editor says which field is missing.
 
@@ -104,7 +105,7 @@ After each save the CMS loads your page again in a hidden frame and swaps it in 
 Your app needs two things, whatever framework it uses:
 
 1. A **preview route**, such as `/cms-preview`, set as `BADDIE_PREVIEW_URL`. On the server it reads the `token` query parameter, fetches the draft as above, and renders the page with your usual components. Its response must let the CMS frame it, with `Content-Security-Policy: frame-ancestors <CMS origin>`, and stay out of caches. The route keeps the token in its own URL, so it works even when the CMS and your app are on different sites and browsers block cookies in frames.
-2. **Marks on what you render**, and the bridge script started once on the preview route. The kit's components write the marks for you; see [Show fields with the kit](#show-fields-with-the-kit). To write them yourself, `data-baddie-component="<component id>"` goes on each component's root element, and `data-baddie-field="<field name>"` on each element that shows a text, textarea, rich-text, media or file field. The marked element must hold that field and nothing else. For a field of a group entry, use `<group>/<index>/<field>`, such as `cards/0/title`. Components without marked fields still work; editors change those fields in the component's settings.
+2. **Marks on what you render**, and the bridge script started once on the preview route. The kit's components write the marks for you; see [Show fields with the kit](#show-fields-with-the-kit). To write them yourself, `data-baddie-component="<component id>"` goes on each component's root element, and `data-baddie-field="<field name>"` on each element that shows a text, textarea, rich-text, media or file field. `data-baddie-region="<region name>"` goes on the element that holds a region's components; without it editors cannot drop into that region while it is empty. An element marked with a field must hold that field and nothing else. For a field of a group entry, use `<group>/<index>/<field>`, such as `cards/0/title`. Components without marked fields still work; editors change those fields in the component's settings.
 
 The bridge is browser JavaScript built on `postMessage`. It talks only to the CMS origin you give it and ignores other windows. It never saves anything: the CMS checks each change and saves it as the signed-in editor. Links and buttons inside the preview are edited instead of followed.
 
@@ -114,12 +115,12 @@ The [`kit`](../kit) folder holds the bridge and thin adapters. Install it into y
 | --- | --- |
 | `@baddiecore/kit/server` | `fetchPreview({cmsUrl, key, token})` returns the draft, or null for an invalid or expired token. `previewHeaders(cmsUrl)` returns the framing and cache headers. Server code only. |
 | `@baddiecore/kit/rich-text` | `richTextHtml(value, {icons, cmsUrl})` turns a rich-text field into HTML with all text escaped. |
-| `@baddiecore/kit/fields` | `text`, `richText`, `image`, `file`, `groupEntries` and `componentAttributes`: plain functions to build your own components with, in any framework. |
-| `@baddiecore/kit/react` | `<BaddieComponent>`, `<BaddieBridge>`, `<SharedItem>`, `<Text>`, `<RichText>`, `<Image>` and `<File>` for Next.js and TanStack Start. |
-| `@baddiecore/kit/<name>.astro` | The same seven components for Astro, one file each, such as `@baddiecore/kit/Text.astro`. |
+| `@baddiecore/kit/fields` | `text`, `richText`, `image`, `file`, `groupEntries`, `region` and `componentAttributes`: plain functions to build your own components with, in any framework. |
+| `@baddiecore/kit/react` | `<BaddieComponent>`, `<Region>`, `<BaddieBridge>`, `<SharedItem>`, `<Text>`, `<RichText>`, `<Image>` and `<File>` for Next.js and TanStack Start. |
+| `@baddiecore/kit/<name>.astro` | The same eight components for Astro, one file each, such as `@baddiecore/kit/Text.astro`. |
 | `@baddiecore/kit/bridge` | `startBridge({cmsOrigin})` for any other framework. Bundle it with your app: it loads the rich-text editor (Tiptap) as a separate file, and only on preview pages. |
 
-Each reference app in [`examples`](../examples) is a preview route plus a `Components` file that renders regions in order and wraps each component:
+Each reference app in [`examples`](../examples) is a preview route plus a `Components` file that renders regions in order, with components inside components, and wraps each one:
 
 | Framework | Preview route | Where the headers are set |
 | --- | --- | --- |
@@ -173,6 +174,59 @@ import type { Component } from "@baddiecore/kit/server";
 type Hero = Component<{ title: string; body?: string; photo?: string; brochure?: string }, "hero">;
 ```
 
+### Components inside components
+
+`Region` renders the components in one region, in order, with the function you give it. Use it for each of the page's regions, and in every component that has regions of its own, with that component as `parent`:
+
+```jsx
+import { BaddieComponent, Region, Text } from "@baddiecore/kit/react";
+
+function Components({ content, region, parent }) {
+  return (
+    <Region content={content} name={region} parent={parent}>
+      {(component) => (
+        <BaddieComponent component={component}>
+          {component.type_id === "accordion-section" ? (
+            <details>
+              <summary><Text source={component} field="title" /></summary>
+              <Components content={content} region="content" parent={component} />
+            </details>
+          ) : (
+            <YourComponent component={component} />
+          )}
+        </BaddieComponent>
+      )}
+    </Region>
+  );
+}
+
+content.template.regions.map(({ name }) => (
+  <Components key={name} content={content} region={name} />
+))
+```
+
+`Region` is a `div`, or what `as` says, with `data-baddie-region="<region name>"`. The mark is what lets editors add to an empty region or drop something in it, so render the region while it is empty too, and put nothing else inside the element. In TypeScript, name a component's regions to have them checked: `Component<{ title: string }, "accordion-section", "content">`.
+
+In the JSON, `page.components` stays one flat list. A nested component names its container in `parent`, and `region` is then a region of that container:
+
+```json
+[
+  { "id": "a1", "type_id": "accordion", "region": "main", "fields": { "title": "Questions" } },
+  { "id": "s1", "type_id": "accordion-section", "region": "sections", "parent": "a1", "fields": { "title": "Prices" } },
+  { "id": "t1", "type_id": "text", "region": "content", "parent": "s1", "fields": { "title": "What it costs" } }
+]
+```
+
+**Update your app before you add regions to a component type.** An app that filters components by `region` alone shows a nested one on the page itself when the names match, and leaves it out when they do not.
+
+Some content starts out of sight, such as a closed accordion or the second tab. When an editor selects something in it, or drags over it, it has to show. The bridge opens `<details>` by itself. For tabs and carousels that run on your own state, listen for `baddie-reveal`, which the bridge fires on the component's element and which bubbles:
+
+```js
+panel.addEventListener("baddie-reveal", () => showTab(index));
+```
+
+A tab's label and its panel can both carry the tab's `componentAttributes`, so clicking the label selects the tab.
+
 ### Build your own components
 
 The components above are thin wrappers around the functions in `@baddiecore/kit/fields`. When they do not fit, or your framework has none, use the functions. Each returns what to show and the `attributes` to spread on the element that shows it:
@@ -184,6 +238,7 @@ The components above are thin wrappers around the functions in `@baddiecore/kit/
 | `image(source, field, {media, cmsUrl})` | `{src, alt, attributes}`; `src` is undefined while no image is chosen |
 | `file(source, field, {media, cmsUrl})` | `{href, filename, size, attributes}`, with `size` in bytes; `href` is undefined while no PDF is chosen |
 | `groupEntries(source, field)` | A group's entries, each usable as a `source` above |
+| `region(content, name, parent)` | `{components, attributes}`: the components in a region of the page, or of the component `parent`, instead of `Region`'s `div` |
 | `componentAttributes(component)` | The attributes for a component's root element, instead of `BaddieComponent`'s `div` |
 | `sharedItems(source, field, content.items)` | The live shared items a field names, each usable as a `source` above, with `id` and `media` |
 | `sharedItemAttributes(item)` | The attributes for the element that shows a shared item, instead of `SharedItem`'s `div` |
@@ -295,6 +350,8 @@ curl --fail --silent --show-error -X PUT \
 ```
 
 The PUT creates the definition with 201 or updates it with 200. IDs must match the path and contain 1–200 ASCII letters, numbers, underscores or hyphens. Repeated registration preserves IDs and existing page components. Updates that invalidate existing drafts fail without changing the definition. Registration cannot replace component types using built-in renderers. Use app-prefixed IDs to avoid collisions between apps. The registration key can update any external definition in the installation, so give it only to trusted schema-maintenance code.
+
+Send `regions`, a list of `{name, allowed_component_types, max_components}`, when other components can go inside this one. Every allowed type must be registered already, or be the type itself. A PUT replaces the whole definition, so leaving `regions` out removes them, unless a draft uses them.
 
 An administrator then opens System → Templates and allows the component type in the desired regions. Editors can add instances and edit their fields through the usual page editor. The CMS shows a labelled content preview, including empty fields, rather than running remote code or reproducing your app's visual design. In your app, map `shop-product-promo` to your own component and pass the component's `fields` as its data. Escape text and validate links there too. Handle unknown IDs explicitly so a missing renderer does not silently erase content.
 

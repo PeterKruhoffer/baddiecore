@@ -4,7 +4,7 @@
 import { notFound } from "next/navigation";
 import { BaddieBridge } from "@baddiecore/kit/react";
 import { fetchPreview } from "@baddiecore/kit/server";
-import { Components } from "../../components/Components";
+import { Page } from "../../components/Components";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +19,7 @@ export default async function Preview({ searchParams }) {
   return (
     <main>
       <BaddieBridge cmsOrigin={process.env.CMS_URL} />
-      <Components content={content} cmsUrl={process.env.CMS_URL} />
+      <Page content={content} cmsUrl={process.env.CMS_URL} />
     </main>
   );
 }

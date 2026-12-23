@@ -21,8 +21,9 @@ use serde::Deserialize;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, result::ZipError, write::SimpleFileOptions};
 
 use crate::{
-    ApiError, AppState, ComponentTypeId, Field, Json, Result, SitePath, auth,
+    ApiError, AppState, Field, Json, Result, SitePath, auth,
     db::{StoredData, load_data},
+    definitions,
     serialization::{
         self, DefinitionPolicy, Items, MAX_FILE_SIZE, Merged, export_files, export_path,
     },
@@ -60,21 +61,17 @@ pub(crate) async fn export(
                 .map(|page| page.template_id.as_str())
                 .collect();
             data.templates.retain(|t| templates.contains(t.id.as_str()));
-            let component_types: HashSet<&str> = data
-                .templates
-                .iter()
-                .flat_map(|t| &t.regions)
-                .flat_map(|r| &r.allowed_component_types)
-                .chain(
-                    data.pages
-                        .iter()
-                        .flat_map(|p| &p.components)
-                        .map(|b| &b.type_id),
-                )
-                .map(ComponentTypeId::as_str)
-                .collect();
+            let placed = data.pages.iter().flat_map(|p| &p.components);
+            let component_types = definitions::with_nested_types(
+                data.templates
+                    .iter()
+                    .flat_map(|t| &t.regions)
+                    .flat_map(|r| &r.allowed_component_types)
+                    .chain(placed.map(|b| &b.type_id)),
+                &data.component_types,
+            );
             data.component_types
-                .retain(|c| component_types.contains(c.id.as_str()));
+                .retain(|c| component_types.contains(&c.id));
             // Items that no page references, such as a footer, belong to the whole site.
             if path != SitePath::root() {
                 keep_reached_items(&mut data);

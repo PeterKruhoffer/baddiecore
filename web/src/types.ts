@@ -107,6 +107,8 @@ export interface ComponentType {
   description: string;
   renderer: RendererName;
   fields: Field[];
+  /** Where other components can go inside one of this type. */
+  regions?: Region[];
 }
 export interface Region {
   name: string;
@@ -125,8 +127,10 @@ export interface Component {
   id: string;
   type_id: string;
   region: string;
+  /** The component whose region this is; missing for a region of the page's template. */
+  parent?: string;
   fields: Fields;
-  /** Kept in the draft but left out of every publication. */
+  /** Kept in the draft but left out of every publication, with everything inside it. */
   hidden?: boolean;
 }
 export interface Page {

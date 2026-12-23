@@ -1,0 +1,24 @@
+---
+// Renders the components in a region of the page, or of `parent`, in a div unless `as` says
+// otherwise. Its child is a function that renders one component.
+import type { HTMLTag, Polymorphic } from "astro/types";
+import { region } from "./fields.js";
+import type { Component, Content, RegionNames } from "./server.js";
+
+type Props<Names extends string = string, Tag extends HTMLTag = "div"> = Omit<
+  Polymorphic<{ as: Tag }>,
+  "children"
+> & {
+  content: Pick<Content, "page">;
+  name: NoInfer<Names>;
+  parent?: { id: string } & RegionNames<Names>;
+  children: (component: Component) => unknown;
+};
+const { as: Tag = "div", content, name, parent, ...props } = Astro.props;
+const { components, attributes } = region(content, name, parent);
+const shown = await Promise.all(
+  components.map((component) => Astro.slots.render("default", [component])),
+);
+---
+
+<Tag {...props} {...attributes}>{shown.map((html) => <Fragment set:html={html} />)}</Tag>

@@ -18,6 +18,19 @@ const mark = (source, field, empty) => ({
 /** Attributes for a component's root element. */
 export const componentAttributes = (component) => ({ "data-baddie-component": component.id });
 
+/**
+ * The components in one region, in order: a region of the page, or with `parent`, of that
+ * component. Render the region even while it is empty, so editors can put something in it.
+ */
+export function region(content, name, parent) {
+  return {
+    components: content.page.components.filter(
+      (component) => component.region === name && (component.parent ?? undefined) === parent?.id,
+    ),
+    attributes: { "data-baddie-region": name },
+  };
+}
+
 /** A text or textarea field. */
 export function text(source, field) {
   const value = string(source, field);

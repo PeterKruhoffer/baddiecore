@@ -115,6 +115,8 @@ struct ComponentDraft {
     id: String,
     type_id: ComponentTypeId,
     region: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parent: Option<String>,
     fields: Fields,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     hidden: bool,
@@ -135,6 +137,7 @@ impl From<&Page> for PageDraft {
                     id: b.id.clone(),
                     type_id: b.type_id.clone(),
                     region: b.region.clone(),
+                    parent: b.parent.clone(),
                     fields: b.fields.clone(),
                     hidden: b.hidden,
                 })
@@ -160,6 +163,7 @@ impl PageDraft {
                     id: b.id,
                     type_id: b.type_id,
                     region: b.region,
+                    parent: b.parent,
                     fields: b.fields,
                     hidden: b.hidden,
                 })
@@ -802,7 +806,7 @@ fn merge(
         deleted,
     } = items;
     let mut merged = Merged::default();
-    // Fields may accept any type written here, so check them once all are stored.
+    // Fields and regions may accept any type written here, so check them once all are stored.
     let mut written = Vec::new();
     for item in &item_types {
         if definitions == DefinitionPolicy::AddMissing {
@@ -903,6 +907,13 @@ fn merge(
     for (_, id) in deleted.iter().filter(|(group, _)| *group == "item-types") {
         tx.exec_drop(
             "UPDATE item_types SET data=JSON_SET(data,'$.fields',JSON_ARRAY()) WHERE id=?",
+            (id,),
+        )
+        .map_err(crate::db::db_error)?;
+    }
+    for (_, id) in deleted.iter().filter(|(g, _)| *g == "component-types") {
+        tx.exec_drop(
+            "UPDATE component_types SET data=JSON_REMOVE(data,'$.regions') WHERE id=?",
             (id,),
         )
         .map_err(crate::db::db_error)?;
@@ -1149,6 +1160,7 @@ mod tests {
                 id: "b".into(),
                 type_id: "c".parse().unwrap(),
                 region: "r".into(),
+                parent: None,
                 fields: BTreeMap::from([("z".into(), "1".into()), ("a".into(), "2".into())]),
                 hidden: false,
             }],

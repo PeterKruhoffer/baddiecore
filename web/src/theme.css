@@ -56,6 +56,12 @@ html {
   --review-ink: light-dark(#fffdfa, #110f0f);
   --dot-review: light-dark(#171313, #f4eee6);
   --dot-draft: light-dark(#d18a00, #ffd36e);
+  /* Components inside components, by level. The light ones match levelColors in kit/bridge.js. */
+  --level-1: light-dark(#d4006f, #ff5c9e);
+  --level-2: light-dark(#0b6bcb, #6cb2ff);
+  --level-3: light-dark(#0a7f4f, #4fcf98);
+  --level-4: light-dark(#8a7000, #ffe45c);
+  --level-5: light-dark(#c2500a, #ffa366);
   --shadow-card: none;
   --shadow-dialog: 0 0 0 1px light-dark(#171313, #544a4a), 0 30px 90px light-dark(#17131359, #000);
   --fill-shadow: none;

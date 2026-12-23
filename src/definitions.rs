@@ -73,6 +73,14 @@ impl<'a> From<&'a ItemType> for SchemaChange<'a> {
 }
 
 impl SchemaChange<'_> {
+    /// The regions of a component type. Those of a template are checked by `validate_template`.
+    fn nested_regions(&self) -> &[Region] {
+        match self {
+            Self::ComponentType(item) => &item.regions,
+            Self::Template(_) | Self::ItemType(_) => &[],
+        }
+    }
+
     fn fields(&self) -> &[Field] {
         match self {
             Self::Template(item) => &item.fields,
@@ -316,15 +324,22 @@ pub(crate) fn delete_definition(db: &mut Locked<'_>, kind: DefinitionKind, id: &
         ),
         DefinitionKind::ComponentType => {
             let templates: Vec<Template> = load_all(db, "templates")?;
+            let allows = |regions: &[Region]| {
+                regions
+                    .iter()
+                    .any(|r| r.allowed_component_types.iter().any(|c| c == id))
+            };
             users.extend(
                 templates
                     .iter()
-                    .filter(|t| {
-                        t.regions
-                            .iter()
-                            .any(|r| r.allowed_component_types.iter().any(|c| c == id))
-                    })
+                    .filter(|t| allows(&t.regions))
                     .map(|t| format!("template {}", t.name)),
+            );
+            users.extend(
+                load_all::<ComponentType>(db, "component_types")?
+                    .iter()
+                    .filter(|c| c.id != id && allows(&c.regions))
+                    .map(|c| format!("component type {}", c.name)),
             );
             users.extend(
                 pages
@@ -355,6 +370,8 @@ pub(crate) struct NewComponentType {
     description: String,
     renderer: Renderer,
     fields: Vec<Field>,
+    #[serde(default)]
+    regions: Vec<Region>,
 }
 
 pub(crate) async fn create_component_type(
@@ -368,6 +385,7 @@ pub(crate) async fn create_component_type(
         description: input.description,
         renderer: input.renderer,
         fields: input.fields,
+        regions: input.regions,
     };
     let item = save(&state, editor, item, Base::New, false).await?;
     Ok((StatusCode::CREATED, Json(item)))
@@ -453,7 +471,8 @@ pub(crate) async fn delete_item_type(
         .await
 }
 
-/// Rejects fields that accept an item type that does not exist. A type may accept itself.
+/// Rejects fields that accept an item type, and component regions that allow a component
+/// type, that does not exist. A type may accept itself.
 pub(crate) fn check_accepted_types(
     db: &mut impl Queryable,
     change: SchemaChange<'_>,
@@ -474,6 +493,24 @@ pub(crate) fn check_accepted_types(
                 return Err(ApiError::bad(format!(
                     "field {} accepts unknown item type {id}",
                     field.name
+                )));
+            }
+        }
+    }
+    if change.nested_regions().is_empty() {
+        return Ok(());
+    }
+    let known: HashSet<String> = db
+        .query("SELECT id FROM component_types")
+        .map_err(db_error)?
+        .into_iter()
+        .collect();
+    for region in change.nested_regions() {
+        for id in &region.allowed_component_types {
+            if !known.contains(id.as_str()) && id != change.id() {
+                return Err(ApiError::bad(format!(
+                    "region {} allows unknown component type {id}",
+                    region.name
                 )));
             }
         }
@@ -519,6 +556,10 @@ pub(crate) fn validate_schema_change(
     }
     Ok(())
 }
+
+/// How deep components nest, counting one placed directly on the page as level 1.
+/// `web/src/lib/components.ts` holds the same limit for the editor.
+const MAX_LEVELS: usize = 5;
 
 // One operation's definitions, shared by validation and snapshot construction.
 // Never retained across transactions, so schema changes need no cache invalidation.
@@ -656,14 +697,22 @@ impl Definitions {
             .get(&page.template_id)
             .ok_or_else(ApiError::not_found)?;
         validate_fields(&template.fields, &page.fields, self, "")?;
-        let mut component_ids = HashSet::new();
-        let mut counts: HashMap<&str, usize> = HashMap::new();
+        let mut components: HashMap<&str, &Component> = HashMap::new();
         for component in &page.components {
-            if component.id.trim().is_empty() || !component_ids.insert(&component.id) {
+            if component.id.trim().is_empty()
+                || components.insert(&component.id, component).is_some()
+            {
                 return Err(ApiError::bad("component ids must be non-empty and unique"));
             }
-            let region = template
-                .regions
+        }
+        // Two components may have regions of the same name, so a count belongs to one place.
+        let mut counts: HashMap<(Option<&str>, &str), usize> = HashMap::new();
+        for component in &page.components {
+            let regions = match &component.parent {
+                None => &template.regions,
+                Some(_) => &self.parent_type(component, &components)?.regions,
+            };
+            let region = regions
                 .iter()
                 .find(|r| r.name == component.region)
                 .ok_or_else(|| ApiError::bad(format!("unknown region: {}", component.region)))?;
@@ -673,23 +722,76 @@ impl Definitions {
                     component.type_id, component.region
                 )));
             }
-            *counts.entry(&component.region).or_default() += 1;
+            let count = counts
+                .entry((component.parent.as_deref(), &component.region))
+                .or_default();
+            *count += 1;
+            if *count > region.max_components {
+                return Err(ApiError::bad(format!(
+                    "region {} exceeds maximum",
+                    region.name
+                )));
+            }
             let component_type = self
                 .component_types
                 .get(&component.type_id)
                 .ok_or_else(ApiError::not_found)?;
             validate_component(component, component_type, self)?;
         }
-        for region in &template.regions {
-            if counts.get(region.name.as_str()).copied().unwrap_or(0) > region.max_components {
+        Ok(())
+    }
+
+    /// The type of the component that `component` is in, after checking that following
+    /// parents from there ends at the page within `MAX_LEVELS`.
+    fn parent_type(
+        &self,
+        component: &Component,
+        components: &HashMap<&str, &Component>,
+    ) -> Result<&ComponentType> {
+        let parent_of = |child: &Component| {
+            let id = child.parent.as_deref()?;
+            Some(components.get(id).copied().ok_or_else(|| {
+                ApiError::bad(format!(
+                    "component {} is inside {id}, which is not on the page",
+                    child.id
+                ))
+            }))
+        };
+        let mut ancestors = 0;
+        let mut at = component;
+        while let Some(parent) = parent_of(at) {
+            at = parent?;
+            ancestors += 1;
+            if ancestors >= MAX_LEVELS {
                 return Err(ApiError::bad(format!(
-                    "region {} exceeds maximum",
-                    region.name
+                    "component {} is more than {MAX_LEVELS} levels deep, or inside itself",
+                    component.id
                 )));
             }
         }
-        Ok(())
+        let parent = parent_of(component).ok_or_else(ApiError::not_found)??;
+        self.component_types
+            .get(&parent.type_id)
+            .ok_or_else(ApiError::not_found)
     }
+}
+
+/// `ids`, and every component type that can go inside one of those, at any depth.
+pub(crate) fn with_nested_types<'a>(
+    ids: impl Iterator<Item = &'a ComponentTypeId>,
+    component_types: &'a [ComponentType],
+) -> HashSet<ComponentTypeId> {
+    let mut next: Vec<&ComponentTypeId> = ids.collect();
+    let mut found = HashSet::new();
+    while let Some(id) = next.pop() {
+        if found.insert(id.clone())
+            && let Some(component_type) = component_types.iter().find(|c| c.id == *id)
+        {
+            let regions = component_type.regions.iter();
+            next.extend(regions.flat_map(|r| &r.allowed_component_types));
+        }
+    }
+    found
 }
 
 /// Calls `visit` with every field that has a value in `values`, including the
@@ -882,6 +984,7 @@ pub(crate) fn validate_component_type(item: &ComponentType) -> Result<()> {
     if item.name.trim().is_empty() {
         return Err(ApiError::bad("component type name is required"));
     }
+    validate_regions(&item.regions)?;
     validate_field_definitions(&item.fields, false)
 }
 
@@ -949,18 +1052,25 @@ fn validate_field_definitions(fields: &[Field], in_group: bool) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn validate_template(db: &mut impl Queryable, item: &Template) -> Result<()> {
-    if item.name.trim().is_empty() {
-        return Err(ApiError::bad("template name is required"));
-    }
+fn validate_regions(regions: &[Region]) -> Result<()> {
     let mut names = HashSet::new();
-    for region in &item.regions {
+    for region in regions {
         if region.name.trim().is_empty() || !names.insert(&region.name) {
             return Err(ApiError::bad("region names must be non-empty and unique"));
         }
         if region.max_components == 0 {
             return Err(ApiError::bad("region maximum must be positive"));
         }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_template(db: &mut impl Queryable, item: &Template) -> Result<()> {
+    if item.name.trim().is_empty() {
+        return Err(ApiError::bad("template name is required"));
+    }
+    validate_regions(&item.regions)?;
+    for region in &item.regions {
         for id in &region.allowed_component_types {
             require_component_type(db, id)?;
         }

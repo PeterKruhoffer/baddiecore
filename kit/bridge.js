@@ -10,6 +10,15 @@
 // fields.js writes these attributes for you. A field marked `hidden` because it is
 // empty is shown here, so editors can fill it.
 //
+// Mark the element that holds a region's components, and nothing else, with
+// data-baddie-region="<region name>". It belongs to the page, or to the component whose
+// element it is in. Render it while it is empty too: editors see a box there, to add a
+// component or drop one.
+//
+// Content that starts out of sight, such as a closed accordion or another tab, has to show
+// when an editor selects something in it. The bridge opens <details> by itself. For anything
+// else, listen for "baddie-reveal", which it fires on the component's element and which bubbles.
+//
 // Mark an element that shows a shared item with data-baddie-item="<item id>". Fields
 // inside it belong to that item, whose name is the field "name", instead of the component.
 // It works anywhere on the page, such as in a footer outside every component.
@@ -17,25 +26,35 @@
 // The bridge never saves. It reports what the editor did, and the CMS answers
 // with a fresh render of your page. Messages are {source: "baddiecore", type, …}:
 //   to the CMS    ready {items} | select {component?, item?} | edit {component | item, field, value}
-//                 move {component, target, after} | editing {on} | scroll {y}
-//                 act {action, component? | item?, field?}
-//   from the CMS  page {components, items, selected?, item?, scroll, reveal} | select {component?}
+//                 move {component, target, after} | move {component, region} | editing {on} | scroll {y}
+//                 act {action, component? | item? | region?, field?}
+//   from the CMS  page {components, regions, items, selected?, item?, scroll, reveal} | select {component?}
+// In them, a region is a key that the CMS makes, since two components can each have a region
+// of the same name.
 // The bridge talks only to the editor at cmsOrigin.
 
+// One color for each level of components inside components, the same as in the CMS's form.
+const levelColors = ["#d4006f", "#0b6bcb", "#0a7f4f", "#8a7000", "#c2500a"];
 const pageStyle = `
+:root { --baddie-color: ${levelColors[0]}; }
+${levelColors.map((color, i) => `[data-baddie-level="${i + 1}"] { --baddie-color: ${color}; }`).join("\n")}
 [data-baddie-component] { cursor: pointer; }
-[data-baddie-component]:hover { outline: 2px dashed #d4006f; outline-offset: -2px; }
-[data-baddie-component][data-baddie-selected] { outline: 2px solid #d4006f; outline-offset: -2px; }
+[data-baddie-component]:hover:not(:has([data-baddie-component]:hover)) { outline: 2px dashed var(--baddie-color); outline-offset: -2px; }
+[data-baddie-pointed] { outline: 2px dashed var(--baddie-color); outline-offset: -2px; }
+[data-baddie-component][data-baddie-selected] { outline: 2px solid var(--baddie-color); outline-offset: -2px; }
 [data-baddie-item]:hover { outline: 2px dashed #6b4000; outline-offset: -2px; }
 [data-baddie-item][data-baddie-selected] { outline: 2px solid #6b4000; outline-offset: -2px; }
 [data-baddie-text] { cursor: text; }
-[data-baddie-text]:hover { background: #d4006f14; }
-[data-baddie-text][contenteditable] { outline: 2px solid #d4006f; outline-offset: 3px; white-space: pre-wrap; }
+[data-baddie-text]:hover { background: color-mix(in srgb, var(--baddie-color) 8%, transparent); }
+[data-baddie-text][contenteditable] { outline: 2px solid var(--baddie-color); outline-offset: 3px; white-space: pre-wrap; }
 [data-baddie-text]:empty { min-width: 4em; min-height: 1.2em; }
 [data-baddie-text]:empty::before { content: attr(data-baddie-text); opacity: .45; }
 [data-baddie-file]:empty::before { content: attr(data-baddie-file); opacity: .45; }
 [data-baddie-image]:empty:not(img) { display: grid; place-items: center; min-width: 8em; min-height: 6em; outline: 2px dashed; outline-offset: -2px; opacity: .45; }
 [data-baddie-image]:empty:not(img)::before { content: attr(data-baddie-image); }
+[data-baddie-empty] { display: grid !important; place-items: center; min-height: 72px; cursor: pointer; outline: 2px dashed color-mix(in srgb, var(--baddie-color) 50%, transparent); outline-offset: -4px; }
+[data-baddie-empty]:hover { background: color-mix(in srgb, var(--baddie-color) 8%, transparent); }
+[data-baddie-empty]::before { content: attr(data-baddie-empty); padding: 8px; font: 600 13px/1.4 system-ui, sans-serif; color: var(--baddie-color); text-align: center; }
 [data-baddie-dragging] { opacity: .35; }
 `;
 const toolStyle = `
@@ -46,8 +65,9 @@ b { padding: 0 10px; line-height: 32px; white-space: nowrap; user-select: none; 
 b.handle { cursor: grab; touch-action: none; }
 .dragging .handle { cursor: grabbing; }
 .dragging button { display: none; }
-.line { position: fixed; z-index: 2147483646; background: #d4006f; pointer-events: none; }
+.line { position: fixed; z-index: 2147483646; background: var(--baddie-color); pointer-events: none; }
 .line[hidden] { display: none; }
+.line.into { background: color-mix(in srgb, var(--baddie-color) 20%, transparent); outline: 2px solid var(--baddie-color); outline-offset: -2px; }
 .shared { background: #ffe9ad; color: #3d2500; flex-wrap: wrap; }
 .shared span { padding: 8px 10px 8px 0; font-weight: 400; }
 .shared button:hover { color: #fffdfa; }
@@ -101,8 +121,10 @@ export function startBridge({ cmsOrigin }) {
   const line = root.querySelector(".line");
   document.body.append(host);
 
-  /** What the CMS says about each component: {id, name, region, regions, up, down, fields}. */
+  /** What the CMS says about each component: {id, name, parent?, region, regions, up, down, fields}. */
   let components = new Map();
+  /** The regions without a component that could hold one: {key, name, parent?, element}. */
+  let emptyRegions = [];
   /** The shared items on the page: {id, name, type, live, fields}. */
   let items = new Map();
   let selected;
@@ -115,10 +137,51 @@ export function startBridge({ cmsOrigin }) {
   /** Stops the drag that is going on. */
   let stopDrag;
 
-  const componentElement = (id) =>
-    [...document.querySelectorAll("[data-baddie-component]")].find(
+  const componentAt = (element) =>
+    element?.closest("[data-baddie-component]")?.dataset.baddieComponent;
+  const isShown = (element) => element.checkVisibility();
+  /** Everything marked as this component, such as a tab's label and its panel. */
+  const componentElements = (id) =>
+    [...document.querySelectorAll("[data-baddie-component]")].filter(
       (element) => element.dataset.baddieComponent === id,
     );
+  const componentElement = (id) => {
+    const elements = componentElements(id);
+    return elements.find(isShown) ?? elements[0];
+  };
+  /** How deep a component is, counting one placed directly on the page as 1. */
+  function levelOf(id) {
+    const component = components.get(id);
+    return component ? levelOf(component.parent) + 1 : 0;
+  }
+  /** Brings a component into sight when it is in a closed part of the page. */
+  function reveal(id) {
+    for (const element of componentElements(id)) {
+      const own = [...element.querySelectorAll("details")].filter((d) => componentAt(d) === id);
+      if (own.length === 1) own[0].open = true;
+      for (let at = element.closest("details"); at; at = at.parentElement.closest("details"))
+        at.open = true;
+      element.dispatchEvent(new CustomEvent("baddie-reveal", { bubbles: true }));
+    }
+  }
+  /** Shows a box in each region that has no component yet and could hold one. */
+  function markEmptyRegions(regions) {
+    for (const element of document.querySelectorAll("[data-baddie-empty]")) {
+      element.removeAttribute("data-baddie-empty");
+      element.removeAttribute("data-baddie-level");
+    }
+    const elements = [...document.querySelectorAll("[data-baddie-region]")];
+    emptyRegions = regions
+      .filter(({ empty }) => empty)
+      .flatMap((region) => {
+        const element = elements.find(
+          (e) => e.dataset.baddieRegion === region.name && componentAt(e) === region.parent,
+        );
+        element?.setAttribute("data-baddie-empty", `+ Add a component to ${region.label}`);
+        element?.setAttribute("data-baddie-level", levelOf(region.parent) + 1);
+        return element ? [{ ...region, element }] : [];
+      });
+  }
   function fieldAt(target) {
     const element = target.closest("[data-baddie-field]");
     const holder = element?.closest("[data-baddie-item], [data-baddie-component]");
@@ -129,6 +192,16 @@ export function startBridge({ cmsOrigin }) {
     return field && { element, owner: item ? { item } : { component }, name, field };
   }
 
+  /** Outlines a component on the page while the pointer is on its button. */
+  function pointing(element, id) {
+    element.addEventListener("pointerenter", () =>
+      componentElement(id)?.setAttribute("data-baddie-pointed", ""),
+    );
+    element.addEventListener("pointerleave", () =>
+      componentElement(id)?.removeAttribute("data-baddie-pointed"),
+    );
+    return element;
+  }
   function button(label, text, onPress) {
     const element = document.createElement("button");
     element.type = "button";
@@ -164,11 +237,24 @@ export function startBridge({ cmsOrigin }) {
       name.title = `Drag to move ${component.name}`;
       name.addEventListener("pointerdown", (event) => startDrag(component, event));
     }
+    const parent = components.get(component.parent);
     const up = button(`Move ${component.name} up`, "↑", act("up"));
     const down = button(`Move ${component.name} down`, "↓", act("down"));
     up.disabled = !component.up;
     down.disabled = !component.down;
     componentBar.replaceChildren(
+      ...(parent
+        ? [
+            pointing(
+              button(`Select ${parent.name}, which this is in`, `‹ ${parent.name}`, () => {
+                stopText();
+                select(parent.id);
+                send({ type: "select", component: parent.id });
+              }),
+              parent.id,
+            ),
+          ]
+        : []),
       name,
       up,
       down,
@@ -180,52 +266,118 @@ export function startBridge({ cmsOrigin }) {
     place();
   }
 
-  /** The components on the page that `component` may be dropped beside. */
+  /** Where `component` may be dropped: beside other components, and in empty regions. */
   const dropPlaces = (component) =>
-    [...components.values()]
-      .filter(({ id, region }) => id !== component.id && component.regions.includes(region))
-      .map(({ id }) => ({ id, element: componentElement(id) }))
-      .filter(({ element }) => element);
+    [
+      ...[...components.values()]
+        .filter(({ id, region }) => id !== component.id && component.regions.includes(region))
+        .map(({ id, region }) => ({ id, region, element: componentElement(id) })),
+      ...emptyRegions
+        .filter(({ key }) => component.regions.includes(key))
+        .map(({ key, parent, element }) => ({ region: key, parent, element })),
+    ].filter(({ element }) => element);
+  /** The place that a drag at (x, y) is over or nearest to, with its box. */
+  function nearestPlace(places, dragged, x, y) {
+    const shown = places
+      .filter(({ id, element }) => id === dragged || isShown(element))
+      .map((place) => {
+        const box = place.element.getBoundingClientRect();
+        const distance = Math.hypot(
+          Math.max(box.left - x, 0, x - box.right),
+          Math.max(box.top - y, 0, y - box.bottom),
+        );
+        return { ...place, box, distance };
+      });
+    // Over a component that this one can't be beside but can be in, only the places in it count…
+    let within = shown;
+    let at = document.elementFromPoint(x, y)?.closest("[data-baddie-component]");
+    for (; at; at = at.parentElement.closest("[data-baddie-component]")) {
+      const over = componentAt(at);
+      if (shown.some(({ id }) => id === over)) break;
+      const elements = componentElements(over);
+      const inside = shown.filter((place) => elements.some((e) => e.contains(place.element)));
+      if (!inside.length) continue;
+      within = inside;
+      break;
+    }
+    // …and of places inside each other, which can be equally near, the innermost one is meant…
+    const near = within.reduce((a, b) =>
+      b.distance < a.distance || (b.distance === a.distance && a.element.contains(b.element))
+        ? b
+        : a,
+    );
+    // …except along the top and bottom edge of a component, which is how to drop beside a
+    // component that is filled by what is inside it.
+    const around = shown.filter(
+      ({ id, element, box, distance }) =>
+        id &&
+        id !== dragged &&
+        distance === 0 &&
+        element !== near.element &&
+        element.contains(near.element) &&
+        Math.min(y - box.top, box.bottom - y) < 10,
+    );
+    const place =
+      around.find((a) => around.every((b) => a.element.contains(b.element))) ?? near;
+    // Components that share a row are dropped to the left or right of each other.
+    const row = shown.some(
+      ({ id, region, box }) =>
+        id &&
+        region === place.region &&
+        (box.left >= place.box.right - 1 || box.right <= place.box.left + 1) &&
+        Math.min(box.bottom, place.box.bottom) - Math.max(box.top, place.box.top) >
+          place.box.height / 2,
+    );
+    return { ...place, row };
+  }
 
   /** Drags a component by its name in the toolbar, with a line where it would land. */
   function startDrag(component, { button, currentTarget: handle, pointerId, clientX, clientY }) {
     if (button !== 0) return;
     stopText();
     const element = componentElement(component.id);
-    const places = [...dropPlaces(component), { id: component.id, element }];
+    const places = [
+      ...dropPlaces(component),
+      { id: component.id, region: component.region, element },
+    ];
     const ended = new AbortController();
     let [x, y] = [clientX, clientY];
     let drop;
     let frame;
+    /** The component under the pointer, and since when. */
+    let over;
+    let since = 0;
 
     function follow() {
       if (y < 60) scrollBy({ top: -14, behavior: "instant" });
       if (y > innerHeight - 60) scrollBy({ top: 14, behavior: "instant" });
-      const boxes = places.map((place) => ({ ...place, box: place.element.getBoundingClientRect() }));
-      const distance = ({ box }) =>
-        Math.hypot(
-          Math.max(box.left - x, 0, x - box.right),
-          Math.max(box.top - y, 0, y - box.bottom),
-        );
-      const { box, ...near } = boxes.reduce((a, b) => (distance(b) < distance(a) ? b : a));
-      // Components that share a row are dropped to the left or right of each other.
-      const row = boxes.some(
-        ({ box: other }) =>
-          (other.left >= box.right - 1 || other.right <= box.left + 1) &&
-          Math.min(other.bottom, box.bottom) - Math.max(other.top, box.top) > box.height / 2,
-      );
+      // Resting on a closed part of the page, such as an accordion section, opens it.
+      const under = componentAt(document.elementFromPoint(x, y));
+      if (under !== over) [over, since] = [under, Date.now()];
+      else if (since && Date.now() - since > 600) {
+        since = 0;
+        if (over && over !== component.id) reveal(over);
+      }
+      const { box, row, ...near } = nearestPlace(places, component.id, x, y);
       const after = row ? x > box.left + box.width / 2 : y > box.top + box.height / 2;
       drop = near.id === component.id ? undefined : { ...near, after };
       line.hidden = !drop;
+      line.classList.toggle("into", !near.id);
+      const level = near.id ? levelOf(near.id) : levelOf(near.parent) + 1;
+      line.style.setProperty("--baddie-color", levelColors[level - 1]);
+      frame = requestAnimationFrame(follow);
+      componentBar.style.left = `${x + 12}px`;
+      componentBar.style.top = `${y + 12}px`;
+      if (!near.id) {
+        for (const side of ["left", "top", "width", "height"]) line.style[side] = `${box[side]}px`;
+        return;
+      }
       const edge = row ? (after ? box.right : box.left) : after ? box.bottom : box.top;
       const at = Math.max(0, Math.min(edge - 2, (row ? innerWidth : innerHeight) - 4));
       line.style.left = `${row ? at : box.left}px`;
       line.style.top = `${row ? box.top : at}px`;
       line.style.width = `${row ? 4 : box.width}px`;
       line.style.height = `${row ? box.height : 4}px`;
-      componentBar.style.left = `${x + 12}px`;
-      componentBar.style.top = `${y + 12}px`;
-      frame = requestAnimationFrame(follow);
     }
     const on = (target, type, handler) =>
       target.addEventListener(type, handler, { capture: true, signal: ended.signal });
@@ -252,10 +404,14 @@ export function startBridge({ cmsOrigin }) {
       follow();
     });
     on(handle, "pointerup", () => {
-      if (drop) {
+      // Show the new order at once; the page as your app renders it follows.
+      if (drop?.id) {
         send({ type: "move", component: component.id, target: drop.id, after: drop.after });
-        // Show the new order at once; the page as your app renders it follows.
         drop.element[drop.after ? "after" : "before"](element);
+      } else if (drop) {
+        send({ type: "move", component: component.id, region: drop.region });
+        drop.element.removeAttribute("data-baddie-empty");
+        drop.element.append(element);
       }
       stopDrag();
     });
@@ -333,6 +489,7 @@ export function startBridge({ cmsOrigin }) {
     if (componentBar.classList.contains("dragging")) return;
     const at = (bar, element, right) => {
       if (bar.hidden || !element) return;
+      bar.style.visibility = isShown(element) ? "" : "hidden";
       const box = element.getBoundingClientRect();
       const x = right ? box.right - bar.offsetWidth : box.left;
       const above = box.top - bar.offsetHeight - (right ? 0 : 8);
@@ -355,9 +512,10 @@ export function startBridge({ cmsOrigin }) {
     if (selected !== id || itemElement !== item) chosen = undefined;
     selected = id;
     itemElement = item;
-    for (const element of document.querySelectorAll("[data-baddie-selected]"))
-      element.removeAttribute("data-baddie-selected");
+    for (const mark of ["data-baddie-selected", "data-baddie-pointed"])
+      for (const element of document.querySelectorAll(`[${mark}]`)) element.removeAttribute(mark);
     // Inside a component, only the item is outlined, so it is clear what is being changed.
+    if (id !== undefined) reveal(id);
     (item ?? componentElement(id))?.setAttribute("data-baddie-selected", "");
     showComponentBar();
     showItemBar();
@@ -367,7 +525,7 @@ export function startBridge({ cmsOrigin }) {
     if (editing?.element === element) return;
     stopText();
     // Rich text replaces what was pressed, so the browser may send no click to select the component.
-    const component = element.closest("[data-baddie-component]")?.dataset.baddieComponent;
+    const component = componentAt(element);
     const item = owner.item ? element.closest("[data-baddie-item]") : undefined;
     if (selected !== component || itemElement !== item) {
       select(component, item);
@@ -463,7 +621,9 @@ export function startBridge({ cmsOrigin }) {
       if (event.composedPath().includes(host) || !(event.target instanceof Element)) return;
       event.preventDefault();
       event.stopPropagation();
-      const id = event.target.closest("[data-baddie-component]")?.dataset.baddieComponent;
+      const id = componentAt(event.target);
+      const empty = emptyRegions.find(({ element }) => element === event.target);
+      if (empty) return send({ type: "act", action: "add", region: empty.key });
       const item = event.target.closest("[data-baddie-item]");
       select(id, items.has(item?.dataset.baddieItem) ? item : undefined);
       const hit = fieldAt(event.target);
@@ -520,6 +680,9 @@ export function startBridge({ cmsOrigin }) {
     if (data.type === "page") {
       components = new Map(data.components.map((component) => [component.id, component]));
       items = new Map(data.items.map((item) => [item.id, item]));
+      for (const element of document.querySelectorAll("[data-baddie-component]"))
+        element.setAttribute("data-baddie-level", levelOf(componentAt(element)));
+      markEmptyRegions(data.regions ?? []); // a CMS from before nested components sends none
       for (const element of document.querySelectorAll("[data-baddie-field]")) {
         const field = fieldAt(element)?.field;
         if (!field) continue;

@@ -1,14 +1,34 @@
 // React components for Next.js (Pages and App Router) and TanStack Start. All but
 // BaddieBridge also work as server components. Plain createElement, so they need
 // no JSX transform.
-import { createElement } from "react";
-import { componentAttributes, file, image, richText, sharedItemAttributes, text } from "./fields.js";
+import { createElement, Fragment } from "react";
+import {
+  componentAttributes,
+  file,
+  image,
+  region,
+  richText,
+  sharedItemAttributes,
+  text,
+} from "./fields.js";
 
 export { BaddieBridge } from "./react-bridge.js";
 
 /** Wraps one rendered component so the editor can select it. */
 export function BaddieComponent({ component, children }) {
   return createElement("div", componentAttributes(component), children);
+}
+
+/** Renders the components in a region of the page, or of `parent`, with the function you give it. */
+export function Region({ as = "div", content, name, parent, children, ...props }) {
+  const { components, attributes } = region(content, name, parent);
+  return createElement(
+    as,
+    { ...props, ...attributes },
+    components.map((component) =>
+      createElement(Fragment, { key: component.id }, children(component)),
+    ),
+  );
 }
 
 /** Wraps one shared item, so edits inside it change the item instead of the component. */

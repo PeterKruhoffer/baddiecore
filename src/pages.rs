@@ -12,8 +12,8 @@ use mysql::prelude::Queryable;
 use serde::Deserialize;
 
 use crate::{
-    ApiError, AppState, ComponentType, ComponentTypeId, Content, FieldKind, Fields, Json, Page,
-    PageId, PageLink, Result, SitePath, TemplateId, auth,
+    ApiError, AppState, Component, ComponentType, ComponentTypeId, Content, FieldKind, Fields,
+    Json, Page, PageId, PageLink, Result, SitePath, TemplateId, auth,
     db::{Locked, constraint_error, db_error, json, load_all, parse, require_page},
     definitions,
     history::{self, Via},
@@ -177,6 +177,30 @@ pub(crate) async fn unpublish_page(
         })
         .await
 }
+impl Page {
+    /// Removes the components that `remove` picks, with everything inside them.
+    pub(crate) fn remove_components(&mut self, remove: impl Fn(&Component) -> bool) {
+        let mut removed: HashSet<String> = HashSet::new();
+        // The list holds parents and children in any order, so repeat until nothing is added.
+        loop {
+            let before = removed.len();
+            for component in &self.components {
+                if remove(component)
+                    || component
+                        .parent
+                        .as_ref()
+                        .is_some_and(|p| removed.contains(p))
+                {
+                    removed.insert(component.id.clone());
+                }
+            }
+            if removed.len() == before {
+                break;
+            }
+        }
+        self.components.retain(|c| !removed.contains(&c.id));
+    }
+}
 /// The version that readers see, if the page is live.
 pub(crate) fn live_content(db: &mut impl Queryable, id: &PageId) -> Result<Option<Content>> {
     let raw: Option<String> = db
@@ -206,7 +230,8 @@ pub(crate) fn take_offline(
     history::record(db, &entry, None)?;
     store::mark_published(db, id, None)
 }
-/// Hides one component in the draft and removes it from the live and scheduled snapshots.
+/// Hides one component in the draft and removes it, with everything inside it, from the
+/// live and scheduled snapshots.
 pub(crate) async fn unpublish_component(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
@@ -283,12 +308,12 @@ pub(crate) async fn unpublish_component(
         })
         .await
 }
-/// Removes a component from a snapshot along with the component types and media only it used.
+/// Removes a component from a snapshot with everything inside it there, and the component
+/// types and media that only those used.
 fn remove_component(content: &mut Content, component_id: &str) {
     content
         .page
-        .components
-        .retain(|component| component.id != component_id);
+        .remove_components(|component| component.id == component_id);
     let component_types: HashMap<ComponentTypeId, ComponentType> = content
         .component_types
         .iter()

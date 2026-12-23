@@ -1,4 +1,4 @@
-import type { Component, Media, SharedItem } from "./server";
+import type { Component, Content, Media, RegionNames, SharedItem } from "./server";
 
 /** What a field is read from: a component, a group entry or a shared item. */
 export interface FieldSource<Fields extends object = Component["fields"]> {
@@ -52,6 +52,17 @@ export interface FileOptions {
 
 /** Attributes for a component's root element. */
 export function componentAttributes(component: { id: string }): { "data-baddie-component": string };
+/**
+ * The components in one region, in order: a region of the page, or with `parent`, of that
+ * component. Spread `attributes` on the element that holds them and nothing else, and render
+ * it even while it is empty, so editors can put something in it. Name a component's regions,
+ * as in `Component<{title: string}, "tabs", "panels">`, to have them checked.
+ */
+export function region<Names extends string = string>(
+  content: Pick<Content, "page">,
+  name: NoInfer<Names>,
+  parent?: { id: string } & RegionNames<Names>,
+): { components: Component[]; attributes: { "data-baddie-region": string } };
 /** A text or textarea field. */
 export function text<Fields extends object>(
   source: FieldSource<Fields>,

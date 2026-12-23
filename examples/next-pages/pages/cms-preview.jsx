@@ -1,7 +1,7 @@
 // Set BADDIE_PREVIEW_URL on the CMS to https://<this app>/cms-preview.
 import { BaddieBridge } from "@baddiecore/kit/react";
 import { fetchPreview, previewHeaders } from "@baddiecore/kit/server";
-import { Components } from "../components/Components";
+import { Page } from "../components/Components";
 
 export async function getServerSideProps({ query, res }) {
   const cmsUrl = process.env.CMS_URL;
@@ -19,7 +19,7 @@ export default function Preview({ content, cmsUrl }) {
   return (
     <main>
       <BaddieBridge cmsOrigin={cmsUrl} />
-      <Components content={content} cmsUrl={cmsUrl} />
+      <Page content={content} cmsUrl={cmsUrl} />
     </main>
   );
 }

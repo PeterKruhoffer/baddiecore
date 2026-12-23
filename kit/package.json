@@ -12,6 +12,7 @@
     "./react": { "types": "./react.d.ts", "default": "./react.js" },
     "./BaddieComponent.astro": "./BaddieComponent.astro",
     "./BaddieBridge.astro": "./BaddieBridge.astro",
+    "./Region.astro": "./Region.astro",
     "./SharedItem.astro": "./SharedItem.astro",
     "./Text.astro": "./Text.astro",
     "./RichText.astro": "./RichText.astro",

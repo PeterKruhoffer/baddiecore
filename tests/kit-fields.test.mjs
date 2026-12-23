@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { file, groupEntries, image, richText, sharedItems, text } from "../kit/fields.js";
+import { file, groupEntries, image, region, richText, sharedItems, text } from "../kit/fields.js";
 
 const component = {
   id: "intro",
@@ -81,4 +81,23 @@ test("a field's shared items come in its order, without the ones that are not li
   assert.deepEqual(names("many"), ["B", "A"]);
   assert.deepEqual(names("one"), ["A"]);
   assert.deepEqual([...names("none"), ...names("missing")], []);
+});
+
+test("a region holds only the components of its own parent, in page order", () => {
+  const at = (id, region, parent) => ({ id, type_id: "text", region, parent, fields: {} });
+  const components = [
+    at("b", "main", "tab"),
+    at("tab", "main"),
+    at("other", "main", "tab2"),
+    at("last", "main", null),
+    at("c", "main", "tab"),
+    at("side", "aside", "tab"),
+  ];
+  const ids = (...of) => region({ page: { components } }, ...of).components.map(({ id }) => id);
+  assert.deepEqual(ids("main"), ["tab", "last"]);
+  assert.deepEqual(ids("main", { id: "tab" }), ["b", "c"]);
+  assert.deepEqual(region({ page: { components } }, "empty"), {
+    components: [],
+    attributes: { "data-baddie-region": "empty" },
+  });
 });

@@ -94,6 +94,22 @@ fn field_definitions(purpose: &str) -> Value {
     })
 }
 
+fn region_definitions(description: &str) -> Value {
+    json!({
+        "type": "array",
+        "description": description,
+        "items": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Such as main."},
+                "allowed_component_types": {"type": "array", "items": {"type": "string"}, "description": "Component type IDs."},
+                "max_components": {"type": "integer", "minimum": 1}
+            },
+            "required": ["name", "allowed_component_types", "max_components"]
+        }
+    })
+}
+
 const TOOLS: [Tool; 18] = [
     Tool {
         name: "get_site",
@@ -127,8 +143,8 @@ const TOOLS: [Tool; 18] = [
         title: "Read templates, component types and item types",
         needs: Needs::Read,
         overwrites: false,
-        description: "Returns templates (the regions of a page, which component types each allows, and its page fields) component types (the fields of a component) and item types (the fields of a shared item), with the value each field kind takes. Call it before writing fields or components, and before changing a definition, for its revision.",
-        properties: || json!({"template_id": {"type": "string", "description": "Return only this template and the component types it allows, with every item type. Omit for everything."}}),
+        description: "Returns templates (the regions of a page, which component types each allows, and its page fields), component types (the fields of a component, and its own regions when other components can go inside it) and item types (the fields of a shared item), with the value each field kind takes. Call it before writing fields or components, and before changing a definition, for its revision.",
+        properties: || json!({"template_id": {"type": "string", "description": "Return only this template and the component types it allows, directly or inside other components, with every item type. Omit for everything."}}),
         required: &[],
     },
     Tool {
@@ -198,7 +214,7 @@ const TOOLS: [Tool; 18] = [
         title: "Save page draft",
         needs: Needs::Write,
         overwrites: true,
-        description: "Replaces a page's whole draft. Use it to add, remove, reorder or hide components, or to change the title, path, aliases, template or SEO. Start from get_page and send everything back, changed or not; what you leave out of components, fields or aliases is removed. Changing slug also moves all pages below it. To change only field values, use set_fields.",
+        description: "Replaces a page's whole draft. Use it to add, remove, move, reorder or hide components, or to change the title, path, aliases, template or SEO. Start from get_page and send everything back, changed or not; what you leave out of components, fields or aliases is removed. Changing slug also moves all pages below it. To change only field values, use set_fields.",
         properties: || {
             json!({
                 "id": {"type": "string", "description": "The page's ID, from get_page."},
@@ -209,15 +225,16 @@ const TOOLS: [Tool; 18] = [
                 "template_id": {"type": "string"},
                 "components": {
                     "type": "array",
-                    "description": "All components, in display order within each region.",
+                    "description": "All components in one flat list, in display order within each region. One inside another component names it in parent.",
                     "items": {
                         "type": "object",
                         "properties": {
                             "id": {"type": "string", "description": "Keep an existing component's ID. For a new component, any text unique on the page, such as faq-1."},
                             "type_id": {"type": "string"},
-                            "region": {"type": "string", "description": "A region name of the template that allows the component type."},
+                            "region": {"type": "string", "description": "A region that allows the component type: one of the template's, or with parent, one of the parent's component type."},
+                            "parent": {"type": "string", "description": "The ID of the component this one is inside. Omit for a component placed directly on the page. At most 5 levels."},
                             "fields": {"type": "object", "description": FIELDS_ARGUMENT},
-                            "hidden": {"type": "boolean", "description": "Keeps the component in the draft but out of publication."}
+                            "hidden": {"type": "boolean", "description": "Keeps the component, and everything inside it, in the draft but out of publication."}
                         },
                         "required": ["id", "type_id", "region", "fields"]
                     }
@@ -323,7 +340,7 @@ const TOOLS: [Tool; 18] = [
         title: "Save component type",
         needs: Needs::Admin,
         overwrites: true,
-        description: "Creates a component type or replaces its definition. Fails, naming the problem, if an existing draft would become invalid; call with dry_run first when pages use it. A new component type can be placed on pages once a template region allows it, which save_template changes.",
+        description: "Creates a component type or replaces its definition. Fails, naming the problem, if an existing draft would become invalid; call with dry_run first when pages use it. A new component type can be placed on pages once a region of a template or another component type allows it.",
         properties: || {
             json!({
                 "id": {"type": "string", "description": "For a component type the frontend renders, the ID its code looks up, such as ProductPromo. Omit to have one made."},
@@ -332,10 +349,11 @@ const TOOLS: [Tool; 18] = [
                 "description": {"type": "string", "description": "Tells editors when to use it. May be empty."},
                 "renderer": {"type": "string", "enum": ["external", "hero", "text", "callout", "cards"], "description": "external for a component type the site's own frontend renders. The others use Baddiecore's built-in rendering."},
                 "fields": field_definitions("All fields of a component of this type, in editing order."),
+                "regions": region_definitions("Places inside a component of this type for other components, such as the content of a tab. Usually empty. Add one only when the site's own frontend renders it."),
                 "dry_run": {"type": "boolean", "description": "true checks the change and saves nothing. Default false."}
             })
         },
-        required: &["name", "description", "renderer", "fields"],
+        required: &["name", "description", "renderer", "fields", "regions"],
     },
     Tool {
         name: "save_template",
@@ -349,18 +367,7 @@ const TOOLS: [Tool; 18] = [
                 "revision": {"type": "string", "description": "From get_schema, to replace a template. Omit to create one."},
                 "name": {"type": "string"},
                 "description": {"type": "string", "description": "May be empty."},
-                "regions": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "name": {"type": "string", "description": "Such as main."},
-                            "allowed_component_types": {"type": "array", "items": {"type": "string"}, "description": "Component type IDs."},
-                            "max_components": {"type": "integer", "minimum": 1}
-                        },
-                        "required": ["name", "allowed_component_types", "max_components"]
-                    }
-                },
+                "regions": region_definitions("The places on the page for components."),
                 "fields": field_definitions("Fields on the page itself, such as a date or category, that listings filter and sort by. Names use lowercase letters, digits and _."),
                 "dry_run": {"type": "boolean", "description": "true checks the change and saves nothing. Default false."}
             })
@@ -1207,12 +1214,15 @@ fn get_schema(mut data: Bootstrap, query: SchemaQuery) -> Result<Value> {
     if let Some(id) = query.template_id {
         data.templates.retain(|template| template.id == id);
         let template = data.templates.first().ok_or_else(ApiError::not_found)?;
-        data.component_types.retain(|component_type| {
+        let allowed = definitions::with_nested_types(
             template
                 .regions
                 .iter()
-                .any(|region| region.allowed_component_types.contains(&component_type.id))
-        });
+                .flat_map(|region| &region.allowed_component_types),
+            &data.component_types,
+        );
+        data.component_types
+            .retain(|component_type| allowed.contains(&component_type.id));
     }
     fn with_revision<T: serde::Serialize>(items: &[T]) -> Result<Vec<Value>> {
         items
@@ -1228,9 +1238,16 @@ fn get_schema(mut data: Bootstrap, query: SchemaQuery) -> Result<Value> {
             })
             .collect()
     }
+    let mut component_types = with_revision(&data.component_types)?;
+    for component_type in &mut component_types {
+        // As for fields: stored without an empty list, which save_component_type requires.
+        if component_type.get("regions").is_none() {
+            component_type["regions"] = json!([]);
+        }
+    }
     Ok(json!({
         "templates": with_revision(&data.templates)?,
-        "component_types": with_revision(&data.component_types)?,
+        "component_types": component_types,
         "item_types": with_revision(&data.item_types)?,
         "values": {
             "text": "String. textarea may hold line breaks.",
