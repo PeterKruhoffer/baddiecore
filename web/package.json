@@ -13,16 +13,16 @@
     "test:ui": "playwright test"
   },
   "dependencies": {
-    "@solidjs/web": "2.0.0-rc.10",
+    "@solidjs/web": "2.0.6",
     "@stylexjs/stylex": "0.19.1",
     "@tiptap/core": "^3.31.4",
     "@tiptap/pm": "^3.31.4",
     "@tiptap/starter-kit": "^3.31.4",
-    "solid-js": "2.0.0-rc.10"
+    "solid-js": "2.0.6"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
-    "@solidjs/vite-plugin": "3.0.0-next.46",
+    "@solidjs/vite-plugin": "3.0.1",
     "@stylexjs/unplugin": "0.19.1",
     "typescript": "5.9.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@1.5.1",
