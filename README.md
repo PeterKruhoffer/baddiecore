@@ -14,7 +14,14 @@ This is an early version. See [current limits](docs/deployment.md#backups-and-op
 
 Use Docker Compose on Linux, or OrbStack on macOS.
 
-1. Create an untracked `.env` in the repository root with separate long, unique passwords:
+1. Get the code:
+
+   ```sh
+   git clone https://github.com/PeterKruhoffer/baddiecore
+   cd baddiecore
+   ```
+
+2. Create an untracked `.env` in the repository root with separate long, unique passwords:
 
    ```dotenv
    BADDIE_ADMIN_PASSWORD=<admin-password>
@@ -24,13 +31,13 @@ Use Docker Compose on Linux, or OrbStack on macOS.
 
    Generate each password separately with `openssl rand -hex 32`. Keep the database password URL-safe because Compose embeds it in `DATABASE_URL`.
 
-2. Start the CMS and database:
+3. Start the CMS and database:
 
    ```sh
    docker compose up --build -d
    ```
 
-3. Open `http://localhost:3000/admin`, sign in, and publish Home to make `/` available.
+4. Open `http://localhost:3000/admin`, sign in as `admin`, and publish Home to make `/` available.
 
 MySQL stores content in the `mysql_data` volume and uploaded images live in the `media_data` volume. **`docker compose down -v` deletes that data.** To keep images in S3, R2 or Azure Blob Storage instead, see [media storage](docs/deployment.md#media-storage). Before exposing the CMS to the Internet, follow the [TLS, cookie, and proxy setup](docs/deployment.md#run-in-a-linux-container).
 
