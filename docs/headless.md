@@ -328,6 +328,12 @@ export async function POST(request) {
 
 Answer with any 2xx status within 10 seconds; do slow work such as a full rebuild after responding. Redirects count as failures. Failed deliveries retry for about three hours with growing gaps, keeping the same `id`. Deliveries can repeat, arrive late, or arrive out of order after a retry, so treat each one as a signal to refetch the listed paths from the API, and use `id` to skip duplicates. Administrators see the latest 50 deliveries, with failures and the next retry, under **Webhooks** in `/admin`; the server log also records each failed attempt. Sending never holds up editors: the CMS records each event with its change and sends it afterwards, from whichever server instance claims it first.
 
+### Rebuild a site that reads content when it builds
+
+A site that fetches its content at build time needs no endpoint of its own. Set `BADDIE_WEBHOOK_URL` to your host's deploy hook, such as one from Vercel, and each event starts a build. The host ignores the signature, but the CMS still needs `BADDIE_WEBHOOK_SECRET`. Anyone with a deploy hook's address can start builds, and administrators see the address under **Webhooks**.
+
+Let the build fail when a request to the CMS fails. The host then keeps the version it has, so visitors never notice that the CMS is down. The preview route still has to run on demand.
+
 ## Register your app's component types
 
 Choose a stable component type ID, such as `shop-product-promo`, and keep it in your app's renderer map. Registration sends only the field schema, never JavaScript or HTML. The CMS supports `text`, `textarea`, `url`, `richtext`, `media`, `file`, `date`, `select` and `page` string fields, `boolean` and `number` fields, and `group` fields whose value is a list of entries with their own fields. See the Field and FieldValue models in [CONTRACT.md](../CONTRACT.md#models) for each value's JSON shape. Rich-text strings contain Tiptap JSON; see [rich-text configuration and rendering](editing.md#configure-rich-text) for supported nodes, marks, and site icons.
