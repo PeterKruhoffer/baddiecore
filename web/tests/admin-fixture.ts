@@ -147,6 +147,7 @@ export function bootstrap(role: Role = "admin"): Bootstrap {
     expiries: [],
     media: [],
     app_preview: false,
+    site_url: "/",
     previously_published: ["home"],
     reviews: pages.map((page) => ({
       id: page.id,

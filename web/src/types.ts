@@ -172,6 +172,8 @@ export interface Bootstrap {
   media: Media[];
   /** Whether BADDIE_PREVIEW_URL is set, so the editor frames the app as its canvas. */
   app_preview: boolean;
+  /** Where readers see published pages: your frontend, or `/` for the built-in site. */
+  site_url: string;
 }
 export interface Schedule {
   page_id: string;

@@ -44,7 +44,7 @@ This version requires MySQL 8.4. It creates tables and seeds a new database on s
 
 `BADDIE_BIND` overrides the listener; otherwise `PORT` selects `0.0.0.0:$PORT`, falling back to `127.0.0.1:3000` when absent. `BADDIE_STATIC` defaults to `web/dist`, and `BADDIE_SECURE_COOKIE` to true when `BADDIE_ORIGIN` is an HTTPS address and false otherwise. The Docker image sets `PORT=3000` and `BADDIE_STATIC=/app/web`. `BADDIE_DB` is no longer used. `/health` checks database access.
 
-`BADDIE_LANG` sets the public site's `<html lang>`, such as `da` or `en-GB`, and defaults to `en`. The canonical links, Open Graph URLs, `/sitemap.xml` and `/robots.txt` use `BADDIE_ORIGIN` when set and the request's Host otherwise, so set `BADDIE_ORIGIN` to the public origin in production.
+The built-in site is on until you set `BADDIE_PREVIEW_URL`; see [headless integration](headless.md#keep-pages-off-the-cmss-own-address). `BADDIE_LANG` sets its `<html lang>`, such as `da` or `en-GB`, and defaults to `en`. The canonical links, Open Graph URLs, `/sitemap.xml` and `/robots.txt` use `BADDIE_ORIGIN` when set and the request's Host otherwise, so set `BADDIE_ORIGIN` to the public origin in production.
 
 ### Media storage
 

@@ -2,7 +2,7 @@
 
 [Back to README](../README.md)
 
-The CMS supports headless delivery alongside its built-in site. Your app needs the CMS's HTTPS URL and a server-side content API key. It gets published pages as JSON and renders them with its own components. Editors still author pages, place components in template regions, and publish or submit for review in `/admin`. Editors can preview drafts in your app before they go live, and webhooks tell your app when published content changes.
+The CMS delivers published pages to your own app. Your app needs the CMS's HTTPS URL and a server-side content API key. It gets published pages as JSON and renders them with its own components. Editors still author pages, place components in template regions, and publish or submit for review in `/admin`. Editors can preview drafts in your app before they go live, and webhooks tell your app when published content changes.
 
 ## Configure API keys
 
@@ -21,6 +21,16 @@ curl --fail --silent --show-error "$CMS_URL/api/headless/content?slug=%2Fabout" 
 ```
 
 `GET /api/headless/pages` lists published `{id, title, slug, template_id, revision, fields}` records ordered by published path. Use it to discover routes or build navigation; `fields` holds the page fields described below, such as a nav title or sort order. `GET /api/headless/content?slug=/about` returns `{page, template, component_types, media, links, items}` from the published snapshot. The page contains ordered components with `id`, `type_id`, `region`, and `fields`. Render regions in `template.regions` order and preserve component order within each region. Resolve each component's definition through `type_id`. A `media` field holds a media ID, or is empty; find its `{id, filename, content_type, size, alt}` in `media` and load the image from the public `GET /media/{id}`, which needs no key and may be cached forever. A `page` field holds a page ID; find its current `{id, slug, title}` in `links`, which lists only targets that are published now, and render it as text when it is missing. `page.seo` holds `{title, description, image}` for your own `<head>`; an empty title means use `page.title`, and `image` is a media ID found in `media`. Unpublished paths return 404. Draft changes and definition updates stay invisible until publication. See [CONTRACT.md](../CONTRACT.md#headless-integration) for the API contract.
+
+## Keep pages off the CMS's own address
+
+Baddiecore has a small built-in site that shows published pages at the CMS's address, for installations without an app of their own. **Setting `BADDIE_PREVIEW_URL` turns it off**, because your app is then the site:
+
+- Page paths, route aliases, `/sitemap.xml` and `/api/content` answer 404, and `/` leads to `/admin`.
+- **View site** in the admin opens the origin of `BADDIE_PREVIEW_URL`, so host the preview route on your site's own address.
+- The headless API works as before, and `/media/` stays public, because visitors' browsers load images and PDFs from there.
+
+An app that reads content without a preview route leaves the built-in site on.
 
 ## List pages by their page fields
 
@@ -363,6 +373,6 @@ An administrator then opens System → Templates and allows the component type i
 
 ## Limits
 
-The headless API does not provide embedded external renderers or a full SDK; the kit covers fetching drafts, and showing and editing components in your app. Listings sort strings by code point, not by language, so Danish titles starting with Æ, Ø or Å sort in code point order (Å before Æ); sort by a number field when order matters. There is one webhook endpoint per installation, with no per-event filtering or manual redelivery; a delivery that exhausts its retries stays failed in the log, so rebuild by hand if one shows there. Published content is not private. The existing `/api/content` endpoint and built-in public site remain unauthenticated. Headless API keys control the integration endpoints, not confidentiality of published pages.
+The headless API does not provide embedded external renderers or a full SDK; the kit covers fetching drafts, and showing and editing components in your app. Listings sort strings by code point, not by language, so Danish titles starting with Æ, Ø or Å sort in code point order (Å before Æ); sort by a number field when order matters. There is one webhook endpoint per installation, with no per-event filtering or manual redelivery; a delivery that exhausts its retries stays failed in the log, so rebuild by hand if one shows there. Published content is not private. Without `BADDIE_PREVIEW_URL`, `/api/content` and the built-in site show it to anyone. Headless API keys control the integration endpoints, not confidentiality of published pages.
 
 Headless consumers receive [route aliases](editing.md#route-aliases) in published Page JSON and must implement redirects on their own frontend host.

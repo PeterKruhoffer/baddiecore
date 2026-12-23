@@ -385,7 +385,7 @@ export function AdminApp() {
               <b>{data()?.access.id.slice(0, 1).toUpperCase()}</b>
               {data()?.access.role === "admin" ? "Administrator" : data()?.access.role}
             </span>
-            <a {...stylex.attrs(styles.footLink)} href="/" target="_blank">
+            <a {...stylex.attrs(styles.footLink)} href={data()?.site_url ?? "/"} target="_blank">
               <Icon name="globe" />
               View site ↗
             </a>

@@ -108,7 +108,7 @@ Alias edits stay private until publication. Moving and republishing a page updat
 
 Open Search and sharing in the page editor to set the SEO title, meta description and social image. The social image comes from the media library, and its alt text becomes the preview's image description. An empty SEO title uses the page title. Like content, these fields go live only when the page is published, and they go through review.
 
-The server writes them into the page's HTML head, with a canonical link to the published path, so search engines and link previews see them without running scripts. Pages that are not published answer with a real 404. `/sitemap.xml` lists every published page and `/robots.txt` points to it. Set `BADDIE_ORIGIN` so these absolute links use your public domain.
+The server writes them into the page's HTML head, with a canonical link to the published path, so search engines and link previews see them without running scripts. Pages that are not published answer with a real 404. `/sitemap.xml` lists every published page and `/robots.txt` points to it. Set `BADDIE_ORIGIN` so these absolute links use your public domain. All of this is for the built-in site; [your own app](headless.md#keep-pages-off-the-cmss-own-address) writes its own head and sitemap.
 
 ## Membership and review
 

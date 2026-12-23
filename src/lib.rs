@@ -261,6 +261,8 @@ pub struct Bootstrap {
     pub media: Vec<media::LibraryItem>,
     /// Whether `BADDIE_PREVIEW_URL` is set, so the editor frames the app as its canvas.
     pub app_preview: bool,
+    /// Where readers see published pages: the consuming app, or `/` for the built-in site.
+    pub site_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -398,6 +400,12 @@ impl AppState {
         })
     }
 
+    /// Whether this server shows published pages itself. An installation whose pages
+    /// belong to another app must not put a second copy of them online.
+    fn has_built_in_site(&self) -> bool {
+        !self.headless.has_preview_url()
+    }
+
     /// Serves `/mcp` and the sign-in routes agents use. Off by default.
     pub fn with_mcp(mut self, enabled: bool) -> Self {
         self.mcp = enabled;
@@ -527,15 +535,21 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
     } else {
         Router::new()
     };
+    let built_in_site = if state.has_built_in_site() {
+        Router::new()
+            .route("/sitemap.xml", get(seo::sitemap))
+            .route(
+                "/api/content",
+                get(content).layer(middleware::from_fn_with_state(state.clone(), cache::serve)),
+            )
+    } else {
+        Router::new()
+    };
     Router::new()
         .merge(mcp)
+        .merge(built_in_site)
         .route("/health", get(health))
-        .route("/sitemap.xml", get(seo::sitemap))
         .route("/robots.txt", get(seo::robots))
-        .route(
-            "/api/content",
-            get(content).layer(middleware::from_fn_with_state(state.clone(), cache::serve)),
-        )
         .route("/media/{id}", get(media::serve))
         .route("/media/{id}/{filename}", get(media::serve_named))
         .nest("/api/headless", headless::routes(state.clone()))
@@ -628,7 +642,10 @@ async fn send_in_full(mut request: Request, next: Next) -> Response {
 
 async fn redirect_alias(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let path = request.uri().path().to_owned();
-    if matches!(*request.method(), Method::GET | Method::HEAD) && SitePath::parse(&path).is_some() {
+    if state.has_built_in_site()
+        && matches!(*request.method(), Method::GET | Method::HEAD)
+        && SitePath::parse(&path).is_some()
+    {
         let target = state
             .db
             .read(move |db| {
@@ -690,6 +707,7 @@ async fn bootstrap(
     Extension(editor): Extension<auth::Editor>,
 ) -> Result<Json<Bootstrap>> {
     let app_preview = state.headless.has_preview_url();
+    let site_url = state.headless.app_origin().unwrap_or_else(|| "/".into());
     state
         .read_as(editor, move |db, access| {
             let mut data = load_data(db, true)?;
@@ -755,6 +773,7 @@ async fn bootstrap(
                 expiries,
                 media: media::list(db)?,
                 app_preview,
+                site_url,
             }))
         })
         .await

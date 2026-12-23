@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use axum::{
     extract::{Request, State},
     http::{HeaderMap, StatusCode, header},
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Redirect, Response},
 };
 use mysql::prelude::Queryable;
 use serde::{Deserialize, Serialize};
@@ -70,7 +70,8 @@ impl AppState {
 }
 
 /// The SPA fallback. `/admin` gets the shell unchanged. A published path gets
-/// the shell with the page's head; any other path gets it with status 404.
+/// the shell with the page's head; any other path gets it with status 404. Without
+/// the built-in site no path is published here, and `/` leads to the editor.
 pub(crate) async fn shell(
     State((state, index)): State<(AppState, PathBuf)>,
     request: Request,
@@ -94,7 +95,11 @@ pub(crate) async fn shell(
         );
         return Ok(response);
     }
-    let content = match SitePath::parse(path) {
+    let built_in_site = state.has_built_in_site();
+    if path == "/" && !built_in_site {
+        return Ok(Redirect::temporary("/admin").into_response());
+    }
+    let content = match SitePath::parse(path).filter(|_| built_in_site) {
         Some(slug) => {
             state
                 .db
@@ -256,7 +261,9 @@ pub(crate) async fn sitemap(State(state): State<AppState>, headers: HeaderMap) -
 /// stays allowed: crawlers that run the page's script fetch its content there.
 pub(crate) async fn robots(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let mut body = String::from("User-agent: *\nDisallow: /admin\n");
-    if let Some(origin) = state.origin.site_origin(&headers) {
+    if state.has_built_in_site()
+        && let Some(origin) = state.origin.site_origin(&headers)
+    {
         body.push_str(&format!("\nSitemap: {origin}/sitemap.xml\n"));
     }
     ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], body).into_response()

@@ -95,6 +95,12 @@ impl ApiKeys {
         self.preview_url.is_some()
     }
 
+    /// The origin of the consuming app, which holds its preview route.
+    pub(crate) fn app_origin(&self) -> Option<String> {
+        let url = self.preview_url.as_ref()?;
+        Some(url.origin().ascii_serialization())
+    }
+
     /// HMAC-SHA256 of the page ID, expiry and which items the token shows, keyed by
     /// the content key's digest, so rotating the content key revokes every preview token.
     fn preview_mac(&self, page_id: &str, expires_at: i64, view: View) -> Option<Hmac<Sha256>> {

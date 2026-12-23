@@ -1715,8 +1715,12 @@ test("preview saves pending edits, then links to the app's preview route", async
 test("editors change the app's own page by working on it, and each change saves itself", async ({
   page,
 }) => {
-  const data = { ...bootstrap(), app_preview: true };
+  const data = { ...bootstrap(), app_preview: true, site_url: "https://app.example" };
   const state = await openWorkspace(page, data);
+  await expect(page.getByRole("link", { name: "View site" })).toHaveAttribute(
+    "href",
+    "https://app.example",
+  );
   let tokens = 0;
   await page.route("**/api/admin/pages/home/preview?edit=true", (route) =>
     route.fulfill({

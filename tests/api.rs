@@ -6354,6 +6354,46 @@ async fn public_pages_get_seo_head_real_404s_sitemap_and_robots() {
 }
 
 #[tokio::test]
+async fn pages_of_your_own_app_are_not_also_published_on_the_cms() {
+    let keys = baddiecore::headless::ApiKeys::new(Some(CONTENT_KEY.into()), None)
+        .unwrap()
+        .with_preview_url(Some("https://app.example/cms-preview".into()))
+        .unwrap();
+    let app = setup_with(|state| state.with_headless_keys(keys)).await;
+    std::fs::write(
+        app._dir.path().join("index.html"),
+        "<html lang=\"en\"><head><title>Baddiecore</title></head></html>",
+    )
+    .unwrap();
+    assert_eq!(bootstrap(&app).await.site_url, "https://app.example");
+    let mut page = create_test_page(&app, "/about").await;
+    page.aliases = vec![path("/om")];
+    let url = format!("/api/admin/pages/{}", page.id);
+    page = read(call(&app.app, "PUT", &url, Some(&app.cookie), Some(&page)).await).await;
+    let revision = json!({"revision": page.revision});
+    admin_call(&app, "POST", &format!("{url}/publish"), Some(revision)).await;
+
+    for uri in ["/about", "/om", "/api/content?slug=/about", "/sitemap.xml"] {
+        let response = call(&app.app, "GET", uri, None, None::<&Value>).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
+    }
+    let robots = body_bytes(call(&app.app, "GET", "/robots.txt", None, None::<&Value>).await).await;
+    assert_eq!(robots, b"User-agent: *\nDisallow: /admin\n");
+    let root = call(&app.app, "GET", "/", None, None::<&Value>).await;
+    assert_eq!(root.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(root.headers()[header::LOCATION], "/admin");
+
+    // The app still reads the page with its key.
+    let request = Request::builder()
+        .uri("/api/headless/content?slug=/about")
+        .header(header::AUTHORIZATION, format!("Bearer {CONTENT_KEY}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = app.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn site_language_is_configurable() {
     let db = TestDatabase::new();
     let dir = tempfile::tempdir().unwrap();
@@ -7118,7 +7158,7 @@ async fn preview_tokens_let_the_app_read_one_current_draft() {
     assert_eq!(preview.page.title, "Second draft");
 
     // Preview is the Content publication will serve: SEO, group values, and
-    // page links resolved from current publications like `/api/content`.
+    // page links resolved from current publications like `/api/headless/content`.
     let about = create_test_page(&app, "/about").await;
     admin_call(
         &app,
@@ -7150,8 +7190,8 @@ async fn preview_tokens_let_the_app_read_one_current_draft() {
         Some(json!({"revision": saved.revision})),
     )
     .await;
-    let mut live: Value =
-        read(call(&app.app, "GET", "/api/content?slug=/", None, None::<&Value>).await).await;
+    let live = "/api/headless/content?slug=/";
+    let mut live: Value = read(key_call(&app.app, "GET", live, CONTENT_KEY, None).await).await;
     assert_eq!(live["page"]["published_revision"], saved.revision);
     live["page"]["published_revision"] = Value::Null;
     assert_eq!(preview, live);

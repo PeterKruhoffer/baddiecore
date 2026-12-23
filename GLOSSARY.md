@@ -7,7 +7,7 @@ Use the first column in the admin, the docs and conversation.
 | Say | It means |
 | --- | --- |
 | Admin | The CMS at `/admin`, where editors work |
-| Built-in site | The public pages Baddiecore renders itself |
+| Built-in site | The public pages Baddiecore renders itself, when no frontend of your own is connected |
 | Your frontend | A customer's own Next.js, TanStack Start or Astro app that reads content from the API |
 
 "Frontend" or "the app" alone can mean any of the three. Ask which one, unless the request makes it clear.
