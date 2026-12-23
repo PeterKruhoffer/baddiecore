@@ -1,6 +1,6 @@
 import { createSignal, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
-import type { Item, ItemReview, Page, Review, Role } from "../types";
+import type { Expiry, Item, ItemReview, Page, Review, Role } from "../types";
 import { api } from "../lib/api";
 import { formatTime } from "../lib/time";
 import { common } from "../common.stylex";
@@ -27,6 +27,7 @@ export const submitted = (review: AnyReview) =>
         revision: review.content.page.revision,
       };
 const publishAt = (review: AnyReview) => (isItem(review) ? null : review.publish_at);
+const unpublishAt = (review: AnyReview) => (isItem(review) ? null : review.unpublish_at);
 
 const styles = stylex.create({
   header: {
@@ -75,6 +76,7 @@ export function ReviewOverview(p: {
   /** Resolves page fields in previews, since reviews are not published yet. */
   pages: Page[];
   items: Item[];
+  expiries: Expiry[];
   role: Role;
   onRefresh: () => Promise<void>;
   onOpen: (id: string) => void;
@@ -92,6 +94,17 @@ export function ReviewOverview(p: {
   ] as const;
   const visible = () => p.reviews.filter((r) => filter() === "all" || r.status === filter());
   const scheduled = (review: AnyReview) => (publishAt(review) ?? 0) > Date.now() / 1000;
+  /** What approving does to the page's expiry. */
+  const expiryNote = (review: AnyReview) => {
+    if (isItem(review)) return "";
+    const now = p.expiries.find((e) => e.page_id === review.id)?.unpublish_at;
+    const next = review.unpublish_at;
+    if (next)
+      return ` The page then expires ${formatTime(next)}${now && now !== next ? ` instead of ${formatTime(now)}` : ""}.`;
+    // An expiry before the publication is only about the version live until then.
+    if (now && now > (review.publish_at ?? 0)) return ` It still expires ${formatTime(now)}.`;
+    return "";
+  };
   const current = () => visible().find((r) => r.submission_id === selected()) ?? visible()[0];
   async function decide(review: AnyReview, approve: boolean, feedback: string) {
     setBusy(true);
@@ -244,6 +257,9 @@ export function ReviewOverview(p: {
                 <Show when={publishAt(review)}>
                   {(at) => <p>Requested publish time: {formatTime(at())}</p>}
                 </Show>
+                <Show when={unpublishAt(review)}>
+                  {(at) => <p>Requested expiry: {formatTime(at())}</p>}
+                </Show>
                 <p {...stylex.attrs(styles.meta)}>
                   Submitted by {review.submitted_by}
                   {review.reviewed_by ? ` · Reviewed by ${review.reviewed_by}` : ""}
@@ -288,6 +304,7 @@ export function ReviewOverview(p: {
                         {scheduled(review)
                           ? `Approving schedules this submitted revision to publish ${formatTime(publishAt(review)!)}.`
                           : "Approving publishes this submitted revision immediately."}
+                        {expiryNote(review)}
                       </p>
                       <form
                         onSubmit={(e) => {

@@ -228,7 +228,7 @@ See [rich-text configuration](editing.md#configure-rich-text) for the document f
 
 ## Refresh your app when content changes
 
-Set `BADDIE_WEBHOOK_URL` to an endpoint in your app and `BADDIE_WEBHOOK_SECRET` to a random value of at least 32 characters, such as `openssl rand -hex 32`, on the CMS, and give the same secret to your app. Set both or neither. The CMS then POSTs JSON whenever a page's live content changes: on publish, approval, scheduled publication, unpublishing a page or a component, and deleting a published page. It also does so when a shared item is published, unpublished or deleted while live.
+Set `BADDIE_WEBHOOK_URL` to an endpoint in your app and `BADDIE_WEBHOOK_SECRET` to a random value of at least 32 characters, such as `openssl rand -hex 32`, on the CMS, and give the same secret to your app. Set both or neither. The CMS then POSTs JSON whenever a page's live content changes: on publish, approval, scheduled publication, unpublishing a page or a component, a page reaching its [expiry](editing.md#expiry), and deleting a published page. It also does so when a shared item is published, unpublished or deleted while live.
 
 ```json
 {

@@ -408,6 +408,10 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE snapshots DROP COLUMN summary, ADD COLUMN summary JSON AS (JSON_REMOVE(data, '$.page.components', '$.template.regions', '$.component_types')) STORED",
     // 30: export folders from before that rename use format 1, which pull and push now reject.
     "DELETE FROM sync_base",
+    // 31-32: when a page unpublishes by itself (Unix seconds). It belongs to the live version, so
+    // it goes when that does. On a scheduled version, NULL keeps the expiry of the version before it.
+    "ALTER TABLE snapshots ADD COLUMN unpublish_at BIGINT NULL, ADD COLUMN expiry_set_by VARCHAR(255) COLLATE utf8mb4_bin NULL, ADD INDEX(unpublish_at)",
+    "ALTER TABLE scheduled_publications ADD COLUMN unpublish_at BIGINT NULL",
 ];
 
 /// Migration 28. Renames the keys by their place in the document, because editors may

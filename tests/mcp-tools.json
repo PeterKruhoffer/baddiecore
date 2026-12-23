@@ -482,6 +482,10 @@
           "revision": {
             "description": "The page revision you read. The call fails if someone saved since.",
             "type": "integer"
+          },
+          "unpublish_at": {
+            "description": "When the live page should go offline by itself, its expiry, with a time zone. It applies once a reviewer approves. Omit to keep the expiry the page has, if any.",
+            "type": "string"
           }
         },
         "required": [

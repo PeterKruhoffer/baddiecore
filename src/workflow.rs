@@ -16,7 +16,7 @@ use crate::{
     definitions::Definitions,
     history::{self, Event, Via},
     media,
-    pages::publish,
+    pages::{Release, publish},
     path_id, schedule, uses,
 };
 
@@ -317,6 +317,10 @@ pub struct Review {
     /// submission for this time, or publishes at once when it has passed.
     #[serde(default)]
     pub publish_at: Option<i64>,
+    /// Requested expiry in Unix seconds. None keeps the expiry the live page has
+    /// when the submission goes live.
+    #[serde(default)]
+    pub unpublish_at: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -324,6 +328,8 @@ pub(super) struct Submission {
     revision: i64,
     #[serde(default)]
     publish_at: Option<i64>,
+    #[serde(default)]
+    unpublish_at: Option<i64>,
 }
 
 pub(super) fn current_content(db: &mut impl Queryable, mut page: Page) -> Result<Content> {
@@ -363,8 +369,9 @@ pub(super) async fn submit(
                 return Err(ApiError::conflict("stale revision"));
             }
             if let Some(publish_at) = input.publish_at {
-                schedule::validate_time(publish_at)?;
+                schedule::validate_time("publish time", publish_at)?;
             }
+            schedule::validate_expiry(input.unpublish_at, input.publish_at)?;
             let review = Review {
                 id: page.id.clone(),
                 submission_id: Uuid::new_v4().to_string(),
@@ -374,6 +381,7 @@ pub(super) async fn submit(
                 feedback: String::new(),
                 reviewed_by: None,
                 publish_at: input.publish_at,
+                unpublish_at: input.unpublish_at,
             };
             db.exec_drop(
                 "INSERT INTO reviews(id,data) VALUES(?,?) ON DUPLICATE KEY UPDATE data=VALUES(data)",
@@ -383,6 +391,7 @@ pub(super) async fn submit(
             uses::replace_content(db, uses::State::Review, &review.content)?;
             let mut entry = history::Entry::new(&review.content, Event::Submitted, &review.submitted_by);
             entry.publish_at = review.publish_at;
+            entry.unpublish_at = review.unpublish_at;
             history::record(db, &entry, None)?;
             Ok(Json(review))
         })
@@ -447,7 +456,13 @@ pub(super) async fn decide(
                     "feedback is required when requesting changes",
                 ));
             }
-            let scheduled_at = review.publish_at.filter(|&at| at > schedule::now());
+            let now = schedule::now();
+            if input.approve && review.unpublish_at.is_some_and(|at| at <= now) {
+                return Err(ApiError::conflict(
+                    "the requested expiry has passed; request changes so the page can be submitted with a new one",
+                ));
+            }
+            let scheduled_at = review.publish_at.filter(|&at| at > now);
             // Record the decision before the publication it causes.
             let mut entry = history::Entry::new(
                 &review.content,
@@ -460,14 +475,25 @@ pub(super) async fn decide(
             );
             entry.feedback = input.feedback.clone();
             entry.publish_at = scheduled_at.filter(|_| input.approve);
+            entry.unpublish_at = review.unpublish_at.filter(|_| input.approve);
             history::record(db, &entry, None)?;
             if input.approve {
                 match scheduled_at {
                     Some(at) => {
-                        schedule::store(db, &current, at, &access.id)?;
+                        schedule::store(db, &current, at, review.unpublish_at, &access.id)?;
                     }
                     None => {
-                        publish(db, &hooks, current, &access.id, Via::Review)?;
+                        publish(
+                            db,
+                            &hooks,
+                            current,
+                            Release {
+                                by: &access.id,
+                                via: Via::Review,
+                                at: now,
+                                unpublish_at: review.unpublish_at,
+                            },
+                        )?;
                     }
                 }
                 review.status = ReviewStatus::Approved;

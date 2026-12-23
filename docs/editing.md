@@ -9,7 +9,7 @@
 - Component types have typed fields and a renderer. Field types are text, textarea, URL, rich text, media, yes/no, number, date, select (choose from fixed options), page link, shared item, shared items, and group. A group repeats a set of fields, such as the question and answer of each FAQ entry; editors add, reorder and remove entries. Groups cannot contain groups. A page link stores the page itself, not its path, so it follows the page when it moves; the live site links to the page's current published path and shows unpublished targets as plain text. A page cannot be deleted while another draft links to it. Hero, text, callout, and cards renderers ship with this version. Cards render one card per entry of the component's group, linking each card title when its page link is set. Cards definitions from before groups keep rendering one body line, or one top-level rich-text block, per card. External components use a content preview in the CMS and renderer code in your connected app.
 - The experience editor renders the page with the same renderer as the public site. Select a component to edit its fields, add allowed components, drag to reorder, or use the move buttons.
 - Save draft keeps edits private. Administrators can publish directly. Editors submit new or existing pages for review; reviewers approve and publish or request changes with feedback. Publication snapshots the page, template, and component types together. Later draft or schema edits do not alter that snapshot.
-- To publish later, choose **At a specific date and time** in the Publish or Submit for review dialog. See [scheduled publishing](#scheduled-publishing).
+- To publish later, choose **At a specific date and time** in the Publish or Submit for review dialog. See [scheduled publishing](#scheduled-publishing). To take the page offline by itself later, give it an [expiry](#expiry).
 - Concurrent page saves return a conflict instead of overwriting another revision. Template and component type changes that would invalidate existing drafts are rejected.
 
 The sidebar keeps the page tree under Site available while editing. Administrators also see templates, component types and item types under System. Search finds accessible saved pages by title or path, individual components by type name or field text, shared items by name or field text, and administrator-only definitions by name or description. Multiple search words must all match the same result. A component result opens that page with its properties selected; navigation asks before discarding unsaved edits. Search does not include unsaved changes or older published snapshots.
@@ -21,7 +21,7 @@ Use **Shared content** for anything several pages show: a teacher, a location, a
 An administrator first creates an item type under System → Item types and gives it fields. To use the items on pages, add a **Shared item** or **Shared items** field to a template or component type and tick the types it accepts. Editors then choose existing items in that field, or create new ones there.
 
 - **Drafts.** Every member can edit any item, whatever their page grants, because items have no path. Saving changes nothing on the site.
-- **Publishing.** Administrators publish directly; everyone else submits for review. The dialog first lists the live pages that will change. They all change at once, without being published again. Items are published now, not on a schedule.
+- **Publishing.** Administrators publish directly; everyone else submits for review. The dialog first lists the live pages that will change. They all change at once, without being published again. Items are published now, not on a schedule, and have no expiry.
 - **Items that are not live.** A page can use an item before it is live. Readers don't see the item until it is published. The page's Publish dialog names such items.
 - **Unpublishing.** Reviewers and administrators can take an item off every page at once. The pages stay live and keep the reference, so publishing the item brings it back.
 - **Deleting.** An item cannot be deleted while a page or another item uses it, in a draft, a pending review, a schedule or live. The message names where.
@@ -104,13 +104,29 @@ Editors choose a time in **Submit for review**. Reviewers see the requested time
 
 Scheduled pages show their time in the page tree and at the top of the editor. Administrators and reviewers can cancel a schedule there. Publishing a page now replaces its schedule, and each page has at most one. The server checks for due pages every 15 seconds, so publication can be up to 15 seconds late, or later if the server was stopped at the time; it then catches up on start. If publication fails, for example because another page was published at the same path, or another page's draft took one of its paths or aliases meanwhile, the editor shows the reason and the schedule waits until you dismiss it or schedule again.
 
+## Expiry
+
+Give a page an expiry when it should go offline by itself, such as a campaign or a job post. Choose the time under **When should it expire?** in the Publish or Submit for review dialog. For a page that is already live, choose **Unpublish**, then **At a specific date and time**. Times work as for [scheduled publishing](#scheduled-publishing): they use your browser's time zone, colleagues elsewhere see the same moment in theirs, and the page can stay up to 15 seconds longer.
+
+The expiry shows at the top of the page editor, in the page tree and under **Upcoming** in the work queue. Anyone who can unpublish the page can also set its expiry or bring it forward. Only administrators and reviewers can postpone or remove it, because that keeps content online longer than was approved. Editors can ask for a later time through **Submit for review**.
+
+At that time the page goes offline as if someone had chosen Unpublish: aliases stop working, the draft and child pages stay, and your app gets the same webhook. What happens to the expiry until then:
+
+- **Editing, moving or restoring** changes only the draft, so the live page keeps its expiry.
+- **Publishing again** keeps it, unless you choose another time. So a small correction never makes a campaign page permanent.
+- **Unpublishing by hand** removes it. Publish the page again and it has no expiry.
+- **A scheduled publication** has its own time. If the live version expires first, the page is offline until the scheduled version goes live, and that version starts without the old expiry.
+- **A stopped server** catches up when it starts. A page whose expiry passed meanwhile goes offline, and a scheduled version whose publish time and expiry both passed is never shown.
+
+If a submission asks for an expiry that passes before anyone approves it, it can no longer be approved. Request changes, so it can be submitted with a new time.
+
 ## History and restore
 
-Open **History** at the bottom of the page editor's left column to see what happened to the page, newest first: every publication, whether published directly, on schedule or on approval, and every submission, approval and request for changes, each with the member and time. Requests for changes show their feedback.
+Open **History** at the bottom of the page editor's left column to see what happened to the page, newest first: every publication, whether published directly, on schedule or on approval, every submission, approval and request for changes, every time the page went offline, and every change to its expiry, each with the member and time. A page that expired shows the member who set the expiry. Requests for changes show their feedback.
 
 Choose **View** on a publication to preview exactly what went live, with the template and component types of that time. Links to other pages point where those pages are published today, as on the live site. **Restore into draft** copies that version's title, template, components and search details (SEO title, description and image) into the editor. The page path and aliases stay as they are. Nothing changes until you save: then publish, schedule or submit for review as usual, under your normal permissions. Saving checks the restored components against today's definitions, so a version that used a since-removed component type, field or image must be adjusted first. History does not keep images from being deleted. Components that were hidden at the time were not published, so they are not part of the version.
 
-The history keeps every entry for as long as the page exists; deleting a page deletes its history. Unpublishing and hiding a component are not recorded. Members see entries only for paths they can access, so an editor whose page moved into their grants does not see publications from paths outside them.
+The history keeps every entry for as long as the page exists; deleting a page deletes its history. Hiding a component is not recorded. Members see entries only for paths they can access, so an editor whose page moved into their grants does not see publications from paths outside them.
 
 ## Preview in your app
 
@@ -118,7 +134,7 @@ If your site is rendered by a separate app, choose **Preview in app** in the pag
 
 ## Unpublishing
 
-Any member who can edit a page can take it offline. Choose **Unpublish** in the page editor and confirm. The page and its aliases stop working at once, and any scheduled publication is cancelled. The draft stays, including unsaved edits, so you can publish it again later. Child pages stay published.
+Any member who can edit a page can take it offline. Choose **Unpublish** in the page editor and confirm. The page and its aliases stop working at once, and any scheduled publication is cancelled. To do it later, choose a time in the same dialog; see [Expiry](#expiry). The draft stays, including unsaved edits, so you can publish it again later. Child pages stay published.
 
 To take one component off the live page, save the draft, then choose **Unpublish component** on it. The component disappears from the live site at once and is marked **Hidden** in the editor, where it stays editable and shows dimmed in the preview. Hidden components are left out of every later publication and review. To bring a component back, choose **Show on live site**, save, then publish or submit for review.
 

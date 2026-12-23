@@ -11,6 +11,7 @@ import type {
   Media,
   Page,
   Schedule,
+  Expiry,
   Template,
 } from "../types";
 import { Icon } from "./Icon";
@@ -514,6 +515,7 @@ export function AdminApp() {
                           reviews={[...d().reviews, ...d().item_reviews]}
                           pages={d().pages}
                           items={d().items}
+                          expiries={d().expiries}
                           role={d().access.role}
                           onRefresh={refresh}
                           onOpen={choose}
@@ -567,6 +569,7 @@ export function AdminApp() {
                               pages={d().pages}
                               previouslyPublished={d().previously_published}
                               schedules={d().schedules}
+                              expiries={d().expiries}
                               templates={d().templates}
                               media={d().media}
                               shared={shared}
@@ -602,8 +605,15 @@ export function AdminApp() {
                                   review={d().reviews.find((r) => r.id === pageId())}
                                   schedule={d().schedules.find((s) => s.page_id === pageId())}
                                   canCancelSchedule={d().access.role !== "editor"}
-                                  onSchedule={async (value, publishAt) => {
-                                    await api.schedule(value, publishAt);
+                                  expiry={d().expiries.find((e) => e.page_id === pageId())}
+                                  onChangeExpiry={async (value, unpublishAt) => {
+                                    await (unpublishAt === undefined
+                                      ? api.removeExpiry(value.id)
+                                      : api.setExpiry(value.id, unpublishAt));
+                                    await refresh();
+                                  }}
+                                  onSchedule={async (value, publishAt, unpublishAt) => {
+                                    await api.schedule(value, publishAt, unpublishAt);
                                     await refresh();
                                     return value;
                                   }}
@@ -611,8 +621,8 @@ export function AdminApp() {
                                     await api.cancelSchedule(value.id);
                                     await refresh();
                                   }}
-                                  onSubmit={async (value, publishAt) => {
-                                    await api.submit(value, publishAt);
+                                  onSubmit={async (value, publishAt, unpublishAt) => {
+                                    await api.submit(value, publishAt, unpublishAt);
                                     await refresh();
                                     return value;
                                   }}
@@ -655,8 +665,8 @@ export function AdminApp() {
                                     }));
                                     return saved;
                                   }}
-                                  onPublish={async (value) => {
-                                    const result = await api.publish(value);
+                                  onPublish={async (value, unpublishAt) => {
+                                    const result = await api.publish(value, unpublishAt);
                                     await refresh();
                                     return result;
                                   }}
@@ -699,6 +709,7 @@ function PageHome(p: {
   onWebhooks: () => void;
   pages: Page[];
   schedules: Schedule[];
+  expiries: Expiry[];
   templates: Template[];
   media: Media[];
   shared: SharedContent;
@@ -791,6 +802,7 @@ function PageHome(p: {
                   level={0}
                   isAdmin={p.isAdmin}
                   schedules={p.schedules}
+                  expiries={p.expiries}
                   expanded={expanded()}
                   onToggle={(path) => {
                     const next = new Set(expanded());
@@ -941,6 +953,7 @@ function PageTreeRows(p: {
   level: number;
   isAdmin: boolean;
   schedules: Schedule[];
+  expiries: Expiry[];
   expanded: Set<string>;
   onToggle: (path: string) => void;
   onChoose: (id: string) => void;
@@ -1015,6 +1028,13 @@ function PageTreeRows(p: {
                     {schedule().error
                       ? "Schedule failed"
                       : `Scheduled ${formatTime(schedule().publish_at)}`}
+                  </span>
+                )}
+              </Show>
+              <Show when={p.expiries.find((e) => e.page_id === page().id)}>
+                {(expiry) => (
+                  <span {...stylex.attrs(styles.pill, styles.scheduled)} data-status="scheduled">
+                    Expires {formatTime(expiry().unpublish_at)}
                   </span>
                 )}
               </Show>

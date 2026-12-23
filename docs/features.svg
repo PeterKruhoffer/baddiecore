@@ -34,7 +34,7 @@
 <circle cx="338" cy="248" r="2.5" fill="#1a7f37"/>
 <text x="350" y="252" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Admins publish directly</text>
 <circle cx="338" cy="278" r="2.5" fill="#1a7f37"/>
-<text x="350" y="282" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Scheduled publishing</text>
+<text x="350" y="282" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Scheduled publishing and expiry</text>
 <circle cx="338" cy="308" r="2.5" fill="#1a7f37"/>
 <text x="350" y="312" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Unpublish a page or one component</text>
 <circle cx="338" cy="338" r="2.5" fill="#1a7f37"/>

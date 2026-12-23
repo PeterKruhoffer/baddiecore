@@ -21,9 +21,13 @@ pub enum Event {
     Submitted,
     Approved,
     ChangesRequested,
+    /// The page went offline, by hand or at its expiry.
+    Unpublished,
+    /// Someone set, moved or removed the live page's expiry.
+    ExpiryChanged,
 }
 
-/// How a publication went live.
+/// How a publication went live, or how a page went offline.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Via {
@@ -39,18 +43,22 @@ pub struct Entry {
     pub id: i64,
     pub page_id: PageId,
     pub event: Event,
-    /// The page revision published, submitted or decided on.
+    /// The page revision published, submitted, decided on or live at the time.
     pub revision: i64,
     pub title: String,
     pub slug: SitePath,
     pub by: String,
     /// Unix seconds.
     pub at: i64,
-    /// Set on publications only.
+    /// Set on publications, and to `Schedule` when a page unpublished at its expiry.
     pub via: Option<Via>,
     pub feedback: String,
     /// The requested publication time of a submission, or the scheduled time of an approval.
     pub publish_at: Option<i64>,
+    /// The expiry requested, approved, published with or changed to. None on an
+    /// `ExpiryChanged` entry means it was removed.
+    #[serde(default)]
+    pub unpublish_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,6 +81,7 @@ impl Entry {
             via: None,
             feedback: String::new(),
             publish_at: None,
+            unpublish_at: None,
         }
     }
 }

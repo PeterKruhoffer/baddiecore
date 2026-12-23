@@ -20,6 +20,7 @@ import type {
   PreviewLink,
   Review,
   Schedule,
+  Expiry,
   Template,
   Version,
   WebhookLog,
@@ -117,10 +118,10 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(value),
     }),
-  submit: (page: Page, publish_at?: number) =>
+  submit: (page: Page, publish_at?: number, unpublish_at?: number) =>
     request<Review>(`/api/admin/pages/${encodeURIComponent(page.id)}/submit`, {
       method: "POST",
-      body: JSON.stringify({ revision: page.revision, publish_at }),
+      body: JSON.stringify({ revision: page.revision, publish_at, unpublish_at }),
     }),
   review: (review: Review, approve: boolean, feedback: string) =>
     request<Review>(`/api/admin/reviews/${encodeURIComponent(review.id)}`, {
@@ -147,10 +148,10 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(page),
     }),
-  publish: (page: Page) =>
+  publish: (page: Page, unpublish_at?: number) =>
     request<Page>(`/api/admin/pages/${page.id}/publish`, {
       method: "POST",
-      body: JSON.stringify({ revision: page.revision }),
+      body: JSON.stringify({ revision: page.revision, unpublish_at }),
     }),
   unpublish: (id: string) =>
     request<Page>(`/api/admin/pages/${encodeURIComponent(id)}/unpublish`, { method: "POST" }),
@@ -224,13 +225,20 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ ...query, approve: true, write }),
     }),
-  schedule: (page: Page, publish_at: number) =>
+  schedule: (page: Page, publish_at: number, unpublish_at?: number) =>
     request<Schedule>(`/api/admin/pages/${encodeURIComponent(page.id)}/schedule`, {
       method: "PUT",
-      body: JSON.stringify({ revision: page.revision, publish_at }),
+      body: JSON.stringify({ revision: page.revision, publish_at, unpublish_at }),
     }),
   cancelSchedule: (id: string) =>
     request<void>(`/api/admin/pages/${encodeURIComponent(id)}/schedule`, { method: "DELETE" }),
+  setExpiry: (id: string, unpublish_at: number) =>
+    request<Expiry>(`/api/admin/pages/${encodeURIComponent(id)}/expiry`, {
+      method: "PUT",
+      body: JSON.stringify({ unpublish_at }),
+    }),
+  removeExpiry: (id: string) =>
+    request<void>(`/api/admin/pages/${encodeURIComponent(id)}/expiry`, { method: "DELETE" }),
   deletePage: (id: string) => request<void>(`/api/admin/pages/${id}`, { method: "DELETE" }),
   createTemplate: (value: Omit<Template, "id">) =>
     request<Template>("/api/admin/templates", {

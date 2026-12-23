@@ -22,6 +22,9 @@ function Cover(p: { page?: Page }) {
   );
 }
 
+const clock = (seconds: number) =>
+  new Date(seconds * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+
 export function WorkQueue(p: {
   data: Bootstrap;
   onChoose: (id: string) => void;
@@ -40,7 +43,21 @@ export function WorkQueue(p: {
   const pageReviews = createMemo(() => p.data.reviews.filter((r) => r.status === "submitted"));
   const itemReviews = createMemo(() => p.data.item_reviews.filter((r) => r.status === "submitted"));
   const waiting = createMemo((): AnyReview[] => [...pageReviews(), ...itemReviews()]);
-  const scheduled = () => [...p.data.schedules].sort((a, b) => a.publish_at - b.publish_at);
+  const upcoming = () =>
+    [
+      ...p.data.schedules.map((s) => ({
+        page_id: s.page_id,
+        at: s.publish_at,
+        expiry: false,
+        text: s.error || `Publishes ${clock(s.publish_at)} · Rev. ${s.revision}`,
+      })),
+      ...p.data.expiries.map((e) => ({
+        page_id: e.page_id,
+        at: e.unpublish_at,
+        expiry: true,
+        text: `Expires ${clock(e.unpublish_at)}`,
+      })),
+    ].sort((a, b) => a.at - b.at);
   const page = (id: string) => p.data.pages.find((item) => item.id === id);
   const drafts = createMemo(() => {
     const submitted = new Map(pageReviews().map((r) => [r.id, r.content.page.revision]));
@@ -72,14 +89,22 @@ export function WorkQueue(p: {
     { name: "Alerts", count: () => failures().length },
   ];
   const show = (name: string) => filter() === "All tasks" || filter() === name;
-  async function cancel(id: string) {
-    if (!confirm(`Cancel scheduled publication of ${page(id)?.title}?`)) return;
+  async function cancel(id: string, expiry: boolean) {
+    const title = page(id)?.title;
+    if (
+      !confirm(
+        expiry
+          ? `Remove the expiry of ${title}? The page then stays online.`
+          : `Cancel scheduled publication of ${title}?`,
+      )
+    )
+      return;
     setError("");
     try {
-      await api.cancelSchedule(id);
+      await (expiry ? api.removeExpiry(id) : api.cancelSchedule(id));
       await p.onRefresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not cancel publication");
+      setError(e instanceof Error ? e.message : "Could not change the schedule");
     }
   }
   return (
@@ -251,35 +276,33 @@ export function WorkQueue(p: {
           <section class="agenda">
             <h2>
               <Icon name="calendar" />
-              Upcoming publications <small>{timeZone}</small>
+              Upcoming <small>{timeZone}</small>
             </h2>
             <Show when={error()}>
               <p role="alert">{error()}</p>
             </Show>
-            <For each={scheduled()} fallback={<p>No upcoming publications.</p>}>
+            <For each={upcoming()} fallback={<p>No scheduled publications or expiries.</p>}>
               {(s) => {
-                const date = new Date(s.publish_at * 1000);
+                const date = new Date(s.at * 1000);
+                const cancelLabel = s.expiry ? "Remove expiry" : "Cancel publication";
                 return (
                   <div class="event">
-                    <button onClick={() => p.onChoose(s.page_id)} title={formatTime(s.publish_at)}>
+                    <button onClick={() => p.onChoose(s.page_id)} title={formatTime(s.at)}>
                       <time>
                         {date.toLocaleString(undefined, { month: "short" })}
                         <b>{date.getDate()}</b>
                       </time>
                       <span>
                         <strong>{page(s.page_id)?.title}</strong>
-                        <small>
-                          {s.error ||
-                            `${date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })} · Rev. ${s.revision}`}
-                        </small>
+                        <small>{s.text}</small>
                       </span>
                     </button>
                     <Show when={p.data.access.role !== "editor"}>
                       <button
                         class="cancel"
-                        title="Cancel publication"
-                        aria-label={`Cancel publication of ${page(s.page_id)?.title}`}
-                        onClick={() => void cancel(s.page_id)}
+                        title={cancelLabel}
+                        aria-label={`${cancelLabel} of ${page(s.page_id)?.title}`}
+                        onClick={() => void cancel(s.page_id, s.expiry)}
                       >
                         ×
                       </button>
@@ -330,6 +353,7 @@ export function WorkQueue(p: {
               reviews={[r()]}
               pages={p.data.pages}
               items={p.data.items}
+              expiries={p.data.expiries}
               role={p.data.access.role}
               onOpen={p.onChoose}
               onOpenItem={p.onChooseItem}

@@ -144,6 +144,7 @@ export function bootstrap(role: Role = "admin"): Bootstrap {
     definition_revisions: { "templates/landing": "landing-1", "component-types/hero": "hero-1" },
     access: { id: "test-user", role, paths: ["/"] },
     schedules: [],
+    expiries: [],
     media: [],
     app_preview: false,
     previously_published: ["home"],

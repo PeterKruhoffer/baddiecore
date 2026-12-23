@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
-import type { HistoryEntry, HistoryEvent, Page, Version } from "../types";
+import type { Expiry, HistoryEntry, HistoryEvent, Page, Version } from "../types";
 import { api } from "../lib/api";
 import { formatTime } from "../lib/time";
 import { ComponentRenderer, componentsInTemplateOrder } from "../components/Renderer";
@@ -35,6 +35,8 @@ const label: Record<HistoryEntry["event"], string> = {
   submitted: "Submitted for review",
   approved: "Approved",
   changes_requested: "Changes requested",
+  unpublished: "Unpublished",
+  expiry_changed: "Expiry changed",
 };
 const via: Record<NonNullable<HistoryEntry["via"]>, string> = {
   publish: "directly",
@@ -45,6 +47,7 @@ export const eventLabel = (entry: HistoryEvent) =>
   entry.via ? `${label[entry.event]} ${via[entry.via]}` : label[entry.event];
 type Props = {
   page: Page;
+  expiry?: Expiry;
   /** Puts an earlier version's content into the unsaved draft. */
   onRestore: (version: Version) => void;
 };
@@ -55,9 +58,12 @@ export function PageHistory(p: Props) {
   const [version, setVersion] = createSignal<Version>();
   const [error, setError] = createSignal("");
   let dialog!: HTMLDialogElement;
-  // Reload while open whenever the page is saved, published or reviewed.
+  // Reload while open whenever the page is saved, published, reviewed or given an expiry.
   createEffect(
-    () => (open() ? [p.page.id, p.page.revision, p.page.published_revision] : undefined),
+    () =>
+      open()
+        ? [p.page.id, p.page.revision, p.page.published_revision, p.expiry?.unpublish_at]
+        : undefined,
     (key) => {
       if (!key) return;
       setError("");
@@ -111,6 +117,13 @@ export function PageHistory(p: Props) {
                           {formatTime(at())}
                         </span>
                       )}
+                    </Show>
+                    <Show when={entry.unpublish_at || entry.event === "expiry_changed"}>
+                      <span {...stylex.attrs(styles.meta)}>
+                        {entry.unpublish_at
+                          ? `Expiry: ${formatTime(entry.unpublish_at)}`
+                          : "Expiry removed"}
+                      </span>
                     </Show>
                     <Show when={entry.feedback}>
                       <p {...stylex.attrs(styles.feedback)}>{entry.feedback}</p>

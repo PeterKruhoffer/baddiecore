@@ -307,7 +307,8 @@ const TOOLS: [Tool; 18] = [
             json!({
                 "page": {"type": "string", "description": PAGE_ARGUMENT},
                 "revision": {"type": "integer", "description": REVISION_ARGUMENT},
-                "publish_at": {"type": "string", "description": "When approval should put it live, with a time zone, such as 2026-12-31T09:00:00+01:00. Omit to go live on approval."}
+                "publish_at": {"type": "string", "description": "When approval should put it live, with a time zone, such as 2026-12-31T09:00:00+01:00. Omit to go live on approval."},
+                "unpublish_at": {"type": "string", "description": "When the live page should go offline by itself, its expiry, with a time zone. It applies once a reviewer approves. Omit to keep the expiry the page has, if any."}
             })
         },
         required: &["page", "revision"],
@@ -829,21 +830,28 @@ async fn run(state: &AppState, caller: &Caller, tool: &Tool, arguments: Value) -
         }
         "submit_for_review" => {
             let submission: Submission = input(arguments)?;
-            let publish_at = submission
-                .publish_at
-                .map(|time| {
-                    unix_time(&time).ok_or_else(|| {
-                        ApiError::bad(
-                            "publish_at must be a time with a zone, such as 2026-12-31T09:00:00+01:00",
-                        )
+            let time = |name: &str, value: Option<String>| {
+                value
+                    .map(|time| {
+                        unix_time(&time).ok_or_else(|| {
+                            ApiError::bad(format!(
+                                "{name} must be a time with a zone, such as 2026-12-31T09:00:00+01:00"
+                            ))
+                        })
                     })
-                })
-                .transpose()?;
+                    .transpose()
+            };
+            let publish_at = time("publish_at", submission.publish_at)?;
+            let unpublish_at = time("unpublish_at", submission.unpublish_at)?;
             let page = PageArgument {
                 page: submission.page,
             };
             let id = find_page(state, caller, page).await?;
-            let body = input(json!({"revision": submission.revision, "publish_at": publish_at}))?;
+            let body = input(json!({
+                "revision": submission.revision,
+                "publish_at": publish_at,
+                "unpublish_at": unpublish_at,
+            }))?;
             let review = workflow::submit(cms, member, Path(id.into()), Json(body))
                 .await?
                 .0;
@@ -932,6 +940,8 @@ struct Submission {
     revision: i64,
     #[serde(default)]
     publish_at: Option<String>,
+    #[serde(default)]
+    unpublish_at: Option<String>,
 }
 
 /// Resolves a path or ID. The caller checks access to the page itself.
@@ -963,6 +973,7 @@ fn review_summary(review: &workflow::Review) -> Value {
         "feedback": review.feedback,
         "reviewed_by": review.reviewed_by,
         "publish_at": review.publish_at,
+        "unpublish_at": review.unpublish_at,
     })
 }
 
@@ -1037,6 +1048,7 @@ fn get_site(data: Bootstrap) -> Result<Value> {
             };
             let review = data.reviews.iter().find(|review| review.id == page.id);
             let schedule = data.schedules.iter().find(|item| item.page_id == page.id);
+            let expiry = data.expiries.iter().find(|item| item.page_id == page.id);
             json!({
                 "id": page.id,
                 "title": page.title,
@@ -1046,6 +1058,7 @@ fn get_site(data: Bootstrap) -> Result<Value> {
                 "status": status,
                 "review": review.map(|review| &review.status),
                 "scheduled_for": schedule.map(|schedule| schedule.publish_at),
+                "unpublish_at": expiry.map(|expiry| expiry.unpublish_at),
             })
         })
         .collect();

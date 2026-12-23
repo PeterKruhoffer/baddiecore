@@ -17,7 +17,7 @@ use crate::{
     db::{Locked, constraint_error, db_error, json, load_all, parse, require_page},
     definitions,
     history::{self, Via},
-    items, media, path_id, store, uses,
+    items, media, path_id, schedule, store, uses,
     webhooks::{Event, Webhooks, live_paths},
     workflow,
 };
@@ -120,11 +120,18 @@ pub(crate) async fn update_page(
 pub(crate) struct Revision {
     revision: i64,
 }
+#[derive(Deserialize)]
+pub(crate) struct NewPublication {
+    revision: i64,
+    /// When it goes offline by itself. None keeps the live page's expiry.
+    #[serde(default)]
+    unpublish_at: Option<i64>,
+}
 pub(crate) async fn publish_page(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
     AxumPath(id): AxumPath<String>,
-    Json(input): Json<Revision>,
+    Json(input): Json<NewPublication>,
 ) -> Result<Json<Page>> {
     let hooks = state.webhooks.clone();
     state
@@ -134,14 +141,15 @@ pub(crate) async fn publish_page(
             if page.revision != input.revision {
                 return Err(ApiError::conflict("stale revision"));
             }
+            schedule::validate_expiry(input.unpublish_at, None)?;
             let snapshot = workflow::current_content(db, page)?;
-            Ok(Json(publish(
-                db,
-                &hooks,
-                snapshot,
-                &access.id,
-                Via::Publish,
-            )?))
+            let release = Release {
+                by: &access.id,
+                via: Via::Publish,
+                at: schedule::now(),
+                unpublish_at: input.unpublish_at,
+            };
+            Ok(Json(publish(db, &hooks, snapshot, release)?))
         })
         .await
 }
@@ -158,24 +166,45 @@ pub(crate) async fn unpublish_page(
             let id: PageId = path_id(&id)?;
             let page = require_page(db, &id)?;
             access.page(&page.slug)?;
-            let live: Option<String> = db
-                .exec_first("SELECT data FROM snapshots WHERE page_id=?", (&id,))
+            db.exec_drop("DELETE FROM scheduled_publications WHERE page_id=?", (&id,))
                 .map_err(db_error)?;
-            if let Some(live) = live {
-                access.page(&parse::<Content>(&live)?.page.slug)?;
-                let paths = live_paths(db, &id)?;
-                hooks.enqueue(db, Event::new("page.unpublished", &id, paths))?;
-            }
-            for table in ["snapshots", "route_aliases", "scheduled_publications"] {
-                db.exec_drop(format!("DELETE FROM {table} WHERE page_id=?"), (&id,))
-                    .map_err(db_error)?;
-            }
-            for state in [uses::State::Live, uses::State::Schedule] {
-                uses::clear(db, uses::Source::Page(&id), state)?;
-            }
-            Ok(Json(store::mark_published(db, &id, None)?))
+            uses::clear(db, uses::Source::Page(&id), uses::State::Schedule)?;
+            let Some(live) = live_content(db, &id)? else {
+                return Ok(Json(page));
+            };
+            access.page(&live.page.slug)?;
+            Ok(Json(take_offline(db, &hooks, &live, &access.id, None)?))
         })
         .await
+}
+/// The version that readers see, if the page is live.
+pub(crate) fn live_content(db: &mut impl Queryable, id: &PageId) -> Result<Option<Content>> {
+    let raw: Option<String> = db
+        .exec_first("SELECT data FROM snapshots WHERE page_id=?", (id,))
+        .map_err(db_error)?;
+    raw.map(|raw| parse(&raw)).transpose()
+}
+/// Removes the live version with its aliases and expiry, records it in the page
+/// history as `by`, and queues its webhook delivery. A pending schedule stays.
+pub(crate) fn take_offline(
+    db: &mut Locked<'_>,
+    hooks: &Webhooks,
+    live: &Content,
+    by: &str,
+    via: Option<Via>,
+) -> Result<Page> {
+    let id = &live.page.id;
+    let paths = live_paths(db, id)?;
+    hooks.enqueue(db, Event::new("page.unpublished", id, paths))?;
+    for table in ["snapshots", "route_aliases"] {
+        db.exec_drop(format!("DELETE FROM {table} WHERE page_id=?"), (id,))
+            .map_err(db_error)?;
+    }
+    uses::clear(db, uses::Source::Page(id), uses::State::Live)?;
+    let mut entry = history::Entry::new(live, history::Event::Unpublished, by);
+    entry.via = via;
+    history::record(db, &entry, None)?;
+    store::mark_published(db, id, None)
 }
 /// Hides one component in the draft and removes it from the live and scheduled snapshots.
 pub(crate) async fn unpublish_component(
@@ -190,10 +219,7 @@ pub(crate) async fn unpublish_component(
             let id: PageId = path_id(&id)?;
             let mut page = require_page(db, &id)?;
             access.page(&page.slug)?;
-            let live: Option<String> = db
-                .exec_first("SELECT data FROM snapshots WHERE page_id=?", (&id,))
-                .map_err(db_error)?;
-            let live: Option<Content> = live.map(|data| parse(&data)).transpose()?;
+            let live = live_content(db, &id)?;
             if let Some(live) = &live {
                 access.page(&live.page.slug)?;
             }
@@ -310,15 +336,23 @@ pub(crate) fn check_published_paths(db: &mut impl Queryable, page: &Page) -> Res
     }
     Ok(())
 }
+/// How a version goes live.
+pub(crate) struct Release<'a> {
+    pub by: &'a str,
+    pub via: Via,
+    /// When it is due live: now, or the scheduled time, which a stopped server may have missed.
+    pub at: i64,
+    /// When it goes offline by itself. None keeps the expiry of the version it replaces.
+    pub unpublish_at: Option<i64>,
+}
 // Callers build and validate the snapshot within this same locked transaction.
-// Records the publication in the page history as `by`, and queues its webhook
-// delivery. Returns the current draft, which a scheduled snapshot may predate.
+// Records the publication in the page history, and queues its webhook delivery.
+// Returns the current draft, which a scheduled snapshot may predate.
 pub(crate) fn publish(
     db: &mut Locked<'_>,
     hooks: &Webhooks,
     mut snapshot: Content,
-    by: &str,
-    via: Via,
+    release: Release<'_>,
 ) -> Result<Page> {
     snapshot.page.published_revision = Some(snapshot.page.revision);
     let page = &snapshot.page;
@@ -337,12 +371,26 @@ pub(crate) fn publish(
         (&page.id,),
     )
     .map_err(db_error)?;
+    // An expiry due before this version is only about the version it replaces.
+    let expiry = match release.unpublish_at {
+        Some(unpublish_at) => Some((unpublish_at, release.by.to_string())),
+        None => schedule::expiry(db, &page.id)?
+            .filter(|current| current.unpublish_at > release.at)
+            .map(|current| (current.unpublish_at, current.set_by)),
+    };
+    let (unpublish_at, expiry_set_by) = expiry.clone().unzip();
     // Never use an upsert here: a conflicting slug belongs to another page.
     db.exec_drop("DELETE FROM snapshots WHERE page_id=?", (&page.id,))
         .map_err(db_error)?;
     db.exec_drop(
-        "INSERT INTO snapshots(page_id,slug,data) VALUES(?,?,?)",
-        (&page.id, &page.slug, json(&snapshot)?),
+        "INSERT INTO snapshots(page_id,slug,data,unpublish_at,expiry_set_by) VALUES(?,?,?,?,?)",
+        (
+            &page.id,
+            &page.slug,
+            json(&snapshot)?,
+            unpublish_at,
+            expiry_set_by,
+        ),
     )
     .map_err(constraint_error)?;
     uses::clear(db, uses::Source::Page(&page.id), uses::State::Schedule)?;
@@ -356,9 +404,16 @@ pub(crate) fn publish(
         )
         .map_err(constraint_error)?;
     }
-    let mut entry = history::Entry::new(&snapshot, history::Event::Published, by);
-    entry.via = Some(via);
+    let mut entry = history::Entry::new(&snapshot, history::Event::Published, release.by);
+    entry.via = Some(release.via);
+    entry.unpublish_at = unpublish_at;
     history::record(db, &entry, Some(&snapshot))?;
+    // A server stopped past both times never shows this version to readers.
+    if let Some((unpublish_at, set_by)) = expiry
+        && unpublish_at <= schedule::now()
+    {
+        return take_offline(db, hooks, &snapshot, &set_by, Some(Via::Schedule));
+    }
     Ok(draft)
 }
 pub(crate) async fn delete_page(

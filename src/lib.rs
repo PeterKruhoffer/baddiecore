@@ -247,6 +247,7 @@ pub struct Bootstrap {
     pub access: workflow::Access,
     pub reviews: Vec<workflow::Review>,
     pub schedules: Vec<schedule::Schedule>,
+    pub expiries: Vec<schedule::Expiry>,
     pub media: Vec<media::LibraryItem>,
     /// Whether `BADDIE_PREVIEW_URL` is set, so the editor frames the app as its canvas.
     pub app_preview: bool,
@@ -439,6 +440,10 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         .route(
             "/pages/{id}/schedule",
             put(schedule::schedule_page).delete(schedule::cancel),
+        )
+        .route(
+            "/pages/{id}/expiry",
+            put(schedule::set_expiry).delete(schedule::remove_expiry),
         )
         .route("/pages/{id}/history", get(history::list))
         .route("/pages/{id}/history/{entry_id}", get(history::version))
@@ -685,6 +690,10 @@ async fn bootstrap(
                 .into_iter()
                 .filter(|schedule| visible.contains(schedule.page_id.as_str()))
                 .collect();
+            let expiries = schedule::expiries(db)?
+                .into_iter()
+                .filter(|expiry| visible.contains(expiry.page_id.as_str()))
+                .collect();
             let edits: Vec<(String, i64)> = db
                 .query("SELECT page_id,edited_at FROM draft_edits ORDER BY edited_at DESC,page_id")
                 .map_err(db_error)?;
@@ -727,6 +736,7 @@ async fn bootstrap(
                 access,
                 reviews,
                 schedules,
+                expiries,
                 media: media::list(db)?,
                 app_preview,
             }))

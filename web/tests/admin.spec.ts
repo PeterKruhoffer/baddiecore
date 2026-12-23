@@ -54,6 +54,8 @@ async function openWorkspace(page: BrowserPage, data: Bootstrap = bootstrap()) {
           json: { error: "Publication conflict. Reload the draft." },
         });
       data.pages[0].published_revision = body.revision;
+      if (body.unpublish_at)
+        data.expiries = [{ page_id: "home", unpublish_at: body.unpublish_at, set_by: "test-user" }];
       return route.fulfill({ json: data.pages[0] });
     }
     if (url === "/api/admin/pages/home/unpublish") {
@@ -76,6 +78,15 @@ async function openWorkspace(page: BrowserPage, data: Bootstrap = bootstrap()) {
     if (url === "/api/admin/pages/home/schedule" && req.method() === "DELETE") {
       data.schedules = [];
       return route.fulfill({ status: 204 });
+    }
+    if (url === "/api/admin/pages/home/expiry") {
+      data.expiries =
+        req.method() === "DELETE"
+          ? []
+          : [{ page_id: "home", unpublish_at: body.unpublish_at, set_by: "test-user" }];
+      return req.method() === "DELETE"
+        ? route.fulfill({ status: 204 })
+        : route.fulfill({ json: data.expiries[0] });
     }
     if (url === "/api/admin/pages/home/preview")
       return route.fulfill({
@@ -1213,7 +1224,10 @@ test("admins schedule a saved revision for later and can cancel it", async ({ pa
   await page.getByRole("button", { name: "Home", exact: true }).click();
   await page.getByRole("button", { name: "Publish", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("radio", { name: "At a specific date and time" }).check();
+  await dialog
+    .getByRole("group", { name: "When should it go live?" })
+    .getByRole("radio", { name: "At a specific date and time" })
+    .check();
   const when = dialog.getByLabel("Publish at");
   await when.fill("2020-01-01T09:00");
   await dialog.getByRole("button", { name: "Schedule publication" }).click();
@@ -1244,7 +1258,10 @@ test("editors request a publish time when submitting for review", async ({ page 
   await page.getByRole("button", { name: "Home", exact: true }).click();
   await page.getByRole("button", { name: "Submit for review", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("radio", { name: "At a specific date and time" }).check();
+  await dialog
+    .getByRole("group", { name: "When should it go live?" })
+    .getByRole("radio", { name: "At a specific date and time" })
+    .check();
   await dialog.getByLabel("Publish at").fill("2099-03-10T09:30");
   await dialog.getByRole("button", { name: "Submit page" }).click();
   await expect(dialog).not.toBeVisible();
@@ -1255,6 +1272,79 @@ test("editors request a publish time when submitting for review", async ({ page 
   await expect(page.getByRole("button", { name: "Cancel schedule" })).toHaveCount(0);
 });
 
+/** Ticks "At a specific date and time" under one of a dialog's questions and fills in the time. */
+async function chooseTime(page: BrowserPage, question: string, value: string) {
+  const group = page.getByRole("dialog").getByRole("group", { name: question });
+  await group.getByRole("radio", { name: "At a specific date and time" }).check();
+  await group.locator("input[type=datetime-local]").fill(value);
+}
+
+test("admins publish a page with an expiry, move it and remove it", async ({ page }) => {
+  const state = await openWorkspace(page);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await chooseTime(page, "When should it go live?", "2099-03-10T09:30");
+  await chooseTime(page, "When should it expire?", "2099-03-10T09:30");
+  await dialog.getByRole("button", { name: "Schedule publication" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Choose an expiry after the publish time.");
+  await dialog.getByRole("radio", { name: "Now" }).check();
+  await capture(page, "expiry-publish-dialog");
+  await dialog.getByRole("button", { name: "Publish page" }).click();
+  await expect(dialog).not.toBeVisible();
+  const seconds = (value: string) => new Date(value).getTime() / 1000;
+  const shown = (value: string) =>
+    new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  expect(state.writes.at(-1)).toEqual({
+    url: "/api/admin/pages/home/publish",
+    body: { revision: 12, unpublish_at: seconds("2099-03-10T09:30") },
+  });
+  await expect(page.getByText(`Expires ${shown("2099-03-10T09:30")}`)).toBeVisible();
+
+  // Publishing again offers to keep the expiry, and sends no time for it.
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  await expect(
+    dialog.getByRole("radio", { name: `Keep ${shown("2099-03-10T09:30")}` }),
+  ).toBeChecked();
+  await dialog.getByRole("button", { name: "Publish page" }).click();
+  await expect(dialog).not.toBeVisible();
+  expect(state.writes.at(-1)!.body).toEqual({ revision: 12 });
+
+  await page.getByRole("button", { name: "Change expiry" }).click();
+  await expect(dialog.getByLabel("Unpublish at")).toHaveValue("2099-03-10T09:30");
+  // Typed one key at a time, as people do; "0" alone is no month yet.
+  await dialog.getByLabel("Unpublish at").focus();
+  for (const key of ["0", "4", "0", "1", "2", "0", "9", "9", "ArrowRight", "1", "2", "0", "0", "p"])
+    await page.keyboard.press(key);
+  await capture(page, "expiry-change-dialog");
+  await dialog.getByRole("button", { name: "Set expiry" }).click();
+  await expect(dialog).not.toBeVisible();
+  expect(state.writes.at(-1)).toEqual({
+    url: "/api/admin/pages/home/expiry",
+    body: { unpublish_at: seconds("2099-04-01T12:00") },
+  });
+  await capture(page, "expiry-strip");
+  await page.getByRole("button", { name: /^All pages/ }).click();
+  await expect(page.getByRole("list", { name: "Page tree" })).toContainText(
+    `Expires ${shown("2099-04-01T12:00")}`,
+  );
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.getByRole("button", { name: "Remove expiry" }).click();
+  await expect(page.getByText(/^Expires/)).toHaveCount(0);
+});
+
+test("editors can bring an expiry forward but not remove it", async ({ page }) => {
+  const data = bootstrap("editor");
+  data.expiries = [{ page_id: "home", unpublish_at: 4_078_000_000, set_by: "admin" }];
+  await openWorkspace(page, data);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Remove expiry" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Change expiry" }).click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "Only administrators and reviewers can postpone or remove it.",
+  );
+});
+
 test.describe("in a daylight-saving time zone", () => {
   test.use({ timezoneId: "Europe/Copenhagen" });
   test("scheduling rejects a time skipped by the clock change", async ({ page }) => {
@@ -1262,7 +1352,10 @@ test.describe("in a daylight-saving time zone", () => {
     await page.getByRole("button", { name: "Home", exact: true }).click();
     await page.getByRole("button", { name: "Publish", exact: true }).click();
     const dialog = page.getByRole("dialog");
-    await dialog.getByRole("radio", { name: "At a specific date and time" }).check();
+    await dialog
+      .getByRole("group", { name: "When should it go live?" })
+      .getByRole("radio", { name: "At a specific date and time" })
+      .check();
     await dialog.getByLabel("Publish at").fill("2099-03-29T02:30");
     await dialog.getByRole("button", { name: "Schedule publication" }).click();
     await expect(dialog.getByRole("alert")).toContainText("does not exist in your time zone");

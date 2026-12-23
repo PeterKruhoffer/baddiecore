@@ -29,7 +29,7 @@ With a [custom sign-in provider](authentication.md#supply-your-own-authenticatio
 | `create_page`, `save_page`, `set_fields`, `preview_link`, `submit_for_review`, `save_item`, `submit_item_for_review` | Members who allowed read and write |
 | `save_component_type`, `save_template`, `save_item_type` | Administrators who allowed read and write |
 
-No tool publishes, approves, schedules, unpublishes, deletes or uploads, or changes members, agents, webhooks or keys, whatever the role.
+An agent can ask for a publish time and an [expiry](editing.md#expiry) with `submit_for_review`; both take effect only when a person approves. No tool publishes, approves, schedules, unpublishes, deletes or uploads, or changes members, agents, webhooks or keys, whatever the role.
 
 Saves carry the revision the agent read. If someone saved in the meantime, the save fails and the agent has to read again. The admin does the same for templates and component types. A draft has no history, so an agent's save replaces the earlier draft for good; only publications can be restored.
 

@@ -31,6 +31,7 @@ Use the first column in the admin, the docs and conversation.
 | Say | It means | In Sitecore |
 | --- | --- | --- |
 | Edit on page | Change content directly on the page, inside your frontend | Experience Editor, Pages |
+| Expiry | The time a live page unpublishes by itself; `Expiry` and `unpublish_at` in the API | Valid to, Publishable to |
 | Preview in app | Look at a draft in your frontend without editing it | Preview mode |
 | Reviewer | The role that edits every page and approves submissions | A workflow role |
 | Content CLI | `baddiecore pull` and `push`, which keep definitions in Git | Content Serialization, Sitecore CLI |
@@ -42,7 +43,6 @@ Use the first column in the admin, the docs and conversation.
 | --- | --- |
 | Content model | All types and their fields together |
 | Taxonomy | A managed tree of categories |
-| Expiry | Unpublishing on a schedule |
 | Release | Several changes published together |
 | Design tokens | Named colors, sizes and fonts that a whole site shares |
 

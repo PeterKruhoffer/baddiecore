@@ -161,6 +161,8 @@ export interface Bootstrap {
   access: Access;
   reviews: Review[];
   schedules: Schedule[];
+  /** When live pages unpublish by themselves, soonest first. */
+  expiries: Expiry[];
   /** Newest first. */
   media: Media[];
   /** Whether BADDIE_PREVIEW_URL is set, so the editor frames the app as its canvas. */
@@ -171,8 +173,16 @@ export interface Schedule {
   revision: number;
   /** Unix seconds. */
   publish_at: number;
+  /** The expiry it goes live with; null keeps the expiry the page has then. */
+  unpublish_at: number | null;
   scheduled_by: string;
   error: string | null;
+}
+export interface Expiry {
+  page_id: string;
+  /** Unix seconds. */
+  unpublish_at: number;
+  set_by: string;
 }
 export interface Content {
   page: Page;
@@ -220,8 +230,10 @@ export interface Review {
   reviewed_by: string | null;
   /** Requested publication time in Unix seconds. */
   publish_at?: number | null;
+  /** Requested expiry in Unix seconds; none keeps the expiry the page has. */
+  unpublish_at?: number | null;
 }
-export interface ItemReview extends Omit<Review, "content" | "publish_at"> {
+export interface ItemReview extends Omit<Review, "content" | "publish_at" | "unpublish_at"> {
   content: ItemContent;
 }
 /** The live pages that show an item, directly or through other items. */
@@ -233,15 +245,23 @@ export interface ItemUses {
 /** One publication or review event of a page or item. */
 export interface HistoryEvent {
   id: number;
-  event: "published" | "submitted" | "approved" | "changes_requested";
+  event:
+    | "published"
+    | "submitted"
+    | "approved"
+    | "changes_requested"
+    | "unpublished"
+    | "expiry_changed";
   revision: number;
   by: string;
   /** Unix seconds. */
   at: number;
-  /** How a publication went live; null for review events. */
+  /** How a publication went live, or "schedule" when a page unpublished at its expiry. */
   via: "publish" | "schedule" | "review" | null;
   feedback: string;
   publish_at?: number | null;
+  /** The expiry requested, approved, published with or changed to. */
+  unpublish_at?: number | null;
 }
 export interface HistoryEntry extends HistoryEvent {
   page_id: string;
