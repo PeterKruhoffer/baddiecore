@@ -28,7 +28,7 @@ use mysql::prelude::Queryable;
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
 use url::Url;
 use uuid::Uuid;
 
@@ -53,16 +53,27 @@ pub trait AuthProvider: Send + Sync {
     fn authorize<'a>(&'a self, headers: &'a HeaderMap) -> Authorization<'a>;
     /// CMS mutation origin policy. Custom providers default to the server environment.
     fn origin_policy(&self) -> std::result::Result<OriginPolicy, String> {
-        let secure = std::env::var("BADDIE_SECURE_COOKIE")
-            .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-        OriginPolicy::from_env(secure)
+        OriginPolicy::from_env(secure_cookie_from_env())
     }
+}
+
+/// Whether cookies are sent over HTTPS only: `BADDIE_SECURE_COOKIE`, or when that
+/// is unset or empty, whether `BADDIE_ORIGIN` is an HTTPS address.
+pub fn secure_cookie_from_env() -> bool {
+    let setting = |name| std::env::var(name).unwrap_or_default();
+    secure_cookie(&setting("BADDIE_SECURE_COOKIE"), &setting("BADDIE_ORIGIN"))
+}
+
+fn secure_cookie(setting: &str, origin: &str) -> bool {
+    if setting.is_empty() {
+        return parse_origin(origin).is_some_and(|url| url.scheme() == "https");
+    }
+    setting == "1" || setting.eq_ignore_ascii_case("true")
 }
 
 const SESSION_LIFETIME: Duration = Duration::from_secs(12 * 60 * 60);
 const MAX_FAILURES: u32 = 5;
 const FAILURE_WINDOW: Duration = Duration::from_secs(15 * 60);
-const MAX_TRACKED_FAILURES: usize = 10_000;
 const MAX_USERNAME_CHARS: usize = 255;
 const MIN_PASSWORD_CHARS: usize = 8;
 const MAX_PASSWORD_BYTES: usize = 1024;
@@ -72,6 +83,10 @@ static HASHING: Semaphore = Semaphore::const_new(4);
 // Unknown usernames still pay for a verification so timing does not reveal them.
 static DUMMY_HASH: LazyLock<String> = LazyLock::new(|| hash_now("unknown account").unwrap());
 
+/// Start of the window and attempts in it, by digest of the username, so long names
+/// take no more memory.
+type Failures = HashMap<[u8; 32], (Instant, u32)>;
+
 /// Local accounts: Argon2id password hashes and sessions stored in MySQL.
 /// Account IDs are organization member IDs.
 #[derive(Clone)]
@@ -79,7 +94,7 @@ pub struct Auth {
     db: Database,
     secure_cookie: bool,
     origin: OriginPolicy,
-    failures: Arc<Mutex<HashMap<String, (Instant, u32)>>>,
+    failures: Arc<Mutex<Failures>>,
 }
 
 impl Auth {
@@ -98,6 +113,9 @@ impl Auth {
     /// so failures sent by anyone else cannot lock that browser out.
     /// Each attempt is counted before verification so concurrent requests
     /// cannot exceed the limit; a correct password clears its count.
+    /// Unknown usernames count exactly like accounts, so the limit does not reveal
+    /// which exist. Each counted attempt costs a hash, even when the client hangs
+    /// up, and that bounds how many names one window can hold.
     async fn check_password(
         &self,
         id: &str,
@@ -130,38 +148,32 @@ impl Auth {
             Some(nonce) => format!("{id}\0device {nonce}"),
             None => id.to_owned(),
         };
-        let id = bucket.as_str();
-        let tracked = {
+        let id: [u8; 32] = Sha256::digest(bucket.as_bytes()).into();
+        let permit = HASHING.acquire().await.unwrap();
+        {
             let mut failures = self.failures.lock().unwrap();
             let now = Instant::now();
             failures.retain(|_, (since, _)| now.duration_since(*since) < FAILURE_WINDOW);
-            if failures.get(id).is_some_and(|(_, n)| *n >= MAX_FAILURES) {
+            if failures.get(&id).is_some_and(|(_, n)| *n >= MAX_FAILURES) {
                 return Err(ApiError(
                     StatusCode::TOO_MANY_REQUESTS,
                     "too many failed sign-ins; try again later".into(),
                 ));
             }
-            // A flood of unknown names fills the map, but existing accounts,
-            // bounded by the accounts table, are always tracked.
-            let tracked =
-                known || failures.contains_key(id) || failures.len() < MAX_TRACKED_FAILURES;
-            if tracked {
-                failures.entry(id.to_owned()).or_insert((now, 0)).1 += 1;
-            }
-            tracked
-        };
+            failures.entry(id).or_insert((now, 0)).1 += 1;
+        }
         let hash = hash.unwrap_or_else(|| DUMMY_HASH.clone());
-        let valid = verify(hash.clone(), password).await;
+        let valid = verify(permit, hash.clone(), password).await;
         let mut failures = self.failures.lock().unwrap();
         match valid {
             Ok(true) if known => {
-                failures.remove(id);
+                failures.remove(&id);
                 Ok(hash)
             }
             Ok(_) => Err(invalid()),
             Err(e) => {
                 // The password was never checked, so release the reservation.
-                if let Some((_, n)) = failures.get_mut(id).filter(|_| tracked) {
+                if let Some((_, n)) = failures.get_mut(&id) {
                     *n = n.saturating_sub(1);
                 }
                 Err(e)
@@ -171,7 +183,7 @@ impl Auth {
 
     async fn issue(&self, id: String, headers: &HeaderMap, response: &mut Response) -> Result<()> {
         let token = random_token();
-        let old = cookie_value(headers, "baddie_session").map(|old| digest(&old));
+        let old = cookie_value(headers, self.session_cookie()).map(|old| digest(&old));
         let hashed = digest(&token);
         self.db
             .sessions(move |db| {
@@ -193,8 +205,18 @@ impl Auth {
         Ok(())
     }
 
+    /// Browsers let only this exact host set a `__Host-` cookie, and only over HTTPS,
+    /// so a sibling subdomain cannot plant a session here.
+    fn session_cookie(&self) -> &'static str {
+        if self.secure_cookie {
+            "__Host-baddie_session"
+        } else {
+            "baddie_session"
+        }
+    }
+
     fn cookie(&self, value: String) -> Cookie<'static> {
-        Cookie::build(("baddie_session", value))
+        Cookie::build((self.session_cookie(), value))
             .http_only(true)
             .secure(self.secure_cookie)
             .same_site(SameSite::Strict)
@@ -268,7 +290,8 @@ impl AuthProvider for Auth {
 
     fn authorize<'a>(&'a self, headers: &'a HeaderMap) -> Authorization<'a> {
         Box::pin(async move {
-            let token = cookie_value(headers, "baddie_session").ok_or(StatusCode::UNAUTHORIZED)?;
+            let token =
+                cookie_value(headers, self.session_cookie()).ok_or(StatusCode::UNAUTHORIZED)?;
             let hashed = digest(&token);
             let id: Option<String> = self
                 .db
@@ -353,7 +376,7 @@ async fn change_password(
 
 async fn logout(State(auth): State<Auth>, headers: HeaderMap) -> Result<Response> {
     auth.origin.check(&headers)?;
-    if let Some(token) = cookie_value(&headers, "baddie_session") {
+    if let Some(token) = cookie_value(&headers, auth.session_cookie()) {
         let hashed = digest(&token);
         auth.db
             .sessions(move |db| {
@@ -403,17 +426,21 @@ fn hash_now(password: &str) -> Result<String> {
         })
 }
 
-async fn verify(hash: String, password: String) -> Result<bool> {
-    let _permit = HASHING.acquire().await.unwrap();
-    tokio::task::spawn_blocking(move || {
-        PasswordHash::new(&hash).is_ok_and(|parsed| {
+/// The hashing task holds `permit`, so an abandoned request still occupies its slot.
+/// It hands the permit back instead of dropping it, so the next hash reuses this
+/// thread and its 19 MiB rather than starting another.
+async fn verify(permit: SemaphorePermit<'static>, hash: String, password: String) -> Result<bool> {
+    let (_permit, valid) = tokio::task::spawn_blocking(move || {
+        let valid = PasswordHash::new(&hash).is_ok_and(|parsed| {
             Argon2::default()
                 .verify_password(password.as_bytes(), &parsed)
                 .is_ok()
-        })
+        });
+        (permit, valid)
     })
     .await
-    .map_err(|_panicked| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "hashing failed".into()))
+    .map_err(|_panicked| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "hashing failed".into()))?;
+    Ok(valid)
 }
 
 /// Sets an account's password hash, ends all of its sessions and disconnects its

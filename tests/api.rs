@@ -2428,6 +2428,8 @@ async fn cms_origin_policy_uses_the_builtin_providers_transport_configuration() 
             .split(';')
             .next()
             .unwrap();
+        // The prefix stops a sibling subdomain from planting a session.
+        assert_eq!(cookie.starts_with("__Host-"), secure, "{cookie}");
         for (origin, allowed) in [
             ("http://cms.example", !secure),
             ("https://cms.example", secure),
@@ -4090,10 +4092,16 @@ async fn failed_sign_ins_are_throttled_per_account() {
         login(&app.app, "admin", PASSWORD).await,
         Err(StatusCode::TOO_MANY_REQUESTS)
     );
-    // Other accounts and existing sessions are unaffected.
+    // Other names are unaffected, and one without an account has the same limit.
+    for _ in 0..5 {
+        assert_eq!(
+            login(&app.app, "nobody", "wrong-password").await,
+            Err(StatusCode::UNAUTHORIZED)
+        );
+    }
     assert_eq!(
         login(&app.app, "nobody", "wrong-password").await,
-        Err(StatusCode::UNAUTHORIZED)
+        Err(StatusCode::TOO_MANY_REQUESTS)
     );
     assert_eq!(status_as(&app.app, &app.cookie).await, StatusCode::OK);
 }

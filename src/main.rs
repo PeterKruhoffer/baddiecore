@@ -5,7 +5,9 @@ use std::{
 };
 
 use axum::serve::ListenerExt;
-use baddiecore::{AppState, headless::ApiKeys, media, router, serialization, webhooks::Webhooks};
+use baddiecore::{
+    AppState, auth, headless::ApiKeys, media, router, serialization, webhooks::Webhooks,
+};
 use mysql::{Opts, Pool};
 
 #[tokio::main]
@@ -39,8 +41,6 @@ async fn main() {
         std::process::exit(2)
     });
     let static_dir = env::var("BADDIE_STATIC").unwrap_or_else(|_| "web/dist".into());
-    let secure_cookie =
-        env::var("BADDIE_SECURE_COOKIE").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
     let headless = ApiKeys::new(
         env::var("BADDIE_CONTENT_API_KEY").ok(),
         env::var("BADDIE_COMPONENT_API_KEY").ok(),
@@ -69,7 +69,7 @@ async fn main() {
         eprintln!("{e}");
         std::process::exit(2)
     });
-    let state = AppState::open(&db, admin_password, secure_cookie, media)
+    let state = AppState::open(&db, admin_password, auth::secure_cookie_from_env(), media)
         .unwrap_or_else(|e| {
             eprintln!("startup failed: {e}");
             std::process::exit(2)

@@ -26,7 +26,7 @@ It prompts for a password, or reads one line from stdin when stdin is not a term
 
 ## Sessions
 
-Signing in sets an opaque HttpOnly, SameSite=Strict cookie. The database stores only a SHA-256 digest of the token. Sessions expire 12 hours after sign-in and survive server restarts and redeploys. Sign-out deletes the session. Set `BADDIE_SECURE_COOKIE=true` behind HTTPS. Local development over HTTP uses `BADDIE_SECURE_COOKIE=false`.
+Signing in sets an opaque HttpOnly, SameSite=Strict cookie. The database stores only a SHA-256 digest of the token. Sessions expire 12 hours after sign-in and survive server restarts and redeploys. Sign-out deletes the session. Cookies are sent over HTTPS only when `BADDIE_ORIGIN` is an HTTPS address, or when you set `BADDIE_SECURE_COOKIE=true`. Leave both unset for local development over HTTP.
 
 ## Supply your own authentication
 

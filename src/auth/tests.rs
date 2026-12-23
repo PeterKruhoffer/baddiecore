@@ -94,3 +94,23 @@ fn origins_compare_scheme_host_and_effective_port_and_reject_malformed_headers()
     assert!(OriginPolicy::new(Some("http://cms.example"), true).is_err());
     assert!(OriginPolicy::new(Some("https://cms.example/path"), true).is_err());
 }
+
+#[test]
+fn cookies_are_secure_on_an_https_origin_unless_set_otherwise() {
+    use crate::auth::secure_cookie;
+    for (setting, origin, expected) in [
+        ("", "", false),
+        ("", "http://localhost:3000", false),
+        ("", "https://cms.example", true),
+        ("", "HTTPS://cms.example/", true),
+        ("true", "", true),
+        ("1", "", true),
+        ("false", "https://cms.example", false),
+    ] {
+        assert_eq!(
+            secure_cookie(setting, origin),
+            expected,
+            "{setting} {origin}"
+        );
+    }
+}
