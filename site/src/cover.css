@@ -145,6 +145,10 @@ dialog .choice[aria-pressed=true]{outline:3px solid var(--cut);outline-offset:-3
 .run{position:relative;margin:20px 0 24px}.run~p{margin-bottom:24px}
 .back code{font-family:ui-monospace,monospace;font-size:.88em}.back pre code{font-size:1em}
 .back .run pre{margin:0;padding-top:58px}
+/* The install commands: programs in pink, shell syntax dimmed, what you pass them in bone. */
+#commands{color-scheme:dark}
+#commands :is(b,i){font:inherit;color:var(--level-1)}
+#commands i{color:var(--muted)}
 .run button{position:absolute;top:10px;right:10px;padding:5px 14px;border:0;background:var(--paper);color:var(--ink);font-weight:700}
 .run button:hover{background:var(--rail-on)}
 .back dl{grid-column:1/-1;display:grid;grid-template-columns:repeat(6,auto);justify-content:space-between;gap:24px;border-top:4px solid currentColor;padding-top:18px}

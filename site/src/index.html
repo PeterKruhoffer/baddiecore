@@ -103,11 +103,11 @@
 <section class="back">
   <h2>Take it home</h2>
   <div><p>Paste this into a terminal with Docker running. It generates three passwords in <code>.env</code> and starts two containers: Baddiecore and MySQL.</p>
-  <div class="run"><pre tabindex="0"><code id="commands">git clone {{github}} &amp;&amp; cd baddiecore &amp;&amp;
-for name in BADDIE_ADMIN_PASSWORD MYSQL_PASSWORD MYSQL_ROOT_PASSWORD; do
-  echo "$name=$(openssl rand -hex 32)"
-done &gt; .env &amp;&amp;
-docker compose up --build -d</code></pre><button type="button" id="copy">Copy</button></div>
+  <div class="run"><pre tabindex="0"><code id="commands"><b>git</b> clone {{github}} <i>&amp;&amp;</i> <b>cd</b> baddiecore <i>&amp;&amp;</i>
+<i>for</i> name <i>in</i> BADDIE_ADMIN_PASSWORD MYSQL_PASSWORD MYSQL_ROOT_PASSWORD<i>;</i> <i>do</i>
+  <b>echo</b> <i>"</i>$name=<i>$(</i><b>openssl</b> rand -hex 32<i>)"</i>
+<i>done</i> <i>&gt;</i> .env <i>&amp;&amp;</i>
+<b>docker</b> compose up --build -d</code></pre><button type="button" id="copy">Copy</button></div>
   <p>Then open <code>http://localhost:3000/admin</code> and sign in as <code>admin</code> with the <code>BADDIE_ADMIN_PASSWORD</code> from <code>.env</code>.</p>
   <p>This is an early version, and only the author runs it so far.</p>
   <a class="cta" href="/docs/quick-start">Read the quick start</a></div>
