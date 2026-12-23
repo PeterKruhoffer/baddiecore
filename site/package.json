@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "dev": "node --watch-path=src --watch-path=../docs --watch-path=../web/src/theme.css --watch-path=build.mjs build.mjs --serve"
+    "dev": "node --watch-path=src --watch-path=../docs --watch-path=../kit --watch-path=../web/src --watch-path=numbers.json --watch-path=build.mjs build.mjs --serve"
   },
   "devDependencies": {
     "marked": "18.4.4"

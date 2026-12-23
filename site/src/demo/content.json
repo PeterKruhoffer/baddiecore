@@ -1,0 +1,230 @@
+{
+  "page": {
+    "id": "97fb6b3b-ec25-4cf2-a24d-1dc67e39c08c",
+    "title": "Write a handover note",
+    "slug": "/articles/handover-note",
+    "aliases": [],
+    "template_id": "84c7eab5-c17a-4d99-9c87-d76641f53811",
+    "components": [
+      {
+        "id": "header",
+        "type_id": "article-header",
+        "region": "main",
+        "fields": {
+          "intro": "Half a page is enough. It tells your colleagues what can wait and who decides while you are away.",
+          "kicker": "Working life",
+          "title": "Write a handover note before your holiday"
+        }
+      },
+      {
+        "id": "picture",
+        "type_id": "picture",
+        "region": "main",
+        "fields": {
+          "caption": "Set aside an hour the day before you leave.",
+          "image": "caf51324-8b5c-43f8-9aa8-fdd23358a3c6"
+        }
+      },
+      {
+        "id": "urgent",
+        "type_id": "article-text",
+        "region": "main",
+        "fields": {
+          "body": "List the two or three things most likely to need attention, and name the person who decides on each. Leave out everything that can wait until you are back.",
+          "title": "Start with what is urgent"
+        }
+      },
+      {
+        "id": "return",
+        "type_id": "article-text",
+        "region": "main",
+        "fields": {
+          "body": "Give a date and a time. Then your colleagues know which questions to keep for you.",
+          "title": "Say when you are back"
+        }
+      },
+      {
+        "id": "facts",
+        "type_id": "fact-box",
+        "region": "aside",
+        "fields": {
+          "facts": "Where the files are\nWho decides what\nWhat is due this week",
+          "title": "What to include"
+        }
+      }
+    ],
+    "seo": {
+      "title": "",
+      "description": "",
+      "image": null
+    },
+    "fields": {},
+    "revision": 2,
+    "published_revision": 2
+  },
+  "template": {
+    "id": "84c7eab5-c17a-4d99-9c87-d76641f53811",
+    "name": "Article",
+    "description": "A magazine article",
+    "regions": [
+      {
+        "name": "main",
+        "allowed_component_types": [
+          "article-header",
+          "picture",
+          "article-text",
+          "quote",
+          "fact-box"
+        ],
+        "max_components": 20
+      },
+      {
+        "name": "aside",
+        "allowed_component_types": [
+          "fact-box",
+          "quote"
+        ],
+        "max_components": 3
+      }
+    ]
+  },
+  "component_types": [
+    {
+      "id": "article-header",
+      "name": "Article header",
+      "description": "Kicker, headline and introduction",
+      "renderer": "external",
+      "fields": [
+        {
+          "name": "kicker",
+          "label": "Kicker",
+          "kind": "text",
+          "required": false
+        },
+        {
+          "name": "title",
+          "label": "Headline",
+          "kind": "text",
+          "required": true
+        },
+        {
+          "name": "intro",
+          "label": "Introduction",
+          "kind": "textarea",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "article-text",
+      "name": "Text",
+      "description": "A subheading and body text",
+      "renderer": "external",
+      "fields": [
+        {
+          "name": "title",
+          "label": "Subheading",
+          "kind": "text",
+          "required": false
+        },
+        {
+          "name": "body",
+          "label": "Body",
+          "kind": "textarea",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "picture",
+      "name": "Picture",
+      "description": "An image with a caption",
+      "renderer": "external",
+      "fields": [
+        {
+          "name": "image",
+          "label": "Image",
+          "kind": "media",
+          "required": true
+        },
+        {
+          "name": "caption",
+          "label": "Caption",
+          "kind": "text",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "quote",
+      "name": "Quote",
+      "description": "Words from the article, set large",
+      "renderer": "external",
+      "fields": [
+        {
+          "name": "quote",
+          "label": "Quote",
+          "kind": "textarea",
+          "required": true
+        },
+        {
+          "name": "source",
+          "label": "Who said it",
+          "kind": "text",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "fact-box",
+      "name": "Fact box",
+      "description": "A short list beside the article",
+      "renderer": "external",
+      "fields": [
+        {
+          "name": "title",
+          "label": "Title",
+          "kind": "text",
+          "required": true
+        },
+        {
+          "name": "facts",
+          "label": "Facts",
+          "kind": "textarea",
+          "required": true
+        }
+      ]
+    }
+  ],
+  "media": [
+    {
+      "id": "caf51324-8b5c-43f8-9aa8-fdd23358a3c6",
+      "filename": "desk.webp",
+      "content_type": "image/webp",
+      "size": 21210,
+      "alt": "A notebook with a checklist, a pen and a mug on a desk",
+      "uploaded_by": "admin",
+      "created_at": 1798041888
+    },
+    {
+      "id": "6fb9d69e-8e1f-4c67-8602-79a97269caf5",
+      "filename": "calendar.webp",
+      "content_type": "image/webp",
+      "size": 14566,
+      "alt": "A wall calendar with one week marked",
+      "uploaded_by": "admin",
+      "created_at": 1798041888
+    },
+    {
+      "id": "614069be-b515-4cce-b361-2b309d019fae",
+      "filename": "keys.webp",
+      "content_type": "image/webp",
+      "size": 8462,
+      "alt": "Two keys hanging on a hook beside a door",
+      "uploaded_by": "admin",
+      "created_at": 1798041888
+    }
+  ],
+  "links": [],
+  "items": []
+}

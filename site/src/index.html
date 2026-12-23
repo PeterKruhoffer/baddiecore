@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Baddiecore | Self-hosted headless CMS</title>
+<title>Baddiecore | Open source, self-hosted headless CMS</title>
 <meta name="description" content="Edit content directly on the page in your own frontend. Baddiecore runs on one Rust binary and one MySQL database.">
 <link rel="icon" href="/icon.svg">
 <link rel="preload" href="/fonts/sofia-xc.woff2" as="font" type="font/woff2" crossorigin>
@@ -12,41 +12,75 @@
 <script type="module" src="/cover.js"></script>
 </head>
 <body>
-<header class="topbar">
-  <p>Click any cover line and start typing.</p>
-  <div class="tools">
-    <span id="state" role="status">Published</span>
-    <button id="undo" type="button" disabled>Undo</button>
-    <button id="publish" type="button" disabled>Publish</button>
+<header class="stage" id="stage">
+  <div class="topbar">
+    <a class="brand" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" transform="translate(2) skewX(-9)" d="M3 3h10.5a4.5 4.5 0 0 1 0 9H3zM3 14h14a3.5 3.5 0 0 1 0 7H3z"/></svg>Baddiecore</a>
+    <nav aria-label="Main"><a href="/docs/quick-start">Quick start</a><a href="/docs/overview">Docs</a><a href="{{github}}" target="_blank" rel="noopener">GitHub</a></nav>
   </div>
-  <nav aria-label="Main"><a href="/docs/quick-start">Quick start</a><a href="/docs/overview">Docs</a><a href="{{github}}" target="_blank" rel="noopener">Source</a></nav>
+  <div class="side front">
+    <p class="masthead" role="img" aria-label="Baddiecore"></p>
+    <img class="star" src="/media/star.webp" width="1024" height="1536" alt="A woman in a black patent jacket with chrome shoulder spikes, looking down at the camera" draggable="false">
+    <div class="words left">
+      <h1 data-edit aria-label="Headline, editable">A CMS that’s wild&nbsp;on&nbsp;top</h1>
+      <p data-edit aria-label="Text, editable">Baddiecore is an open source CMS you run yourself. Edit the words right on the page, like these ones.</p>
+      <a class="cta" href="/docs/quick-start">Run it</a>
+    </div>
+    <div class="words right"><h2>and yours to change</h2><p>The code is all there. Restyle it, extend it, or take out what you don’t need.</p></div>
+  </div>
+  <button class="grip" id="grip" type="button" role="slider" aria-label="Tear the cover off" aria-valuemin="0" aria-valuemax="100"></button>
+  <span class="hint" id="hint" aria-hidden="true">Pull the cover off</span>
+  <div class="shadow" aria-hidden="true"><div class="side white"></div></div>
+  <div class="side under">
+    <div class="masthead" aria-hidden="true"></div>
+    <img class="star" src="/media/xray.webp" width="820" height="1230" alt="" draggable="false">
+    <div class="words left" aria-hidden="true"><div class="headline box" data-tag="title · text · required" data-copy></div><p class="box" data-tag="body · textarea" data-copy></p></div>
+    <div class="words right"><h2>and solid underneath</h2>
+      <ul class="facts"><li><b>{{binary}}</b> server program</li><li><b>{{idle}}</b> of memory when idle</li><li><b>{{requests}}</b> requests per second</li></ul></div>
+  </div>
 </header>
 
-<section class="cover" data-backdrop="bone" aria-label="Cover">
-  <p class="masthead" role="img" aria-label="Baddiecore"></p>
-  <img class="star" id="star" src="/media/star.webp" width="1024" height="1536" alt="A woman in a black patent jacket with chrome shoulder spikes and long chrome nails, arms crossed, looking down at the camera">
-  <div class="lines left" data-column>
-    <div class="line lead" data-line="Headline"><h1 data-edit="Headline">Edit pages in your own frontend</h1><p data-edit="Text under the headline">Baddiecore is a self-hosted, headless CMS. Your frontend renders the draft, so editors see their changes in the same layout visitors see.</p></div>
-  </div>
-  <div class="lines right" data-column>
-    <div class="line pop" data-line="Cover line"><h2 data-edit="Cover line">Your choice of framework</h2><p data-edit="Text">Start with a working example for Next.js, TanStack Start or Astro.</p></div>
-    <div class="line" data-line="Cover line"><h2 data-edit="Cover line">Drafts stay private</h2><p data-edit="Text">The content API serves the last published version while you work on the next one.</p></div>
-    <div class="line" data-line="Cover line"><h2 data-edit="Cover line">One Rust binary</h2><p data-edit="Text">It serves the admin and the API. MySQL stores your content.</p></div>
-  </div>
-  <div class="foot-left"><a class="cta" href="/docs/quick-start">Run it with Docker</a><div class="barcode"><svg viewBox="0 0 120 40" preserveAspectRatio="none" aria-hidden="true"></svg><p>Early version. Only the author runs it so far.</p></div></div>
-  <div class="toolbar" id="toolbar" role="toolbar" aria-label="Selected line" hidden><b></b><button type="button" data-do="up" aria-label="Move up">↑</button><button type="button" data-do="down" aria-label="Move down">↓</button><button type="button" data-do="backdrop">Change backdrop</button></div>
-</section>
-<p class="toast" id="toast" role="status" hidden></p>
-
 <main>
-<section class="makeover">
-  <h2>The editor in 30 seconds</h2>
-  <p>Watch an editor change a headline, swap a photo, move a section and publish. The Next.js site is real. The nail studio is fictional.</p>
-  <video id="demo" controls muted playsinline preload="metadata" poster="/media/edit-on-page.jpg" width="1920" height="1200"><source src="/media/edit-on-page.mp4" type="video/mp4"><track kind="captions" src="/media/edit-on-page.vtt" srclang="en" label="English" default></video>
+<section class="demo" id="demo">
+  <div class="demo-intro">
+    <h2>From draft to live page</h2>
+    <div>
+      <p>This article belongs to a fictional magazine about working life. Click its text to change it, drag a component by its name, or swap the picture. Publish, and compare what visitors and your frontend get.</p>
+      <p class="small">The tools on the page are the ones Baddiecore adds to your frontend. In this demo, drafts and publications stay in your browser tab.</p>
+    </div>
+  </div>
+  <div class="bench">
+    <div class="editor">
+      <div class="head">
+        <div><p class="eyebrow">Site / Page editor</p><p class="title">Write a handover note</p><code>/articles/handover-note</code></div>
+        <div class="actions">
+          <span class="badge" id="demo-status" data-status="published">Published</span>
+          <span class="saved" id="demo-saved">Draft saved</span>
+          <button class="primary" id="demo-publish" type="button" disabled>Publish</button>
+        </div>
+      </div>
+      <div class="tabs">
+        <div role="group" aria-label="Editing mode"><button id="demo-form-tab" type="button" aria-pressed="false">Form</button><button id="demo-on-page" type="button" aria-pressed="true">Edit on page</button></div>
+        <div role="group" aria-label="Page tools"><button id="demo-undo" type="button" disabled>Undo</button><button id="demo-redo" type="button" disabled>Redo</button><button id="demo-insert" type="button">+ Add component</button></div>
+      </div>
+      <p class="done" id="demo-done" role="status" hidden>Published. <a href="#live">See what changed</a></p>
+      <div class="canvas">
+        <iframe id="edit-frame" title="The article’s draft, editable. Form shows the same fields for keyboard use."></iframe>
+        <div class="form" id="demo-form" hidden></div>
+        <aside class="panel" id="demo-panel" aria-label="Settings" hidden></aside>
+      </div>
+      <div class="foot"><span id="demo-revision" role="status">Saved draft · Revision 2</span><span>Draft changes are private until published.</span></div>
+    </div>
+    <div class="output" id="live">
+      <div class="view"><p><strong>Live page</strong> <span id="live-revision">Revision 2</span></p><iframe id="live-frame" title="The article as visitors see it"></iframe></div>
+      <div class="view"><p><strong>API response</strong> <code>GET /api/headless/content?slug=/articles/handover-note</code></p><pre tabindex="0" aria-label="API response"><code id="response"></code></pre></div>
+    </div>
+  </div>
+  <dialog id="demo-add" aria-labelledby="demo-add-title"></dialog>
+  <dialog id="demo-media" aria-labelledby="demo-media-title"></dialog>
 </section>
 
 <section class="bag">
-  <img src="/media/nails.webp" width="1536" height="1024" alt="Two crossed hands with long chrome nails and silver rings" loading="lazy">
+  <img src="/media/work-queue.webp" width="1680" height="1050" alt="The work queue in the admin: two articles waiting for review, two drafts in progress and one article scheduled for January 6" loading="lazy">
   <div class="bag-text">
     <h2>What’s in the box</h2>
     <div class="cols">
@@ -75,9 +109,10 @@ for name in BADDIE_ADMIN_PASSWORD MYSQL_PASSWORD MYSQL_ROOT_PASSWORD; do
 done &gt; .env &amp;&amp;
 docker compose up --build -d</code></pre><button type="button" id="copy">Copy</button></div>
   <p>Then open <code>http://localhost:3000/admin</code> and sign in as <code>admin</code> with the <code>BADDIE_ADMIN_PASSWORD</code> from <code>.env</code>.</p>
+  <p>This is an early version, and only the author runs it so far.</p>
   <a class="cta" href="/docs/quick-start">Read the quick start</a></div>
-  <dl><div><dt>Server binary</dt><dd>15 MB</dd></div><div><dt>Server memory after startup</dt><dd>10 MB</dd></div><div><dt>Published page API response, median</dt><dd>4.8 ms</dd></div><div><dt>Published page API response, p99</dt><dd>11 ms</dd></div></dl>
-  <p class="fine">Measured on 22 December 2026 with 300 published pages and ten concurrent requests. The server, database and load generator ran on one Linux machine with two CPUs. <a href="{{github}}/blob/main/scripts/perf/run">Run the benchmark</a>. The cover photo, the hands and the lettering of the name are generated images. Baddiecore has no connection to Sitecore or any band.</p>
+  <dl><div><dt>Server program</dt><dd>{{binary}}</dd></div><div><dt>Memory when idle</dt><dd>{{idle}}</dd></div><div><dt>Peak memory under load</dt><dd>{{peak}}</dd></div><div><dt>Requests per second</dt><dd>{{requests}}</dd></div><div><dt>Median response</dt><dd>{{median}}</dd></div><div><dt>99% of responses within</dt><dd>{{p99}}</dd></div></dl>
+  <p class="fine">Measured on 23 December 2026 on a simulated news site with 500 articles, with 200 requests in progress at all times and an article published every two seconds. No request failed. The memory figures leave out MySQL. The server, database and load generator shared one Linux machine with two CPUs and 4 GB of memory. <a href="{{github}}/blob/main/scripts/perf/site">Run the benchmark</a>. The cover photo and the lettering of the name are generated images. Baddiecore has no connection to Sitecore or any band.</p>
 </section>
 </main>
 </body>

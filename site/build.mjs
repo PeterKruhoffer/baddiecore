@@ -4,6 +4,7 @@
 // The docs pages are this repository's own Markdown files, so there is no second copy to update.
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { stripTypeScriptTypes } from "node:module";
 import { dirname, extname, join, normalize, relative } from "node:path";
 import { Marked } from "marked";
 
@@ -126,6 +127,16 @@ function colors() {
   return `:root {\n${tokens.join("\n")}\n  --focus: var(--cut);\n}\n`;
 }
 
+/** The product code that the demo on the landing page runs, so the demo cannot drift from it. */
+function productCode() {
+  for (const name of ["bridge", "fields", "rich-text"]) cpSync(join(repo, `kit/${name}.js`), join(dist, `kit/${name}.js`));
+  for (const name of ["admin/fieldIssues", "lib/components", "lib/fields", "lib/richtext"]) {
+    const code = stripTypeScriptTypes(read(`web/src/${name}.ts`)).replace(/ from "(\.[^"]+)"/g, ' from "$1.js"');
+    mkdirSync(dirname(join(dist, "cms", name)), { recursive: true });
+    writeFileSync(join(dist, "cms", `${name}.js`), code);
+  }
+}
+
 function build() {
   rmSync(dist, { recursive: true, force: true });
   cpSync(join(site, "src"), dist, { recursive: true, filter: (file) => extname(file) !== ".html" });
@@ -135,6 +146,7 @@ function build() {
     writeFileSync(join(dist, path), html);
   };
   write("colors.css", colors());
+  productCode();
 
   pages.forEach(render);
   for (const page of pages)
@@ -165,7 +177,10 @@ function build() {
       }),
     );
   write("docs/index.html", '<!doctype html><meta http-equiv="refresh" content="0;url=/docs/quick-start"><a href="/docs/quick-start">Quick start</a>');
-  write("index.html", fill(template("index.html"), { github }));
+  // The benchmark's figures, which the cover and the last section both show.
+  const numbers = JSON.parse(readFileSync(join(site, "numbers.json"), "utf8"));
+  write("index.html", fill(template("index.html"), { github, ...numbers }));
+  write("demo/page.html", template("demo/page.html"));
   write("404.html", template("404.html"));
 }
 
@@ -174,22 +189,14 @@ build();
 console.log(`built ${pages.length + 2} pages in ${Math.round(performance.now() - start)} ms`);
 
 if (process.argv.includes("--serve")) {
-  const types = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".mp4": "video/mp4", ".jpg": "image/jpeg", ".webp": "image/webp", ".vtt": "text/vtt" };
+  const types = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".webp": "image/webp", ".json": "application/json" };
   createServer((request, response) => {
     const path = normalize(decodeURIComponent(new URL(request.url, "http://x").pathname));
     const file = [path, `${path}.html`, join(path, "index.html")]
       .map((p) => join(dist, p))
       .find((p) => !relative(dist, p).startsWith("..") && existsSync(p) && statSync(p).isFile());
     const body = readFileSync(file ?? join(dist, "404.html"));
-    const headers = { "content-type": types[extname(file ?? "404.html")] ?? "text/plain", "cache-control": "no-store", "accept-ranges": "bytes" };
-    // Safari and seeking in Chrome need byte ranges for video.
-    const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? "");
-    if (file && range) {
-      const from = Number(range[1]);
-      const to = range[2] ? Math.min(Number(range[2]), body.length - 1) : body.length - 1;
-      response.writeHead(206, { ...headers, "content-range": `bytes ${from}-${to}/${body.length}` });
-      return response.end(body.subarray(from, to + 1));
-    }
+    const headers = { "content-type": types[extname(file ?? "404.html")] ?? "text/plain", "cache-control": "no-store" };
     response.writeHead(file ? 200 : 404, headers).end(body);
   }).listen(process.env.PORT ?? 4321, () => console.log(`http://localhost:${process.env.PORT ?? 4321}`));
 }
