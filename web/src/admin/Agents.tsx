@@ -259,7 +259,6 @@ export function Agents(p: { id: string; isAdmin: boolean }) {
                         <select {...stylex.attrs(common.control)} name="days">
                           <option value="30">30 days</option>
                           <option value="90">90 days</option>
-                          <option value="365">1 year</option>
                         </select>
                       </label>
                     </div>

@@ -33,7 +33,7 @@ use crate::{
 const DAY: i64 = 24 * 60 * 60;
 /// How long a browser sign-in lasts.
 const SIGN_IN_DAYS: i64 = 30;
-const MAX_TOKEN_DAYS: i64 = 365;
+const MAX_TOKEN_DAYS: i64 = 90;
 const CODE_SECONDS: i64 = 60;
 const MAX_NAME_CHARS: usize = 100;
 const MAX_REDIRECTS: usize = 10;
@@ -630,7 +630,7 @@ pub(crate) async fn create(
         return Err(ApiError::bad("token names need 1 to 100 characters"));
     }
     if !(1..=MAX_TOKEN_DAYS).contains(&input.days) {
-        return Err(ApiError::bad("tokens last 1 to 365 days"));
+        return Err(ApiError::bad("tokens last 1 to 90 days"));
     }
     let token = random_token();
     let hashed = digest(&token);

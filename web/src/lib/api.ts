@@ -219,10 +219,10 @@ export const api = {
       `/api/admin/agents/client?${new URLSearchParams({ client_id, redirect_uri })}`,
     ),
   /** `query` is what the app sent to the approval page. */
-  answerAgent: (query: Record<string, string>, approve: boolean, write: boolean) =>
+  approveAgent: (query: Record<string, string>, write: boolean) =>
     request<{ redirect_url: string }>("/api/admin/agents/approve", {
       method: "POST",
-      body: JSON.stringify({ ...query, approve, write }),
+      body: JSON.stringify({ ...query, approve: true, write }),
     }),
   schedule: (page: Page, publish_at: number) =>
     request<Schedule>(`/api/admin/pages/${encodeURIComponent(page.id)}/schedule`, {

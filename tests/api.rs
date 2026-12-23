@@ -7035,6 +7035,11 @@ async fn agents_are_listed_and_disconnected_by_their_member_or_an_admin() {
     };
     let admin_token = agent_token(&app, &app.cookie, true).await;
     let editor_token = agent_token(&app, &editor, true).await;
+    let too_long = json!({"name": "CI", "write": true, "days": 91});
+    assert_eq!(
+        send(&app, "POST", "/api/admin/agents", Some(&too_long)).await,
+        StatusCode::BAD_REQUEST
+    );
     let own = agents(editor.clone()).await;
     assert_eq!(own.len(), 1);
     assert_eq!(own[0]["member_id"], "editor");

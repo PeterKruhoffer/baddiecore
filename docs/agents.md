@@ -17,7 +17,7 @@ Open Account in the admin. **Connect an agent** shows the address and the steps 
 - **Read and write** changes drafts and submits them for review. For an administrator it also changes templates and component types.
 - **Read only** suits an agent that reads text from people you don't know, because such text can try to steer it.
 
-A sign-in lasts 30 days. For scripts, CI and agents without a browser, create a **personal token** in the same place and send it as `Authorization: Bearer <token>`. The token is shown once.
+A sign-in lasts 30 days. For scripts, CI and agents without a browser, create a **personal token** in the same place and send it as `Authorization: Bearer <token>`. The token is shown once and lasts up to 90 days.
 
 With a [custom sign-in provider](authentication.md#supply-your-own-authentication), sign in to the admin before you connect an agent. The provider's redirect returns to `/admin`, not to the approval page.
 

@@ -61,15 +61,16 @@ export function ApproveAgent() {
     const error = client.error();
     return error instanceof ApiError && error.status === 401;
   };
-  const [write, setWrite] = createSignal(true);
+  const [write, setWrite] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
   const [done, setDone] = createSignal(false);
-  async function answer(approve: boolean) {
+  const [cancelled, setCancelled] = createSignal(false);
+  async function allow() {
     setBusy(true);
     setError("");
     try {
-      const { redirect_url } = await api.answerAgent(query, approve, write());
+      const { redirect_url } = await api.approveAgent(query, write());
       setDone(true);
       window.location.assign(redirect_url);
     } catch (e) {
@@ -85,7 +86,7 @@ export function ApproveAgent() {
           {...stylex.attrs(common.panel, styles.card)}
           onSubmit={(e) => {
             e.preventDefault();
-            void answer(true);
+            void allow();
           }}
         >
           <div class="wordmark">
@@ -106,18 +107,25 @@ export function ApproveAgent() {
           <Show when={!client.error() && client.value()}>
             {(app) => (
               <Show
-                when={!done()}
+                when={!done() && !cancelled()}
                 fallback={
                   <>
-                    <h1 {...stylex.attrs(styles.heading)}>Done</h1>
+                    <h1 {...stylex.attrs(styles.heading)}>{cancelled() ? "Cancelled" : "Done"}</h1>
                     <p {...stylex.attrs(common.muted)} role="status">
-                      Return to {app().name}. You can close this tab.
+                      {/* Cancel stays here: anyone can register an app, so its address may be a trap. */}
+                      {cancelled()
+                        ? "The app got no access. You can close this tab."
+                        : `Return to ${app().name}. You can close this tab.`}
                     </p>
                   </>
                 }
               >
-                <h1 {...stylex.attrs(styles.heading)}>Let {app().name} work as you?</h1>
+                {/* Anyone can register an app under any name, so a web app goes by the host that receives the sign-in. */}
+                <h1 {...stylex.attrs(styles.heading)}>
+                  Let {app().local ? app().name : app().host} work as you?
+                </h1>
                 <p {...stylex.attrs(common.muted)}>
+                  <Show when={!app().local}>It calls itself {app().name}. </Show>
                   Signed in as <strong>{app().member}</strong>.{" "}
                   <button
                     {...stylex.attrs(styles.link)}
@@ -176,7 +184,7 @@ export function ApproveAgent() {
                     {...stylex.attrs(common.button, styles.grow)}
                     type="button"
                     disabled={busy()}
-                    onClick={() => void answer(false)}
+                    onClick={() => setCancelled(true)}
                   >
                     Cancel
                   </button>

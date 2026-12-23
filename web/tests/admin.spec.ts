@@ -1931,10 +1931,19 @@ test("a member approves an agent, choosing what it may do and where the sign-in 
   });
   const query = { client_id: "abc", redirect_uri: "https://claude.example/cb", state: "s" };
   await page.goto(`/admin/connect?${new URLSearchParams(query)}`);
-  await expect(page.getByRole("heading", { name: "Let Claude work as you?" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Let claude.example work as you?" }),
+  ).toBeVisible();
+  await expect(page.getByText("It calls itself Claude.")).toBeVisible();
   await expect(page.getByText("Signed in as casey.")).toBeVisible();
   await expect(page.getByText("The sign-in goes to claude.example.")).toBeVisible();
-  await page.getByRole("radio", { name: "Read only" }).check();
+  await expect(page.getByRole("radio", { name: "Read only" })).toBeChecked();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("heading", { name: "Cancelled" })).toBeVisible();
+  await expect(page).toHaveURL(/client_id=abc/);
+  expect(answers).toEqual([]);
+
+  await page.reload();
   await page.getByRole("button", { name: "Allow" }).click();
   await expect.poll(() => answers).toEqual([{ ...query, approve: true, write: false }]);
   await page.waitForURL("**/admin/connect?returned=1#done");
