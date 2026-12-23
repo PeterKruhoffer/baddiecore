@@ -54,7 +54,7 @@ pnpm --dir site install
 pnpm --dir site run dev      # http://localhost:4321, rebuilds when the docs or the site change
 ```
 
-`site/wrangler.jsonc` describes the Cloudflare deployment.
+Each push to `main` that passes the checks deploys the site to [baddiecore-site.peter-kruhoffer.workers.dev](https://baddiecore-site.peter-kruhoffer.workers.dev). The `deploy-site` job in `.github/workflows/ci.yml` does this with the repository secret `CLOUDFLARE_API_TOKEN`; `site/wrangler.jsonc` holds the Cloudflare settings.
 
 ## Add renderers
 
