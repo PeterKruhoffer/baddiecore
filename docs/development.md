@@ -41,6 +41,8 @@ The `lint` step catches mistakes that reached this repository before. Each error
 
 `scripts/perf/run` measures build time, binary size, request speed and memory for this checkout. It builds a release binary, starts a throwaway MySQL with 300 published pages, checks that each route returns the seeded content, drives the routes with a pinned `oha` (installed on first use), and prints one line per measurement. A run fails when any request gets an unexpected status or a transport error; raw results go to `$PERF_OUT`. Pass binary paths to compare builds against the same data, for example a binary from `main` and one from your branch. Compare runs only on the same machine type.
 
+`scripts/perf/site` measures how much traffic one machine serves. It publishes a news site of 500 articles with images, authors, categories, related articles and a shared footer, then sends the requests its visitors cause at 10, 50, 100 and 200 connections, five rounds each. It prints requests per second, p50, p99, failed requests and the CPU each process used. `scripts/perf/seed_site.py` describes the site and the traffic.
+
 ## Frontend styles
 
 Component styles live beside their components in `stylex.create` declarations and use `stylex.attrs` for Solid's DOM attributes. Shared controls live in `web/src/common.stylex.ts`; `styles.css` contains only the document reset. Use explicit color and border properties, and compose conditional styles through `stylex.attrs`. The StyleX plugin runs before Solid and extracts production CSS. Run `pnpm --dir web run fmt` to format the frontend with Vite+.
