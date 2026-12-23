@@ -2,11 +2,12 @@
 #   docker build -f examples/next-app/Dockerfile --build-arg CMS_URL=https://cms.example .
 FROM node:26.15.1-bookworm-slim
 WORKDIR /site
-COPY kit/ kit/
-COPY examples/next-app/ examples/next-app/
+COPY --chown=node:node kit/ kit/
+COPY --chown=node:node examples/next-app/ examples/next-app/
 WORKDIR /site/examples/next-app
+USER node
 # next.config.mjs reads CMS_URL during the build.
 ARG CMS_URL
 ENV CMS_URL=$CMS_URL NEXT_TELEMETRY_DISABLED=1
-RUN npm install --no-audit --no-fund && npm run build
+RUN npm ci --no-audit --no-fund && npm run build
 CMD ["npm", "start"]

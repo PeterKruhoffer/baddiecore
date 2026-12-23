@@ -1,13 +1,13 @@
 // Builds and starts each app in examples/, loads one draft from a stand-in CMS and checks
 // what a visitor would read. Run it with `scripts/check examples`; it needs the network.
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
-// Installs only versions published by this date, so a new framework release cannot fail
-// an unrelated push. Move it forward when you update the examples.
+// Apps without a lockfile install only versions published by this date, so a new framework
+// release cannot fail an unrelated push. Move it forward when you update the examples.
 const INSTALL_DATE = "2026-12-22";
 const APPS = ["next-pages", "next-app", "tanstack-start", "astro"];
 
@@ -92,7 +92,10 @@ function npm(cwd, ...args) {
 }
 
 async function check(app, cwd) {
-  npm(cwd, "install", "--no-audit", "--no-fund", `--before=${INSTALL_DATE}`);
+  const install = existsSync(join(cwd, "package-lock.json"))
+    ? ["ci"]
+    : ["install", `--before=${INSTALL_DATE}`];
+  npm(cwd, ...install, "--no-audit", "--no-fund");
   npm(cwd, "run", "build");
   const port = String(await freePort());
   // Astro's server reads HOST and PORT; the others take flags.

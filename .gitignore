@@ -9,6 +9,8 @@
 # Reference apps in examples/ install and build locally
 /examples/*/node_modules/
 /examples/*/package-lock.json
+# Its Dockerfile installs from the lockfile
+!/examples/next-app/package-lock.json
 /examples/*/.next/
 /examples/*/.astro/
 /examples/*/dist/

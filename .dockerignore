@@ -2,7 +2,9 @@
 .amp
 target
 data
-.env
+**/.env*
+examples/*/node_modules
+examples/*/.next
 web/node_modules
 web/dist
 web/*.tsbuildinfo
