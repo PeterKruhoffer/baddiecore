@@ -2,7 +2,7 @@
 // BaddieBridge also work as server components. Plain createElement, so they need
 // no JSX transform.
 import { createElement } from "react";
-import { componentAttributes, image, richText, sharedItemAttributes, text } from "./fields.js";
+import { componentAttributes, file, image, richText, sharedItemAttributes, text } from "./fields.js";
 
 export { BaddieBridge } from "./react-bridge.js";
 
@@ -23,8 +23,8 @@ export function Text({ as = "span", source, field, ...props }) {
 }
 
 /** A rich-text field. */
-export function RichText({ as = "div", source, field, icons, ...props }) {
-  const { html, attributes } = richText(source, field, { icons });
+export function RichText({ as = "div", source, field, icons, cmsUrl, ...props }) {
+  const { html, attributes } = richText(source, field, { icons, cmsUrl });
   return createElement(as, {
     ...props,
     ...attributes,
@@ -37,5 +37,13 @@ export function Image({ source, field, media, cmsUrl, ...props }) {
   const { src, alt, attributes } = image(source, field, { media, cmsUrl });
   return src
     ? createElement("img", { src, alt, ...props, ...attributes })
+    : createElement("span", attributes);
+}
+
+/** A file field, as a download link that shows the filename unless it has children. */
+export function File({ source, field, media, cmsUrl, children, ...props }) {
+  const { href, filename, attributes } = file(source, field, { media, cmsUrl });
+  return href
+    ? createElement("a", { href, ...props, ...attributes }, children ?? filename)
     : createElement("span", attributes);
 }

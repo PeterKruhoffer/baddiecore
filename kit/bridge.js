@@ -5,8 +5,8 @@
 //
 // Mark each rendered component's root element with data-baddie-component="<component id>",
 // and each element that shows a field with data-baddie-field="<field name>".
-// Text is then typed in place, and images get a button that opens the media
-// library. A group entry's field is "<group>/<index>/<field>", as in "cards/0/title".
+// Text is then typed in place, and images and files get a button that opens the
+// media library. A group entry's field is "<group>/<index>/<field>", as in "cards/0/title".
 // fields.js writes these attributes for you. A field marked `hidden` because it is
 // empty is shown here, so editors can fill it.
 //
@@ -33,6 +33,7 @@ const pageStyle = `
 [data-baddie-text][contenteditable] { outline: 2px solid #d4006f; outline-offset: 3px; white-space: pre-wrap; }
 [data-baddie-text]:empty { min-width: 4em; min-height: 1.2em; }
 [data-baddie-text]:empty::before { content: attr(data-baddie-text); opacity: .45; }
+[data-baddie-file]:empty::before { content: attr(data-baddie-file); opacity: .45; }
 [data-baddie-image]:empty:not(img) { display: grid; place-items: center; min-width: 8em; min-height: 6em; outline: 2px dashed; outline-offset: -2px; opacity: .45; }
 [data-baddie-image]:empty:not(img)::before { content: attr(data-baddie-image); }
 [data-baddie-dragging] { opacity: .35; }
@@ -58,6 +59,8 @@ button:disabled { opacity: .35; pointer-events: none; }
 input { width: 220px; height: 24px; margin: 4px; border: 0; padding: 0 8px; font: 13px system-ui, sans-serif; }
 input[aria-invalid="true"] { outline: 2px solid #ff9a62; }
 `;
+/** The kinds of field that hold something from the media library, with their button's text and action. */
+const libraryKinds = { media: ["Image", "image"], file: ["File", "file"] };
 const richTools = [
   ["bold", "B", "Bold"],
   ["italic", "I", "Italic"],
@@ -105,8 +108,8 @@ export function startBridge({ cmsOrigin }) {
   let selected;
   /** The element of the shared item the editor clicked last. An item may show more than once. */
   let itemElement;
-  /** The image the editor clicked last; the toolbar's image button changes it. */
-  let image;
+  /** The image or file the editor clicked last; the toolbar's button changes it. */
+  let chosen;
   /** The text being typed: {element, stop, rich?}. */
   let editing;
   /** Stops the drag that is going on. */
@@ -138,6 +141,16 @@ export function startBridge({ cmsOrigin }) {
     return element;
   }
 
+  /** A button for each kind of library field in `fields`: the one clicked last, or the first. */
+  const libraryButtons = (fields, act) =>
+    Object.entries(libraryKinds).flatMap(([kind, [text, action]]) => {
+      const name =
+        fields[chosen]?.kind === kind
+          ? chosen
+          : Object.keys(fields).find((key) => fields[key].kind === kind);
+      return name ? [button(`Change ${fields[name].label}`, text, act(action, name))] : [];
+    });
+
   function showComponentBar() {
     const component = components.get(selected);
     componentBar.hidden = !component;
@@ -155,16 +168,11 @@ export function startBridge({ cmsOrigin }) {
     const down = button(`Move ${component.name} down`, "↓", act("down"));
     up.disabled = !component.up;
     down.disabled = !component.down;
-    const field = component.fields[image]
-      ? image
-      : Object.keys(component.fields).find((key) => component.fields[key].kind === "media");
     componentBar.replaceChildren(
       name,
       up,
       down,
-      ...(field
-        ? [button(`Change ${component.fields[field].label}`, "Image", act("image", field))]
-        : []),
+      ...libraryButtons(component.fields, act),
       button(`${component.name} settings`, "Settings", act("settings")),
       button(`Add a component below ${component.name}`, "+ Add", act("add")),
       button(`Remove ${component.name}`, "Remove", act("remove")),
@@ -270,13 +278,10 @@ export function startBridge({ cmsOrigin }) {
     note.textContent = item.live
       ? "Shared. Once published, changes show on every page that uses it."
       : "Shared, and not live yet. Readers don't see it.";
-    const field = item.fields[image]
-      ? image
-      : Object.keys(item.fields).find((key) => item.fields[key].kind === "media");
     itemBar.replaceChildren(
       name,
       note,
-      ...(field ? [button(`Change ${item.fields[field].label}`, "Image", act("image", field))] : []),
+      ...libraryButtons(item.fields, act),
       button(`Open ${item.name}`, "Open", act("settings")),
     );
     place();
@@ -347,7 +352,7 @@ export function startBridge({ cmsOrigin }) {
   }
 
   function select(id, item) {
-    if (selected !== id || itemElement !== item) image = undefined;
+    if (selected !== id || itemElement !== item) chosen = undefined;
     selected = id;
     itemElement = item;
     for (const element of document.querySelectorAll("[data-baddie-selected]"))
@@ -446,7 +451,7 @@ export function startBridge({ cmsOrigin }) {
       if (event.composedPath().includes(host) || !(event.target instanceof Element)) return;
       if (editing?.element.contains(event.target)) return;
       const hit = event.button === 0 && fieldAt(event.target);
-      if (hit && hit.field.kind !== "media") startText(hit, event);
+      if (hit && !libraryKinds[hit.field.kind]) startText(hit, event);
       else stopText();
     },
     { capture: true },
@@ -462,8 +467,8 @@ export function startBridge({ cmsOrigin }) {
       const item = event.target.closest("[data-baddie-item]");
       select(id, items.has(item?.dataset.baddieItem) ? item : undefined);
       const hit = fieldAt(event.target);
-      if (hit?.field.kind === "media") {
-        image = hit.name;
+      if (libraryKinds[hit?.field.kind]) {
+        chosen = hit.name;
         showComponentBar();
         showItemBar();
       }
@@ -520,7 +525,7 @@ export function startBridge({ cmsOrigin }) {
         if (!field) continue;
         element.hidden = false;
         element.setAttribute(
-          field.kind === "media" ? "data-baddie-image" : "data-baddie-text",
+          `data-baddie-${libraryKinds[field.kind]?.[1] ?? "text"}`,
           field.label,
         );
       }

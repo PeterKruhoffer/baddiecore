@@ -1,21 +1,28 @@
 import { sharedItems } from "@baddiecore/kit/fields";
-import { BaddieComponent, Image, RichText, SharedItem, Text } from "@baddiecore/kit/react";
+import { BaddieComponent, File, Image, RichText, SharedItem, Text } from "@baddiecore/kit/react";
 
 // Map each component type to your own component. Unknown types render visibly, so
-// a missing renderer never hides content silently. Text, RichText and Image show
-// a field and let editors change it on the page.
+// a missing renderer never hides content silently. Text, RichText, Image
+// and File show a field and let editors change it on the page.
 const renderers = {
-  hero: ({ component, items, ...images }) => (
+  hero: ({ component, media, cmsUrl }) => (
     <header>
       <Text as="h1" source={component} field="title" />
-      <RichText source={component} field="body" />
-      <Image source={component} field="image" style={{ maxWidth: "100%" }} {...images} />
+      <RichText source={component} field="body" cmsUrl={cmsUrl} />
+      <Image
+        source={component}
+        field="image"
+        media={media}
+        cmsUrl={cmsUrl}
+        style={{ maxWidth: "100%" }}
+      />
     </header>
   ),
-  text: ({ component }) => (
+  text: ({ component, media, cmsUrl }) => (
     <section>
       <Text as="h2" source={component} field="title" />
-      <RichText source={component} field="body" />
+      <RichText source={component} field="body" cmsUrl={cmsUrl} />
+      <File source={component} field="file" media={media} cmsUrl={cmsUrl} />
     </section>
   ),
   // A Shared items field. Each teacher is edited here and changes on every page that shows it.
@@ -25,7 +32,7 @@ const renderers = {
         <SharedItem key={teacher.id} item={teacher}>
           <Text as="h3" source={teacher} field="name" />
           <Text as="p" source={teacher} field="job_title" />
-          <RichText source={teacher} field="biography" />
+          <RichText source={teacher} field="biography" cmsUrl={cmsUrl} />
           <Image source={teacher} field="photo" media={teacher.media} cmsUrl={cmsUrl} width={160} />
         </SharedItem>
       ))}

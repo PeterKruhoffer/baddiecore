@@ -33,11 +33,20 @@ export interface FieldAttributes {
 export interface RichTextOptions {
   /** The field's site icons, when it has any. */
   icons?: { id: string; label: string; src: string }[];
+  /** The CMS address that links to PDFs and images in the media library load from. */
+  cmsUrl?: string;
 }
 export interface ImageOptions {
   /** `content.media` */
-  media: Pick<Media, "id" | "alt">[];
+  media: (Pick<Media, "id" | "alt"> & Partial<Pick<Media, "content_type">>)[];
   /** The CMS address images load from. */
+  cmsUrl: string;
+}
+
+export interface FileOptions {
+  /** `content.media` */
+  media: Pick<Media, "id" | "filename" | "content_type" | "size">[];
+  /** The CMS address PDFs download from. */
   cmsUrl: string;
 }
 
@@ -60,6 +69,12 @@ export function image<Fields extends object>(
   field: TextField<Fields>,
   options: ImageOptions,
 ): { src: string | undefined; alt: string; attributes: FieldAttributes };
+/** A file field. `href` is undefined while no PDF is chosen. `size` is in bytes. */
+export function file<Fields extends object>(
+  source: FieldSource<Fields>,
+  field: TextField<Fields>,
+  options: FileOptions,
+): { href: string | undefined; filename: string; size: number; attributes: FieldAttributes };
 /** The entries of a group field. Pass each one to the functions above as you would a component. */
 export function groupEntries<Fields extends object, Name extends GroupField<Fields>>(
   source: FieldSource<Fields>,

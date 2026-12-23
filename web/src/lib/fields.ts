@@ -56,7 +56,7 @@ export interface PageField {
   features: RichTextFeature[];
   icons: RichTextIcon[];
 }
-const pageFieldKinds: FieldKind[] = ["text", "textarea", "richtext", "media"];
+const pageFieldKinds: FieldKind[] = ["text", "textarea", "richtext", "media", "file"];
 
 /**
  * The fields an app can edit on the page, by path. A group entry's field is

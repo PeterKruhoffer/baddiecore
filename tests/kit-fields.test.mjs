@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { groupEntries, image, richText, sharedItems, text } from "../kit/fields.js";
+import { file, groupEntries, image, richText, sharedItems, text } from "../kit/fields.js";
 
 const component = {
   id: "intro",
@@ -11,6 +11,9 @@ const component = {
     blank: '{"type":"doc","content":[{"type":"paragraph"}]}',
     photo: "m2",
     gone: "m9",
+    report: "m3",
+    linked:
+      '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"PDF","marks":[{"type":"link","attrs":{"href":"/media/m3/a.pdf"}}]},{"type":"text","text":"Page","marks":[{"type":"link","attrs":{"href":"/about"}}]}]}]}',
     cards: [{ title: "First" }, { title: "Second", note: "" }],
   },
 };
@@ -18,6 +21,7 @@ const options = {
   media: [
     { id: "m1", alt: "One" },
     { id: "m2", alt: "Two" },
+    { id: "m3", alt: "", filename: "Løn & pris.pdf", content_type: "application/pdf", size: 2048 },
   ],
   cmsUrl: "https://cms.example/",
 };
@@ -39,6 +43,22 @@ test("a field comes with the name the editor saves it under", () => {
     alt: "Two",
     attributes: { "data-baddie-field": "photo" },
   });
+});
+
+test("a PDF downloads from the CMS under its filename", () => {
+  assert.deepEqual(file(component, "report", options), {
+    href: "https://cms.example/media/m3/L%C3%B8n%20%26%20pris.pdf",
+    filename: "Løn & pris.pdf",
+    size: 2048,
+    attributes: { "data-baddie-field": "report" },
+  });
+  // Links to pages stay on the app's own site.
+  assert.equal(
+    richText(component, "linked", options).html,
+    '<p><a href="https://cms.example/media/m3/a.pdf">PDF</a><a href="/about">Page</a></p>',
+  );
+  assert.equal(image(component, "report", options).src, undefined);
+  assert.equal(file(component, "photo", options).href, undefined);
 });
 
 test("a field with nothing to show is hidden from visitors", () => {

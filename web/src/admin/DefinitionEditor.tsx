@@ -578,6 +578,7 @@ const fieldKinds: { kind: FieldKind; label: string }[] = [
   { kind: "url", label: "URL" },
   { kind: "richtext", label: "Rich text" },
   { kind: "media", label: "Media" },
+  { kind: "file", label: "File" },
   { kind: "boolean", label: "Yes/no" },
   { kind: "number", label: "Number" },
   { kind: "date", label: "Date" },

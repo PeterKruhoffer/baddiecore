@@ -2,7 +2,7 @@ import { createEffect, createSignal, createUniqueId, For, Show, untrack } from "
 import { Editor, Node } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import * as stylex from "@stylexjs/stylex";
-import type { Field, Page, RichTextFeature } from "../types";
+import type { Field, Media, Page, RichTextFeature } from "../types";
 import {
   defaultRichTextFeatures,
   richTextDocument,
@@ -12,6 +12,8 @@ import {
 import { richTextStyles } from "../components/RichText";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
+import { fileUrl } from "../lib/api";
+import { MediaPicker } from "./MediaLibrary";
 
 const styles = stylex.create({
   frame: {
@@ -138,6 +140,8 @@ function ToolIcon(p: { name: string }) {
 export function RichTextEditor(p: {
   field: Field;
   pages: Page[];
+  media: Media[];
+  onMediaUploaded: () => Promise<void>;
   value: string;
   onChange: (value: string) => void;
 }) {
@@ -145,10 +149,13 @@ export function RichTextEditor(p: {
   const [editor, setEditor] = createSignal<Editor>();
   const [version, setVersion] = createSignal(0);
   const [showLink, setShowLink] = createSignal(false);
-  const [linkKind, setLinkKind] = createSignal<"internal" | "external">("internal");
+  const [linkKind, setLinkKind] = createSignal<"internal" | "file" | "external">("internal");
   const [sitePage, setSitePage] = createSignal("");
   const [href, setHref] = createSignal("");
   const [error, setError] = createSignal("");
+  const [choosingFile, setChoosingFile] = createSignal(false);
+  /** The library item that the link in the form points to. */
+  const linkedFile = () => p.media.find((item) => href().startsWith(`/media/${item.id}`));
   let linkPanel!: HTMLDivElement;
   const linkGroup = createUniqueId();
   const glyphs: Partial<Record<RichTextFeature, string>> = {
@@ -286,7 +293,13 @@ export function RichTextEditor(p: {
       case "link":
         const current = editor()?.getAttributes("link").href ?? "";
         setHref(current);
-        setLinkKind(current && !current.startsWith("/") ? "external" : "internal");
+        setLinkKind(
+          current.startsWith("/media/")
+            ? "file"
+            : current && !current.startsWith("/")
+              ? "external"
+              : "internal",
+        );
         setSitePage(
           p.pages.some((page) => page.slug === current) ? current : current ? "custom" : "",
         );
@@ -302,10 +315,13 @@ export function RichTextEditor(p: {
     editor()?.commands.focus();
   }
   function applyLink() {
-    const value = href().trim();
+    // A file's address copied from this admin is stored as its path, so the file counts as used.
+    const value = href().trim().replace(`${location.origin}/media/`, "/media/");
+    if (linkKind() === "file" && !value) return setError("Choose a PDF.");
     if (
       !safeHref(value) ||
-      (linkKind() === "internal" ? !value.startsWith("/") : !/^https?:\/\//i.test(value))
+      (linkKind() === "internal" && !value.startsWith("/")) ||
+      (linkKind() === "external" && !/^(https?:\/\/|\/media\/)/i.test(value))
     ) {
       setError(
         linkKind() === "internal"
@@ -483,6 +499,7 @@ export function RichTextEditor(p: {
               <For
                 each={[
                   { id: "internal" as const, label: "Site link" },
+                  { id: "file" as const, label: "PDF" },
                   { id: "external" as const, label: "External link" },
                 ]}
               >
@@ -542,6 +559,18 @@ export function RichTextEditor(p: {
                 </p>
               </Show>
             </Show>
+            <Show when={linkKind() === "file"}>
+              <p {...stylex.attrs(styles.hint)}>
+                {linkedFile()?.filename ?? (href() || "No PDF selected")}
+              </p>
+              <button
+                type="button"
+                {...stylex.attrs(common.button, styles.action)}
+                onClick={() => setChoosingFile(true)}
+              >
+                Choose file
+              </button>
+            </Show>
             <Show when={linkKind() === "external" || sitePage() === "custom"}>
               <label {...stylex.attrs(common.label)}>
                 Link URL
@@ -585,6 +614,19 @@ export function RichTextEditor(p: {
               <ErrorAlert message={error()} screen="Rich text editor" />
             </Show>
           </div>
+          <MediaPicker
+            label="File"
+            kind="file"
+            value={linkedFile()?.id ?? ""}
+            media={p.media}
+            open={choosingFile()}
+            onClose={() => setChoosingFile(false)}
+            onChoose={(item) => {
+              setHref(fileUrl(item));
+              setError("");
+            }}
+            onUploaded={p.onMediaUploaded}
+          />
         </Show>
       </div>
       <div

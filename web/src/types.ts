@@ -4,6 +4,7 @@ export type FieldKind =
   | "url"
   | "richtext"
   | "media"
+  | "file"
   | "boolean"
   | "number"
   | "date"
@@ -17,12 +18,12 @@ export interface SelectOption {
   label: string;
 }
 /**
- * A field value: a string for text-like kinds (including media, date, select and page IDs),
+ * A field value: a string for text-like kinds (including media, file, date, select and page IDs),
  * a boolean, a number, a group's entries, or the IDs of shared items. Objects are reserved for per-language values.
  */
 export type FieldValue = string | boolean | number | Fields[] | string[];
 export type Fields = Record<string, FieldValue>;
-/** A server-issued media ID. Only API responses produce one; a media field stores it as its value. */
+/** A server-issued media ID. Only API responses produce one; a media or file field stores it as its value. */
 export type MediaId = string & { readonly __brand: "MediaId" };
 export interface Media {
   id: MediaId;

@@ -4853,6 +4853,174 @@ async fn media_uploads_are_sniffed_bounded_and_served_immutably() {
     );
 }
 
+const PDF: &[u8] = b"%PDF-1.7\n%%EOF";
+
+#[tokio::test]
+async fn pdfs_download_under_their_filename_and_never_open_on_the_cms_origin() {
+    let app = setup().await;
+    // The bytes make it a PDF, and its name follows, so visitors save a file that opens.
+    let response = upload(&app.app, &app.cookie, "Pris%20liste", PDF.to_vec()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let pdf: baddiecore::media::Media = read(response).await;
+    assert_eq!(
+        (pdf.filename.as_str(), pdf.content_type.as_str()),
+        ("Pris liste.pdf", "application/pdf")
+    );
+    let bare = format!("/media/{}", pdf.id.as_str());
+    assert_eq!(pdf.path(), format!("{bare}/Pris%20liste.pdf"));
+    for uri in [&bare, &pdf.path()] {
+        let response = call(&app.app, "GET", uri, None, None::<&Value>).await;
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        let headers = response.headers();
+        assert_eq!(headers[header::CONTENT_TYPE], "application/pdf");
+        assert_eq!(headers[header::CONTENT_DISPOSITION], "attachment");
+        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(body_bytes(response).await, PDF);
+    }
+    let image: baddiecore::media::Media =
+        read(upload(&app.app, &app.cookie, "a.png", PNG.to_vec()).await).await;
+    let image_uri = format!("/media/{}", image.id.as_str());
+    assert_eq!(image.path(), image_uri);
+    let response = call(&app.app, "GET", &image_uri, None, None::<&Value>).await;
+    assert!(!response.headers().contains_key(header::CONTENT_DISPOSITION));
+    // A link cannot make a PDF save as another type, nor give an image a PDF's name.
+    for uri in [format!("{bare}/setup.exe"), format!("{image_uri}/a.pdf")] {
+        assert_eq!(
+            call(&app.app, "GET", &uri, None, None::<&Value>)
+                .await
+                .status(),
+            StatusCode::NOT_FOUND,
+            "{uri}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn pdfs_fit_file_fields_and_links_and_stay_while_anything_points_to_them() {
+    let app = setup().await;
+    let pdf: baddiecore::media::Media =
+        read(upload(&app.app, &app.cookie, "report.pdf", PDF.to_vec()).await).await;
+    let image: baddiecore::media::Media =
+        read(upload(&app.app, &app.cookie, "a.png", PNG.to_vec()).await).await;
+    let data = bootstrap(&app).await;
+    let mut template = serde_json::to_value(&data.templates[0]).unwrap();
+    template["fields"] =
+        json!([{"name":"report", "label":"Report", "kind":"file", "required":false}]);
+    let uri = format!("/api/admin/templates/{}", data.templates[0].id);
+    assert_eq!(
+        send(&app, "PUT", &uri, Some(&template)).await,
+        StatusCode::OK
+    );
+    let home = data.pages.into_iter().find(|p| p.id == "home").unwrap();
+    let mut home = serde_json::to_value(home).unwrap();
+    let link = |href: &str| {
+        json!({"type":"doc","content":[{"type":"paragraph","content":[
+            {"type":"text","text":"Read it","marks":[{"type":"link","attrs":{"href":href}}]}]}]})
+        .to_string()
+    };
+    let save = async |page: &Value| {
+        call(
+            &app.app,
+            "PUT",
+            "/api/admin/pages/home",
+            Some(&app.cookie),
+            Some(page),
+        )
+        .await
+    };
+
+    // Each place takes only its own kind of file, and links only what exists.
+    let gone = "/media/00000000-0000-4000-8000-000000000000/gone.pdf";
+    for (at, value, error) in [
+        (
+            "/fields/report",
+            image.id.as_str().to_owned(),
+            "field report must reference an uploaded PDF",
+        ),
+        (
+            "/components/0/fields/image",
+            pdf.id.as_str().to_owned(),
+            "field image must reference an uploaded image",
+        ),
+        (
+            "/seo/image",
+            pdf.id.as_str().to_owned(),
+            "social image must reference an uploaded image",
+        ),
+        (
+            "/components/0/fields/body",
+            link(gone),
+            "field body links to a file that is not in the media library",
+        ),
+        (
+            "/components/0/fields/button_url",
+            gone.to_owned(),
+            "field button_url links to a file that is not in the media library",
+        ),
+    ] {
+        let mut bad = home.clone();
+        let (parent, key) = at.rsplit_once('/').unwrap();
+        bad.pointer_mut(parent).unwrap()[key] = value.into();
+        let response = save(&bad).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{at}");
+        assert_eq!(read::<Value>(response).await["error"], error);
+    }
+
+    // Any one of them keeps the PDF and lists it with the page.
+    let uri = format!("/api/admin/media/{}", pdf.id.as_str());
+    for (at, value) in [
+        ("/fields/report", pdf.id.as_str().to_owned()),
+        (
+            "/components/0/fields/body",
+            link(&format!("{}#page=2", pdf.path())),
+        ),
+        (
+            "/components/0/fields/button_url",
+            format!("/media/{}", pdf.id.as_str()),
+        ),
+    ] {
+        let (parent, key) = at.rsplit_once('/').unwrap();
+        let before = home.pointer(at).cloned().unwrap_or_else(|| "".into());
+        home.pointer_mut(parent).unwrap()[key] = value.into();
+        home = read(save(&home).await).await;
+        let publish = json!({"revision": home["revision"]});
+        assert_eq!(
+            send(
+                &app,
+                "POST",
+                "/api/admin/pages/home/publish",
+                Some(&publish)
+            )
+            .await,
+            StatusCode::OK,
+            "{at}"
+        );
+        let content: Content =
+            read(call(&app.app, "GET", "/api/content?slug=/", None, None::<&Value>).await).await;
+        assert_eq!(content.media, vec![pdf.clone()], "{at}");
+        // The live page still links to it after the draft stops.
+        home.pointer_mut(parent).unwrap()[key] = before;
+        home = read(save(&home).await).await;
+        assert_eq!(
+            send(&app, "DELETE", &uri, None).await,
+            StatusCode::CONFLICT,
+            "{at}"
+        );
+    }
+    let publish = json!({"revision": home["revision"]});
+    send(
+        &app,
+        "POST",
+        "/api/admin/pages/home/publish",
+        Some(&publish),
+    )
+    .await;
+    assert_eq!(
+        send(&app, "DELETE", &uri, None).await,
+        StatusCode::NO_CONTENT
+    );
+}
+
 #[tokio::test]
 async fn media_fields_reference_uploads_and_block_deleting_used_media() {
     let app = setup().await;

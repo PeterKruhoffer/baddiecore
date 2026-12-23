@@ -15,7 +15,8 @@
     "./SharedItem.astro": "./SharedItem.astro",
     "./Text.astro": "./Text.astro",
     "./RichText.astro": "./RichText.astro",
-    "./Image.astro": "./Image.astro"
+    "./Image.astro": "./Image.astro",
+    "./File.astro": "./File.astro"
   },
   "dependencies": {
     "@tiptap/core": "^3.31.4",

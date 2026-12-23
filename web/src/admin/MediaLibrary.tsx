@@ -1,9 +1,10 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
-import { api, findMedia, mediaUrl } from "../lib/api";
+import { api, fileUrl, findMedia, mediaKind, mediaUrl } from "../lib/api";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
+import { Icon } from "./Icon";
 import type { Field, Media } from "../types";
 
 const styles = stylex.create({
@@ -34,6 +35,8 @@ const styles = stylex.create({
   card: {
     padding: 12,
     display: "grid",
+    gridTemplateColumns: "minmax(0, 1fr)",
+    alignContent: "start",
     gap: 6,
   },
   thumb: {
@@ -44,7 +47,16 @@ const styles = stylex.create({
     borderRadius: "var(--radius)",
     display: "block",
   },
-  name: { fontSize: 13, fontWeight: 600, overflowWrap: "anywhere" },
+  document: {
+    display: "grid",
+    placeContent: "center",
+    justifyItems: "center",
+    gap: 4,
+    color: "var(--muted)",
+    fontSize: 12,
+    fontWeight: 600,
+  },
+  name: { fontSize: 13, fontWeight: 600, overflowWrap: "anywhere", color: "inherit" },
   meta: { fontSize: 12 },
   fileInput: { display: "none" },
   lines: { whiteSpace: "pre-line" },
@@ -64,6 +76,38 @@ const styles = stylex.create({
   actions: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" },
 });
 
+const images = "image/png,image/jpeg,image/gif,image/webp,image/avif";
+/** What each list of library items calls them. A field's kind decides what its picker offers. */
+const words = {
+  all: { one: "file", many: "files", input: "Files", accept: `${images},application/pdf` },
+  media: { one: "image", many: "images", input: "Image files", accept: images },
+  file: { one: "PDF", many: "PDFs", input: "PDF files", accept: "application/pdf" },
+};
+type LibraryKind = ReturnType<typeof mediaKind>;
+
+/** The image itself, or a tile that says PDF. */
+function Thumbnail(p: { item: Media; alt: string; small?: boolean }) {
+  const style = () => p.small && styles.selectedThumb;
+  return (
+    <Show
+      when={mediaKind(p.item) === "media"}
+      fallback={
+        <span {...stylex.attrs(styles.thumb, styles.document, style())}>
+          <Icon name="file" />
+          PDF
+        </span>
+      }
+    >
+      <img
+        loading="lazy"
+        {...stylex.attrs(styles.thumb, style())}
+        src={mediaUrl(p.item.id)}
+        alt={p.alt}
+      />
+    </Show>
+  );
+}
+
 const kilobytes = (size: number) =>
   size < 1024 * 1024 ? `${Math.ceil(size / 1024)} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`;
 
@@ -81,7 +125,11 @@ async function uploadAll(files: File[]) {
   return { uploaded, error: errors.join("\n") };
 }
 
-function UploadButton(p: { busy: boolean; onFiles: (files: File[]) => void }) {
+function UploadButton(p: {
+  kind: keyof typeof words;
+  busy: boolean;
+  onFiles: (files: File[]) => void;
+}) {
   let input!: HTMLInputElement;
   return (
     <>
@@ -92,8 +140,8 @@ function UploadButton(p: { busy: boolean; onFiles: (files: File[]) => void }) {
         {...stylex.attrs(styles.fileInput)}
         type="file"
         multiple
-        accept="image/png,image/jpeg,image/gif,image/webp,image/avif"
-        aria-label="Image files"
+        accept={words[p.kind].accept}
+        aria-label={words[p.kind].input}
         onChange={(e) => {
           p.onFiles([...(e.currentTarget.files ?? [])]);
           e.currentTarget.value = "";
@@ -105,7 +153,7 @@ function UploadButton(p: { busy: boolean; onFiles: (files: File[]) => void }) {
         disabled={p.busy}
         onClick={() => input.click()}
       >
-        {p.busy ? "Uploading…" : "Upload images"}
+        {p.busy ? "Uploading…" : `Upload ${words[p.kind].many}`}
       </button>
     </>
   );
@@ -115,23 +163,27 @@ function folders(media: Media[]) {
   return [...new Set(media.flatMap((item) => (item.folder ? [item.folder] : [])))].sort();
 }
 
+/** A searchable page of library items: those of one kind in a picker, or all with a type filter. */
 function MediaBrowser(p: {
   media: Media[];
-  picker?: boolean;
+  picker?: LibraryKind;
   children: (item: Media) => JSX.Element;
 }) {
   const [search, setSearch] = createSignal("");
   const [folder, setFolder] = createSignal("");
+  const [type, setType] = createSignal<LibraryKind>();
   const [page, setPage] = createSignal(1);
   const size = 12;
   const matches = createMemo(() => {
     const query = search().trim().toLowerCase();
     return p.media.filter(
       (item) =>
+        (!type() || mediaKind(item) === type()) &&
         (!folder() || `folder:${item.folder ?? ""}` === folder()) &&
         `${item.filename} ${item.alt}`.toLowerCase().includes(query),
     );
   });
+  const called = () => words[p.picker ?? type() ?? "all"];
   const last = () => Math.max(1, Math.ceil(matches().length / size));
   const current = () => Math.min(last(), page());
   let grid!: HTMLUListElement;
@@ -145,13 +197,28 @@ function MediaBrowser(p: {
         <input
           {...stylex.attrs(common.control)}
           type="search"
-          aria-label="Search images"
-          placeholder="Search filenames or alt text"
+          aria-label={`Search ${words[p.picker ?? "all"].many}`}
+          placeholder={p.picker === "file" ? "Search filenames" : "Search filenames or alt text"}
           onInput={(e) => {
             setSearch(e.currentTarget.value);
             go(1);
           }}
         />
+        <Show when={!p.picker}>
+          <select
+            {...stylex.attrs(common.control)}
+            aria-label="Filter by type"
+            onChange={(e) => {
+              const value = e.currentTarget.value;
+              setType(value === "media" || value === "file" ? value : undefined);
+              go(1);
+            }}
+          >
+            <option value="">All types</option>
+            <option value="media">Images</option>
+            <option value="file">PDFs</option>
+          </select>
+        </Show>
         <select
           {...stylex.attrs(common.control)}
           aria-label="Filter by folder"
@@ -174,7 +241,7 @@ function MediaBrowser(p: {
           </Show>
         </select>
         <span role="status">
-          {matches().length === 1 ? "1 image" : `${matches().length} images`}
+          {matches().length === 1 ? `1 ${called().one}` : `${matches().length} ${called().many}`}
         </span>
         <Show when={last() > 1}>
           <button
@@ -207,7 +274,7 @@ function MediaBrowser(p: {
       >
         <For
           each={matches().slice((current() - 1) * size, current() * size)}
-          fallback={<li>No matching images.</li>}
+          fallback={<li>No matching {called().many}.</li>}
         >
           {p.children}
         </For>
@@ -262,10 +329,10 @@ export function MediaLibrary(p: {
           <p {...stylex.attrs(common.eyebrow)}>Content</p>
           <h1 {...stylex.attrs(common.heading)}>Media</h1>
           <p {...stylex.attrs(common.muted)}>
-            Upload PNG, JPEG, GIF, WebP or AVIF images up to 10 MB, or drop them here.
+            Upload PDFs and PNG, JPEG, GIF, WebP or AVIF images up to 10 MB, or drop them here.
           </p>
         </div>
-        <UploadButton busy={busy()} onFiles={(files) => void upload(files)} />
+        <UploadButton kind="all" busy={busy()} onFiles={(files) => void upload(files)} />
       </header>
       <Show when={error()}>
         <ErrorAlert message={error()} screen="Media library" style={styles.lines} />
@@ -277,26 +344,30 @@ export function MediaLibrary(p: {
         <MediaBrowser media={p.media}>
           {(item) => (
             <li {...stylex.attrs(common.panel, styles.card)}>
-              <img
-                loading="lazy"
-                {...stylex.attrs(styles.thumb)}
-                src={mediaUrl(item.id)}
-                alt={item.alt}
-              />
-              <span {...stylex.attrs(styles.name)}>{item.filename}</span>
+              <Thumbnail item={item} alt={item.alt} />
+              <Show
+                when={mediaKind(item) === "file"}
+                fallback={<span {...stylex.attrs(styles.name)}>{item.filename}</span>}
+              >
+                <a {...stylex.attrs(styles.name)} href={fileUrl(item)}>
+                  {item.filename}
+                </a>
+              </Show>
               <span {...stylex.attrs(common.muted, styles.meta)}>{kilobytes(item.size)}</span>
-              <label {...stylex.attrs(common.label)}>
-                Alt text
-                <input
-                  {...stylex.attrs(common.control)}
-                  value={item.alt}
-                  placeholder="Describe the image"
-                  onChange={(e) => {
-                    const alt = e.currentTarget.value;
-                    void act(() => api.updateMedia(item.id, { alt }));
-                  }}
-                />
-              </label>
+              <Show when={mediaKind(item) === "media"}>
+                <label {...stylex.attrs(common.label)}>
+                  Alt text
+                  <input
+                    {...stylex.attrs(common.control)}
+                    value={item.alt}
+                    placeholder="Describe the image"
+                    onChange={(e) => {
+                      const alt = e.currentTarget.value;
+                      void act(() => api.updateMedia(item.id, { alt }));
+                    }}
+                  />
+                </label>
+              </Show>
               <label {...stylex.attrs(common.label)}>
                 Folder
                 <input
@@ -331,7 +402,7 @@ export function MediaLibrary(p: {
   );
 }
 
-/** A media field: shows the chosen image and opens the picker. */
+/** A media or file field: shows the chosen image or PDF and opens the picker. */
 export function MediaField(p: {
   field: Field;
   value: string;
@@ -340,6 +411,7 @@ export function MediaField(p: {
   onUploaded: () => Promise<void>;
 }) {
   const [open, setOpen] = createSignal(false);
+  const kind = () => (p.field.kind === "file" ? "file" : "media");
   const selected = () => findMedia(p.media, p.value);
   return (
     <div {...stylex.attrs(common.label)} role="group" aria-label={p.field.label}>
@@ -349,22 +421,18 @@ export function MediaField(p: {
       </span>
       <Show
         when={selected()}
-        fallback={<span {...stylex.attrs(common.muted)}>No image selected</span>}
+        fallback={<span {...stylex.attrs(common.muted)}>No {words[kind()].one} selected</span>}
       >
         {(item) => (
           <div {...stylex.attrs(styles.selected)}>
-            <img
-              {...stylex.attrs(styles.thumb, styles.selectedThumb)}
-              src={mediaUrl(item().id)}
-              alt={item().alt}
-            />
+            <Thumbnail item={item()} alt={item().alt} small />
             <span {...stylex.attrs(styles.name)}>{item().filename}</span>
           </div>
         )}
       </Show>
       <div {...stylex.attrs(styles.actions)}>
         <button {...stylex.attrs(common.button)} type="button" onClick={() => setOpen(true)}>
-          Choose media
+          Choose {kind()}
         </button>
         <Show when={p.value}>
           <button
@@ -378,31 +446,34 @@ export function MediaField(p: {
       </div>
       <MediaPicker
         label={p.field.label}
+        kind={kind()}
         value={p.value}
         media={p.media}
         open={open()}
         onClose={() => setOpen(false)}
-        onChoose={p.onChange}
+        onChoose={(item) => p.onChange(item.id)}
         onUploaded={p.onUploaded}
       />
     </div>
   );
 }
 
-/** The dialog that chooses an image from the library. It can also upload one. */
+/** The dialog that chooses an image or a PDF from the library. It can also upload one. */
 export function MediaPicker(p: {
   label: string;
+  kind: LibraryKind;
   value: string;
   media: Media[];
   open: boolean;
   onClose: () => void;
-  onChoose: (id: string) => void;
+  onChoose: (item: Media) => void;
   onUploaded: () => Promise<void>;
 }) {
   let dialog!: HTMLDialogElement;
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
   const headingId = createUniqueId();
+  const offered = createMemo(() => p.media.filter((item) => mediaKind(item) === p.kind));
   createEffect(
     () => p.open,
     (open) => {
@@ -412,7 +483,7 @@ export function MediaPicker(p: {
     },
   );
   function choose(item: Media) {
-    p.onChoose(item.id);
+    p.onChoose(item);
     dialog.close();
   }
   async function upload(files: File[]) {
@@ -423,7 +494,11 @@ export function MediaPicker(p: {
     setError(result.error);
     await p.onUploaded();
     setBusy(false);
-    if (result.uploaded.length === 1 && !result.error) choose(result.uploaded[0]);
+    // The file chooser can be told to show every file, so check what the server found.
+    const other = result.uploaded.find((item) => mediaKind(item) !== p.kind);
+    if (other && !result.error)
+      setError(`${other.filename} is in the library, but this field takes ${words[p.kind].many}.`);
+    else if (result.uploaded.length === 1 && !result.error) choose(result.uploaded[0]);
   }
   return (
     <dialog
@@ -438,17 +513,17 @@ export function MediaPicker(p: {
         <h2 id={headingId} {...stylex.attrs(common.heading)}>
           Choose {p.label.toLowerCase()}
         </h2>
-        <UploadButton busy={busy()} onFiles={(files) => void upload(files)} />
+        <UploadButton kind={p.kind} busy={busy()} onFiles={(files) => void upload(files)} />
       </div>
       <Show when={error()}>
         <ErrorAlert message={error()} screen="Media field picker" style={styles.lines} />
       </Show>
       <Show when={p.open}>
         <Show
-          when={p.media.length}
-          fallback={<p {...stylex.attrs(common.muted)}>No media yet. Upload an image.</p>}
+          when={offered().length}
+          fallback={<p {...stylex.attrs(common.muted)}>No {words[p.kind].many} yet. Upload one.</p>}
         >
-          <MediaBrowser media={p.media} picker>
+          <MediaBrowser media={offered()} picker={p.kind}>
             {(item) => (
               <li>
                 <button
@@ -461,7 +536,7 @@ export function MediaPicker(p: {
                   aria-pressed={item.id === p.value ? "true" : "false"}
                   onClick={() => choose(item)}
                 >
-                  <img {...stylex.attrs(styles.thumb)} src={mediaUrl(item.id)} alt="" />
+                  <Thumbnail item={item} alt="" />
                   <span {...stylex.attrs(styles.name)}>{item.filename}</span>
                 </button>
               </li>

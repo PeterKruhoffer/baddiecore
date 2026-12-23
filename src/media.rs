@@ -1,4 +1,4 @@
-//! Uploaded images. MySQL holds their metadata; the bytes live in an object
+//! Uploaded images and PDFs. MySQL holds their metadata; the bytes live in an object
 //! store (a local folder, S3 or Azure Blob) under the media ID. Bytes never
 //! change after upload, so public responses are cacheable forever.
 use std::{
@@ -10,7 +10,7 @@ use axum::{
     Extension,
     body::{Body, Bytes},
     extract::{Path as AxumPath, Query, State},
-    http::{StatusCode, header},
+    http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use futures_util::{StreamExt, stream};
@@ -29,10 +29,10 @@ use crate::{
     db::{db_error, json, load_all, parse},
     item_admin::ItemReview,
     items::ItemContent,
-    schedule, workflow,
+    richtext, schedule, workflow,
 };
 
-/// Where image bytes live, keyed by media ID.
+/// Where uploaded bytes live, keyed by media ID.
 pub type Store = Arc<dyn ObjectStore>;
 
 /// Opens the store `BADDIE_MEDIA_STORE` names. Unset means the `media` folder in
@@ -165,10 +165,33 @@ pub struct Media {
     pub created_at: i64,
 }
 
+impl Media {
+    /// Whether media fields and the social image may hold it. File fields hold the rest.
+    pub fn is_image(&self) -> bool {
+        self.content_type.starts_with("image/")
+    }
+
+    /// Its public path. A PDF's ends in its filename, which browsers save it under.
+    pub fn path(&self) -> String {
+        let mut url = Url::parse("http://media/media").expect("a constant URL is valid");
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.push(self.id.as_str());
+            if !self.is_image() {
+                path.push(&self.filename);
+            }
+        }
+        url.path().to_owned()
+    }
+}
+
+const PDF: &str = "application/pdf";
+
 /// How many leading bytes `sniff` reads, so serving needs only the start of a file.
 const SNIFF_BYTES: usize = 4096;
 
-/// The content type of a supported image, judged by its first `SNIFF_BYTES` only.
+/// The content type of a supported file, judged by its first `SNIFF_BYTES` only.
+/// A PDF must open with its header, though readers also accept junk before it:
+/// such a file could be another format too.
 fn sniff(bytes: &[u8]) -> Option<&'static str> {
     let bytes = &bytes[..bytes.len().min(SNIFF_BYTES)];
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -181,6 +204,8 @@ fn sniff(bytes: &[u8]) -> Option<&'static str> {
         Some("image/webp")
     } else if is_avif(bytes) {
         Some("image/avif")
+    } else if bytes.starts_with(b"%PDF-") {
+        Some(PDF)
     } else {
         None
     }
@@ -202,35 +227,55 @@ fn is_avif(bytes: &[u8]) -> bool {
         .any(|brand| brand == b"avif" || brand == b"avis")
 }
 
-/// Media IDs that `page` references: its social image, and the media fields of
-/// its components and of `page_fields`, its template's page fields, group entries included. Values that are not media IDs are skipped;
-/// validation reports them.
+/// Media IDs that `page` references: its social image, and the values of its
+/// components and of `page_fields`, its template's page fields.
 pub(crate) fn referenced(
     page: &Page,
     page_fields: &[crate::Field],
     component_types: &HashMap<ComponentTypeId, ComponentType>,
 ) -> Vec<MediaId> {
-    let components =
-        crate::definitions::values_of_kind(page, page_fields, component_types, FieldKind::Media)
-            .into_iter()
-            .filter_map(MediaId::parse);
-    page.seo
-        .image
-        .clone()
-        .into_iter()
-        .chain(components)
-        .collect()
+    let mut found: Vec<MediaId> = page.seo.image.clone().into_iter().collect();
+    found.extend(referenced_values(page_fields, &page.fields));
+    for component in &page.components {
+        if let Some(component_type) = component_types.get(&component.type_id) {
+            found.extend(referenced_values(&component_type.fields, &component.fields));
+        }
+    }
+    found
 }
 
-/// Media IDs in the media fields of `values`, group entries included.
+/// Media IDs that `values` reference, group entries included.
 pub(crate) fn referenced_values(fields: &[crate::Field], values: &crate::Fields) -> Vec<MediaId> {
     let mut found = Vec::new();
     crate::definitions::visit_values(fields, values, &mut |field, value| {
-        if field.kind == FieldKind::Media {
-            found.extend(value.as_str().and_then(MediaId::parse));
+        if let Some(value) = value.as_str() {
+            found.extend(in_value(field, value));
         }
     });
     found
+}
+
+/// Media IDs that one string value references: what a media or file field holds,
+/// and what a URL field or a rich-text link points to under `/media/`. Values
+/// that are not media IDs are skipped; validation reports them.
+pub(crate) fn in_value(field: &crate::Field, value: &str) -> Vec<MediaId> {
+    match field.kind {
+        FieldKind::Media | FieldKind::File => MediaId::parse(value.trim()).into_iter().collect(),
+        FieldKind::Url => linked(value.trim()).into_iter().collect(),
+        FieldKind::Richtext => richtext::links(value)
+            .iter()
+            .filter_map(|href| linked(href))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The media ID in a `/media/{id}` address, with or without a filename, query or fragment.
+fn linked(href: &str) -> Option<MediaId> {
+    href.strip_prefix("/media/")?
+        .split(['/', '?', '#'])
+        .next()
+        .and_then(MediaId::parse)
 }
 
 /// Folder names belong to the admin library, never to published snapshots.
@@ -277,12 +322,17 @@ pub(super) async fn upload(
     Query(input): Query<Upload>,
     bytes: Bytes,
 ) -> Result<(StatusCode, Json<Media>)> {
-    let filename = input.filename.trim().to_owned();
+    let mut filename = input.filename.trim().to_owned();
+    let content_type = sniff(&bytes).ok_or_else(|| {
+        ApiError::bad("only PDFs and PNG, JPEG, GIF, WebP and AVIF images are supported")
+    })?;
+    // Visitors save a PDF under this name, so it must open as one.
+    if content_type == PDF && !filename.is_empty() && !is_pdf_name(&filename) {
+        filename.push_str(".pdf");
+    }
     if filename.is_empty() || filename.chars().count() > 255 {
         return Err(ApiError::bad("filename must have 1 to 255 characters"));
     }
-    let content_type = sniff(&bytes)
-        .ok_or_else(|| ApiError::bad("only PNG, JPEG, GIF, WebP and AVIF images are supported"))?;
     // Bytes first, then the row: a failure in between leaves an orphan, never a
     // row without bytes.
     let id = MediaId::new();
@@ -320,6 +370,10 @@ pub(super) async fn upload(
     created
 }
 
+fn is_pdf_name(filename: &str) -> bool {
+    filename.to_ascii_lowercase().ends_with(".pdf")
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub(super) enum MediaEdit {
@@ -327,7 +381,7 @@ pub(super) enum MediaEdit {
     Move { folder: String },
 }
 
-/// Editors may change an image unless a page outside their paths uses it: its alt
+/// Editors may change a file unless a page outside their paths uses it: its alt
 /// text goes live there at the next publication.
 pub(super) async fn update(
     State(state): State<AppState>,
@@ -344,7 +398,7 @@ pub(super) async fn update(
             {
                 return Err(ApiError(
                     StatusCode::FORBIDDEN,
-                    "a page outside your paths uses this image; ask a reviewer or administrator to change it".into(),
+                    "a page outside your paths uses this file; ask a reviewer or administrator to change it".into(),
                 ));
             }
             match input {
@@ -472,15 +526,31 @@ fn item_users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<String>>
     Ok(users)
 }
 
-/// Public, and served from the media store alone: image traffic never takes a
-/// database slot. The type comes from the bytes, the same check upload made.
-/// The bytes stream through as the store yields them, so each download holds
-/// one chunk in memory rather than the whole file.
 pub(super) async fn serve(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
 ) -> Result<Response> {
-    let id = MediaId::parse(&id).ok_or_else(ApiError::not_found)?;
+    respond(&state, &id, None).await
+}
+
+/// A PDF under its filename. The name only tells the browser what to save it as,
+/// so it is not compared with the library.
+pub(super) async fn serve_named(
+    State(state): State<AppState>,
+    AxumPath((id, filename)): AxumPath<(String, String)>,
+) -> Result<Response> {
+    respond(&state, &id, Some(&filename)).await
+}
+
+/// Public, and served from the media store alone: media traffic never takes a
+/// database slot. The type comes from the bytes, the same check upload made.
+/// The bytes stream through as the store yields them, so each download holds
+/// one chunk in memory rather than the whole file.
+async fn respond(state: &AppState, id: &str, filename: Option<&str>) -> Result<Response> {
+    if filename.is_some_and(|name| !is_pdf_name(name)) {
+        return Err(ApiError::not_found());
+    }
+    let id = MediaId::parse(id).ok_or_else(ApiError::not_found)?;
     let object = match state.media.get(&key(&id)).await {
         Ok(object) => object,
         Err(object_store::Error::NotFound { .. }) => return Err(ApiError::not_found()),
@@ -496,13 +566,16 @@ pub(super) async fn serve(
         }
     }
     let content_type =
-        sniff(&head).ok_or_else(|| store_error_message("stored media is not a supported image"))?;
+        sniff(&head).ok_or_else(|| store_error_message("stored media is not a supported file"))?;
+    if filename.is_some() && content_type != PDF {
+        return Err(ApiError::not_found());
+    }
     // A store failure after the headers can only cut the response short.
     let rest = chunks.map(move |chunk| {
         chunk.inspect_err(|error| eprintln!("media store failed mid-download: {error}"))
     });
     let body = Body::from_stream(stream::once(async { Ok(Bytes::from(head)) }).chain(rest));
-    Ok((
+    let mut response = (
         [
             (header::CONTENT_TYPE, content_type.to_owned()),
             (header::CONTENT_LENGTH, size.to_string()),
@@ -514,7 +587,16 @@ pub(super) async fn serve(
         ],
         body,
     )
-        .into_response())
+        .into_response();
+    // A PDF can hold scripts and forms, and this may be the admin's own origin,
+    // so browsers download it rather than open it here.
+    if content_type == PDF {
+        response.headers_mut().insert(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_static("attachment"),
+        );
+    }
+    Ok(response)
 }
 
 #[cfg(test)]
@@ -522,7 +604,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sniffs_supported_images_and_rejects_everything_else() {
+    fn sniffs_supported_files_and_rejects_everything_else() {
         let avif = b"\0\0\0\x1cftypmif1\0\0\0\0mif1avifmiaf";
         for (bytes, expected) in [
             (&b"\x89PNG\r\n\x1a\n...."[..], Some("image/png")),
@@ -530,6 +612,8 @@ mod tests {
             (b"GIF89a....", Some("image/gif")),
             (b"RIFF\0\0\0\0WEBPVP8 ", Some("image/webp")),
             (avif, Some("image/avif")),
+            (b"%PDF-1.7\n", Some("application/pdf")),
+            (b"<script>alert(1)</script>%PDF-1.7\n", None),
             (b"\0\0\0\x18ftypmp42\0\0\0\0isommp42", None),
             (b"<html><script>", None),
             (b"<svg xmlns=", None),

@@ -1401,16 +1401,90 @@ test("the library and picker both page, search and filter a large image collecti
       await page.getByRole("button", { name: "Choose media" }).click();
     }
     const list = page.getByRole("list", { name: "Media library" });
+    const search = page.getByLabel(picker ? "Search images" : "Search files");
     await expect(list.getByRole("listitem")).toHaveCount(12);
     await page.getByRole("button", { name: "Next", exact: true }).click();
     await expect(list).toContainText("studio-12.jpg");
     await page.getByLabel("Filter by folder").selectOption({ label: "People" });
     await expect(list.getByRole("listitem")).toHaveCount(1);
-    await page.getByLabel("Search images").fill("office");
-    await expect(list).toHaveText("No matching images.");
-    await page.getByLabel("Search images").fill("TEAM");
+    await search.fill("office");
+    await expect(list).toHaveText(picker ? "No matching images." : "No matching files.");
+    await search.fill("TEAM");
     await expect(list).toContainText("studio-24.jpg");
   }
+});
+
+test("a PDF is offered only where one fits, and rich text links to it by filename", async ({
+  page,
+}) => {
+  const data = bootstrap("editor");
+  data.component_types[0].fields.push(
+    { name: "image", label: "Image", kind: "media", required: false },
+    { name: "report", label: "Report", kind: "file", required: false },
+    { name: "intro", label: "Intro", kind: "richtext", required: false },
+  );
+  data.pages.find((p) => p.id === "home")!.components[0].fields.intro = "Prices";
+  const item = (id: string, filename: string, content_type: string) =>
+    ({
+      id,
+      filename,
+      content_type,
+      size: 2048,
+      alt: "",
+      uploaded_by: "admin",
+      created_at: 1,
+    }) as Media;
+  const pdf = item("8f0c2b7e-1d1a-4c55-9a3e-2f8b9c0d1e2f", "price list.pdf", "application/pdf");
+  data.media = [pdf, item("0f0c2b7e-1d1a-4c55-9a3e-2f8b9c0d1e2f", "team.png", "image/png")];
+  await page.route("**/media/0f0c2b7e*", (route) =>
+    route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg"/>',
+    }),
+  );
+  const state = await openWorkspace(page, data);
+  await page.getByRole("button", { name: "Media 2" }).click();
+  const library = page.getByRole("list", { name: "Media library" });
+  await expect(library.getByRole("listitem")).toHaveCount(2);
+  await page.getByLabel("Filter by type").selectOption("PDFs");
+  await expect(library.getByRole("listitem")).toHaveCount(1);
+  await expect(library.getByRole("link", { name: pdf.filename })).toHaveAttribute(
+    "href",
+    `/media/${pdf.id}/price%20list.pdf`,
+  );
+  await expect(library.getByLabel("Alt text")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.getByRole("button", { name: "Choose media" }).click();
+  await expect(page.getByRole("dialog", { name: "Choose image" })).not.toContainText(pdf.filename);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Choose file" }).click();
+  const picker = page.getByRole("dialog", { name: "Choose report" });
+  await expect(picker.getByRole("listitem")).toHaveCount(1);
+  await picker.getByRole("button", { name: pdf.filename }).click();
+  await expect(page.getByRole("group", { name: "Report" })).toContainText(pdf.filename);
+
+  await page.getByRole("textbox", { name: "Intro" }).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.getByRole("group", { name: "Intro formatting" }).getByLabel("Link").click();
+  const form = page.getByRole("group", { name: "Edit link" });
+  await form.getByRole("radio", { name: "PDF" }).check();
+  await form.getByRole("button", { name: "Choose file" }).click();
+  await page
+    .getByRole("dialog", { name: "Choose file" })
+    .getByRole("button", { name: pdf.filename })
+    .click();
+  await expect(form).toContainText(pdf.filename);
+  await form.getByRole("button", { name: "Apply link" }).click();
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect
+    .poll(
+      () => state.writes.find((w) => w.url === "/api/admin/pages/home")?.body.components[0].fields,
+    )
+    .toMatchObject({
+      report: pdf.id,
+      intro: expect.stringContaining(`"href":"/media/${pdf.id}/price%20list.pdf"`),
+    });
 });
 
 test("editors upload an image from the page editor's picker, see it previewed and save its ID", async ({
@@ -1441,7 +1515,7 @@ test("editors upload an image from the page editor's picker, see it previewed an
   await page.getByRole("button", { name: "Home", exact: true }).click();
   await page.getByRole("button", { name: "Choose media" }).click();
   const picker = page.getByRole("dialog", { name: "Choose image" });
-  await expect(picker).toContainText("No media yet");
+  await expect(picker).toContainText("No images yet");
   await picker.getByLabel("Image files").setInputFiles({
     name: "team.png",
     mimeType: "image/png",
@@ -1557,7 +1631,7 @@ test("an error copies diagnostics without passwords or file names", async ({ pag
     }),
   );
   await page.getByRole("button", { name: /^Media/ }).click();
-  await page.getByLabel("Image files").setInputFiles({
+  await page.getByLabel("Files", { exact: true }).setInputFiles({
     name: "casey-passport.png",
     mimeType: "image/png",
     buffer: Buffer.from("\x89PNG\r\n\x1a\n"),

@@ -1,5 +1,5 @@
 import type { ComponentPropsWithoutRef, ElementType, ReactNode } from "react";
-import type { FieldSource, ImageOptions, RichTextOptions, TextField } from "./fields";
+import type { FieldSource, FileOptions, ImageOptions, RichTextOptions, TextField } from "./fields";
 
 /** The element or component to render, and its own props. */
 type As<Element extends ElementType, Own> = { as?: Element } & Own &
@@ -23,4 +23,10 @@ export function Image<Fields extends object>(
   props: Shows<Fields> &
     ImageOptions &
     Omit<ComponentPropsWithoutRef<"img">, "src" | "children" | keyof ImageOptions>,
+): ReactNode;
+/** A file field, as a download link that shows the filename unless it has children. Other props go to the `a`. */
+export function File<Fields extends object>(
+  props: Shows<Fields> &
+    FileOptions &
+    Omit<ComponentPropsWithoutRef<"a">, "href" | keyof FileOptions>,
 ): ReactNode;

@@ -24,6 +24,9 @@ Use the first column in the admin, the docs and conversation.
 | Item type | The definition of a shared item, such as teacher | `ItemType` | A data template |
 | Entry | One row of a group field, such as one question in an FAQ | An object in the field's array | A child item |
 | Path | A page's whole address, such as `/about/team` | `slug` | An item path |
+| Media | An image or PDF in the media library | `Media` | A media item |
+| Media field | A field that holds an image | Field kind `media` | An Image field |
+| File field | A field that holds a PDF | Field kind `file` | A File field |
 | Route alias | A second path that redirects to the page with a 301 | `aliases` | An alias, which shows the page without redirecting |
 
 ## Working with content

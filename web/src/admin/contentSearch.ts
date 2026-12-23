@@ -23,8 +23,8 @@ function searchableText(values: Fields, fields: Field[]): string {
       if (field?.kind === "richtext") return richTextPlainText(value, field.richtext);
       if (field?.kind === "select")
         return field.options?.find((option) => option.value === value)?.label ?? value;
-      // Media, page and item IDs mean nothing to a reader.
-      if (field && ["media", "page", "item"].includes(field.kind)) return "";
+      // Media, file, page and item IDs mean nothing to a reader.
+      if (field && ["media", "file", "page", "item"].includes(field.kind)) return "";
       return value;
     })
     .join(" ");

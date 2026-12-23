@@ -28,9 +28,19 @@ const styles = stylex.create({
 
 /** What an editor can do to a component or shared item with the tools on the page. */
 export type PageAction = { component?: string; item?: string; field?: string } & {
-  action: "up" | "down" | "add" | "remove" | "settings" | "image" | "undo" | "redo";
+  action: "up" | "down" | "add" | "remove" | "settings" | "image" | "file" | "undo" | "redo";
 };
-const actions: string[] = ["up", "down", "add", "remove", "settings", "image", "undo", "redo"];
+const actions: string[] = [
+  "up",
+  "down",
+  "add",
+  "remove",
+  "settings",
+  "image",
+  "file",
+  "undo",
+  "redo",
+];
 const isAction = (data: { action?: unknown }): data is PageAction =>
   typeof data.action === "string" && actions.includes(data.action);
 

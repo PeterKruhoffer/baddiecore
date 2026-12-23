@@ -87,10 +87,15 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   });
   return response.status === 204 ? (undefined as T) : response.json();
 }
-/** Resolves a media field's stored value to its library item, if any. */
+/** Resolves a media or file field's stored value to its library item, if any. */
 export const findMedia = (media: Media[], value: string | undefined) =>
   value ? media.find((item) => item.id === value) : undefined;
 export const mediaUrl = (id: MediaId) => `/media/${encodeURIComponent(id)}`;
+/** The field kind that accepts this library item: `file` for PDFs, `media` for images. */
+export const mediaKind = (item: Media) =>
+  item.content_type === "application/pdf" ? ("file" as const) : ("media" as const);
+/** A PDF's public address. It ends in the filename, which browsers save it under. */
+export const fileUrl = (item: Media) => `${mediaUrl(item.id)}/${encodeURIComponent(item.filename)}`;
 const itemUrl = (id: string) => `/api/admin/items/${encodeURIComponent(id)}`;
 export const api = {
   authConfig: () =>

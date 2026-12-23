@@ -11,12 +11,32 @@ import { basename, join } from "node:path";
 const INSTALL_DATE = "2026-12-22";
 const APPS = ["next-pages", "next-app", "tanstack-start", "astro"];
 
-const richText = (text) =>
+const richText = (text, href) =>
   JSON.stringify({
     type: "doc",
-    content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+    content: [
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text, ...(href && { marks: [{ type: "link", attrs: { href } }] }) },
+        ],
+      },
+    ],
   });
-const image = { id: "sample-image", filename: "sample.png", alt: "Sample image" };
+const image = {
+  id: "sample-image",
+  filename: "sample.png",
+  content_type: "image/png",
+  size: 1024,
+  alt: "Sample image",
+};
+const pdf = {
+  id: "sample-pdf",
+  filename: "price list.pdf",
+  content_type: "application/pdf",
+  size: 2048,
+  alt: "",
+};
 const component = (type_id, fields) => ({ id: type_id, type_id, region: "main", fields });
 const content = {
   page: {
@@ -25,13 +45,17 @@ const content = {
     slug: "/",
     components: [
       component("hero", { title: "Hero title", body: richText("Hero body"), image: image.id }),
-      component("text", { title: "Text title", body: richText("Text body") }),
+      component("text", {
+        title: "Text title",
+        body: richText("Text body", "/media/linked-pdf/terms.pdf"),
+        file: pdf.id,
+      }),
       component("teachers", { teachers: ["mette"] }),
     ],
   },
   template: { id: "sample", regions: [{ name: "main" }] },
   component_types: [],
-  media: [image],
+  media: [image, pdf],
   links: [],
   items: [
     {
@@ -84,6 +108,11 @@ const env = {
   NEXT_TELEMETRY_DISABLED: "1",
   ASTRO_TELEMETRY_DISABLED: "1",
 };
+// Files download from the CMS, not from the app's own address.
+EXPECTED.push(
+  `href="${env.CMS_URL}/media/${pdf.id}/price%20list.pdf"`,
+  `href="${env.CMS_URL}/media/linked-pdf/terms.pdf"`,
+);
 
 /** Runs npm in `cwd` and throws its output when it fails. */
 function npm(cwd, ...args) {

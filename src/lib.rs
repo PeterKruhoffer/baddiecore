@@ -103,8 +103,10 @@ pub enum FieldKind {
     Textarea,
     Url,
     Richtext,
-    /// A `MediaId`, or empty.
+    /// The `MediaId` of an image, or empty.
     Media,
+    /// The `MediaId` of a PDF, or empty.
+    File,
     /// `true` or `false`; missing means false.
     Boolean,
     /// A JSON number, or missing.
@@ -258,7 +260,7 @@ pub struct Content {
     pub page: Page,
     pub template: Template,
     pub component_types: Vec<ComponentType>,
-    /// Metadata of the media the page's components reference, sorted by ID.
+    /// Metadata of the media the page references, links included, sorted by ID.
     #[serde(default)]
     pub media: Vec<media::Media>,
     /// The published pages that the page's page fields reference, sorted by ID,
@@ -341,7 +343,7 @@ impl<T: Serialize> IntoResponse for Json<T> {
 impl AppState {
     /// Opens the CMS with built-in local accounts. When no administrator can
     /// sign in, `admin_password` creates or repairs the `admin` account.
-    /// Uploaded image bytes go to `media`; see `media::open_store`.
+    /// Uploaded bytes go to `media`; see `media::open_store`.
     pub fn open(
         database_url: &str,
         admin_password: Option<String>,
@@ -522,6 +524,7 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         .route("/robots.txt", get(seo::robots))
         .route("/api/content", get(content))
         .route("/media/{id}", get(media::serve))
+        .route("/media/{id}/{filename}", get(media::serve_named))
         .nest("/api/headless", headless::routes(state.clone()))
         .nest("/api/admin", admin)
         .nest_service(

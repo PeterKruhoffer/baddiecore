@@ -127,6 +127,29 @@ pub(crate) fn validate(value: &str, config: Option<&Config>) -> Result<bool> {
     validate_node(&node, config.unwrap_or(&Config::default()), 0)
 }
 
+/// Every link address in a stored value. Plain text and malformed documents have none.
+pub(crate) fn links(value: &str) -> Vec<String> {
+    fn collect(node: Node, found: &mut Vec<String>) {
+        for mut mark in node.marks {
+            if mark.kind == "link"
+                && let Some(Value::String(href)) = mark.attrs.remove("href")
+            {
+                found.push(href);
+            }
+        }
+        for child in node.content {
+            collect(child, found);
+        }
+    }
+    let mut found = Vec::new();
+    if value.trim_start().starts_with('{')
+        && let Ok(document) = serde_json::from_str(value)
+    {
+        collect(document, &mut found);
+    }
+    found
+}
+
 fn validate_node(node: &Node, config: &Config, depth: usize) -> Result<bool> {
     use Feature::*;
     if depth > 20 {

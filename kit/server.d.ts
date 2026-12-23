@@ -13,9 +13,15 @@ export interface Component<
   region: string;
   fields: Fields;
 }
+/** An image or PDF from the media library. */
 export interface Media {
   id: string;
   filename: string;
+  /** What the file is, such as `image/png` or `application/pdf`. */
+  content_type: string;
+  /** In bytes. */
+  size: number;
+  /** Describes an image. Empty for a PDF. */
   alt: string;
   [field: string]: Json;
 }

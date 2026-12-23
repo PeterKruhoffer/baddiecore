@@ -52,7 +52,7 @@ curl --fail --silent --show-error --get "$CMS_URL/api/headless/query" \
 }
 ```
 
-`parent` keeps direct children and `under` keeps descendants at any depth. `template` and `field.<name>` filters may repeat to allow several values; different parameters must all match. Add `.gt`, `.gte`, `.lt` or `.lte` to a field name for ranges, which suits numbers and `YYYY-MM-DD` dates. `sort` takes `title`, `slug` or `field.<name>`, comma-separated, with `-` for descending; unset values sort last. `fields` picks which page fields to return. `limit` (up to 100, default 20) and `offset` page through `total` matches. Media and page links named by the returned fields come back in `media` and `links`, as in Content. A page that leaves a field unset, or whose template lacks it, counts as an empty value or `false`, so `field.hide_in_nav=false` also keeps pages without that field. The [contract](../CONTRACT.md#headless-integration) lists every rule.
+`parent` keeps direct children and `under` keeps descendants at any depth. `template` and `field.<name>` filters may repeat to allow several values; different parameters must all match. Add `.gt`, `.gte`, `.lt` or `.lte` to a field name for ranges, which suits numbers and `YYYY-MM-DD` dates. `sort` takes `title`, `slug` or `field.<name>`, comma-separated, with `-` for descending; unset values sort last. `fields` picks which page fields to return. `limit` (up to 100, default 20) and `offset` page through `total` matches. The images and PDFs that the returned fields use, and the pages they link to, come back in `media` and `links`, as in Content. A page that leaves a field unset, or whose template lacks it, counts as an empty value or `false`, so `field.hide_in_nav=false` also keeps pages without that field. The [contract](../CONTRACT.md#headless-integration) lists every rule.
 
 ## Use shared items
 
@@ -96,7 +96,7 @@ When `BADDIE_PREVIEW_URL` is set, the page editor opens on your app's own render
 
 - They click text and type. Rich text gets a small formatting toolbar.
 - They drag a component by its name in the toolbar on the component. A line shows where it lands. It can go to another region when the template allows the component there and the region has room and already shows a component.
-- They change an image, move a component up or down, add or remove one, and open its settings from the same toolbar. Settings hold the fields that are not text on the page, such as a color choice stored in a select field.
+- They change an image or a PDF, move a component up or down, add or remove one, and open its settings from the same toolbar. Settings hold the fields that are not text on the page, such as a color choice stored in a select field.
 - Every edit saves to the draft by itself, about half a second after the last change. Visitors see nothing until someone publishes. While a required field is empty the draft is not saved, and the editor says which field is missing.
 
 After each save the CMS loads your page again in a hidden frame and swaps it in when it is ready, so your app always does the rendering. It waits while someone types or drags. **Form** shows the same draft as fields.
@@ -104,7 +104,7 @@ After each save the CMS loads your page again in a hidden frame and swaps it in 
 Your app needs two things, whatever framework it uses:
 
 1. A **preview route**, such as `/cms-preview`, set as `BADDIE_PREVIEW_URL`. On the server it reads the `token` query parameter, fetches the draft as above, and renders the page with your usual components. Its response must let the CMS frame it, with `Content-Security-Policy: frame-ancestors <CMS origin>`, and stay out of caches. The route keeps the token in its own URL, so it works even when the CMS and your app are on different sites and browsers block cookies in frames.
-2. **Marks on what you render**, and the bridge script started once on the preview route. The kit's components write the marks for you; see [Show fields with the kit](#show-fields-with-the-kit). To write them yourself, `data-baddie-component="<component id>"` goes on each component's root element, and `data-baddie-field="<field name>"` on each element that shows a text, textarea, rich-text or media field. The marked element must hold that field and nothing else. For a field of a group entry, use `<group>/<index>/<field>`, such as `cards/0/title`. Components without marked fields still work; editors change those fields in the component's settings.
+2. **Marks on what you render**, and the bridge script started once on the preview route. The kit's components write the marks for you; see [Show fields with the kit](#show-fields-with-the-kit). To write them yourself, `data-baddie-component="<component id>"` goes on each component's root element, and `data-baddie-field="<field name>"` on each element that shows a text, textarea, rich-text, media or file field. The marked element must hold that field and nothing else. For a field of a group entry, use `<group>/<index>/<field>`, such as `cards/0/title`. Components without marked fields still work; editors change those fields in the component's settings.
 
 The bridge is browser JavaScript built on `postMessage`. It talks only to the CMS origin you give it and ignores other windows. It never saves anything: the CMS checks each change and saves it as the signed-in editor. Links and buttons inside the preview are edited instead of followed.
 
@@ -113,10 +113,10 @@ The [`kit`](../kit) folder holds the bridge and thin adapters. Install it into y
 | Module | Use |
 | --- | --- |
 | `@baddiecore/kit/server` | `fetchPreview({cmsUrl, key, token})` returns the draft, or null for an invalid or expired token. `previewHeaders(cmsUrl)` returns the framing and cache headers. Server code only. |
-| `@baddiecore/kit/rich-text` | `richTextHtml(value, {icons})` turns a rich-text field into HTML with all text escaped. |
-| `@baddiecore/kit/fields` | `text`, `richText`, `image`, `groupEntries` and `componentAttributes`: plain functions to build your own components with, in any framework. |
-| `@baddiecore/kit/react` | `<BaddieComponent>`, `<BaddieBridge>`, `<SharedItem>`, `<Text>`, `<RichText>` and `<Image>` for Next.js and TanStack Start. |
-| `@baddiecore/kit/<name>.astro` | The same six components for Astro, one file each, such as `@baddiecore/kit/Text.astro`. |
+| `@baddiecore/kit/rich-text` | `richTextHtml(value, {icons, cmsUrl})` turns a rich-text field into HTML with all text escaped. |
+| `@baddiecore/kit/fields` | `text`, `richText`, `image`, `file`, `groupEntries` and `componentAttributes`: plain functions to build your own components with, in any framework. |
+| `@baddiecore/kit/react` | `<BaddieComponent>`, `<BaddieBridge>`, `<SharedItem>`, `<Text>`, `<RichText>`, `<Image>` and `<File>` for Next.js and TanStack Start. |
+| `@baddiecore/kit/<name>.astro` | The same seven components for Astro, one file each, such as `@baddiecore/kit/Text.astro`. |
 | `@baddiecore/kit/bridge` | `startBridge({cmsOrigin})` for any other framework. Bundle it with your app: it loads the rich-text editor (Tiptap) as a separate file, and only on preview pages. |
 
 Each reference app in [`examples`](../examples) is a preview route plus a `Components` file that renders regions in order and wraps each component:
@@ -132,23 +132,24 @@ Run one with `CMS_URL` and `BADDIE_CONTENT_API_KEY` set, then set `BADDIE_PREVIE
 
 ## Show fields with the kit
 
-`Text`, `RichText` and `Image` show one field each and let editors change it on the page. `source` is what the field belongs to: a component, a group entry or a shared item. They work the same on published pages, where the marks do nothing:
+`Text`, `RichText`, `Image` and `File` show one field each and let editors change it on the page. `source` is what the field belongs to: a component, a group entry or a shared item. They work the same on published pages, where the marks do nothing:
 
 ```jsx
-import { BaddieComponent, Image, RichText, Text } from "@baddiecore/kit/react";
+import { BaddieComponent, File, Image, RichText, Text } from "@baddiecore/kit/react";
 
 function Hero({ component, content, cmsUrl }) {
   return (
     <BaddieComponent component={component}>
       <Text as="h1" className="title" source={component} field="title" />
-      <RichText source={component} field="body" />
+      <RichText source={component} field="body" cmsUrl={cmsUrl} />
       <Image source={component} field="photo" media={content.media} cmsUrl={cmsUrl} />
+      <File source={component} field="brochure" media={content.media} cmsUrl={cmsUrl} />
     </BaddieComponent>
   );
 }
 ```
 
-`as` picks the element or component to render, a `span` for `Text` and a `div` for `RichText` by default. Every other prop goes to that element, so `<Text as="a" href="/book" …>` is a link whose label is edited on the page. `Image` takes its alt text from the media library; pass `alt` to replace it. `cmsUrl` is the public address of the CMS, because visitors' browsers load images from there. Pass `RichText` the field's `icons` when it has any.
+`as` picks the element or component to render, a `span` for `Text` and a `div` for `RichText` by default. Every other prop goes to that element, so `<Text as="a" href="/book" …>` is a link whose label is edited on the page. `Image` takes its alt text from the media library; pass `alt` to replace it. `File` is a link that downloads the PDF and shows its filename; give it children to show something else. `cmsUrl` is the public address of the CMS, because visitors' browsers load images and PDFs from there. **Pass it to `RichText` too**, or links to PDFs point at your app instead of the CMS. Pass `RichText` the field's `icons` when it has any.
 
 **An empty field is hidden from visitors and shown to editors**, as its label or as a box to put an image in.
 
@@ -169,7 +170,7 @@ In TypeScript, name your component's fields and a misspelled one, or one that do
 ```tsx
 import type { Component } from "@baddiecore/kit/server";
 
-type Hero = Component<{ title: string; body?: string; photo?: string }, "hero">;
+type Hero = Component<{ title: string; body?: string; photo?: string; brochure?: string }, "hero">;
 ```
 
 ### Build your own components
@@ -179,8 +180,9 @@ The components above are thin wrappers around the functions in `@baddiecore/kit/
 | Function | Returns |
 | --- | --- |
 | `text(source, field)` | `{value, attributes}` |
-| `richText(source, field, {icons})` | `{html, attributes}`, with all text escaped |
+| `richText(source, field, {icons, cmsUrl})` | `{html, attributes}`, with all text escaped |
 | `image(source, field, {media, cmsUrl})` | `{src, alt, attributes}`; `src` is undefined while no image is chosen |
+| `file(source, field, {media, cmsUrl})` | `{href, filename, size, attributes}`, with `size` in bytes; `href` is undefined while no PDF is chosen |
 | `groupEntries(source, field)` | A group's entries, each usable as a `source` above |
 | `componentAttributes(component)` | The attributes for a component's root element, instead of `BaddieComponent`'s `div` |
 | `sharedItems(source, field, content.items)` | The live shared items a field names, each usable as a `source` above, with `id` and `media` |
@@ -222,7 +224,9 @@ The editor opens your preview route with a token that shows item drafts, marked 
 
 ## Rich text
 
-A rich-text field holds a JSON document, or plain text if it was last saved before the field was rich text. Do not print the value as it is. `RichText` and `richText` above handle both and accept only site paths and http(s) links. For rich text outside a component, such as a page field, call `richTextHtml(value)` from `@baddiecore/kit/rich-text`.
+A rich-text field holds a JSON document, or plain text if it was last saved before the field was rich text. Do not print the value as it is. `RichText` and `richText` above handle both and accept only site paths and http(s) links. For rich text outside a component, such as a page field, call `richTextHtml(value, {cmsUrl})` from `@baddiecore/kit/rich-text`.
+
+Links to files in the media library are stored as CMS paths, such as `/media/<id>/price-list.pdf`. The kit puts `cmsUrl` before them. If you render rich text yourself, or show a URL field that may hold such a path, do the same.
 
 See [rich-text configuration](editing.md#configure-rich-text) for the document format, if you want to render it yourself.
 
@@ -271,7 +275,7 @@ Answer with any 2xx status within 10 seconds; do slow work such as a full rebuil
 
 ## Register your app's component types
 
-Choose a stable component type ID, such as `shop-product-promo`, and keep it in your app's renderer map. Registration sends only the field schema, never JavaScript or HTML. The CMS supports `text`, `textarea`, `url`, `richtext`, `media`, `date`, `select` and `page` string fields, `boolean` and `number` fields, and `group` fields whose value is a list of entries with their own fields. See the Field and FieldValue models in [CONTRACT.md](../CONTRACT.md#models) for each value's JSON shape. Rich-text strings contain Tiptap JSON; see [rich-text configuration and rendering](editing.md#configure-rich-text) for supported nodes, marks, and site icons.
+Choose a stable component type ID, such as `shop-product-promo`, and keep it in your app's renderer map. Registration sends only the field schema, never JavaScript or HTML. The CMS supports `text`, `textarea`, `url`, `richtext`, `media`, `file`, `date`, `select` and `page` string fields, `boolean` and `number` fields, and `group` fields whose value is a list of entries with their own fields. See the Field and FieldValue models in [CONTRACT.md](../CONTRACT.md#models) for each value's JSON shape. Rich-text strings contain Tiptap JSON; see [rich-text configuration and rendering](editing.md#configure-rich-text) for supported nodes, marks, and site icons.
 
 ```sh
 curl --fail --silent --show-error -X PUT \

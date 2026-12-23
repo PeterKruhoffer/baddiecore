@@ -3,6 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import type {
   Component,
   ComponentType,
+  FieldKind,
   FieldValue,
   Item,
   Media,
@@ -234,11 +235,13 @@ export function PageEditor(p: Props) {
   /** The settings panel beside the page: the selected component's fields, or the page's. */
   const [panel, setPanel] = createSignal(false);
   const [adding, setAdding] = createSignal<{ region?: string; after?: string }>();
-  const [image, setImage] = createSignal<{
+  /** The media or file field on the page that the picker is choosing for. */
+  const [choosing, setChoosing] = createSignal<{
     component?: string;
     item?: string;
     field: string;
     value: string;
+    kind: FieldKind;
   }>();
   const [saving, setSaving] = createSignal(false);
   const [past, setPast] = createSignal<Step[]>([]);
@@ -488,7 +491,8 @@ export function PageEditor(p: Props) {
       if (!shown || !type) return;
       if (action === "settings") return void settle().then(() => p.shared.open(item));
       const target = field && itemPageFields(shown, type)[field];
-      if (action === "image" && target) setImage({ item, field, value: target.value });
+      if ((action === "image" || action === "file") && target)
+        setChoosing({ item, field, value: target.value, kind: target.kind });
       return;
     }
     if (!component) return;
@@ -504,12 +508,13 @@ export function PageEditor(p: Props) {
         return openAdd(component);
       case "settings":
         return setPanel(true);
-      case "image": {
+      case "image":
+      case "file": {
         const values = draft().components.find((b) => b.id === component);
         const def = p.componentTypes.find((c) => c.id === values?.type_id);
         if (!values || !def || !field) return;
         const target = pageFields(def.fields, values.fields)[field];
-        return target && setImage({ component, field, value: target.value });
+        return target && setChoosing({ component, field, value: target.value, kind: target.kind });
       }
     }
   }
@@ -1448,13 +1453,14 @@ export function PageEditor(p: Props) {
         <span>Draft changes are private until published.</span>
       </footer>
       <MediaPicker
-        label="Image"
-        value={image()?.value ?? ""}
+        label={choosing()?.kind === "file" ? "File" : "Image"}
+        kind={choosing()?.kind === "file" ? "file" : "media"}
+        value={choosing()?.value ?? ""}
         media={p.media}
-        open={!!image()}
-        onClose={() => setImage()}
-        onChoose={(id) => {
-          const target = image();
+        open={!!choosing()}
+        onClose={() => setChoosing()}
+        onChoose={({ id }) => {
+          const target = choosing();
           if (target?.item) changeItem(target.item, target.field, id);
           else if (target?.component) changeField(target.component, target.field, id);
         }}

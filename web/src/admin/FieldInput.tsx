@@ -78,6 +78,7 @@ function FieldControl(p: Props) {
   );
   switch (p.field.kind) {
     case "media":
+    case "file":
       return (
         <MediaField
           field={p.field}
@@ -94,6 +95,8 @@ function FieldControl(p: Props) {
           <RichTextEditor
             field={p.field}
             pages={p.pages}
+            media={p.media}
+            onMediaUploaded={p.onMediaUploaded}
             value={text(p.value)}
             onChange={p.onChange}
           />

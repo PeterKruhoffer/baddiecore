@@ -3,7 +3,7 @@
 // server and in any framework. The React and Astro components only wrap them;
 // build your own the same way. See docs/headless.md#build-your-own-components.
 
-import { richTextHtml } from "./rich-text.js";
+import { mediaBase, richTextHtml } from "./rich-text.js";
 
 const string = (source, field) => {
   const value = source.fields[field];
@@ -31,13 +31,27 @@ export function richText(source, field, options) {
   return { html: empty ? "" : html, attributes: mark(source, field, empty) };
 }
 
+const isPdf = (item) => item.content_type === "application/pdf";
+
 /** A media field. `src` is undefined while no image is chosen. */
 export function image(source, field, { media, cmsUrl }) {
   const chosen = string(source, field);
-  const item = media.find(({ id }) => id === chosen);
+  const item = media.find((item) => item.id === chosen && !isPdf(item));
   return {
-    src: item && `${cmsUrl.replace(/\/$/, "")}/media/${item.id}`,
+    src: item && `${mediaBase(cmsUrl)}/media/${item.id}`,
     alt: item?.alt ?? "",
+    attributes: mark(source, field, !item),
+  };
+}
+
+/** A file field. `href` is undefined while no PDF is chosen. `size` is in bytes. */
+export function file(source, field, { media, cmsUrl }) {
+  const chosen = string(source, field);
+  const item = media.find((item) => item.id === chosen && isPdf(item));
+  return {
+    href: item && `${mediaBase(cmsUrl)}/media/${item.id}/${encodeURIComponent(item.filename)}`,
+    filename: item?.filename ?? "",
+    size: item?.size ?? 0,
     attributes: mark(source, field, !item),
   };
 }

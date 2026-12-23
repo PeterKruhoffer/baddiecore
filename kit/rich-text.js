@@ -12,6 +12,9 @@ const escape = (text) =>
 export const safeHref = (href) =>
   typeof href === "string" && /^(\/(?!\/)|https?:\/\/)[^\s\\]*$/i.test(href) ? href : undefined;
 
+/** The CMS address without its closing slash, to put before a `/media/` path. */
+export const mediaBase = (cmsUrl) => cmsUrl.replace(/\/$/, "");
+
 /** The stored value as a Tiptap document. Text saved before the field was rich text is literal. */
 export function richTextDocument(value) {
   if (value.trimStart().startsWith("{")) {
@@ -40,9 +43,10 @@ const blocks = {
 /**
  * HTML for a rich-text value, with all text escaped.
  * @param {string | undefined} value
- * @param {{ icons?: { id: string, label: string, src: string }[] }} [options] The field's site icons.
+ * @param {{ icons?: { id: string, label: string, src: string }[], cmsUrl?: string }} [options]
+ *   The field's site icons, and the CMS address that links to files in the media library load from.
  */
-export function richTextHtml(value, { icons = [] } = {}) {
+export function richTextHtml(value, { icons = [], cmsUrl = "" } = {}) {
   if (!value) return "";
   function html(node) {
     const children = () => (node.content ?? []).map(html).join("");
@@ -60,7 +64,10 @@ export function richTextHtml(value, { icons = [] } = {}) {
         : escape(node.text);
       for (const { type, attrs } of node.marks ?? []) {
         const href = type === "link" && safeHref(attrs?.href);
-        if (href) inline = `<a href="${escape(href)}">${inline}</a>`;
+        if (href) {
+          const file = href.startsWith("/media/");
+          inline = `<a href="${escape(file ? mediaBase(cmsUrl) + href : href)}">${inline}</a>`;
+        }
         else if (Object.hasOwn(marks, type)) inline = `<${marks[type]}>${inline}</${marks[type]}>`;
       }
       return inline;

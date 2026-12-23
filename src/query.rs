@@ -17,7 +17,7 @@ use crate::{
     definitions::visit_values,
     headless::PublishedPage,
     items::{self, PublishedItem, View},
-    media::Media,
+    media::{Media, in_value},
     pages::published_links,
     uses,
 };
@@ -431,17 +431,16 @@ impl Query {
                 visit_values(
                     &snapshot.template.fields,
                     &page.fields,
-                    &mut |field, value| match (field.kind, value.as_str()) {
-                        (FieldKind::Media, Some(id)) => {
-                            if let Some(item) = snapshot.media.iter().find(|m| m.id.as_str() == id)
-                            {
-                                media.insert(id.to_owned(), item.clone());
+                    &mut |field, value| {
+                        let Some(value) = value.as_str() else { return };
+                        if field.kind == FieldKind::Page {
+                            linked.insert(value.to_owned());
+                        }
+                        for id in in_value(field, value) {
+                            if let Some(item) = snapshot.media.iter().find(|m| m.id == id) {
+                                media.insert(id, item.clone());
                             }
                         }
-                        (FieldKind::Page, Some(id)) => {
-                            linked.insert(id.to_owned());
-                        }
-                        _ => {}
                     },
                 );
                 page

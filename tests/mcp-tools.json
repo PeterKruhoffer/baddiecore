@@ -90,12 +90,20 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Lists uploaded images, newest first, at most 50. Use an image's id as the value of a media field or as seo.image. Images are uploaded in the admin, not here.",
+      "description": "Lists uploaded images and PDFs, newest first, at most 50. Use an image's id as the value of a media field or as seo.image, and a PDF's id as the value of a file field. To link to either from rich text or a url field, use its path. Files are uploaded in the admin, not here.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "kind": {
+            "description": "Keep only what this kind of field accepts: media for images, file for PDFs. Omit for both.",
+            "enum": [
+              "media",
+              "file"
+            ],
+            "type": "string"
+          },
           "query": {
-            "description": "Keep images whose filename, alt text or folder contains this. Omit for the newest.",
+            "description": "Keep files whose filename, alt text or folder contains this. Omit for the newest.",
             "type": "string"
           }
         },
@@ -103,7 +111,7 @@
         "type": "object"
       },
       "name": "list_media",
-      "title": "List images"
+      "title": "List images and PDFs"
     },
     {
       "annotations": {
@@ -540,6 +548,7 @@
                     "url",
                     "richtext",
                     "media",
+                    "file",
                     "boolean",
                     "number",
                     "date",
@@ -673,6 +682,7 @@
                     "url",
                     "richtext",
                     "media",
+                    "file",
                     "boolean",
                     "number",
                     "date",
@@ -823,6 +833,7 @@
                     "url",
                     "richtext",
                     "media",
+                    "file",
                     "boolean",
                     "number",
                     "date",

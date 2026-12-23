@@ -14,7 +14,7 @@ import type {
 import { RichText, RichTextNode } from "./RichText";
 import { richTextDocument, safeHref } from "../lib/richtext";
 import { common } from "../common.stylex";
-import { findMedia, mediaUrl } from "../lib/api";
+import { fileUrl, findMedia, mediaUrl } from "../lib/api";
 import { formatDate, itemIds, items, text } from "../lib/fields";
 const styles = stylex.create({
   render: { padding: "70px clamp(30px, 8vw, 90px)" },
@@ -51,6 +51,7 @@ const styles = stylex.create({
   },
   calloutParagraph: { color: "#d1cbc4" },
   image: { display: "block", maxWidth: "100%", height: "auto", borderRadius: 10, marginBottom: 24 },
+  file: { color: "inherit" },
   thumbnail: { display: "block", maxWidth: 160, maxHeight: 120, borderRadius: 4 },
   cards: { backgroundColor: "#f6f1e8" },
   cardGrid: {
@@ -91,6 +92,17 @@ function Image(p: Props & { name: string; thumbnail?: boolean }) {
           alt={item().alt}
         />
       )}
+    </Show>
+  );
+}
+/** The PDF in a file field named `file`, as a download link. */
+function File(p: Props & { callout?: boolean }) {
+  const field = () => p.definition.fields.find((f) => f.name === "file" && f.kind === "file");
+  return (
+    <Show when={field() && text(p.component.fields.file)}>
+      <p {...stylex.attrs(styles.paragraph, p.callout && styles.calloutParagraph)}>
+        <FieldValue {...p} name="file" />
+      </p>
     </Show>
   );
 }
@@ -153,6 +165,16 @@ function Value(
         const item = findMedia(p.media, raw);
         return item ? (
           <img {...stylex.attrs(styles.thumbnail)} src={mediaUrl(item.id)} alt={item.alt} />
+        ) : (
+          p.fallback
+        );
+      }
+      case "file": {
+        const item = findMedia(p.media, raw);
+        return item ? (
+          <a {...stylex.attrs(styles.file)} href={fileUrl(item)}>
+            {item.filename}
+          </a>
         ) : (
           p.fallback
         );
@@ -238,6 +260,7 @@ export const renderers: Record<RendererName, (p: Props) => JSX.Element> = {
         <FieldValue {...p} name="title" inline fallback="Untitled hero" />
       </h1>
       <Body {...p} />
+      <File {...p} />
       <Link href={text(p.component.fields.button_url)}>
         <FieldValue {...p} name="button_label" inline />
       </Link>
@@ -250,6 +273,7 @@ export const renderers: Record<RendererName, (p: Props) => JSX.Element> = {
         <FieldValue {...p} name="title" inline fallback="Untitled section" />
       </h2>
       <Body {...p} />
+      <File {...p} />
     </section>
   ),
   callout: (p) => (
@@ -260,6 +284,7 @@ export const renderers: Record<RendererName, (p: Props) => JSX.Element> = {
           <FieldValue {...p} name="title" inline fallback="A useful callout" />
         </h2>
         <Body {...p} callout />
+        <File {...p} callout />
       </div>
       <Link href={text(p.component.fields.button_url)}>
         <FieldValue {...p} name="button_label" inline />

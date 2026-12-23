@@ -9,8 +9,8 @@ type Props<Fields extends object, Tag extends HTMLTag = "div"> = Polymorphic<{ a
     source: FieldSource<Fields>;
     field: TextField<Fields>;
   };
-const { as: Tag = "div", source, field, icons, ...props } = Astro.props;
-const { html, attributes } = richText(source, field, { icons });
+const { as: Tag = "div", source, field, icons, cmsUrl, ...props } = Astro.props;
+const { html, attributes } = richText(source, field, { icons, cmsUrl });
 ---
 
 <Tag {...props} {...attributes} set:html={html} />

@@ -12,7 +12,7 @@
 <circle cx="48" cy="188" r="2.5" fill="#0969da"/>
 <text x="60" y="192" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Templates: regions and limits</text>
 <circle cx="48" cy="218" r="2.5" fill="#0969da"/>
-<text x="60" y="222" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Fields: text, URL, rich text, media</text>
+<text x="60" y="222" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Fields: rich text, URL, media, file</text>
 <circle cx="48" cy="248" r="2.5" fill="#0969da"/>
 <text x="60" y="252" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Renderers: hero, text, callout, cards</text>
 <circle cx="48" cy="278" r="2.5" fill="#0969da"/>
@@ -62,13 +62,13 @@
 <text x="914" y="118" font-size="15" font-weight="700" fill="#ffffff" text-anchor="start">Media</text>
 <text x="914" y="374" font-size="12" font-weight="600" fill="#bf3989" text-anchor="start">docs/editing.md#media</text>
 <circle cx="918" cy="158" r="2.5" fill="#bf3989"/>
-<text x="930" y="162" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">PNG, JPEG, GIF, WebP, AVIF</text>
+<text x="930" y="162" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">PNG, JPEG, GIF, WebP, AVIF, PDF</text>
 <circle cx="918" cy="188" r="2.5" fill="#bf3989"/>
 <text x="930" y="192" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Up to 10 MB, checked by content</text>
 <circle cx="918" cy="218" r="2.5" fill="#bf3989"/>
 <text x="930" y="222" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Alt text per image</text>
 <circle cx="918" cy="248" r="2.5" fill="#bf3989"/>
-<text x="930" y="252" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Picker in media fields</text>
+<text x="930" y="252" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Picker in fields and links</text>
 <circle cx="918" cy="278" r="2.5" fill="#bf3989"/>
 <text x="930" y="282" font-size="13" font-weight="normal" fill="#1f2328" text-anchor="start">Delete blocked while in use</text>
 <circle cx="918" cy="308" r="2.5" fill="#bf3989"/>

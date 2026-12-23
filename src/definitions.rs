@@ -525,7 +525,7 @@ pub(crate) fn validate_schema_change(
 pub(crate) struct Definitions {
     pub(crate) templates: HashMap<TemplateId, Template>,
     pub(crate) component_types: HashMap<ComponentTypeId, ComponentType>,
-    /// Existing media that the pages' media fields reference. Missing IDs are absent.
+    /// Existing media that the pages reference; see `media::in_value`. Missing IDs are absent.
     pub(crate) media: HashMap<media::MediaId, media::Media>,
     /// IDs of every stored draft and of the pages being validated, for page fields.
     pub(crate) pages: HashSet<String>,
@@ -645,9 +645,11 @@ impl Definitions {
             }
         }
         if let Some(image) = &page.seo.image
-            && !self.media.contains_key(image)
+            && !self.media.get(image).is_some_and(media::Media::is_image)
         {
-            return Err(ApiError::bad("social image must reference uploaded media"));
+            return Err(ApiError::bad(
+                "social image must reference an uploaded image",
+            ));
         }
         let template = self
             .templates
@@ -804,17 +806,32 @@ fn validate_fields(
 /// Validates the string value of a text-like field; returns whether it has content.
 fn validate_text(field: &Field, name: &str, text: &str, definitions: &Definitions) -> Result<bool> {
     let value = text.trim();
+    let uploaded = || media::MediaId::parse(value).and_then(|id| definitions.media.get(&id));
+    let check_links = || {
+        if media::in_value(field, text)
+            .iter()
+            .all(|id| definitions.media.contains_key(id))
+        {
+            return Ok(());
+        }
+        Err(ApiError::bad(format!(
+            "field {name} links to a file that is not in the media library"
+        )))
+    };
     if field.kind == FieldKind::Richtext {
-        return richtext::validate(text, field.richtext.as_ref());
+        let has_content = richtext::validate(text, field.richtext.as_ref())?;
+        return check_links().map(|()| has_content);
     }
     if value.is_empty() {
         return Ok(false);
     }
     let valid = match field.kind {
-        FieldKind::Url => return validate_url(value).map(|()| true),
-        FieldKind::Media => {
-            media::MediaId::parse(value).is_some_and(|id| definitions.media.contains_key(&id))
+        FieldKind::Url => {
+            validate_url(value)?;
+            return check_links().map(|()| true);
         }
+        FieldKind::Media => uploaded().is_some_and(media::Media::is_image),
+        FieldKind::File => uploaded().is_some_and(|media| !media.is_image()),
         FieldKind::Date => is_date(value),
         FieldKind::Select => field.options.iter().any(|option| option.value == text),
         FieldKind::Page => definitions.pages.contains(text),
@@ -825,7 +842,8 @@ fn validate_text(field: &Field, name: &str, text: &str, definitions: &Definition
         return Ok(true);
     }
     Err(ApiError::bad(match field.kind {
-        FieldKind::Media => format!("field {name} must reference uploaded media"),
+        FieldKind::Media => format!("field {name} must reference an uploaded image"),
+        FieldKind::File => format!("field {name} must reference an uploaded PDF"),
         FieldKind::Date => format!("field {name} must be a date such as 2026-12-31"),
         FieldKind::Select => format!("field {name} must be one of its options"),
         FieldKind::Item => format!("field {name} must be {ITEM_SHAPE}"),

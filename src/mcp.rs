@@ -82,7 +82,7 @@ fn field_definitions(purpose: &str) -> Value {
             "properties": {
                 "name": {"type": "string", "description": "Key in the stored values, such as reading_time."},
                 "label": {"type": "string", "description": "What editors see."},
-                "kind": {"type": "string", "enum": ["text", "textarea", "url", "richtext", "media", "boolean", "number", "date", "select", "page", "group", "item", "items"]},
+                "kind": {"type": "string", "enum": ["text", "textarea", "url", "richtext", "media", "file", "boolean", "number", "date", "select", "page", "group", "item", "items"]},
                 "required": {"type": "boolean"},
                 "options": {"type": "array", "description": "The choices of a select field.", "items": {"type": "object", "properties": {"value": {"type": "string"}, "label": {"type": "string"}}, "required": ["value", "label"]}},
                 "fields": {"type": "array", "description": "The fields of each entry in a group field. Same shape; groups cannot nest.", "items": {"type": "object"}},
@@ -133,11 +133,16 @@ const TOOLS: [Tool; 18] = [
     },
     Tool {
         name: "list_media",
-        title: "List images",
+        title: "List images and PDFs",
         needs: Needs::Read,
         overwrites: false,
-        description: "Lists uploaded images, newest first, at most 50. Use an image's id as the value of a media field or as seo.image. Images are uploaded in the admin, not here.",
-        properties: || json!({"query": {"type": "string", "description": "Keep images whose filename, alt text or folder contains this. Omit for the newest."}}),
+        description: "Lists uploaded images and PDFs, newest first, at most 50. Use an image's id as the value of a media field or as seo.image, and a PDF's id as the value of a file field. To link to either from rich text or a url field, use its path. Files are uploaded in the admin, not here.",
+        properties: || {
+            json!({
+                "query": {"type": "string", "description": "Keep files whose filename, alt text or folder contains this. Omit for the newest."},
+                "kind": {"type": "string", "enum": ["media", "file"], "description": "Keep only what this kind of field accepts: media for images, file for PDFs. Omit for both."}
+            })
+        },
         required: &[],
     },
     Tool {
@@ -1129,13 +1134,17 @@ fn search(data: &Bootstrap, input: &SearchQuery) -> Result<Value> {
     Ok(json!({"total": total, "results": found}))
 }
 
-/// The words a reader would see in these values: no media, page, item or date values.
+/// The words a reader would see in these values: no media, file, page, item or date values.
 fn text_of(fields: &[crate::Field], values: &crate::Fields) -> String {
     let mut text = String::new();
     visit_values(fields, values, &mut |field, value| {
         let Some(value) = value.as_str() else { return };
         match field.kind {
-            FieldKind::Media | FieldKind::Page | FieldKind::Item | FieldKind::Date => return,
+            FieldKind::Media
+            | FieldKind::File
+            | FieldKind::Page
+            | FieldKind::Item
+            | FieldKind::Date => return,
             FieldKind::Richtext => match serde_json::from_str::<Value>(value) {
                 Ok(document @ Value::Object(_)) => richtext_text(&document, &mut text),
                 _ => text.push_str(value),
@@ -1225,9 +1234,10 @@ fn get_schema(mut data: Bootstrap, query: SchemaQuery) -> Result<Value> {
         "item_types": with_revision(&data.item_types)?,
         "values": {
             "text": "String. textarea may hold line breaks.",
-            "url": "String: a path such as /about, or an http(s) URL.",
-            "richtext": "A Tiptap document, such as {\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Hello\",\"marks\":[{\"type\":\"bold\"}]}]}]}. Nodes: paragraph, heading (attrs.level 2 or 3), bulletList, orderedList, listItem, blockquote, hardBreak. Marks: bold, italic, underline, strike, link (attrs.href). A field's richtext.features limits these. get_page returns the document as a string.",
+            "url": "String: a path such as /about, the path of a file from list_media, or an http(s) URL.",
+            "richtext": "A Tiptap document, such as {\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Hello\",\"marks\":[{\"type\":\"bold\"}]}]}]}. Nodes: paragraph, heading (attrs.level 2 or 3), bulletList, orderedList, listItem, blockquote, hardBreak. Marks: bold, italic, underline, strike, link (attrs.href, which takes what a url field takes). A field's richtext.features limits these. get_page returns the document as a string.",
             "media": "String: an image id from list_media.",
+            "file": "String: a PDF id from list_media.",
             "boolean": "true or false.",
             "number": "A JSON number.",
             "date": "String such as 2026-12-31.",
@@ -1244,6 +1254,16 @@ fn get_schema(mut data: Bootstrap, query: SchemaQuery) -> Result<Value> {
 struct MediaQuery {
     #[serde(default)]
     query: Option<String>,
+    #[serde(default)]
+    kind: Option<MediaKind>,
+}
+
+/// The kind of field that accepts a file.
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum MediaKind {
+    Media,
+    File,
 }
 
 fn list_media(data: Bootstrap, input: MediaQuery) -> Result<Value> {
@@ -1251,6 +1271,12 @@ fn list_media(data: Bootstrap, input: MediaQuery) -> Result<Value> {
     let mut found: Vec<Value> = data
         .media
         .iter()
+        .filter(|item| {
+            input
+                .kind
+                .as_ref()
+                .is_none_or(|kind| (*kind == MediaKind::Media) == item.media.is_image())
+        })
         .filter(|item| {
             format!(
                 "{}\n{}\n{}",
@@ -1266,7 +1292,7 @@ fn list_media(data: Bootstrap, input: MediaQuery) -> Result<Value> {
                 "alt": item.media.alt,
                 "folder": item.folder,
                 "content_type": item.media.content_type,
-                "path": format!("/media/{}", item.media.id.as_str()),
+                "path": item.media.path(),
             })
         })
         .collect();

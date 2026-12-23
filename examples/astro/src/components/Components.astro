@@ -1,6 +1,7 @@
 ---
 // Renders a page's components region by region. Use it on published pages too.
 import BaddieComponent from "@baddiecore/kit/BaddieComponent.astro";
+import File from "@baddiecore/kit/File.astro";
 import Image from "@baddiecore/kit/Image.astro";
 import RichText from "@baddiecore/kit/RichText.astro";
 import SharedItem from "@baddiecore/kit/SharedItem.astro";
@@ -18,17 +19,18 @@ const { content, cmsUrl } = Astro.props;
         .map((component) => (
           <BaddieComponent component={component}>
             {/* Map each component type to your own component. Unknown types render visibly.
-                Text, RichText and Image show a field and let editors change it on the page. */}
+                Text, RichText, Image and File show a field and let editors change it on the page. */}
             {component.type_id === "hero" ? (
               <header>
                 <Text as="h1" source={component} field="title" />
-                <RichText source={component} field="body" />
+                <RichText source={component} field="body" cmsUrl={cmsUrl} />
                 <Image source={component} field="image" media={content.media} cmsUrl={cmsUrl} style="max-width: 100%" />
               </header>
             ) : component.type_id === "text" ? (
               <section>
                 <Text as="h2" source={component} field="title" />
-                <RichText source={component} field="body" />
+                <RichText source={component} field="body" cmsUrl={cmsUrl} />
+                <File source={component} field="file" media={content.media} cmsUrl={cmsUrl} />
               </section>
             ) : component.type_id === "teachers" ? (
               <section>
@@ -37,7 +39,7 @@ const { content, cmsUrl } = Astro.props;
                   <SharedItem item={teacher}>
                     <Text as="h3" source={teacher} field="name" />
                     <Text as="p" source={teacher} field="job_title" />
-                    <RichText source={teacher} field="biography" />
+                    <RichText source={teacher} field="biography" cmsUrl={cmsUrl} />
                     <Image source={teacher} field="photo" media={teacher.media} cmsUrl={cmsUrl} width={160} />
                   </SharedItem>
                 ))}
