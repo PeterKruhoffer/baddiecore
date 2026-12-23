@@ -37,6 +37,10 @@ The `lint` step catches mistakes that reached this repository before. Each error
 
 `scripts/check examples` builds the four apps in `examples/`, opens each one against a stand-in CMS and checks that the draft is readable. It takes about a minute and downloads packages, so it is not part of `scripts/check`; CI runs it as a separate job. `INSTALL_DATE` in `tests/examples.mjs` limits which package versions it installs.
 
+## Third-party licenses
+
+The image build collects the license texts of everything it ships. `scripts/crate-licenses` prints those of the Rust crates and fails when a crate has no license file. Vite writes those of the bundled JavaScript to `web/dist/third-party-licenses.md`; `web/public/stylex-license.txt` adds the text the StyleX package leaves out. If you hand someone a build made without the Dockerfile, include both. Before adding a dependency, font or image, check that its license allows use in an MIT project.
+
 ## Performance
 
 `scripts/perf/run` measures build time, binary size, request speed and memory for this checkout. It builds a release binary, starts a throwaway MySQL with 300 published pages, checks that each route returns the seeded content, drives the routes with a pinned `oha` (installed on first use), and prints one line per measurement. A run fails when any request gets an unexpected status or a transport error; raw results go to `$PERF_OUT`. Pass binary paths to compare builds against the same data, for example a binary from `main` and one from your branch. Compare runs only on the same machine type.

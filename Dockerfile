@@ -18,6 +18,11 @@ RUN mkdir src && echo 'fn main() {}' > src/main.rs && touch src/lib.rs \
 COPY src/ src/
 # COPY keeps the files' old timestamps; touch them so Cargo rebuilds over the stub.
 RUN touch src/main.rs src/lib.rs && cargo build --locked --release
+# License texts of what the binary links: the crates and Rust's standard library.
+COPY LICENSE licenses/
+COPY scripts/crate-licenses scripts/
+RUN scripts/crate-licenses > licenses/crates.txt \
+    && cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" licenses/rust-library.html
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
@@ -26,6 +31,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && mkdir -p /app/media && chown cms:cms /app/media
 COPY --from=backend /build/target/release/baddiecore /usr/local/bin/baddiecore
 COPY --from=web /build/web/dist /app/web
+COPY --from=backend /build/licenses /app/licenses
 ENV PORT=3000 BADDIE_STATIC=/app/web
 # Uploaded images go to /app/media unless BADDIE_MEDIA_STORE names a bucket; mount a volume there.
 USER cms

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Prints the license texts of the crates linked into the binary. The Dockerfile puts them in
+# the image, because those licenses ask for their notices to travel with a built copy.
+# Fails when a crate has no license file, so a dependency update cannot drop one silently.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+names=(-iname '*licen[sc]e*' -o -iname 'copying*' -o -iname 'copyright*' -o -iname 'notice*')
+crates=$(cargo tree --locked --edges normal --prefix none --format '{p}|{l}' | sed 's/ (\*)//' | sort -u)
+while IFS='|' read -r package license; do
+  read -r name version _ <<<"$package"
+  [ "$name" = baddiecore ] && continue
+  folder=$(echo "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/"$name-${version#v}")
+  files=$(find "$folder" -type f \( "${names[@]}" \) | sort)
+  [ -n "$files" ] || { echo "crate-licenses: $name $version has no license file" >&2; exit 1; }
+  printf '\n==== %s %s (%s)\n' "$name" "$version" "${license:-see below}"
+  while read -r file; do
+    printf '\n-- %s\n\n' "${file#"$folder"/}"
+    cat "$file"
+  done <<<"$files"
+done <<<"$crates"

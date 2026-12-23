@@ -19,6 +19,8 @@ export default defineConfig(({ mode }) => ({
       "typescript/restrict-template-expressions": "off",
     },
   },
+  // The bundled libraries' licenses ask for their notices to travel with the bundle.
+  build: { license: { fileName: "third-party-licenses.md" } },
   plugins: [
     stylex.vite({
       devMode: "full",

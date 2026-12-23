@@ -2,6 +2,7 @@
 name = "baddiecore"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 # On top of Clippy's defaults. `map_err(|_| ...)` loses the cause of a failure: log it,
 # return it, or name why it can go, as in `map_err(|_panicked| ...)`.

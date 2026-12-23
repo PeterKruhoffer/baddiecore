@@ -1,6 +1,7 @@
 {
   "name": "baddiecore-example-next-pages",
   "private": true,
+  "license": "MIT",
   "scripts": { "dev": "next dev", "build": "next build", "start": "next start" },
   "dependencies": {
     "@baddiecore/kit": "file:../../kit",

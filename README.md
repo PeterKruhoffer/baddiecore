@@ -52,3 +52,9 @@ MySQL stores content in the `mysql_data` volume and uploaded images and PDFs liv
 - [Content CLI](docs/content-cli.md) covers syncing templates and component types with Git, including deletions. Each database keeps one sync record shared by all checkouts and branches, so read [branches and multiple checkouts](docs/content-cli.md#branches-and-multiple-checkouts) before pushing from more than one.
 - [Development and extensions](docs/development.md) covers local setup, tests, styles, and renderers.
 - [API contract](CONTRACT.md) defines the JSON models and endpoints.
+
+## License
+
+Baddiecore is open source under the [MIT License](LICENSE). You can use, change, share and sell it, also in closed-source products, as long as copies of the code keep the license text. That includes the [`kit`](kit) and the apps in [`examples`](examples).
+
+Two folders hold other people's work under their own licenses: the fonts in `site/src/fonts` ([SIL Open Font License](site/src/fonts/OFL.txt)) and the agent skills in `.agents/skills/pstack` ([MIT](.agents/skills/pstack/LICENSE)). The Docker image carries the licenses of the libraries it includes in `/app/licenses` and `/app/web`.
