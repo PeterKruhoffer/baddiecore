@@ -1,0 +1,7 @@
+// Static files on Cloudflare Workers; there is no server code. Deploy with
+// `pnpm run build && npx wrangler@4.177.0 deploy` from this folder.
+{
+  "name": "baddiecore-site",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist", "not_found_handling": "404-page" }
+}

@@ -102,6 +102,8 @@ web-install() { pnpm --dir web install --frozen-lockfile; }
 web-check() { pnpm --dir web run check; }
 web-typecheck() { pnpm --dir web run typecheck; }
 web-build() { pnpm --dir web run build; }
+# The docs site renders docs/, README.md, CONTRACT.md and GLOSSARY.md, and fails on a broken link in them.
+site() { pnpm --dir site install --frozen-lockfile && pnpm --dir site run build; }
 ui-test() {
   # Orbs ship agent-browser's Chrome but not Playwright's.
   local chrome
@@ -113,7 +115,7 @@ ui-test() {
 }
 
 steps=("$@")
-[ ${#steps[@]} -gt 0 ] || steps=(lint fmt clippy rust-test node-test web-install web-check web-typecheck web-build ui-test)
+[ ${#steps[@]} -gt 0 ] || steps=(lint fmt clippy rust-test node-test web-install web-check web-typecheck web-build site ui-test)
 [ "${CHECK_MYSQL:-}" = docker ] && { start_mysql || exit 1; }
 
 summary=() failed=0

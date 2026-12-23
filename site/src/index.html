@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Baddiecore | Self-hosted headless CMS</title>
+<meta name="description" content="Edit content directly on the page in your own frontend. Baddiecore runs on one Rust binary and one MySQL database.">
+<link rel="icon" href="/icon.svg">
+<link rel="preload" href="/fonts/sofia-xc.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/colors.css">
+<link rel="stylesheet" href="/cover.css">
+<script type="module" src="/cover.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <p>Click any cover line and start typing.</p>
+  <div class="tools">
+    <span id="state" role="status">Published</span>
+    <button id="undo" type="button" disabled>Undo</button>
+    <button id="publish" type="button" disabled>Publish</button>
+  </div>
+  <nav aria-label="Main"><a href="/docs/quick-start">Quick start</a><a href="/docs/overview">Docs</a><a href="{{github}}">Source</a></nav>
+</header>
+
+<section class="cover" data-backdrop="bone" aria-label="Cover">
+  <p class="masthead" role="img" aria-label="Baddiecore"></p>
+  <img class="star" id="star" src="/media/star.webp" width="1024" height="1536" alt="A woman in a black patent jacket with chrome shoulder spikes and long chrome nails, arms crossed, looking down at the camera">
+  <div class="lines left" data-column>
+    <div class="line lead" data-line="Headline"><h1 data-edit="Headline">Edit pages in your own frontend</h1><p data-edit="Text under the headline">Baddiecore is a self-hosted, headless CMS. Your frontend renders the draft, so editors see their changes in the same layout visitors see.</p></div>
+  </div>
+  <div class="lines right" data-column>
+    <div class="line pop" data-line="Cover line"><h2 data-edit="Cover line">Your choice of framework</h2><p data-edit="Text">Start with a working example for Next.js, TanStack Start or Astro.</p></div>
+    <div class="line" data-line="Cover line"><h2 data-edit="Cover line">Drafts stay private</h2><p data-edit="Text">The content API serves the last published version while you work on the next one.</p></div>
+    <div class="line" data-line="Cover line"><h2 data-edit="Cover line">One Rust binary</h2><p data-edit="Text">It serves the admin and the API. MySQL stores your content.</p></div>
+  </div>
+  <div class="foot-left"><a class="cta" href="/docs/quick-start">Run it with Docker</a><div class="barcode"><svg viewBox="0 0 120 40" preserveAspectRatio="none" aria-hidden="true"></svg><p>Early version. Only the author runs it so far.</p></div></div>
+  <div class="toolbar" id="toolbar" role="toolbar" aria-label="Selected line" hidden><b></b><button type="button" data-do="up" aria-label="Move up">↑</button><button type="button" data-do="down" aria-label="Move down">↓</button><button type="button" data-do="backdrop">Change backdrop</button></div>
+</section>
+<p class="toast" id="toast" role="status" hidden></p>
+
+<main>
+<section class="makeover">
+  <h2>The editor in 30 seconds</h2>
+  <p>Watch an editor change a headline, swap a photo, move a section and publish. The Next.js site is real. The nail studio is fictional.</p>
+  <video id="demo" controls muted playsinline preload="metadata" poster="/media/edit-on-page.jpg" width="1920" height="1200"><source src="/media/edit-on-page.mp4" type="video/mp4"><track kind="captions" src="/media/edit-on-page.vtt" srclang="en" label="English" default></video>
+</section>
+
+<section class="bag">
+  <img src="/media/nails.webp" width="1536" height="1024" alt="Two crossed hands with long chrome nails and silver rings" loading="lazy">
+  <div class="bag-text">
+    <h2>What’s in the box</h2>
+    <div class="cols">
+      <div><h3>For editors</h3><ul>
+        <li><a href="/docs/headless#edit-on-the-page">Edit on page.</a> Click to change text, replace an image or drag a component into place.</li>
+        <li><a href="/docs/editing#scheduled-publishing">Scheduled publishing.</a> Choose when a page goes live, then keep working on the next draft.</li>
+        <li><a href="/docs/editing#membership-and-review">Review.</a> Send a draft to a reviewer who can approve it or request changes with a note.</li>
+        <li><a href="/docs/editing#shared-content">Shared items.</a> Publish a change to your opening hours once and every page that uses them updates.</li>
+        <li><a href="/docs/editing#history-and-restore">Page history.</a> Preview an earlier publication and restore it into your draft.</li></ul></div>
+      <div><h3>For developers</h3><ul>
+        <li><a href="/docs/headless#show-fields-with-the-kit">Frontend kit.</a> Use field components for React and Astro, or plain functions for other frameworks.</li>
+        <li><a href="/docs/headless#list-pages-by-their-page-fields">Page queries.</a> Filter, sort and paginate published pages by fields you define.</li>
+        <li><a href="/docs/headless#refresh-your-app-when-content-changes">Webhooks.</a> Baddiecore signs each request and retries failed deliveries for about three hours.</li>
+        <li><a href="/docs/content-cli">Content CLI.</a> Keep templates, component types and item types in Git.</li>
+        <li><a href="/docs/agents">Agents over MCP.</a> Agents can write drafts and submit them for review, but cannot publish them.</li></ul></div>
+    </div>
+  </div>
+</section>
+
+<section class="back">
+  <h2>Take it home</h2>
+  <div><p>Paste this into a terminal with Docker running. It generates three passwords in <code>.env</code> and starts two containers: Baddiecore and MySQL.</p>
+  <div class="run"><pre tabindex="0"><code id="commands">git clone {{github}} &amp;&amp; cd baddiecore &amp;&amp;
+for name in BADDIE_ADMIN_PASSWORD MYSQL_PASSWORD MYSQL_ROOT_PASSWORD; do
+  echo "$name=$(openssl rand -hex 32)"
+done &gt; .env &amp;&amp;
+docker compose up --build -d</code></pre><button type="button" id="copy">Copy</button></div>
+  <p>Then open <code>http://localhost:3000/admin</code> and sign in as <code>admin</code> with the <code>BADDIE_ADMIN_PASSWORD</code> from <code>.env</code>.</p>
+  <a class="cta" href="/docs/quick-start">Read the quick start</a></div>
+  <dl><div><dt>Server binary</dt><dd>15 MB</dd></div><div><dt>Server memory after startup</dt><dd>10 MB</dd></div><div><dt>Published page API response, median</dt><dd>4.8 ms</dd></div><div><dt>Published page API response, p99</dt><dd>11 ms</dd></div></dl>
+  <p class="fine">Measured on 22 December 2026 with 300 published pages and ten concurrent requests. The server, database and load generator ran on one Linux machine with two CPUs. <a href="{{github}}/blob/main/scripts/perf/run">Run the benchmark</a>. The cover photo, the hands and the lettering of the name are generated images. Baddiecore has no connection to Sitecore or any band.</p>
+</section>
+</main>
+</body>
+</html>

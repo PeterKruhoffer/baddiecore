@@ -45,6 +45,17 @@ The `lint` step catches mistakes that reached this repository before. Each error
 
 Component styles live beside their components in `stylex.create` declarations and use `stylex.attrs` for Solid's DOM attributes. Shared controls live in `web/src/common.stylex.ts`; `styles.css` contains only the document reset. Use explicit color and border properties, and compose conditional styles through `stylex.attrs`. The StyleX plugin runs before Solid and extracts production CSS. Run `pnpm --dir web run fmt` to format the frontend with Vite+.
 
+## Marketing and docs site
+
+`site/` builds the public site as static files, separately from the CMS. Its docs pages are rendered from `docs/`, `CONTRACT.md`, `GLOSSARY.md` and the quick start in `README.md`, so edit those files and not a copy. Its colors are the admin's, copied from `web/src/theme.css` during the build. The menu is the `menu` list in `site/build.mjs`. A link in the docs to a missing file or heading fails the build, which `scripts/check site` runs.
+
+```sh
+pnpm --dir site install
+pnpm --dir site run dev      # http://localhost:4321, rebuilds when the docs or the site change
+```
+
+`site/wrangler.jsonc` describes the Cloudflare deployment.
+
 ## Add renderers
 
 Add renderer names to the Rust `Renderer` enum, the frontend `RendererName` type, and the `renderers` map in `web/src/components/Renderer.tsx`. Define their fields through the component type editor. Built-in renderers use the keys `title`, `body`, `eyebrow`, `button_label`, and `button_url` where applicable. Hero, text and callout also display a media field named `image`. Arbitrary extra fields are stored but need renderer code to display them. Text is escaped; this version does not accept executable templates or raw HTML.

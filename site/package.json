@@ -1,0 +1,13 @@
+{
+  "name": "baddiecore-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node --watch-path=src --watch-path=../docs --watch-path=../web/src/theme.css --watch-path=build.mjs build.mjs --serve"
+  },
+  "devDependencies": {
+    "marked": "18.4.4"
+  },
+  "packageManager": "pnpm@12.10.0"
+}
