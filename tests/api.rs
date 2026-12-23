@@ -4981,6 +4981,35 @@ async fn media_fields_reference_uploads_and_block_deleting_used_media() {
         read::<baddiecore::media::Media>(response).await.alt,
         "A logo"
     );
+    // The home page is outside the editor's paths, and only its live version still uses this one.
+    let live = format!("/api/admin/media/{}", media.id.as_str());
+    for edit in [json!({"alt": "Changed"}), json!({"folder": "Changed"})] {
+        for (member, expected) in [
+            ("editor", StatusCode::FORBIDDEN),
+            ("reviewer", StatusCode::OK),
+        ] {
+            let response = call(&members, "PUT", &live, Some(member), Some(&edit)).await;
+            assert_eq!(response.status(), expected, "{member} {edit}");
+        }
+    }
+    // A page within the editor's paths does not stop them.
+    let mut own = create_test_page(&app, "/other").await;
+    own.seo.image = Some(uploaded.id.clone());
+    let uri_own = format!("/api/admin/pages/{}", own.id);
+    let own: Page = {
+        let response = call(&members, "PUT", &uri_own, Some("editor"), Some(&own)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        read(response).await
+    };
+    let edit = json!({"alt": "A logo"});
+    let response = call(&members, "PUT", &uri, Some("editor"), Some(&edit)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut own = own;
+    own.seo.image = None;
+    assert_eq!(
+        send(&app, "PUT", &uri_own, Some(&json!(own))).await,
+        StatusCode::OK
+    );
     let library = bootstrap(&app).await.media;
     let item = library
         .iter()

@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use crate::{
     ApiError, AppState, ComponentType, ComponentTypeId, Content, FieldKind, Item, ItemType,
-    ItemTypeId, Json, Page, Result, Template, TemplateId, auth,
+    ItemTypeId, Json, Page, Result, SitePath, Template, TemplateId, auth,
     db::{db_error, json, load_all, parse},
     item_admin::ItemReview,
     items::ItemContent,
@@ -327,6 +327,8 @@ pub(super) enum MediaEdit {
     Move { folder: String },
 }
 
+/// Editors may change an image unless a page outside their paths uses it: its alt
+/// text goes live there at the next publication.
 pub(super) async fn update(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
@@ -335,8 +337,16 @@ pub(super) async fn update(
 ) -> Result<Json<LibraryItem>> {
     let id = MediaId::parse(&id).ok_or_else(ApiError::not_found)?;
     state
-        .run_as(editor, move |db, _| {
+        .run_as(editor, move |db, access| {
             let mut media = library_item(db, &id)?.ok_or_else(ApiError::not_found)?;
+            if access.role == workflow::Role::Editor
+                && !page_users(db, &id)?.iter().all(|path| access.allows(path))
+            {
+                return Err(ApiError(
+                    StatusCode::FORBIDDEN,
+                    "a page outside your paths uses this image; ask a reviewer or administrator to change it".into(),
+                ));
+            }
             match input {
                 MediaEdit::Description { alt } => media.media.alt = alt,
                 MediaEdit::Move { folder } => {
@@ -370,11 +380,12 @@ pub(super) async fn delete(
             move |db, access| {
                 access.admin()?;
                 find(db, &id)?.ok_or_else(ApiError::not_found)?;
-                let users = users(db, &id)?;
+                let pages = page_users(db, &id)?.into_iter().map(String::from);
+                let users: Vec<String> = pages.chain(item_users(db, &id)?).collect();
                 if !users.is_empty() {
                     return Err(ApiError::conflict(format!(
                         "media is still used by {}",
-                        users.into_iter().collect::<Vec<_>>().join(", ")
+                        users.join(", ")
                     )));
                 }
                 db.exec_drop("DELETE FROM media WHERE id=?", (id.as_str(),))
@@ -388,9 +399,8 @@ pub(super) async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Paths of pages whose draft, published snapshot, scheduled snapshot or review uses `id`,
-/// and names of shared items whose draft, live version or review does.
-fn users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<String>> {
+/// Paths of pages whose draft, published snapshot, scheduled snapshot or review uses `id`.
+fn page_users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<SitePath>> {
     let component_types: HashMap<ComponentTypeId, ComponentType> =
         load_all::<ComponentType>(db, "component_types")?
             .into_iter()
@@ -406,7 +416,7 @@ fn users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<String>> {
             .get(&page.template_id)
             .map_or(&[][..], |t| &t.fields);
         if referenced(&page, page_fields, &component_types).contains(id) {
-            users.insert(page.slug.into());
+            users.insert(page.slug);
         }
     }
     let snapshots: Vec<String> = db
@@ -423,9 +433,15 @@ fn users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<String>> {
     );
     for content in contents {
         if content.media.iter().any(|media| &media.id == id) {
-            users.insert(content.page.slug.into());
+            users.insert(content.page.slug);
         }
     }
+    Ok(users)
+}
+
+/// Shared items whose draft, live version or review uses `id`, as `item <name>`.
+fn item_users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<String>> {
+    let mut users = BTreeSet::new();
     let types: HashMap<ItemTypeId, ItemType> = load_all::<ItemType>(db, "item_types")?
         .into_iter()
         .map(|kind| (kind.id.clone(), kind))
