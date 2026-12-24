@@ -388,8 +388,9 @@ pub(crate) struct StoredData {
 
 /// Schema changes, applied in order at startup. Version N is entry N-1.
 /// Append new statements to the end; never edit, reorder or remove applied ones.
-/// Each entry runs once and is recorded in `schema_migrations`. Do not alter
-/// `cms_lock` here; migrations run while holding its row lock.
+/// Each entry runs once and is recorded in `schema_migrations`. A server can stop between
+/// the two, so an entry must be one statement that `is_applied` recognizes when it runs
+/// again. Do not alter `cms_lock` here; migrations run while holding its row lock.
 const MIGRATIONS: &[&str] = &[
     // 1-10: baseline. `IF NOT EXISTS` lets databases created before versioning adopt it.
     "CREATE TABLE IF NOT EXISTS components(id VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY, data LONGTEXT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
@@ -525,6 +526,29 @@ fn rename_stored_keys(conn: &mut PooledConn) -> Result<()> {
     tx.commit().map_err(db_error)
 }
 
+/// Whether `error` says that a schema change is already in place, because a server stopped
+/// after MySQL committed it and before recording it.
+fn is_applied(conn: &mut PooledConn, statement: &str, error: &mysql::Error) -> bool {
+    let code = |error: &mysql::Error| match error {
+        mysql::Error::MySqlError(error) => error.code,
+        _ => 0,
+    };
+    match code(error) {
+        1060 | 1061 => true, // the column or index to add exists
+        1091 => true,        // the column to drop is gone
+        // The new table name exists. The rename is done only if the old one is gone.
+        1050 => statement
+            .strip_prefix("RENAME TABLE ")
+            .and_then(|names| names.split(' ').next())
+            .and_then(|old| {
+                conn.query_drop(format!("SELECT 1 FROM {old} LIMIT 1"))
+                    .err()
+            })
+            .is_some_and(|error| code(&error) == 1146),
+        _ => false,
+    }
+}
+
 pub(crate) fn migrate(db: &Pool) -> Result<()> {
     let mut conn = db.get_conn().map_err(db_error)?;
     for statement in [
@@ -549,8 +573,10 @@ pub(crate) fn migrate(db: &Pool) -> Result<()> {
     for (index, statement) in MIGRATIONS.iter().enumerate().skip(applied) {
         if *statement == "rename_stored_keys" {
             rename_stored_keys(&mut conn)?;
-        } else {
-            conn.query_drop(statement).map_err(db_error)?;
+        } else if let Err(error) = conn.query_drop(statement)
+            && !(index == applied && is_applied(&mut conn, statement, &error))
+        {
+            return Err(db_error(error));
         }
         conn.exec_drop(
             "INSERT INTO schema_migrations(version) VALUES(?)",

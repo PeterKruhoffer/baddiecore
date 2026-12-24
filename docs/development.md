@@ -101,6 +101,7 @@ const MIGRATIONS: &[&str] = &[
 
 - Never edit, reorder or remove an entry that has run anywhere. Fix mistakes with a new entry.
 - Use one statement per entry. MySQL commits DDL immediately, so a multi-statement entry could apply partly. If a statement fails, startup stops and later entries don't run. Fix the database or the statement before restarting.
+- A server can stop after MySQL commits an entry and before it is recorded; the next start then runs the entry again. `is_applied` in `src/db.rs` names the MySQL errors that mean the change is already in place, and a test stops at every entry to check it.
 - Give new columns a default or allow NULL, so existing rows and older instances still running during a deployment keep working. Name the columns in every `INSERT` so added columns don't break it.
 - Don't alter `cms_lock`; migrations run while holding its lock.
 - Prefer DDL that works on both MySQL 8.4 and MariaDB, which the tests also run on.

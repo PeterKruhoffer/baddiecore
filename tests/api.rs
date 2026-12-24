@@ -1131,6 +1131,48 @@ fn databases_from_before_versioning_upgrade_to_the_current_schema() {
 }
 
 #[test]
+fn an_upgrade_interrupted_after_any_schema_change_continues_at_the_next_start() {
+    let fresh = TestDatabase::new();
+    drop(AppState::open(&fresh.url, Some(PASSWORD.into()), false, memory()).unwrap());
+    let db = TestDatabase::new();
+    let mut conn = db.admin.get_conn().unwrap();
+    let name = &db.name;
+    conn.query_drop(format!(
+        "CREATE TABLE `{name}`.schema_migrations(version INT PRIMARY KEY) ENGINE=InnoDB"
+    ))
+    .unwrap();
+    let last: i64 = conn
+        .query_first(format!(
+            "SELECT MAX(version) FROM `{}`.schema_migrations",
+            fresh.name
+        ))
+        .unwrap()
+        .unwrap();
+    // MySQL commits a schema change at once, so a server can stop before it records the
+    // change. Refusing the record leaves the database exactly as that does.
+    for version in 1..=last {
+        conn.query_drop(format!("DROP TRIGGER IF EXISTS `{name}`.stop"))
+            .unwrap();
+        conn.query_drop(format!(
+            "CREATE TRIGGER `{name}`.stop BEFORE INSERT ON `{name}`.schema_migrations FOR EACH ROW \
+             IF NEW.version={version} THEN SIGNAL SQLSTATE '45000'; END IF"
+        ))
+        .unwrap();
+        assert!(AppState::open(&db.url, Some(PASSWORD.into()), false, memory()).is_err());
+        let applied: Option<i64> = conn
+            .query_first(format!(
+                "SELECT COALESCE(MAX(version),0) FROM `{name}`.schema_migrations"
+            ))
+            .unwrap();
+        assert_eq!(applied, Some(version - 1), "stuck at migration {version}");
+    }
+    conn.query_drop(format!("DROP TRIGGER `{name}`.stop"))
+        .unwrap();
+    drop(AppState::open(&db.url, Some(PASSWORD.into()), false, memory()).unwrap());
+    assert_eq!(schema(&db.url), schema(&fresh.url));
+}
+
+#[test]
 fn startup_requires_a_connection_for_every_database_job() {
     let db = TestDatabase::new();
     let small = db.url.replace("pool_max=32", "pool_max=31");
