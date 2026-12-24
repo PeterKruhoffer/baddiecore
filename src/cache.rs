@@ -1,6 +1,8 @@
-//! Keeps responses of the published-content routes in memory. Every request first reads
-//! `live_version`, which `clear` changes in the transaction that changes live content, so
-//! a publication shows at once on every server that shares the database.
+//! Keeps responses of the published-content routes in memory while `live_version` stays the
+//! same. `clear` changes it in the transaction that changes live content. A server trusts the
+//! version it read for `VERSION_AGE`, and a change waits that long after its commit before
+//! anyone hears of it, so a read that follows a publication never gets the old content, on
+//! any server that shares the database.
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -9,8 +11,8 @@ use std::{
 
 use axum::{
     body::{Body, Bytes, to_bytes},
-    extract::{Request, State},
-    http::{Method, StatusCode, header},
+    extract::{OriginalUri, Request, State},
+    http::{Method, StatusCode, Uri, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -18,7 +20,7 @@ use mysql::prelude::Queryable;
 
 use crate::{
     ApiError, AppState, Result,
-    db::{Locked, db_error},
+    db::{Database, Locked, PUBLIC_WAIT, busy, db_error},
 };
 
 /// Limit on stored paths and bodies per server. A full cache starts over.
@@ -26,6 +28,9 @@ const MAX_BYTES: usize = 32 * 1024 * 1024;
 /// Bounds how long a change made without `clear`, such as by hand in MySQL or by an older
 /// server during a deploy, stays hidden.
 const MAX_AGE: Duration = Duration::from_secs(60);
+/// How long a server may answer from the version it last read. Every change to live content
+/// takes this much longer. All servers of a database must use the same value.
+pub(crate) const VERSION_AGE: Duration = Duration::from_millis(2);
 
 /// Responses built while `live_version` was `version`.
 struct Entries {
@@ -50,18 +55,70 @@ impl Entries {
     }
 }
 
+/// A `live_version` and the moment just before the query that read it.
+struct Checked {
+    at: Instant,
+    version: Option<String>,
+}
+
+struct Shared {
+    entries: Mutex<Entries>,
+    checked: Mutex<Option<Checked>>,
+    /// Held by the one request that reads `live_version` for all that wait.
+    checking: tokio::sync::Mutex<()>,
+}
+
 #[derive(Clone)]
-pub(crate) struct Cache(Arc<Mutex<Entries>>);
+pub(crate) struct Cache(Arc<Shared>);
 
 impl Default for Cache {
     fn default() -> Self {
-        Self(Arc::new(Mutex::new(Entries::new(None))))
+        Self(Arc::new(Shared {
+            entries: Mutex::new(Entries::new(None)),
+            checked: Mutex::new(None),
+            checking: tokio::sync::Mutex::new(()),
+        }))
     }
 }
 
 impl Cache {
+    /// The current `live_version`, for a request that arrives now.
+    async fn version(&self, db: &Database) -> Result<Option<String>> {
+        let arrived = Instant::now();
+        // A check that began after this request arrived is current for it, however long the
+        // query took. Otherwise a slow database would make waiting requests check in turn.
+        let known = || {
+            let checked = self.0.checked.lock().unwrap();
+            checked
+                .as_ref()
+                .filter(|checked| checked.at >= arrived || checked.at.elapsed() < VERSION_AGE)
+                .map(|checked| checked.version.clone())
+        };
+        if let Some(version) = known() {
+            return Ok(version);
+        }
+        let _checking = tokio::time::timeout(PUBLIC_WAIT, self.0.checking.lock())
+            .await
+            .map_err(|_elapsed| busy())?;
+        if let Some(version) = known() {
+            return Ok(version);
+        }
+        let checked = db
+            .read(|db| {
+                let at = Instant::now();
+                let version = db
+                    .query_first("SELECT version FROM live_version WHERE id=1")
+                    .map_err(db_error)?;
+                Ok(Checked { at, version })
+            })
+            .await?;
+        let version = checked.version.clone();
+        *self.0.checked.lock().unwrap() = Some(checked);
+        Ok(version)
+    }
+
     fn get(&self, version: &Option<String>, key: &str) -> Option<Bytes> {
-        let entries = self.0.lock().unwrap();
+        let entries = self.0.entries.lock().unwrap();
         entries
             .is_current(version)
             .then(|| entries.responses.get(key).cloned())?
@@ -72,7 +129,7 @@ impl Cache {
         if size > MAX_BYTES {
             return;
         }
-        let mut entries = self.0.lock().unwrap();
+        let mut entries = self.0.entries.lock().unwrap();
         if !entries.is_current(&version) || entries.bytes + size > MAX_BYTES {
             *entries = Entries::new(version);
         }
@@ -85,8 +142,10 @@ impl Cache {
 }
 
 /// Makes every server build its responses again. Call it in each transaction that writes
-/// or deletes rows of `snapshots` or `item_snapshots`, cascading deletes included.
+/// or deletes rows of `snapshots` or `item_snapshots`, cascading deletes included. The
+/// transaction then returns `VERSION_AGE` after its commit, when no server trusts the old version.
 pub(crate) fn clear(db: &mut Locked<'_>) -> Result<()> {
+    db.wait_after_commit(VERSION_AGE);
     db.exec_drop(
         "INSERT INTO live_version(id,version) VALUES(1,?) ON DUPLICATE KEY UPDATE version=VALUES(version)",
         (uuid::Uuid::new_v4().to_string(),),
@@ -94,29 +153,64 @@ pub(crate) fn clear(db: &mut Locked<'_>) -> Result<()> {
     .map_err(db_error)
 }
 
-/// Middleware for routes whose successful GET responses are JSON built from live content.
-pub(crate) async fn serve(State(state): State<AppState>, request: Request, next: Next) -> Response {
+/// What a request's response is stored under, or None when it must not be stored.
+fn key<'a>(method: &Method, uri: &'a Uri) -> Option<&'a str> {
     // A preview token shows drafts, and expires without a write.
-    let has_token = url::form_urlencoded::parse(request.uri().query().unwrap_or("").as_bytes())
+    let has_token = url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes())
         .any(|(name, _)| name == "token");
-    if request.method() != Method::GET || has_token {
+    let key = uri.path_and_query()?.as_str();
+    (method == Method::GET && !has_token).then_some(key)
+}
+
+fn stored(body: Bytes) -> Response {
+    ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+}
+
+/// Middleware around the whole router that answers headless reads from memory, because
+/// passing the router's own layers costs about as much CPU as the rest of such an answer.
+/// Everything not in memory goes on to the router and `serve`.
+pub(crate) async fn serve_early(
+    State(state): State<Arc<AppState>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let Some(key) = key(request.method(), request.uri())
+        .filter(|key| key.starts_with("/api/headless/"))
+        .filter(|_| state.headless.can_read(request.headers()))
+    else {
         return next.run(request).await;
-    }
+    };
+    let mut response = match state.cache.version(&state.db).await {
+        Ok(version) => match state.cache.get(&version, key) {
+            Some(body) => stored(body),
+            None => return next.run(request).await,
+        },
+        Err(error) => error.into_response(),
+    };
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    response
+}
+
+/// Middleware for routes whose successful GET responses are JSON built from live content.
+pub(crate) async fn serve(
+    State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
+    request: Request,
+    next: Next,
+) -> Response {
+    let Some(key) = key(request.method(), &uri) else {
+        return next.run(request).await;
+    };
     // Read before the content, so a response is never older than the version it is stored under.
-    let version = state
-        .db
-        .read(|db| {
-            db.query_first::<String, _>("SELECT version FROM live_version WHERE id=1")
-                .map_err(db_error)
-        })
-        .await;
-    let version = match version {
+    let version = match state.cache.version(&state.db).await {
         Ok(version) => version,
         Err(error) => return error.into_response(),
     };
-    let key = request.uri().to_string();
-    if let Some(body) = state.cache.get(&version, &key) {
-        return ([(header::CONTENT_TYPE, "application/json")], body).into_response();
+    if let Some(body) = state.cache.get(&version, key) {
+        return stored(body);
     }
     let response = next.run(request).await;
     if response.status() != StatusCode::OK {
@@ -134,7 +228,7 @@ pub(crate) async fn serve(State(state): State<AppState>, request: Request, next:
             .into_response();
         }
     };
-    state.cache.insert(version, key, body.clone());
+    state.cache.insert(version, key.to_owned(), body.clone());
     Response::from_parts(parts, Body::from(body))
 }
 
@@ -170,7 +264,7 @@ mod tests {
         let Some(past) = Instant::now().checked_sub(MAX_AGE) else {
             return; // the machine started less than MAX_AGE ago
         };
-        cache.0.lock().unwrap().since = past;
+        cache.0.entries.lock().unwrap().since = past;
         assert!(cache.get(&None, "/").is_none());
     }
 }

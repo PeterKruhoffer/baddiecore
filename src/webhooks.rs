@@ -13,7 +13,7 @@ use sha2::Sha256;
 use tokio::sync::Notify;
 
 use crate::{
-    AppState, ItemId, Json, PageId, Result, auth,
+    AppState, ItemId, Json, PageId, Result, auth, cache,
     db::{Locked, db_error, json, parse},
     schedule::now,
 };
@@ -326,6 +326,11 @@ impl AppState {
             })
             .await
             .map_err(|e| e.1)?;
+        if !due.is_empty() {
+            // This run may find a delivery the moment its change commits. The receiver may
+            // read the content at once, from a server that still trusts the old version.
+            tokio::time::sleep(cache::VERSION_AGE).await;
+        }
         let mut delivered = 0;
         for id in due {
             let claim = id.clone();

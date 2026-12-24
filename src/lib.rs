@@ -545,7 +545,7 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
     } else {
         Router::new()
     };
-    Router::new()
+    let routes = Router::new()
         .merge(mcp)
         .merge(built_in_site)
         .route("/health", get(health))
@@ -567,9 +567,18 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         )
         .with_state(state.clone())
         .merge(state.auth.routes())
-        .layer(middleware::from_fn_with_state(state, redirect_alias))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            redirect_alias,
+        ))
         .layer(RequestBodyLimitLayer::new(1024 * 1024))
-        .merge(upload)
+        .merge(upload);
+    Router::new()
+        .fallback_service(routes)
+        .layer(middleware::from_fn_with_state(
+            Arc::new(state),
+            cache::serve_early,
+        ))
         .layer(middleware::from_fn(request_id))
 }
 

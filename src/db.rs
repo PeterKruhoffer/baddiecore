@@ -33,7 +33,7 @@ const EDITORIAL_JOBS: usize = 16;
 const PUBLIC_JOBS: usize = 12;
 /// How long a public read waits for a free slot. A burst of visitors then queues for
 /// some milliseconds instead of getting errors, while a stalled MySQL still fails fast.
-const PUBLIC_WAIT: Duration = Duration::from_secs(1);
+pub(crate) const PUBLIC_WAIT: Duration = Duration::from_secs(1);
 /// Limit on sign-in and session queries per Database.
 const SESSION_JOBS: usize = 4;
 
@@ -261,7 +261,7 @@ fn slot(slots: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit> {
     slots.clone().try_acquire_owned().map_err(|_full| busy())
 }
 
-fn busy() -> ApiError {
+pub(crate) fn busy() -> ApiError {
     ApiError(
         StatusCode::SERVICE_UNAVAILABLE,
         "database is busy; retry later".into(),
@@ -269,11 +269,19 @@ fn busy() -> ApiError {
 }
 
 /// A transaction holding the `cms_lock` row. Only `transaction` creates one.
-pub(crate) struct Locked<'a>(Transaction<'a>);
+pub(crate) struct Locked<'a> {
+    tx: Transaction<'a>,
+    wait: Duration,
+}
 
 impl Locked<'_> {
     pub(crate) fn affected_rows(&self) -> u64 {
-        self.0.affected_rows()
+        self.tx.affected_rows()
+    }
+
+    /// Delays the caller's result by `wait` once the transaction has committed.
+    pub(crate) fn wait_after_commit(&mut self, wait: Duration) {
+        self.wait = wait;
     }
 }
 
@@ -282,15 +290,15 @@ impl Queryable for Locked<'_> {
         &mut self,
         query: Q,
     ) -> mysql::Result<QueryResult<'_, '_, '_, Text>> {
-        self.0.query_iter(query)
+        self.tx.query_iter(query)
     }
 
     fn prep<Q: AsRef<str>>(&mut self, query: Q) -> mysql::Result<Statement> {
-        self.0.prep(query)
+        self.tx.prep(query)
     }
 
     fn close(&mut self, stmt: Statement) -> mysql::Result<()> {
-        self.0.close(stmt)
+        self.tx.close(stmt)
     }
 
     fn exec_iter<S, P>(
@@ -302,7 +310,7 @@ impl Queryable for Locked<'_> {
         S: AsStatement,
         P: Into<Params>,
     {
-        self.0.exec_iter(stmt, params)
+        self.tx.exec_iter(stmt, params)
     }
 
     fn exec_batch<S, P, I>(&mut self, stmt: S, params: I) -> mysql::Result<()>
@@ -311,7 +319,7 @@ impl Queryable for Locked<'_> {
         P: Into<Params>,
         I: IntoIterator<Item = P>,
     {
-        self.0.exec_batch(stmt, params)
+        self.tx.exec_batch(stmt, params)
     }
 }
 
@@ -338,16 +346,22 @@ fn locked<T>(
     let tx = conn
         .start_transaction(TxOpts::default())
         .map_err(db_error)?;
-    let mut tx = Locked(tx);
+    let mut tx = Locked {
+        tx,
+        wait: Duration::ZERO,
+    };
     // All server and CLI writes share the same lock. Errors roll back the batch.
     tx.query_drop("SELECT id FROM cms_lock WHERE id=1 FOR UPDATE")
         .map_err(db_error)?;
     let result = f(&mut tx)?;
     match mode {
-        TransactionMode::Commit => tx.0.commit(),
-        TransactionMode::Rollback => tx.0.rollback(),
+        TransactionMode::Commit => {
+            tx.tx.commit().map_err(db_error)?;
+            // The commit released the lock, so other writers do not wait.
+            std::thread::sleep(tx.wait);
+        }
+        TransactionMode::Rollback => tx.tx.rollback().map_err(db_error)?,
     }
-    .map_err(db_error)?;
     Ok(result)
 }
 

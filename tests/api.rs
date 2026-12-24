@@ -1414,9 +1414,11 @@ async fn live_content_is_served_from_memory_until_a_change_on_any_server() {
     page["title"] = json!("Second");
     let page = admin_call(&app, "PUT", &url, Some(page)).await;
     let stored = key_call(&reader, "GET", content, CONTENT_KEY, None).await;
-    for name in [header::CONTENT_TYPE, header::CACHE_CONTROL] {
-        assert_eq!(built.headers()[&name], stored.headers()[&name]);
+    for name in ["content-type", "cache-control", "x-baddiecore-version"] {
+        assert_eq!(built.headers()[name], stored.headers()[name]);
     }
+    let id = "x-request-id";
+    assert_ne!(built.headers()[id], stored.headers()[id]);
     let stored = read::<Value>(stored).await;
     assert_eq!(stored, read::<Value>(built).await);
     assert_eq!(stored["page"]["title"], "First", "a draft save cleared it");
@@ -1484,6 +1486,104 @@ async fn live_content_is_served_from_memory_until_a_change_on_any_server() {
         StatusCode::NO_CONTENT
     );
     assert_eq!(status(content).await, StatusCode::NOT_FOUND);
+}
+
+/// Servers trust the live version they last read for a moment, so a change must not be
+/// reported, by its answer or by its webhook, while any of them may still trust the old one.
+#[tokio::test]
+async fn a_read_that_follows_an_answer_or_a_webhook_gets_the_new_content() {
+    const CONTENT: &str = "/api/headless/content?slug=/news";
+    let app = setup().await;
+    let dir = tempfile::tempdir().unwrap();
+    let open = || AppState::open(&app.db.url, None, false, memory()).unwrap();
+    let keys = baddiecore::headless::ApiKeys::new(Some(CONTENT_KEY.into()), None).unwrap();
+    let reader = router(open().with_headless_keys(keys), dir.path());
+    let live_revision = {
+        let reader = reader.clone();
+        move || {
+            let reader = reader.clone();
+            async move {
+                let response = key_call(&reader, "GET", CONTENT, CONTENT_KEY, None).await;
+                match response.status() {
+                    StatusCode::NOT_FOUND => None,
+                    _ => read::<Value>(response).await["page"]["revision"].as_i64(),
+                }
+            }
+        }
+    };
+
+    // The app that receives webhooks reads the page at once, as a site build does.
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let hook = axum::routing::post({
+        let (seen, live_revision) = (seen.clone(), live_revision.clone());
+        move |body: String| async move {
+            let event: Value = serde_json::from_str(&body).unwrap();
+            let live = live_revision().await;
+            seen.lock()
+                .unwrap()
+                .push((event["revision"].as_i64(), live));
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/hook", listener.local_addr().unwrap());
+    let hooks = || {
+        baddiecore::webhooks::Webhooks::new(Some(url.clone()), Some(WEBHOOK_SECRET.into())).unwrap()
+    };
+    let editor = open().with_webhooks(hooks());
+    let editing = router(editor.clone(), dir.path());
+    let worker = open().with_webhooks(hooks());
+    let mut background = tokio::task::JoinSet::new();
+    background.spawn(async move {
+        axum::serve(listener, Router::new().route("/hook", hook))
+            .await
+            .unwrap()
+    });
+    // Finds each delivery as soon as its change commits, before the editor has an answer.
+    background.spawn(async move {
+        loop {
+            worker.deliver_due_webhooks().await.unwrap();
+        }
+    });
+    // Other visitors keep the reader's version as recent as it gets.
+    background.spawn({
+        let live_revision = live_revision.clone();
+        async move {
+            loop {
+                live_revision().await;
+                tokio::time::sleep(std::time::Duration::from_micros(200)).await;
+            }
+        }
+    });
+
+    let mut page = serde_json::to_value(create_test_page(&app, "/news").await).unwrap();
+    let url = format!("/api/admin/pages/{}", page["id"].as_str().unwrap());
+    let hooks_seen = async |count: usize| {
+        while seen.lock().unwrap().len() < count {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+    };
+    let pool = Pool::new(Opts::from_url(&app.db.url).unwrap()).unwrap();
+    for n in 0..20 {
+        page = admin_call(&app, "PUT", &url, Some(page)).await;
+        let body = json!({"revision": page["revision"]});
+        let publish = format!("{url}/publish");
+        let answer = call(&editing, "POST", &publish, Some(&app.cookie), Some(&body)).await;
+        assert_eq!(answer.status(), StatusCode::OK);
+        assert_eq!(live_revision().await, page["revision"].as_i64());
+
+        pool.get_conn()
+            .unwrap()
+            .query_drop("UPDATE snapshots SET unpublish_at=1,expiry_set_by='admin'")
+            .unwrap();
+        // Let the publication's webhook arrive while the page is live.
+        hooks_seen(2 * n + 1).await;
+        assert_eq!(editor.publish_due().await, Ok(1));
+        assert_eq!(live_revision().await, None);
+        hooks_seen(2 * n + 2).await;
+    }
+    for (sent, live) in seen.lock().unwrap().iter() {
+        assert_eq!(sent, live, "a webhook's receiver read other content");
+    }
 }
 
 #[tokio::test]

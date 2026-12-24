@@ -3,7 +3,7 @@
 use axum::{
     Extension, Router,
     extract::{Path, Query, Request, State},
-    http::{Method, StatusCode, header},
+    http::{HeaderMap, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, put},
@@ -88,6 +88,11 @@ impl ApiKeys {
             ),
         };
         Ok(self)
+    }
+
+    /// Whether a request carries the content key.
+    pub(crate) fn can_read(&self, headers: &HeaderMap) -> bool {
+        has_key(self.content, headers)
     }
 
     /// Whether the admin can frame the app's preview route as its editing canvas.
@@ -180,18 +185,22 @@ pub(crate) fn routes(state: AppState) -> Router<AppState> {
         .route_layer(middleware::from_fn_with_state(state, require_key))
 }
 
+fn has_key(expected: Option<[u8; 32]>, headers: &HeaderMap) -> bool {
+    expected
+        .zip(auth::bearer(headers))
+        .is_some_and(|(expected, supplied)| {
+            let supplied: [u8; 32] = Sha256::digest(supplied.as_bytes()).into();
+            bool::from(expected.ct_eq(&supplied))
+        })
+}
+
 async fn require_key(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let expected = if matches!(*request.method(), Method::GET | Method::HEAD) {
         state.headless.content
     } else {
         state.headless.component_types
     };
-    let supplied = auth::bearer(request.headers());
-    let authorized = expected.zip(supplied).is_some_and(|(expected, supplied)| {
-        let supplied: [u8; 32] = Sha256::digest(supplied.as_bytes()).into();
-        bool::from(expected.ct_eq(&supplied))
-    });
-    let mut response = if authorized {
+    let mut response = if has_key(expected, request.headers()) {
         next.run(request).await
     } else {
         let mut response =
