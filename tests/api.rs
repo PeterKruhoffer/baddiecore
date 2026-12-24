@@ -6069,6 +6069,45 @@ async fn missed_publications_and_expiries_end_as_if_the_server_had_been_running(
 }
 
 #[tokio::test]
+async fn one_page_that_cannot_change_does_not_hold_back_the_others() {
+    let app = setup().await;
+    let state = AppState::open(&app.db.url, None, false, memory()).unwrap();
+    let mut conn = Pool::new(Opts::from_url(&app.db.url).unwrap())
+        .unwrap()
+        .get_conn()
+        .unwrap();
+    // In the order they are due. The first of each pair holds data this version cannot read.
+    for (index, slug) in ["/broken-new", "/new", "/broken-old", "/old"]
+        .iter()
+        .enumerate()
+    {
+        let page = create_test_page(&app, slug).await;
+        let url = format!("/api/admin/pages/{}", page.id);
+        let table = if index < 2 {
+            let schedule = json!({"revision": 1, "publish_at": unix_now() + 1000});
+            admin_call(&app, "PUT", &format!("{url}/schedule"), Some(schedule)).await;
+            "scheduled_publications SET publish_at"
+        } else {
+            let publish = json!({"revision": 1, "unpublish_at": unix_now() + 1000});
+            admin_call(&app, "POST", &format!("{url}/publish"), Some(publish)).await;
+            "snapshots SET unpublish_at"
+        };
+        let data = if index % 2 == 0 { "'{}'" } else { "data" };
+        conn.exec_drop(
+            format!("UPDATE {table}=?,data={data} WHERE page_id=?"),
+            (1000 + index, page.id.as_str()),
+        )
+        .unwrap();
+    }
+    assert!(state.publish_due().await.is_err());
+    for (slug, status) in [("/new", StatusCode::OK), ("/old", StatusCode::NOT_FOUND)] {
+        let uri = format!("/api/content?slug={slug}");
+        let served = call(&app.app, "GET", &uri, None, None::<&Value>).await;
+        assert_eq!(served.status(), status, "{slug}");
+    }
+}
+
+#[tokio::test]
 async fn approval_applies_the_requested_expiry_unless_it_has_passed() {
     let app = setup().await;
     members(&app).await;

@@ -371,17 +371,24 @@ impl AppState {
             .await
             .map_err(|e| e.1)?;
         let mut unpublished = 0;
-        for page_id in due {
+        let mut failed = None;
+        for id in due {
+            let page_id = id.clone();
             let hooks = self.webhooks.clone();
-            let done = self
+            match self
                 .db
                 .run(move |db| unpublish_if_due(db, &hooks, &page_id, now))
                 .await
-                .map_err(|e| e.1)?;
-            unpublished += usize::from(done);
-            self.webhooks.wake();
+            {
+                Ok(done) => {
+                    unpublished += usize::from(done);
+                    self.webhooks.wake();
+                }
+                // The other pages may still succeed, so go on.
+                Err(error) => failed = Some(format!("page {id}: {}", error.1)),
+            }
         }
-        Ok(unpublished)
+        failed.map_or(Ok(unpublished), Err)
     }
 
     async fn publish_scheduled(&self, now: i64) -> std::result::Result<usize, String> {
@@ -397,6 +404,7 @@ impl AppState {
             .await
             .map_err(|e| e.1)?;
         let mut published = 0;
+        let mut failed = None;
         for id in due {
             let page_id = id.clone();
             let hooks = self.webhooks.clone();
@@ -420,10 +428,11 @@ impl AppState {
                     .await
                     .map_err(|e| e.1)?;
                 }
-                Err(error) => return Err(error.1),
+                // The other pages may still succeed, so go on.
+                Err(error) => failed = Some(format!("page {id}: {}", error.1)),
             }
         }
-        Ok(published)
+        failed.map_or(Ok(published), Err)
     }
 
     /// Calls `publish_due` every 15 seconds. Servers spawn this once alongside
