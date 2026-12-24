@@ -12,9 +12,9 @@ use mysql::prelude::Queryable;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ApiError, AppState, Content, Result, SitePath,
+    ApiError, AppState, Result, SitePath,
     db::{db_error, parse},
-    media::MediaId,
+    media::{Media, MediaId},
 };
 
 /// A page's search and social metadata. Empty title and description fall back
@@ -105,9 +105,9 @@ pub(crate) async fn shell(
                 .db
                 .read(move |db| {
                     let raw: Option<String> = db
-                        .exec_first("SELECT data FROM snapshots WHERE slug=?", (slug,))
+                        .exec_first("SELECT summary FROM snapshots WHERE slug=?", (slug,))
                         .map_err(db_error)?;
-                    raw.map(|raw| parse::<Content>(&raw)).transpose()
+                    raw.map(|raw| parse::<Summary>(&raw)).transpose()
                 })
                 .await?
         }
@@ -130,9 +130,25 @@ pub(crate) async fn shell(
     })
 }
 
+/// What `head` needs of a published page, from the summary that MySQL keeps of each snapshot.
+#[derive(Deserialize)]
+struct Summary {
+    page: SummaryPage,
+    #[serde(default)]
+    media: Vec<Media>,
+}
+
+#[derive(Deserialize)]
+struct SummaryPage {
+    title: String,
+    slug: SitePath,
+    #[serde(default)]
+    seo: Seo,
+}
+
 /// Tags for a published page. Canonical and Open Graph URLs need the site's
 /// origin; without one they are left out.
-fn head(content: &Content, origin: Option<&str>) -> String {
+fn head(content: &Summary, origin: Option<&str>) -> String {
     let page = &content.page;
     let title = if page.seo.title.trim().is_empty() {
         &page.title
@@ -187,6 +203,12 @@ fn head(content: &Content, origin: Option<&str>) -> String {
             escape(&url)
         ));
     }
+    // The page's script asks for this address once it runs; the browser starts now instead.
+    // It must match the request in web/src/lib/api.ts, or the content loads twice.
+    head.push_str(&format!(
+        "<link rel=\"preload\" as=\"fetch\" crossorigin href=\"/api/content?slug={}\">",
+        page.slug.as_str().replace('/', "%2F")
+    ));
     head
 }
 

@@ -6384,7 +6384,8 @@ async fn public_pages_get_seo_head_real_404s_sitemap_and_robots() {
 <meta property=\"og:url\" content=\"http://example.test/om\">\
 <meta property=\"og:image\" content=\"http://example.test/media/{id}\">\
 <meta property=\"og:image:alt\" content=\"Sol &amp; hav\">\
-<link rel=\"canonical\" href=\"http://example.test/om\"></head>"
+<link rel=\"canonical\" href=\"http://example.test/om\">\
+<link rel=\"preload\" as=\"fetch\" crossorigin href=\"/api/content?slug=%2Fom\"></head>"
     );
     assert!(html.contains(&head), "{html}");
     assert!(!html.contains("Baddiecore"), "{html}");
