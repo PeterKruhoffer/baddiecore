@@ -1610,6 +1610,43 @@ async fn bursts_of_public_reads_queue_and_a_stalled_database_answers_503() {
     assert!(reads.join_all().await.contains(&StatusCode::OK));
 }
 
+/// One read checks the live version for all that wait, so its client must not take them along.
+#[tokio::test]
+async fn a_client_that_leaves_does_not_fail_the_reads_that_waited_with_it() {
+    let app = setup().await;
+    let page = bootstrap(&app).await.pages.remove(0);
+    let publish = format!("/api/admin/pages/{}/publish", page.id);
+    let body = json!({"revision":page.revision});
+    let published = call(&app.app, "POST", &publish, Some(&app.cookie), Some(&body)).await;
+    assert_eq!(published.status(), StatusCode::OK);
+
+    let pool = Pool::new(Opts::from_url(&app.db.url).unwrap()).unwrap();
+    let mut conn = pool.get_conn().unwrap();
+    conn.query_drop("LOCK TABLES live_version WRITE").unwrap();
+    let read = || {
+        let app = app.app.clone();
+        tokio::spawn(async move {
+            call(&app, "GET", "/api/content?slug=/", None, None::<&Value>)
+                .await
+                .status()
+        })
+    };
+    let pause = || tokio::time::sleep(std::time::Duration::from_millis(100));
+    let leaves = read();
+    pause().await;
+    let mut waiting = tokio::task::JoinSet::new();
+    for _ in 0..20 {
+        waiting.spawn(read());
+    }
+    pause().await;
+    leaves.abort();
+    pause().await;
+    conn.query_drop("UNLOCK TABLES").unwrap();
+    for status in waiting.join_all().await {
+        assert_eq!(status.unwrap(), StatusCode::OK);
+    }
+}
+
 #[tokio::test]
 async fn stalled_session_writes_leave_public_site_available() {
     let app = setup().await;

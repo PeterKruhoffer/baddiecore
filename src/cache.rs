@@ -5,7 +5,10 @@
 //! any server that shares the database.
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -64,8 +67,27 @@ struct Checked {
 struct Shared {
     entries: Mutex<Entries>,
     checked: Mutex<Option<Checked>>,
-    /// Held by the one request that reads `live_version` for all that wait.
-    checking: tokio::sync::Mutex<()>,
+    /// Whether a request is reading `live_version` for all that wait; see `Check`.
+    checking: AtomicBool,
+    check_ended: tokio::sync::Notify,
+}
+
+/// The right to read `live_version`, which one request has at a time. Dropping it wakes every
+/// waiting request, also when the read failed or its client left. They must wake together:
+/// passing a lock from one to the next takes longer than `VERSION_AGE` at 200 connections.
+struct Check<'a>(&'a Shared);
+
+impl<'a> Check<'a> {
+    fn begin(shared: &'a Shared) -> Option<Self> {
+        (!shared.checking.swap(true, Ordering::AcqRel)).then(|| Self(shared))
+    }
+}
+
+impl Drop for Check<'_> {
+    fn drop(&mut self) {
+        self.0.checking.store(false, Ordering::Release);
+        self.0.check_ended.notify_waiters();
+    }
 }
 
 #[derive(Clone)]
@@ -76,7 +98,8 @@ impl Default for Cache {
         Self(Arc::new(Shared {
             entries: Mutex::new(Entries::new(None)),
             checked: Mutex::new(None),
-            checking: tokio::sync::Mutex::new(()),
+            checking: AtomicBool::new(false),
+            check_ended: tokio::sync::Notify::new(),
         }))
     }
 }
@@ -94,15 +117,20 @@ impl Cache {
                 .filter(|checked| checked.at >= arrived || checked.at.elapsed() < VERSION_AGE)
                 .map(|checked| checked.version.clone())
         };
-        if let Some(version) = known() {
-            return Ok(version);
-        }
-        let _checking = tokio::time::timeout(PUBLIC_WAIT, self.0.checking.lock())
-            .await
-            .map_err(|_elapsed| busy())?;
-        if let Some(version) = known() {
-            return Ok(version);
-        }
+        let deadline = tokio::time::Instant::from_std(arrived + PUBLIC_WAIT);
+        let _check = loop {
+            // Created before the tests below, so it also hears of a check that ends during them.
+            let ended = self.0.check_ended.notified();
+            if let Some(version) = known() {
+                return Ok(version);
+            }
+            if let Some(check) = Check::begin(&self.0) {
+                break check;
+            }
+            tokio::time::timeout_at(deadline, ended)
+                .await
+                .map_err(|_elapsed| busy())?;
+        };
         let checked = db
             .read(|db| {
                 let at = Instant::now();
