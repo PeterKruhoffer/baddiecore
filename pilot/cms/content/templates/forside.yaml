@@ -1,0 +1,40 @@
+{
+  "schema_version": 2,
+  "kind": "template",
+  "data": {
+    "id": "forside",
+    "name": "Forside",
+    "description": "Magasinets forside",
+    "regions": [
+      {
+        "name": "top",
+        "allowed_component_types": [
+          "tophistorie",
+          "teaserraekke"
+        ],
+        "max_components": 3
+      },
+      {
+        "name": "indhold",
+        "allowed_component_types": [
+          "tophistorie",
+          "teaserraekke",
+          "seneste",
+          "temabaand",
+          "debatliste",
+          "udgavevisning",
+          "udgavearkiv",
+          "kampagneboks",
+          "emneliste",
+          "skribentliste",
+          "linkliste",
+          "nyhedsbrev",
+          "soegefelt",
+          "sektionshoved",
+          "citat"
+        ],
+        "max_components": 30
+      }
+    ]
+  }
+}

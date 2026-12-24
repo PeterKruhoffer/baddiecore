@@ -1,0 +1,47 @@
+{
+  "schema_version": 2,
+  "kind": "item_type",
+  "data": {
+    "id": "udgave",
+    "name": "Udgave",
+    "description": "Et nummer af magasinet",
+    "fields": [
+      {
+        "name": "nummer",
+        "label": "Nummer",
+        "kind": "number",
+        "required": true
+      },
+      {
+        "name": "aar",
+        "label": "Årgang",
+        "kind": "number",
+        "required": true
+      },
+      {
+        "name": "dato",
+        "label": "Udkommer",
+        "kind": "date",
+        "required": true
+      },
+      {
+        "name": "tema",
+        "label": "Tema",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "forside",
+        "label": "Forside",
+        "kind": "media",
+        "required": false
+      },
+      {
+        "name": "pdf",
+        "label": "Magasinet som PDF",
+        "kind": "file",
+        "required": false
+      }
+    ]
+  }
+}

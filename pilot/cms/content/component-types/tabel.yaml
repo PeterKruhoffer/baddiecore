@@ -1,0 +1,56 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "tabel",
+    "name": "Tabel",
+    "description": "Op til fire kolonner",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "overskrift",
+        "label": "Overskrift",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "raekker",
+        "label": "Rækker",
+        "kind": "group",
+        "required": true,
+        "fields": [
+          {
+            "name": "a",
+            "label": "Kolonne 1",
+            "kind": "text",
+            "required": true
+          },
+          {
+            "name": "b",
+            "label": "Kolonne 2",
+            "kind": "text",
+            "required": false
+          },
+          {
+            "name": "c",
+            "label": "Kolonne 3",
+            "kind": "text",
+            "required": false
+          },
+          {
+            "name": "d",
+            "label": "Kolonne 4",
+            "kind": "text",
+            "required": false
+          }
+        ]
+      },
+      {
+        "name": "kilde",
+        "label": "Kilde",
+        "kind": "text",
+        "required": false
+      }
+    ]
+  }
+}

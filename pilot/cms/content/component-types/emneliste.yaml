@@ -1,0 +1,27 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "emneliste",
+    "name": "Emner",
+    "description": "Links til emner",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "overskrift",
+        "label": "Overskrift",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "emner",
+        "label": "Emner",
+        "kind": "items",
+        "required": false,
+        "item_types": [
+          "emne"
+        ]
+      }
+    ]
+  }
+}

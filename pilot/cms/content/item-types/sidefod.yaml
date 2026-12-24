@@ -1,0 +1,46 @@
+{
+  "schema_version": 2,
+  "kind": "item_type",
+  "data": {
+    "id": "sidefod",
+    "name": "Sidefod",
+    "description": "Nederst på alle sider",
+    "fields": [
+      {
+        "name": "kolofon",
+        "label": "Kolofon",
+        "kind": "richtext",
+        "required": false,
+        "richtext": {
+          "features": [
+            "bold",
+            "italic",
+            "link"
+          ],
+          "icons": []
+        }
+      },
+      {
+        "name": "redaktoer",
+        "label": "Ansvarshavende redaktør",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "mail",
+        "label": "Redaktionens e-mail",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "menuer",
+        "label": "Menuer",
+        "kind": "items",
+        "required": false,
+        "item_types": [
+          "menu"
+        ]
+      }
+    ]
+  }
+}

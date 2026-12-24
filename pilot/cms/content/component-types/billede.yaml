@@ -1,0 +1,50 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "billede",
+    "name": "Billede",
+    "description": "Et billede med billedtekst",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "billede",
+        "label": "Billede",
+        "kind": "media",
+        "required": true
+      },
+      {
+        "name": "billedtekst",
+        "label": "Billedtekst",
+        "kind": "textarea",
+        "required": false
+      },
+      {
+        "name": "fotograf",
+        "label": "Foto",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "bredde",
+        "label": "Bredde",
+        "kind": "select",
+        "required": false,
+        "options": [
+          {
+            "value": "tekst",
+            "label": "Som teksten"
+          },
+          {
+            "value": "bred",
+            "label": "Bred"
+          },
+          {
+            "value": "fuld",
+            "label": "Fuld bredde"
+          }
+        ]
+      }
+    ]
+  }
+}

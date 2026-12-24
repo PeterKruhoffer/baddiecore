@@ -1,0 +1,38 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "relaterede",
+    "name": "Relaterede artikler",
+    "description": "Håndplukkede artikler",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "overskrift",
+        "label": "Overskrift",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "artikler",
+        "label": "Artikler",
+        "kind": "group",
+        "required": true,
+        "fields": [
+          {
+            "name": "side",
+            "label": "Artikel",
+            "kind": "page",
+            "required": true
+          },
+          {
+            "name": "anden_overskrift",
+            "label": "Anden overskrift her",
+            "kind": "text",
+            "required": false
+          }
+        ]
+      }
+    ]
+  }
+}

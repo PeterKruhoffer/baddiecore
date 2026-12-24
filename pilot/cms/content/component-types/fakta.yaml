@@ -1,0 +1,58 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "fakta",
+    "name": "Faktaboks",
+    "description": "Fakta, der kun hører til denne artikel",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "overskrift",
+        "label": "Overskrift",
+        "kind": "text",
+        "required": true
+      },
+      {
+        "name": "tekst",
+        "label": "Tekst",
+        "kind": "richtext",
+        "required": false,
+        "richtext": {
+          "features": [
+            "bold",
+            "italic",
+            "link",
+            "bullet_list",
+            "ordered_list"
+          ],
+          "icons": []
+        }
+      },
+      {
+        "name": "farve",
+        "label": "Farve",
+        "kind": "select",
+        "required": false,
+        "options": [
+          {
+            "value": "papir",
+            "label": "Papir"
+          },
+          {
+            "value": "groen",
+            "label": "Grøn"
+          },
+          {
+            "value": "gul",
+            "label": "Gul"
+          },
+          {
+            "value": "blaek",
+            "label": "Blæk"
+          }
+        ]
+      }
+    ]
+  }
+}

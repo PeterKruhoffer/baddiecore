@@ -1,0 +1,44 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "galleri",
+    "name": "Billedgalleri",
+    "description": "Flere billeder at bladre i",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "overskrift",
+        "label": "Overskrift",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "billeder",
+        "label": "Billeder",
+        "kind": "group",
+        "required": true,
+        "fields": [
+          {
+            "name": "billede",
+            "label": "Billede",
+            "kind": "media",
+            "required": true
+          },
+          {
+            "name": "billedtekst",
+            "label": "Billedtekst",
+            "kind": "textarea",
+            "required": false
+          },
+          {
+            "name": "fotograf",
+            "label": "Foto",
+            "kind": "text",
+            "required": false
+          }
+        ]
+      }
+    ]
+  }
+}

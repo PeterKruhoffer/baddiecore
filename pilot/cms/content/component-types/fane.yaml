@@ -1,0 +1,46 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "fane",
+    "name": "Fane",
+    "description": "En fane med valgfrit indhold",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "titel",
+        "label": "Titel",
+        "kind": "text",
+        "required": true
+      }
+    ],
+    "regions": [
+      {
+        "name": "indhold",
+        "allowed_component_types": [
+          "broedtekst",
+          "mellemrubrik",
+          "billede",
+          "galleri",
+          "citat",
+          "portraetcitat",
+          "fakta",
+          "delt-fakta",
+          "noegletal",
+          "tabel",
+          "tidslinje",
+          "raadliste",
+          "spoergsmaal",
+          "laes-ogsaa",
+          "relaterede",
+          "download",
+          "video",
+          "lyd",
+          "skribentboks",
+          "rettelse"
+        ],
+        "max_components": 20
+      }
+    ]
+  }
+}

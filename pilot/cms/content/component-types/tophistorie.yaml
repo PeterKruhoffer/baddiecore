@@ -1,0 +1,54 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "tophistorie",
+    "name": "Tophistorie",
+    "description": "Forsidens største historie",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "side",
+        "label": "Artikel",
+        "kind": "page",
+        "required": true
+      },
+      {
+        "name": "anden_overskrift",
+        "label": "Anden overskrift her",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "anden_manchet",
+        "label": "Anden manchet her",
+        "kind": "textarea",
+        "required": false
+      },
+      {
+        "name": "farve",
+        "label": "Farve",
+        "kind": "select",
+        "required": false,
+        "options": [
+          {
+            "value": "papir",
+            "label": "Papir"
+          },
+          {
+            "value": "groen",
+            "label": "Grøn"
+          },
+          {
+            "value": "gul",
+            "label": "Gul"
+          },
+          {
+            "value": "blaek",
+            "label": "Blæk"
+          }
+        ]
+      }
+    ]
+  }
+}

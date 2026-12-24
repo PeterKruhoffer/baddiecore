@@ -1,0 +1,68 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "seneste",
+    "name": "Automatisk artikelliste",
+    "description": "Nyeste artikler efter sektion, emne eller serie",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "overskrift",
+        "label": "Overskrift",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "sektion",
+        "label": "Kun fra sektion",
+        "kind": "page",
+        "required": false
+      },
+      {
+        "name": "emne",
+        "label": "Kun med emne",
+        "kind": "item",
+        "required": false,
+        "item_types": [
+          "emne"
+        ]
+      },
+      {
+        "name": "serie",
+        "label": "Kun fra serie",
+        "kind": "item",
+        "required": false,
+        "item_types": [
+          "serie"
+        ]
+      },
+      {
+        "name": "antal",
+        "label": "Antal",
+        "kind": "number",
+        "required": true
+      },
+      {
+        "name": "visning",
+        "label": "Visning",
+        "kind": "select",
+        "required": false,
+        "options": [
+          {
+            "value": "kort",
+            "label": "Kort"
+          },
+          {
+            "value": "liste",
+            "label": "Liste"
+          },
+          {
+            "value": "overskrifter",
+            "label": "Kun overskrifter"
+          }
+        ]
+      }
+    ]
+  }
+}

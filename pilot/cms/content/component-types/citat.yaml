@@ -1,0 +1,30 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "citat",
+    "name": "Citat",
+    "description": "Fremhævet citat",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "citat",
+        "label": "Citat",
+        "kind": "textarea",
+        "required": true
+      },
+      {
+        "name": "navn",
+        "label": "Hvem siger det",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "titel",
+        "label": "Titel",
+        "kind": "text",
+        "required": false
+      }
+    ]
+  }
+}

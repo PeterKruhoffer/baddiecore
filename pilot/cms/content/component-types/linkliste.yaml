@@ -1,0 +1,44 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "linkliste",
+    "name": "Linkliste",
+    "description": "Links med tekst",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "overskrift",
+        "label": "Overskrift",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "links",
+        "label": "Links",
+        "kind": "group",
+        "required": true,
+        "fields": [
+          {
+            "name": "tekst",
+            "label": "Tekst",
+            "kind": "text",
+            "required": true
+          },
+          {
+            "name": "side",
+            "label": "Side",
+            "kind": "page",
+            "required": false
+          },
+          {
+            "name": "link",
+            "label": "Eksternt link",
+            "kind": "url",
+            "required": false
+          }
+        ]
+      }
+    ]
+  }
+}

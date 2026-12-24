@@ -1,0 +1,30 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "nyhedsbrev",
+    "name": "Nyhedsbrev",
+    "description": "Tilmelding til nyhedsbrevet",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "overskrift",
+        "label": "Overskrift",
+        "kind": "text",
+        "required": true
+      },
+      {
+        "name": "tekst",
+        "label": "Tekst",
+        "kind": "textarea",
+        "required": false
+      },
+      {
+        "name": "knap",
+        "label": "Knaptekst",
+        "kind": "text",
+        "required": true
+      }
+    ]
+  }
+}

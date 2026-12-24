@@ -1,0 +1,39 @@
+{
+  "schema_version": 2,
+  "kind": "item_type",
+  "data": {
+    "id": "faktaboks",
+    "name": "Delt faktaboks",
+    "description": "Fakta, som flere artikler viser",
+    "fields": [
+      {
+        "name": "tekst",
+        "label": "Tekst",
+        "kind": "richtext",
+        "required": true,
+        "richtext": {
+          "features": [
+            "bold",
+            "italic",
+            "link",
+            "bullet_list",
+            "ordered_list"
+          ],
+          "icons": []
+        }
+      },
+      {
+        "name": "kilde",
+        "label": "Kilde",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "opdateret",
+        "label": "Opdateret",
+        "kind": "date",
+        "required": false
+      }
+    ]
+  }
+}

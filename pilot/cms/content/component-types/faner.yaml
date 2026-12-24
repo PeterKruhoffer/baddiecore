@@ -1,0 +1,27 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "faner",
+    "name": "Faner",
+    "description": "Indhold i faner",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "overskrift",
+        "label": "Overskrift",
+        "kind": "text",
+        "required": false
+      }
+    ],
+    "regions": [
+      {
+        "name": "faner",
+        "allowed_component_types": [
+          "fane"
+        ],
+        "max_components": 6
+      }
+    ]
+  }
+}

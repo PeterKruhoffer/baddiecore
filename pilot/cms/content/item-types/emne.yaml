@@ -1,0 +1,23 @@
+{
+  "schema_version": 2,
+  "kind": "item_type",
+  "data": {
+    "id": "emne",
+    "name": "Emne",
+    "description": "Emneord, der går på tværs af sektioner",
+    "fields": [
+      {
+        "name": "beskrivelse",
+        "label": "Beskrivelse",
+        "kind": "textarea",
+        "required": false
+      },
+      {
+        "name": "fremhaevet",
+        "label": "Vis i emnelister",
+        "kind": "boolean",
+        "required": false
+      }
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "skribentboks",
+    "name": "Om skribenten",
+    "description": "Portræt og bio fra Shared content",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "skribenter",
+        "label": "Skribenter",
+        "kind": "items",
+        "required": true,
+        "item_types": [
+          "skribent"
+        ]
+      }
+    ]
+  }
+}

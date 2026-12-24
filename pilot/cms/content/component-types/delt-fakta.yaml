@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "delt-fakta",
+    "name": "Delt faktaboks",
+    "description": "Viser en faktaboks fra Shared content",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "faktaboks",
+        "label": "Faktaboks",
+        "kind": "item",
+        "required": true,
+        "item_types": [
+          "faktaboks"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "schema_version": 2,
+  "kind": "item_type",
+  "data": {
+    "id": "menu",
+    "name": "Menu",
+    "description": "Sidens menuer",
+    "fields": [
+      {
+        "name": "punkter",
+        "label": "Menupunkter",
+        "kind": "group",
+        "required": false,
+        "fields": [
+          {
+            "name": "tekst",
+            "label": "Tekst",
+            "kind": "text",
+            "required": true
+          },
+          {
+            "name": "side",
+            "label": "Side",
+            "kind": "page",
+            "required": false
+          },
+          {
+            "name": "link",
+            "label": "Link, hvis det ikke er en side",
+            "kind": "url",
+            "required": false
+          },
+          {
+            "name": "fremhaev",
+            "label": "Fremhæv",
+            "kind": "boolean",
+            "required": false
+          }
+        ]
+      }
+    ]
+  }
+}

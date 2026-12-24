@@ -1,0 +1,27 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "skribentliste",
+    "name": "Skribenter",
+    "description": "Redaktionen eller udvalgte skribenter",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "overskrift",
+        "label": "Overskrift",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "skribenter",
+        "label": "Skribenter. Tom viser alle",
+        "kind": "items",
+        "required": false,
+        "item_types": [
+          "skribent"
+        ]
+      }
+    ]
+  }
+}

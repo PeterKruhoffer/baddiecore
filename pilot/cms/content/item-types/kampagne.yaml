@@ -1,0 +1,65 @@
+{
+  "schema_version": 2,
+  "kind": "item_type",
+  "data": {
+    "id": "kampagne",
+    "name": "Kampagne",
+    "description": "Egne annoncer, der vises flere steder",
+    "fields": [
+      {
+        "name": "overskrift",
+        "label": "Overskrift",
+        "kind": "text",
+        "required": true
+      },
+      {
+        "name": "tekst",
+        "label": "Tekst",
+        "kind": "textarea",
+        "required": false
+      },
+      {
+        "name": "knap",
+        "label": "Knaptekst",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "link",
+        "label": "Link",
+        "kind": "url",
+        "required": false
+      },
+      {
+        "name": "billede",
+        "label": "Billede",
+        "kind": "media",
+        "required": false
+      },
+      {
+        "name": "farve",
+        "label": "Farve",
+        "kind": "select",
+        "required": false,
+        "options": [
+          {
+            "value": "papir",
+            "label": "Papir"
+          },
+          {
+            "value": "groen",
+            "label": "Grøn"
+          },
+          {
+            "value": "gul",
+            "label": "Gul"
+          },
+          {
+            "value": "blaek",
+            "label": "Blæk"
+          }
+        ]
+      }
+    ]
+  }
+}

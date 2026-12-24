@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "kampagneboks",
+    "name": "Kampagne",
+    "description": "Viser en kampagne fra Shared content",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "kampagne",
+        "label": "Kampagne",
+        "kind": "item",
+        "required": true,
+        "item_types": [
+          "kampagne"
+        ]
+      }
+    ]
+  }
+}

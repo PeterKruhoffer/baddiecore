@@ -1,0 +1,45 @@
+{
+  "schema_version": 2,
+  "kind": "template",
+  "data": {
+    "id": "udgave",
+    "name": "Udgave",
+    "description": "Side for et nummer af magasinet",
+    "regions": [
+      {
+        "name": "indhold",
+        "allowed_component_types": [
+          "tophistorie",
+          "teaserraekke",
+          "seneste",
+          "temabaand",
+          "debatliste",
+          "udgavevisning",
+          "udgavearkiv",
+          "kampagneboks",
+          "emneliste",
+          "skribentliste",
+          "linkliste",
+          "nyhedsbrev",
+          "soegefelt",
+          "sektionshoved",
+          "broedtekst",
+          "citat",
+          "download"
+        ],
+        "max_components": 20
+      }
+    ],
+    "fields": [
+      {
+        "name": "udgave",
+        "label": "Udgave",
+        "kind": "item",
+        "required": true,
+        "item_types": [
+          "udgave"
+        ]
+      }
+    ]
+  }
+}

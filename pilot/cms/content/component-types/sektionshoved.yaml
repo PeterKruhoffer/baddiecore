@@ -1,0 +1,24 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "sektionshoved",
+    "name": "Sektionshoved",
+    "description": "Titel og introduktion",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "overskrift",
+        "label": "Overskrift",
+        "kind": "text",
+        "required": true
+      },
+      {
+        "name": "tekst",
+        "label": "Introduktion",
+        "kind": "textarea",
+        "required": false
+      }
+    ]
+  }
+}

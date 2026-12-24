@@ -1,0 +1,18 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "mellemrubrik",
+    "name": "Mellemrubrik",
+    "description": "Overskrift mellem afsnit",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "tekst",
+        "label": "Tekst",
+        "kind": "text",
+        "required": true
+      }
+    ]
+  }
+}

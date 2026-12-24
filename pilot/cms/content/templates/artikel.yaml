@@ -1,0 +1,178 @@
+{
+  "schema_version": 2,
+  "kind": "template",
+  "data": {
+    "id": "artikel",
+    "name": "Artikel",
+    "description": "Alle journalistiske artikler",
+    "regions": [
+      {
+        "name": "indhold",
+        "allowed_component_types": [
+          "broedtekst",
+          "mellemrubrik",
+          "billede",
+          "galleri",
+          "citat",
+          "portraetcitat",
+          "fakta",
+          "delt-fakta",
+          "noegletal",
+          "tabel",
+          "tidslinje",
+          "raadliste",
+          "spoergsmaal",
+          "laes-ogsaa",
+          "relaterede",
+          "download",
+          "video",
+          "lyd",
+          "skribentboks",
+          "rettelse",
+          "harmonika",
+          "faner",
+          "to-spalter",
+          "kampagneboks",
+          "nyhedsbrev"
+        ],
+        "max_components": 80
+      },
+      {
+        "name": "efter",
+        "allowed_component_types": [
+          "relaterede",
+          "seneste",
+          "kampagneboks",
+          "nyhedsbrev",
+          "skribentboks",
+          "emneliste"
+        ],
+        "max_components": 8
+      }
+    ],
+    "fields": [
+      {
+        "name": "genre",
+        "label": "Genre",
+        "kind": "select",
+        "required": true,
+        "options": [
+          {
+            "value": "nyhed",
+            "label": "Nyhed"
+          },
+          {
+            "value": "reportage",
+            "label": "Reportage"
+          },
+          {
+            "value": "interview",
+            "label": "Interview"
+          },
+          {
+            "value": "portraet",
+            "label": "Portræt"
+          },
+          {
+            "value": "analyse",
+            "label": "Analyse"
+          },
+          {
+            "value": "guide",
+            "label": "Guide"
+          },
+          {
+            "value": "debat",
+            "label": "Debat"
+          },
+          {
+            "value": "klumme",
+            "label": "Klumme"
+          },
+          {
+            "value": "brevkasse",
+            "label": "Brevkasse"
+          }
+        ]
+      },
+      {
+        "name": "manchet",
+        "label": "Manchet",
+        "kind": "textarea",
+        "required": true
+      },
+      {
+        "name": "dato",
+        "label": "Dato",
+        "kind": "date",
+        "required": true
+      },
+      {
+        "name": "opdateret",
+        "label": "Opdateret",
+        "kind": "date",
+        "required": false
+      },
+      {
+        "name": "billede",
+        "label": "Topbillede og teaserbillede",
+        "kind": "media",
+        "required": false
+      },
+      {
+        "name": "fotograf",
+        "label": "Foto",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "skribenter",
+        "label": "Skribenter",
+        "kind": "items",
+        "required": false,
+        "item_types": [
+          "skribent"
+        ]
+      },
+      {
+        "name": "emner",
+        "label": "Emner",
+        "kind": "items",
+        "required": false,
+        "item_types": [
+          "emne"
+        ]
+      },
+      {
+        "name": "serie",
+        "label": "Serie",
+        "kind": "item",
+        "required": false,
+        "item_types": [
+          "serie"
+        ]
+      },
+      {
+        "name": "udgave",
+        "label": "Udgave",
+        "kind": "item",
+        "required": false,
+        "item_types": [
+          "udgave"
+        ]
+      },
+      {
+        "name": "side_i_udgave",
+        "label": "Side i udgaven",
+        "kind": "number",
+        "required": false
+      },
+      {
+        "name": "laesetid",
+        "label": "Læsetid i minutter",
+        "kind": "number",
+        "required": false
+      }
+    ]
+  }
+}

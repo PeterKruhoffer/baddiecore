@@ -1,0 +1,23 @@
+{
+  "schema_version": 2,
+  "kind": "item_type",
+  "data": {
+    "id": "serie",
+    "name": "Serie",
+    "description": "Artikler, der hører sammen",
+    "fields": [
+      {
+        "name": "beskrivelse",
+        "label": "Beskrivelse",
+        "kind": "textarea",
+        "required": true
+      },
+      {
+        "name": "billede",
+        "label": "Billede",
+        "kind": "media",
+        "required": false
+      }
+    ]
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "spoergsmaal",
+    "name": "Spørgsmål og svar",
+    "description": "Interview eller brevkasse",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "overskrift",
+        "label": "Overskrift",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "svar",
+        "label": "Spørgsmål",
+        "kind": "group",
+        "required": true,
+        "fields": [
+          {
+            "name": "spoergsmaal",
+            "label": "Spørgsmål",
+            "kind": "text",
+            "required": true
+          },
+          {
+            "name": "svar",
+            "label": "Svar",
+            "kind": "textarea",
+            "required": true
+          }
+        ]
+      }
+    ]
+  }
+}

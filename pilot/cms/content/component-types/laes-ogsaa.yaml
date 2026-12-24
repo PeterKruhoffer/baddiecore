@@ -1,0 +1,24 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "laes-ogsaa",
+    "name": "Læs også",
+    "description": "Henvisning til én artikel",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "side",
+        "label": "Artikel",
+        "kind": "page",
+        "required": true
+      },
+      {
+        "name": "etiket",
+        "label": "Etiket",
+        "kind": "text",
+        "required": false
+      }
+    ]
+  }
+}

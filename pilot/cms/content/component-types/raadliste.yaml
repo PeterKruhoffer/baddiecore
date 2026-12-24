@@ -1,0 +1,38 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "raadliste",
+    "name": "Råd i punkter",
+    "description": "Nummererede råd",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "overskrift",
+        "label": "Overskrift",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "raad",
+        "label": "Råd",
+        "kind": "group",
+        "required": true,
+        "fields": [
+          {
+            "name": "titel",
+            "label": "Råd",
+            "kind": "text",
+            "required": true
+          },
+          {
+            "name": "tekst",
+            "label": "Uddybning",
+            "kind": "textarea",
+            "required": false
+          }
+        ]
+      }
+    ]
+  }
+}

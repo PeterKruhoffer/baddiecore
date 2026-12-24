@@ -1,0 +1,30 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "download",
+    "name": "Hent PDF",
+    "description": "Et dokument at hente",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "titel",
+        "label": "Titel",
+        "kind": "text",
+        "required": true
+      },
+      {
+        "name": "tekst",
+        "label": "Tekst",
+        "kind": "textarea",
+        "required": false
+      },
+      {
+        "name": "fil",
+        "label": "PDF",
+        "kind": "file",
+        "required": true
+      }
+    ]
+  }
+}

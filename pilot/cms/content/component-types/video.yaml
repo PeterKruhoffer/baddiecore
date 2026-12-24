@@ -1,0 +1,30 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "video",
+    "name": "Video",
+    "description": "Video fra en ekstern tjeneste",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "link",
+        "label": "Link til videoen",
+        "kind": "url",
+        "required": true
+      },
+      {
+        "name": "billedtekst",
+        "label": "Billedtekst",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "stillbillede",
+        "label": "Stillbillede",
+        "kind": "media",
+        "required": false
+      }
+    ]
+  }
+}

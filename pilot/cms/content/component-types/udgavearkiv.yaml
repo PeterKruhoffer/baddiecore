@@ -1,0 +1,18 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "udgavearkiv",
+    "name": "Udgavearkiv",
+    "description": "Alle numre, nyeste først",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "overskrift",
+        "label": "Overskrift",
+        "kind": "text",
+        "required": false
+      }
+    ]
+  }
+}

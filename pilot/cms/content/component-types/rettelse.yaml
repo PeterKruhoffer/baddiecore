@@ -1,0 +1,24 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "rettelse",
+    "name": "Rettelse",
+    "description": "Redaktionens rettelse af en udgivet artikel",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "dato",
+        "label": "Rettet den",
+        "kind": "date",
+        "required": true
+      },
+      {
+        "name": "tekst",
+        "label": "Hvad er rettet",
+        "kind": "textarea",
+        "required": true
+      }
+    ]
+  }
+}

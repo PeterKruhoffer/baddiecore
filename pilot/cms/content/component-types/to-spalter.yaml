@@ -1,0 +1,86 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "to-spalter",
+    "name": "To spalter",
+    "description": "Indhold ved siden af hinanden",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "fordeling",
+        "label": "Fordeling",
+        "kind": "select",
+        "required": false,
+        "options": [
+          {
+            "value": "lige",
+            "label": "Lige brede"
+          },
+          {
+            "value": "venstre",
+            "label": "Bredest til venstre"
+          },
+          {
+            "value": "hoejre",
+            "label": "Bredest til højre"
+          }
+        ]
+      }
+    ],
+    "regions": [
+      {
+        "name": "venstre",
+        "allowed_component_types": [
+          "broedtekst",
+          "mellemrubrik",
+          "billede",
+          "galleri",
+          "citat",
+          "portraetcitat",
+          "fakta",
+          "delt-fakta",
+          "noegletal",
+          "tabel",
+          "tidslinje",
+          "raadliste",
+          "spoergsmaal",
+          "laes-ogsaa",
+          "relaterede",
+          "download",
+          "video",
+          "lyd",
+          "skribentboks",
+          "rettelse"
+        ],
+        "max_components": 10
+      },
+      {
+        "name": "hoejre",
+        "allowed_component_types": [
+          "broedtekst",
+          "mellemrubrik",
+          "billede",
+          "galleri",
+          "citat",
+          "portraetcitat",
+          "fakta",
+          "delt-fakta",
+          "noegletal",
+          "tabel",
+          "tidslinje",
+          "raadliste",
+          "spoergsmaal",
+          "laes-ogsaa",
+          "relaterede",
+          "download",
+          "video",
+          "lyd",
+          "skribentboks",
+          "rettelse"
+        ],
+        "max_components": 10
+      }
+    ]
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "schema_version": 2,
+  "kind": "component_type",
+  "data": {
+    "id": "lyd",
+    "name": "Lyd",
+    "description": "Podcast eller oplæst artikel",
+    "renderer": "external",
+    "fields": [
+      {
+        "name": "titel",
+        "label": "Titel",
+        "kind": "text",
+        "required": true
+      },
+      {
+        "name": "link",
+        "label": "Link til lyden",
+        "kind": "url",
+        "required": true
+      },
+      {
+        "name": "varighed",
+        "label": "Varighed",
+        "kind": "text",
+        "required": false
+      }
+    ]
+  }
+}

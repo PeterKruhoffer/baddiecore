@@ -1,0 +1,80 @@
+{
+  "schema_version": 2,
+  "kind": "template",
+  "data": {
+    "id": "side",
+    "name": "Almindelig side",
+    "description": "Om os, kontakt, søgning og lignende",
+    "regions": [
+      {
+        "name": "indhold",
+        "allowed_component_types": [
+          "broedtekst",
+          "mellemrubrik",
+          "billede",
+          "galleri",
+          "citat",
+          "portraetcitat",
+          "fakta",
+          "delt-fakta",
+          "noegletal",
+          "tabel",
+          "tidslinje",
+          "raadliste",
+          "spoergsmaal",
+          "laes-ogsaa",
+          "relaterede",
+          "download",
+          "video",
+          "lyd",
+          "skribentboks",
+          "rettelse",
+          "harmonika",
+          "faner",
+          "to-spalter",
+          "tophistorie",
+          "teaserraekke",
+          "seneste",
+          "temabaand",
+          "debatliste",
+          "udgavevisning",
+          "udgavearkiv",
+          "kampagneboks",
+          "emneliste",
+          "skribentliste",
+          "linkliste",
+          "nyhedsbrev",
+          "soegefelt",
+          "sektionshoved"
+        ],
+        "max_components": 40
+      }
+    ],
+    "fields": [
+      {
+        "name": "manchet",
+        "label": "Manchet",
+        "kind": "textarea",
+        "required": false
+      },
+      {
+        "name": "menutitel",
+        "label": "Titel i menuer",
+        "kind": "text",
+        "required": false
+      },
+      {
+        "name": "sortering",
+        "label": "Rækkefølge i menuer",
+        "kind": "number",
+        "required": false
+      },
+      {
+        "name": "skjul_i_menu",
+        "label": "Skjul i menuer",
+        "kind": "boolean",
+        "required": false
+      }
+    ]
+  }
+}
