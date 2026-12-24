@@ -2,28 +2,34 @@
 
 [Back to README](../README.md)
 
-Baddiecore is one Rust binary and one MySQL database. The binary serves the editor, the public site, a headless API, and a CLI. Every write goes through the same validation code in one locked transaction.
+Baddiecore is one program, a MySQL database, and a place to keep images and PDFs. The program serves the admin where editors work, a built-in public site, an API for your own frontend, and a connection for AI agents. The [glossary](../GLOSSARY.md) explains the words used here.
 
-## Architecture and data flow
+## Architecture
 
-![Architecture: clients, the baddiecore binary, and MySQL](architecture.svg)
+![Visitors, your frontend, editors, AI agents and a Git repository each reach the Baddiecore program their own way. It keeps content in MySQL and files in a media store.](architecture.svg)
 
-- **Five ways in.** Visitors use the public routes. Your app uses the headless API with a Bearer key. Editors use the admin API with a session cookie. AI agents use `/mcp`, when it is on, with a token that acts as one member. Operators run the CLI, which connects straight to MySQL with `DATABASE_URL`.
-- **One write path.** Admin requests, CLI imports, component type registration, and the scheduled publisher all call the domain core in `src/`. It validates drafts against templates and component types and writes inside a transaction that holds the `cms_lock` row. `src/store.rs` is the only module that writes `pages` rows.
-- **Reads skip the lock.** The public site and headless API read published snapshots, not drafts, so editing never changes the live site until someone publishes. The one exception is headless preview, which reads a single draft for a holder of the content key and a signed preview token.
-- **Publishing makes a snapshot.** A snapshot stores the page together with its template and component types. Later edits to drafts or definitions leave it unchanged.
+- **Five ways in.** Visitors open the built-in site. Your frontend reads the headless API with an API key. Editors sign in to the admin. AI agents use `/mcp`, when you turn it on, with a token that acts as one member. The command line connects straight to MySQL.
+- **One way to write.** The admin, AI agents, the command line and the scheduled publisher all use the same code in `src/`. It checks permissions, templates and component types, and saves in a transaction that holds the `cms_lock` row, so two writes never mix. `src/store.rs` is the only module that writes `pages` rows. Your frontend can write one thing, its own [component types](headless.md#register-your-apps-component-types), and those take the same way.
+- **Readers see only what is published.** The built-in site and the headless API read published versions and never wait for an editor who is saving. The exception is [preview](headless.md#preview-drafts-in-your-app), which shows one draft to your frontend when it has both the API key and a preview token.
+- **Two places hold your content.** MySQL holds everything except the bytes of images and PDFs. Those live in the [media store](deployment.md#media-storage): a folder, S3 or Azure Blob Storage. Back up both.
 
-## Feature map
+## How a page goes live
 
-![Feature map grouped by area](features.svg)
+1. An administrator defines a template and the component types it allows.
+2. An editor creates a page and fills it with components. Every save is a draft that visitors cannot see.
+3. The editor submits the page for review, and a reviewer approves it. An administrator can publish without a review.
+4. The page goes live at once, or at the time the editor chose. What goes live is a frozen copy, called a snapshot, of the page with its template and component types.
+5. The built-in site and the headless API serve that copy. Later changes to the draft or the template do not touch it until someone publishes again.
 
-| Area | Doc |
+## What it does, and where to read more
+
+| Area | What it covers |
 | --- | --- |
-| Authoring, publishing, media, packages | [Editing and publishing](editing.md) |
-| People and access | [Authentication](authentication.md) |
-| Delivery to your own app | [Headless integration](headless.md) |
-| AI agents over MCP | [Agents](agents.md) |
-| Definitions in Git | [Content CLI](content-cli.md) |
-| Operations | [Deployment and operations](deployment.md) |
-| Extending in source | [Development and extensions](development.md) |
-| JSON models and endpoints | [API contract](../CONTRACT.md) |
+| [Editing and publishing](editing.md) | Pages, components, shared items, images and PDFs, rich text, reviews, scheduling, expiry, history, route aliases, moving pages between installations |
+| [Headless integration](headless.md) | Reading content from your own frontend, listing and filtering pages, preview, editing on the page, webhooks, registering component types |
+| [Agents](agents.md) | Connecting Claude, ChatGPT, Codex and others over MCP, and what they may do |
+| [Definitions in Git](content-cli.md) | Keeping templates, component types and item types in Git |
+| [Authentication](authentication.md) | Accounts, passwords, sessions, recovering access, your own sign-in |
+| [Deployment](deployment.md) | Hosting, settings, media storage, backups and limits |
+| [Development](development.md) | Running from source, tests, adding renderers, changing the database |
+| [API contract](../CONTRACT.md) | Every route and JSON model |

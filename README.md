@@ -29,7 +29,7 @@ The first start takes about five minutes. Then open `http://localhost:3000/admin
 ## Documentation
 
 - [Install](docs/install.md) starts Baddiecore on Windows, Mac or Linux.
-- [How Baddiecore fits together](docs/overview.md) has an architecture diagram and a feature map.
+- [How Baddiecore fits together](docs/overview.md) explains the parts and how a page goes live.
 - [Deployment and operations](docs/deployment.md) covers containers, Railway, server configuration, backups, and limits.
 - [Authentication](docs/authentication.md) covers local accounts, administrator recovery, and custom providers.
 - [Editing and publishing](docs/editing.md) covers pages, templates, route aliases, permissions, reviews, and moving pages between installations as zip packages.
