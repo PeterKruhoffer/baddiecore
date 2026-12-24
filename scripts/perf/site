@@ -7,8 +7,10 @@
 # seed_site.py describes the site and its traffic. ARTICLES (500), CONCURRENCY ("10 50 100
 # 200"), ROUNDS (5), SECONDS_EACH (10) and PUBLISH_EVERY (2) change the run. An editor
 # publishes an article every PUBLISH_EVERY seconds throughout, because a publication clears
-# the responses that the server keeps in memory. Every response must be a 200, or the line
-# says how many were not. Prints one line per load, then the median of the rounds.
+# the responses that the server keeps in memory. Each load runs twice: traffic=cached as
+# visitors send it, and traffic=uncached with every address made unique, so the server
+# builds every response and its memory cannot hide a slowdown. Every response must be a 200,
+# or the line says how many were not. Prints one line per load, then the median of the rounds.
 # The CPU columns show cores used by the server, MySQL and the load generator, which share
 # the machine: a separate load generator would leave its share to the server.
 # Memory is the server's resident memory after startup, and its peak over all the loads.
@@ -43,7 +45,12 @@ kill "$SERVER_PID"
 for v in $(compgen -e | grep '^BADDIE_'); do unset "$v"; done
 PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 URL=http://127.0.0.1:$PORT
-sed "s|^|$URL|" "$OUT/paths" >"$OUT/urls"
+sed "s|^|$URL|" "$OUT/paths" >"$OUT/urls-cached"
+# The same mix 20 times over. Page and item reads ignore unknown parameters; a listing takes
+# an unknown field name instead, next to all the fields that articles have.
+awk '{ path[NR] = $0 } END { for (i = 0; i < 20 * NR; i++) { p = path[i % NR + 1]
+  print p (p ~ /\/query\?/ ? "&fields=teaser,date,author,category,n" : p ~ /\?/ ? "&n=" : "?n=") i } }' \
+  "$OUT/urls-cached" >"$OUT/urls-uncached"
 KEY="Authorization: Bearer $CONTENT_API_KEY"
 MYSQL_PID=$(docker inspect -f '{{.State.Pid}}' "$MYSQL_CONTAINER")
 # Connect to the container as compose.yaml does, not through Docker's proxy for published
@@ -88,20 +95,21 @@ ticks() { awk '{print $14 + $15}' "/proc/$1/stat"; }
     for bin in "$@"; do
       serve "$bin"
       idle=$(kb VmRSS)
-      "$OHA" --no-tui -n 5000 -c 10 -H "$KEY" --urls-from-file "$OUT/urls" >/dev/null # warm up
+      "$OHA" --no-tui -n 5000 -c 10 -H "$KEY" --urls-from-file "$OUT/urls-cached" >/dev/null # warm up
       edit >>"$OUT/editor.log" 2>&1 &
       EDITOR_PID=$!
-      for c in ${CONCURRENCY:-10 50 100 200}; do
-        raw=$OUT/$(basename "$bin")-$c-$round.json
+      for step in $(printf 'cached:%s ' ${CONCURRENCY:-10 50 100 200}; printf 'uncached:%s ' ${CONCURRENCY:-10 50 100 200}); do
+        traffic=${step%:*} c=${step#*:}
+        raw=$OUT/$(basename "$bin")-$traffic-$c-$round.json
         server=$(ticks "$PID") mysql=$(ticks "$MYSQL_PID")
         TIMEFORMAT='%U %S'
         load=$({ time "$OHA" --no-tui -z "${SECONDS_EACH:-10}s" -w -c "$c" --output-format json \
-          -H "$KEY" --urls-from-file "$OUT/urls" >"$raw"; } 2>&1)
+          -H "$KEY" --urls-from-file "$OUT/urls-$traffic" >"$raw"; } 2>&1)
         server=$(($(ticks "$PID") - server)) mysql=$(($(ticks "$MYSQL_PID") - mysql))
-        jq -r --arg bin "$(basename "$bin")" --arg c "$c" --arg server "$server" --arg mysql "$mysql" --arg load "$load" '
+        jq -r --arg bin "$(basename "$bin")" --arg traffic "$traffic" --arg c "$c" --arg server "$server" --arg mysql "$mysql" --arg load "$load" '
           .summary.total as $s | def cores: . / $s * 100 | round / 100;
           ([.statusCodeDistribution | to_entries[] | select(.key != "200") | .value] + [.errorDistribution[]] | add // 0) as $bad |
-          "bin=\($bin) c=\($c) rps=\(.summary.requestsPerSec | round) p50_ms=\(.latencyPercentiles.p50 * 1e5 | round / 100) p99_ms=\(.latencyPercentiles.p99 * 1e5 | round / 100) failed=\($bad) server_cpu=\($server | tonumber / 100 | cores) mysql_cpu=\($mysql | tonumber / 100 | cores) load_cpu=\($load | split(" ") | map(tonumber) | add | cores)"' "$raw"
+          "bin=\($bin) traffic=\($traffic) c=\($c) rps=\(.summary.requestsPerSec | round) p50_ms=\(.latencyPercentiles.p50 * 1e5 | round / 100) p99_ms=\(.latencyPercentiles.p99 * 1e5 | round / 100) failed=\($bad) server_cpu=\($server | tonumber / 100 | cores) mysql_cpu=\($mysql | tonumber / 100 | cores) load_cpu=\($load | split(" ") | map(tonumber) | add | cores)"' "$raw"
       done
       kill "$EDITOR_PID" 2>/dev/null || { echo "the editor stopped; see $OUT/editor.log" >&2; exit 1; }
       wait "$EDITOR_PID" 2>/dev/null || true; EDITOR_PID=
@@ -118,7 +126,7 @@ memory = collections.defaultdict(list)
 for line in open(sys.argv[1]):
     if line.startswith("bin="):
         row = dict(part.split("=", 1) for part in line.split())
-        runs[row.pop("bin"), int(row.pop("c"))].append({k: float(v) for k, v in row.items()})
+        runs[row.pop("bin"), row.pop("traffic"), int(row.pop("c"))].append({k: float(v) for k, v in row.items()})
     if line.startswith("memory "):
         row = dict(part.split("=", 1) for part in line.split()[1:])
         memory[row.pop("bin")].append({k: float(v) for k, v in row.items()})
@@ -129,8 +137,8 @@ def show(rows, key):
     return f"{key}={statistics.median(values):g} ({min(values):g}-{max(values):g})"
 
 
-for (name, c), rows in sorted(runs.items()):
-    print(name, f"c={c}", show(rows, "rps"), show(rows, "p50_ms"), show(rows, "p99_ms"), f"failed={sum(row['failed'] for row in rows):g}")
+for (name, traffic, c), rows in sorted(runs.items()):
+    print(name, traffic, f"c={c}", show(rows, "rps"), show(rows, "p50_ms"), show(rows, "p99_ms"), f"failed={sum(row['failed'] for row in rows):g}")
 for name, rows in sorted(memory.items()):
     print(name, f"size_mb={rows[0]['size_mb']:g}", show(rows, "idle_mb"), show(rows, "peak_mb"))
 PY

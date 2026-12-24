@@ -96,7 +96,7 @@ check() { # description, then a command that must succeed
   shift
   "$@" >/dev/null || fail "$label: $what"
 }
-asset=/assets/$(cd web/dist/assets && ls index-*.js | head -1)
+asset=/assets/$(cd web/dist/assets && ls AdminApp-*.js | head -1)
 key=(-H "Authorization: Bearer $CONTENT_API_KEY")
 
 index=0
@@ -123,6 +123,11 @@ for bin in "$@"; do
   load alias_redirect 301 20000 10 /old5
   load asset_js 200 3000 10 "$asset"
   load bootstrap 200 300 8 /api/admin/bootstrap -H "$login"
+  # The routes above that serve published content mostly answer from memory. These addresses
+  # are all different, so the server builds each response.
+  load uncached_content 200 10000 10 "/api/headless/content\\?slug=/p5&n=[0-9]{12}" "${key[@]}" --rand-regex-url
+  load uncached_query 200 2000 10 "/api/headless/query\\?sort=title&limit=10&fields=n[0-9]{12}" "${key[@]}" --rand-regex-url
+  load uncached_pages 200 1000 8 "/api/headless/pages\\?n=[0-9]{12}" "${key[@]}" --rand-regex-url
   stop
 
   echo "== memory: $bin (peak RSS of a fresh server after each load)"
