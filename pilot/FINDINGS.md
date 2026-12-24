@@ -69,3 +69,9 @@ Raw notes, ranked at the end of the work.
   front page. The pages can share a time; the item, the menu and campaigns have to be published by hand at that minute.
 - **Nothing groups the pages of an issue.** Each article is scheduled on its own, and moving the issue by a day means
   opening each one. Proposal: releases (already named in GLOSSARY.md as later work).
+- **PILOT BLOCKER? Picking an article is a drop-down of every page.** A page field is a `<select>` with 369 entries sorted by
+  path, with no search, date, picture or section. A front page has 8 to 12 of them and changes daily. With a real magazine's
+  real archive it is unusable. Proposal: reuse the shared item picker's dialog with search, newest first, limited by
+  template on the field (`templates: ["artikel"]`), and let one dialog pick several into a group.
+- **All pages can't be filtered or sorted**: no "changed since published", author, date, template or section. The work queue
+  lists drafts, so unfinished work is found there; "all articles by X" or "everything in issue 8" is not possible.

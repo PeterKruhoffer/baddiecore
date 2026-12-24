@@ -16,7 +16,8 @@ async function get(path, params = {}) {
   return response.json();
 }
 
-export const getContent = (slug) => get("content", { slug });
+/** The CMS answers 400 for addresses that no page can have, such as /favicon.ico. */
+export const getContent = (slug) => (/^\/([\w-]+(\/[\w-]+)*)?$/.test(slug) ? get("content", { slug }) : null);
 export const queryPages = (params) => get("query", params);
 export const queryItems = (params) => get("items", params);
 
