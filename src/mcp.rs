@@ -24,11 +24,11 @@ use crate::{
     ApiError, AppState, Bootstrap, ComponentType, ComponentTypeId, FieldValue, Item, ItemType,
     ItemTypeId, Json, Omitted, Page, PageId, Result, SitePath, Template, TemplateId,
     agents::{self, Caller},
-    db::{db_error, require_page},
+    db::{StoredData, db_error, load_all, load_data, parse, require_page},
     definitions::{self, Base},
-    headless, history, item_admin, items, pages, path_id,
+    headless, history, item_admin, items, media, pages, path_id,
     search::{snippet, terms_of, text_of},
-    workflow,
+    workflow::{self, Access},
 };
 
 const MODERN: &str = "2026-07-28";
@@ -707,9 +707,20 @@ async fn run(state: &AppState, caller: &Caller, tool: &Tool, arguments: Value) -
     let (cms, member) = (State(state.clone()), Extension(editor.clone()));
     match tool.name {
         "get_site" => get_site(crate::bootstrap(cms, member).await?.0),
-        "search" => search(&crate::bootstrap(cms, member).await?.0, &input(arguments)?),
-        "get_schema" => get_schema(crate::bootstrap(cms, member).await?.0, input(arguments)?),
-        "list_media" => list_media(crate::bootstrap(cms, member).await?.0, input(arguments)?),
+        "search" => {
+            let input = input(arguments)?;
+            state
+                .read_as(editor, move |db, access| search(db, &access, &input))
+                .await
+        }
+        "get_schema" => {
+            let data = state.read_as(editor, |db, _| load_data(db, false)).await?;
+            get_schema(data, input(arguments)?)
+        }
+        "list_media" => {
+            let media = state.read_as(editor, |db, _| media::list(db)).await?;
+            list_media(&media, input(arguments)?)
+        }
         "get_page" => {
             let id = find_page(state, caller, input(arguments)?).await?;
             state
@@ -720,14 +731,21 @@ async fn run(state: &AppState, caller: &Caller, tool: &Tool, arguments: Value) -
                         .exec_first("SELECT data FROM reviews WHERE id=?", (&id,))
                         .map_err(db_error)?;
                     let review = review
-                        .map(|raw| crate::db::parse::<workflow::Review>(&raw))
+                        .map(|raw| parse::<workflow::Review>(&raw))
                         .transpose()?
                         .filter(|review| access.allows(&review.content.page.slug));
                     Ok(json!({"page": page, "review": review.map(|r| review_summary(&r))}))
                 })
                 .await
         }
-        "list_items" => list_items(crate::bootstrap(cms, member).await?.0, input(arguments)?),
+        "list_items" => {
+            let (items, reviews) = state
+                .read_as(editor, |db, _| {
+                    Ok((load_all(db, "items")?, load_all(db, "item_reviews")?))
+                })
+                .await?;
+            list_items(&items, &reviews, input(arguments)?)
+        }
         "get_item" => {
             let id = input::<ItemArgument>(arguments)?.id;
             let uses = item_admin::live_uses(cms, member, Path(id.clone()))
@@ -740,7 +758,7 @@ async fn run(state: &AppState, caller: &Caller, tool: &Tool, arguments: Value) -
                         .exec_first("SELECT data FROM item_reviews WHERE id=?", (&id,))
                         .map_err(db_error)?;
                     let review = review
-                        .map(|raw| crate::db::parse::<item_admin::ItemReview>(&raw))
+                        .map(|raw| parse::<item_admin::ItemReview>(&raw))
                         .transpose()?;
                     Ok(json!({
                         "item": item,
@@ -1010,10 +1028,13 @@ struct ItemsQuery {
     query: String,
 }
 
-fn list_items(data: Bootstrap<Omitted>, input: ItemsQuery) -> Result<Value> {
+fn list_items(
+    items: &[Item],
+    reviews: &[item_admin::ItemReview],
+    input: ItemsQuery,
+) -> Result<Value> {
     let query = input.query.trim().to_lowercase();
-    let mut found: Vec<&Item> = data
-        .items
+    let mut found: Vec<&Item> = items
         .iter()
         .filter(|item| input.type_id.as_ref().is_none_or(|id| item.type_id == *id))
         .filter(|item| item.name.to_lowercase().contains(&query))
@@ -1029,7 +1050,7 @@ fn list_items(data: Bootstrap<Omitted>, input: ItemsQuery) -> Result<Value> {
                 Some(_) => "published_with_draft_changes",
                 None => "not_published",
             };
-            let review = data.item_reviews.iter().find(|review| review.id == item.id);
+            let review = reviews.iter().find(|review| review.id == item.id);
             json!({
                 "id": item.id,
                 "type_id": item.type_id,
@@ -1089,23 +1110,43 @@ struct SearchQuery {
     query: String,
 }
 
-fn search(data: &Bootstrap, input: &SearchQuery) -> Result<Value> {
+fn search(db: &mut impl Queryable, access: &Access, input: &SearchQuery) -> Result<Value> {
     let terms = terms_of(&input.query)?;
     let matches = |text: &str| {
         let text = text.to_lowercase();
         terms.iter().all(|term| text.contains(term))
     };
+    let data = load_data(db, false)?;
     let component_types: HashMap<&ComponentTypeId, &ComponentType> =
         data.component_types.iter().map(|c| (&c.id, c)).collect();
-    let mut found = Vec::new();
-    for page in &data.pages {
+    let mut total = 0;
+    let mut results = Vec::new();
+    // Writing a result costs more than finding it, so only returned ones are written.
+    let mut found = |result: &dyn Fn() -> Value| {
+        total += 1;
+        if results.len() < MAX_RESULTS {
+            results.push(result());
+        }
+    };
+    // One page at a time, so the drafts are never all in memory.
+    let pages = db
+        .query_iter("SELECT data FROM pages ORDER BY id")
+        .map_err(db_error)?;
+    for row in pages {
+        let raw: String = mysql::from_row(row.map_err(db_error)?);
+        let page: Page = parse(&raw)?;
+        if !access.allows(&page.slug) {
+            continue;
+        }
         let template = data.templates.iter().find(|t| t.id == page.template_id);
         let text = text_of(template.map_or(&[], |t| &t.fields), &page.fields);
         if matches(&format!("{} {} {text}", page.title, page.slug)) {
-            found.push(json!({
-                "page_id": page.id, "slug": page.slug, "title": page.title,
-                "revision": page.revision, "component_id": null, "snippet": snippet(&text, &terms),
-            }));
+            found(&|| {
+                json!({
+                    "page_id": page.id, "slug": page.slug, "title": page.title,
+                    "revision": page.revision, "component_id": null, "snippet": snippet(&text, &terms),
+                })
+            });
         }
         for component in &page.components {
             let Some(component_type) = component_types.get(&component.type_id) else {
@@ -1113,27 +1154,29 @@ fn search(data: &Bootstrap, input: &SearchQuery) -> Result<Value> {
             };
             let text = text_of(&component_type.fields, &component.fields);
             if matches(&text) {
-                found.push(json!({
-                    "page_id": page.id, "slug": page.slug, "title": page.title,
-                    "revision": page.revision, "component_id": component.id,
-                    "component_type": component_type.name, "snippet": snippet(&text, &terms),
-                }));
+                found(&|| {
+                    json!({
+                        "page_id": page.id, "slug": page.slug, "title": page.title,
+                        "revision": page.revision, "component_id": component.id,
+                        "component_type": component_type.name, "snippet": snippet(&text, &terms),
+                    })
+                });
             }
         }
     }
-    for item in &data.items {
+    for item in &load_all::<Item>(db, "items")? {
         let kind = data.item_types.iter().find(|t| t.id == item.type_id);
         let text = text_of(kind.map_or(&[], |t| &t.fields), &item.fields);
         if matches(&format!("{} {text}", item.name)) {
-            found.push(json!({
-                "item_id": item.id, "name": item.name, "type_id": item.type_id,
-                "revision": item.revision, "snippet": snippet(&text, &terms),
-            }));
+            found(&|| {
+                json!({
+                    "item_id": item.id, "name": item.name, "type_id": item.type_id,
+                    "revision": item.revision, "snippet": snippet(&text, &terms),
+                })
+            });
         }
     }
-    let total = found.len();
-    found.truncate(MAX_RESULTS);
-    Ok(json!({"total": total, "results": found}))
+    Ok(json!({"total": total, "results": results}))
 }
 
 #[derive(Deserialize)]
@@ -1142,7 +1185,7 @@ struct SchemaQuery {
     template_id: Option<TemplateId>,
 }
 
-fn get_schema(mut data: Bootstrap<Omitted>, query: SchemaQuery) -> Result<Value> {
+fn get_schema(mut data: StoredData, query: SchemaQuery) -> Result<Value> {
     if let Some(id) = query.template_id {
         data.templates.retain(|template| template.id == id);
         let template = data.templates.first().ok_or_else(ApiError::not_found)?;
@@ -1215,10 +1258,9 @@ enum MediaKind {
     File,
 }
 
-fn list_media(data: Bootstrap<Omitted>, input: MediaQuery) -> Result<Value> {
+fn list_media(media: &[media::LibraryItem], input: MediaQuery) -> Result<Value> {
     let query = input.query.unwrap_or_default().trim().to_lowercase();
-    let mut found: Vec<Value> = data
-        .media
+    let mut found: Vec<Value> = media
         .iter()
         .filter(|item| {
             input
