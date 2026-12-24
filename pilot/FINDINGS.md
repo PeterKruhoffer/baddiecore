@@ -9,3 +9,9 @@ Raw notes, ranked at the end of the work.
   Proposal: `id=<page id>` on the query, repeatable.
 - **Replacing the starter template takes two pushes.** `push` refuses to delete `homepage` while the seeded Home
   uses it, so a new project keeps the starters, changes Home by hand, then pushes the deletion. Once per installation.
+- **The headline, summary and top image can't be edited on the page.** The bridge knows fields of components and of
+  shared items (`data-baddie-component`, `data-baddie-item`), not page fields or the page title. In an article those
+  are the first three things an editor writes. Proposal: a `data-baddie-page` mark and `pageSource(content)` in the kit.
+- **Old addresses can't be resolved in one call.** Aliases are in a page's full Content only. An app that gets an
+  unknown path has no way to ask which page has it as an alias. Proposal: `GET /api/headless/content?slug=<alias>`
+  answers with the target path.

@@ -121,3 +121,23 @@ export async function loadLayout(token) {
   const links = [...menus.links, ...footers.links];
   return { menus: menus.items, footer: footers.items[0] ?? null, links };
 }
+
+/** A live item of one type, or null. */
+export async function getItem(type, id) {
+  const found = await get(`items/${encodeURIComponent(id)}`);
+  return found?.item.type_id === type ? found.item : null;
+}
+
+/** Finds articles with every word in the title or summary. The CMS has no search for visitors. */
+export async function searchArticles(query, offset, limit) {
+  const words = query.toLocaleLowerCase("da").split(/\s+/).filter(Boolean);
+  if (!words.length) return { total: 0, cards: [] };
+  const found = (await pageIndex())
+    .filter((page) => page.template_id === "artikel")
+    .filter((page) => {
+      const text = `${page.title} ${page.fields.manchet ?? ""}`.toLocaleLowerCase("da");
+      return words.every((word) => text.includes(word));
+    })
+    .sort((a, b) => (b.fields.dato ?? "").localeCompare(a.fields.dato ?? ""));
+  return { total: found.length, cards: found.slice(offset, offset + limit).map((page) => card(page)) };
+}
