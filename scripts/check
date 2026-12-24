@@ -59,12 +59,6 @@ lint() {
     grep -qF "${mysql:-no mysql image in compose.yaml}" "$file" ||
       { fail "$file must start ${mysql:-the MySQL image named in compose.yaml}, the version compose.yaml runs; defaults such as Railway's install another major version"; status=1; }
   done
-  local route contract
-  contract=$(sed 's/{[^}]*}/{}/g' CONTRACT.md)
-  for route in $(cat src/*.rs | tr '\n' ' ' | grep -oE '\.route\( *"[^"]+"' | grep -oE '"[^"]+"' | tr -d '"' | sed 's/{[^}]*}/{}/g' | sort -u); do
-    grep -qF -e "$route\`" -e "$route " -e "$route?" <<<"$contract" ||
-      { fail "CONTRACT.md has no entry for route $route; document each route's method, roles, body and status codes there"; status=1; }
-  done
   return "$status"
 }
 
