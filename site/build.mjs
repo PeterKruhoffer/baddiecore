@@ -27,7 +27,13 @@ const menu = {
     { slug: "content-cli", label: "Definitions in Git", file: "docs/content-cli.md" },
   ],
   "Run it": [
-    { slug: "deployment", label: "Deployment", file: "docs/deployment.md" },
+    { slug: "deployment", label: "Host it", file: "docs/deployment.md" },
+    { slug: "linux-server", label: "Linux server", file: "docs/linux-server.md" },
+    { slug: "railway", label: "Railway", file: "docs/railway.md" },
+    { slug: "azure", label: "Azure", file: "docs/azure.md" },
+    { slug: "aws", label: "AWS", file: "docs/aws.md" },
+    { slug: "backup", label: "Back up and upgrade", file: "docs/backup.md" },
+    { slug: "settings", label: "Settings", file: "docs/settings.md" },
     { slug: "authentication", label: "Authentication", file: "docs/authentication.md" },
     { slug: "development", label: "Development", file: "docs/development.md" },
   ],
@@ -47,7 +53,7 @@ const fill = (template, values) =>
 
 /** Code with its comments dimmed. */
 function code(text, language = "") {
-  const comment = /^(sh|bash|yaml|dotenv)$/.test(language)
+  const comment = /^(sh|bash|yaml|dotenv|nginx)$/.test(language)
     ? /(^|\s)(#.*)$/gm
     : /^(js|jsx|ts|tsx|rust)$/.test(language)
       ? /(^|\s)(\/\/.*)$/gm

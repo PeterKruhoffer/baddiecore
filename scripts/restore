@@ -1,0 +1,27 @@
+#!/bin/sh
+# Replaces the content of a Docker Compose installation with a backup from scripts/backup.
+#   scripts/restore <folder>
+# Everything in the database and the media folder is replaced. The CMS stops meanwhile.
+set -eu
+export MSYS_NO_PATHCONV=1
+[ $# -eq 1 ] && [ -s "$1/database.sql" ] || { echo "usage: scripts/restore <folder with database.sql>" >&2; exit 1; }
+folder=$(cd "$1" && pwd)
+cd "$(dirname "$0")/.."
+# mysqldump writes this line last, so a dump without it was cut short.
+tail -n 1 "$folder/database.sql" | grep -q '^-- Dump completed' ||
+  { echo "$folder/database.sql is incomplete" >&2; exit 1; }
+
+docker compose up -d --wait mysql
+docker compose stop cms
+# Start from an empty database: a table that a newer version added would otherwise stay,
+# and make that version's next start fail.
+{
+  echo 'DROP DATABASE baddiecore; CREATE DATABASE baddiecore; USE baddiecore;'
+  cat "$folder/database.sql"
+} | docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -ubaddiecore'
+if [ -e "$folder/media.tar" ]; then
+  docker compose run --rm --no-deps -T cms sh -c \
+    'find /app/media -mindepth 1 -delete && exec tar -x -C /app/media' < "$folder/media.tar"
+fi
+docker compose up -d --wait
+echo "restored $folder"

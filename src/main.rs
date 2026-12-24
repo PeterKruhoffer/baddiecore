@@ -31,41 +31,37 @@ async fn main() {
     if !args.is_empty() {
         cli_fail("unknown command; use --help, or no arguments to start the server");
     }
-    let bind = bind_address(env::var("BADDIE_BIND").ok(), env::var("PORT").ok());
+    // Hosts and Compose files often pass a setting they have no value for as empty.
+    let setting = |name| env::var(name).ok().filter(|value| !value.is_empty());
+    let bind = bind_address(setting("BADDIE_BIND"), setting("PORT"));
     let address: SocketAddr = bind.parse().unwrap_or_else(|_| {
         eprintln!("BADDIE_BIND is invalid");
         std::process::exit(2)
     });
-    let db = env::var("DATABASE_URL").unwrap_or_else(|_| {
+    let db = setting("DATABASE_URL").unwrap_or_else(|| {
         eprintln!("DATABASE_URL is required and must be a MySQL URL");
         std::process::exit(2)
     });
-    let static_dir = env::var("BADDIE_STATIC").unwrap_or_else(|_| "web/dist".into());
+    let static_dir = setting("BADDIE_STATIC").unwrap_or_else(|| "web/dist".into());
     let headless = ApiKeys::new(
-        env::var("BADDIE_CONTENT_API_KEY").ok(),
-        env::var("BADDIE_COMPONENT_API_KEY").ok(),
+        setting("BADDIE_CONTENT_API_KEY"),
+        setting("BADDIE_COMPONENT_API_KEY"),
     )
-    .and_then(|keys| keys.with_preview_url(env::var("BADDIE_PREVIEW_URL").ok()))
+    .and_then(|keys| keys.with_preview_url(setting("BADDIE_PREVIEW_URL")))
     .unwrap_or_else(|e| {
         eprintln!("headless configuration failed: {e}");
         std::process::exit(2)
     });
     let webhooks = Webhooks::new(
-        env::var("BADDIE_WEBHOOK_URL").ok(),
-        env::var("BADDIE_WEBHOOK_SECRET").ok(),
+        setting("BADDIE_WEBHOOK_URL"),
+        setting("BADDIE_WEBHOOK_SECRET"),
     )
     .unwrap_or_else(|e| {
         eprintln!("webhook configuration failed: {e}");
         std::process::exit(2)
     });
-    let admin_password = env::var("BADDIE_ADMIN_PASSWORD").ok();
-    let media = media::open_store(
-        env::var("BADDIE_MEDIA_STORE")
-            .ok()
-            .filter(|v| !v.is_empty())
-            .as_deref(),
-    )
-    .unwrap_or_else(|e| {
+    let admin_password = setting("BADDIE_ADMIN_PASSWORD");
+    let media = media::open_store(setting("BADDIE_MEDIA_STORE").as_deref()).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(2)
     });
@@ -75,19 +71,15 @@ async fn main() {
             std::process::exit(2)
         })
         .with_headless_keys(headless)
-        .with_language(
-            env::var("BADDIE_LANG")
-                .ok()
-                .filter(|v| !v.is_empty())
-                .as_deref()
-                .unwrap_or("en"),
-        )
+        .with_language(setting("BADDIE_LANG").as_deref().unwrap_or("en"))
         .unwrap_or_else(|e| {
             eprintln!("{e}");
             std::process::exit(2)
         })
         .with_webhooks(webhooks)
-        .with_mcp(env::var("BADDIE_MCP").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true")));
+        .with_mcp(
+            setting("BADDIE_MCP").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")),
+        );
     let listener = tokio::net::TcpListener::bind(address)
         .await
         .unwrap_or_else(|e| {
@@ -133,7 +125,8 @@ fn serialization_cli(args: &[String]) {
         .unwrap_or_else(|_| cli_fail("DATABASE_URL is required and must be a MySQL URL"));
     let opts =
         Opts::from_url(&url).unwrap_or_else(|_| cli_fail("DATABASE_URL must be a MySQL URL"));
-    let pool = Pool::new(opts).unwrap_or_else(|_| cli_fail("could not connect to MySQL"));
+    let pool =
+        Pool::new(opts).unwrap_or_else(|e| cli_fail(&format!("could not connect to MySQL: {e}")));
     if command == "status" {
         match serialization::status(&pool, directory) {
             Ok(changes) => print_status(&changes),

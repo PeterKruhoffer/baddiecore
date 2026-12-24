@@ -1,5 +1,5 @@
-# Settings come from .env; docs/deployment.md lists them. CMS_PORT and MYSQL_PORT
-# change the ports on this computer.
+# Settings come from .env; docs/settings.md lists them. The parts of this file that you
+# may need to change can be set there too: CMS_PORT, MYSQL_PORT and COMPOSE_PROFILES.
 services:
   cms:
     build: .
@@ -27,6 +27,7 @@ services:
       AWS_VIRTUAL_HOSTED_STYLE_REQUEST:
       AZURE_STORAGE_ACCOUNT_NAME:
       AZURE_STORAGE_ACCOUNT_KEY:
+      AZURE_CLIENT_ID:
     volumes:
       - media_data:/app/media
     depends_on:
@@ -57,6 +58,23 @@ services:
       retries: 30
       start_period: 30s
 
+  # Serves BADDIE_ORIGIN over HTTPS and renews the certificate itself. Runs only with
+  # COMPOSE_PROFILES=https in .env.
+  caddy:
+    image: caddy:2
+    profiles: [https]
+    restart: unless-stopped
+    command: ["caddy", "reverse-proxy", "--from=${BADDIE_ORIGIN:-}", "--to=cms:3000"]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy_data:/data
+    depends_on:
+      - cms
+
 volumes:
   mysql_data:
   media_data:
+  caddy_data:

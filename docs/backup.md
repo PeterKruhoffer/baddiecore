@@ -1,0 +1,112 @@
+# Back up, restore and upgrade
+
+[Back to README](../README.md)
+
+Your content lives in two places: MySQL holds the pages and everything about them, and the [media store](settings.md#media-storage) holds the images and PDFs. A backup needs both. Keep a copy of `.env` too, in a password manager, because the scripts leave it out.
+
+These steps are for an installation that runs with Docker Compose, on your own computer or on a [Linux server](linux-server.md). For Railway, Azure and AWS, see [managed databases](#azure-aws-and-other-managed-databases). On Windows, run the scripts from Git Bash. If `docker` needs `sudo` on your server, put `sudo` before the scripts too.
+
+## Back up
+
+```sh
+scripts/backup
+```
+
+This writes a folder such as `backups/2026-12-24-030000` while the CMS keeps running. It holds the database, the uploaded files, and the version of the code. To write somewhere else, name an empty folder: `scripts/backup /mnt/disk/today`.
+
+If you set `BADDIE_MEDIA_STORE` to a bucket, the files are not in the backup. [Protect the bucket](#protect-files-in-a-bucket) instead.
+
+## Back up every night
+
+On a Linux server, run `sudo crontab -e` and add these lines, with the path to your installation. They make a backup at 3:00 and delete backups older than two weeks.
+
+```cron
+0 3 * * * /home/ubuntu/baddiecore/scripts/backup
+30 3 * * * find /home/ubuntu/baddiecore/backups -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -r {} +
+```
+
+**Copy the backups to another machine**, for example with `rsync` or `rclone`. A backup on the same disk does not help when the disk or the server is lost.
+
+## Restore
+
+```sh
+scripts/restore backups/2026-12-24-030000
+```
+
+This **replaces everything** in the installation with the backup, and starts the CMS again. Everyone's password is then the one from the time of the backup.
+
+To move to another computer, [install](install.md) Baddiecore there, copy the backup folder over, and restore it. Afterwards, sign in with the password from the old installation.
+
+Try a restore once before you need one: install Baddiecore on your own computer and restore last night's backup there. `docker compose down -v` removes it again.
+
+## Upgrade
+
+```sh
+scripts/backup
+git pull
+docker compose up --build -d
+```
+
+The CMS keeps running while the new version compiles, and is away for some seconds when it restarts. It updates the database by itself when it starts. To see how that went, run `docker compose logs cms`; the last line is `listening on 0.0.0.0:3000`.
+
+To get security fixes for MySQL and for the parts of Linux inside the image as well, do this once a month:
+
+```sh
+docker compose pull --ignore-buildable
+docker compose build --pull
+docker compose up -d
+```
+
+Keep MySQL on version 8.4. MySQL cannot go back to an older version once a newer one has opened its files.
+
+### Go back after a failed upgrade
+
+An older version may not work with a database that a newer one has updated. So go back to the old code and the old content together, with the backup from before the upgrade:
+
+```sh
+git checkout $(cat backups/2026-12-24-030000/version)
+docker compose build
+scripts/restore backups/2026-12-24-030000
+```
+
+Everything edited after that backup is lost. To upgrade later, run `git checkout main` first.
+
+## Azure, AWS and other managed databases
+
+Azure Database for MySQL and Amazon RDS make a backup every day and keep it for a week, unless you choose otherwise, and restore it to a new server. Railway's own backups need its Pro plan.
+
+For a copy of your own, on any host, use `mysqldump` from the MySQL image. The machine you run it on must be allowed to connect to the database.
+
+```sh
+export MYSQL_PWD='<password>'
+docker run --rm -e MYSQL_PWD mysql:8.4 mysqldump -h <host> -u baddiecore \
+  --single-transaction --no-tablespaces --set-gtid-purged=OFF baddiecore > database.sql
+```
+
+To restore it, stop the CMS, create an empty database named `baddiecore`, load the file, and start the CMS:
+
+```sh
+docker run --rm -i -e MYSQL_PWD mysql:8.4 mysql -h <host> -u baddiecore baddiecore < database.sql
+```
+
+A `database.sql` from `scripts/backup` works here too.
+
+To upgrade, back up, build or deploy the new version, and replace the running one. The [Azure](azure.md#upgrade) and [Railway](railway.md#upgrade) guides have the commands. Two versions may run at the same time for a moment, so there is no need to stop the old one first.
+
+## Protect files in a bucket
+
+Uploaded files never change, and the CMS deletes one only when an administrator does. So it is enough that the storage keeps deleted files for a while:
+
+- **S3:** `aws s3api put-bucket-versioning --bucket <bucket> --versioning-configuration Status=Enabled`. Add a lifecycle rule that removes old versions, or they stay, and cost money, forever.
+- **Azure:** `az storage account blob-service-properties update --resource-group <group> --account-name <account> --enable-delete-retention true --delete-retention-days 30`
+
+## Move files to a bucket
+
+`media.tar` in a backup holds the uploaded files, each named by its ID. To move from the `media_data` volume to a bucket, make a backup, unpack that file, copy its contents to the bucket, set `BADDIE_MEDIA_STORE`, and restart the CMS. For S3:
+
+```sh
+mkdir media && tar -x -C media -f backups/2026-12-24-030000/media.tar
+aws s3 cp --recursive media s3://<bucket>
+```
+
+For Azure, copy them with `az storage blob upload-batch --account-name <account> --destination <container> --source media`.

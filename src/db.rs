@@ -45,8 +45,13 @@ pub(crate) fn connect(
     database_url: &str,
     min_connections: usize,
 ) -> std::result::Result<Pool, String> {
-    let opts = Opts::from_url(database_url)
-        .map_err(|_may_quote_password| "DATABASE_URL must be a MySQL URL")?;
+    let opts = Opts::from_url(database_url).map_err(|error| match error {
+        // Hosts hand out URLs with parameters of other clients, such as sslmode.
+        mysql::UrlError::UnknownParameter(name) => {
+            format!("DATABASE_URL has an unknown parameter: {name}")
+        }
+        _may_quote_password => "DATABASE_URL must be a MySQL URL".into(),
+    })?;
     let max = opts.get_pool_opts().constraints().max();
     if max < min_connections {
         return Err(format!(
@@ -73,10 +78,9 @@ pub(crate) fn connect(
         pool = pool.with_check_health(false);
     }
     let opts: Opts = OptsBuilder::from_opts(opts).pool_opts(pool).into();
-    Pool::new(opts).map_err(|e| {
-        db_error(e);
-        "could not connect to MySQL".into()
-    })
+    // No query has run yet, so the message holds no content: it names the address, the
+    // user, or what is wrong with the certificate.
+    Pool::new(opts).map_err(|e| format!("could not connect to MySQL: {e}"))
 }
 
 #[derive(Clone)]

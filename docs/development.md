@@ -4,7 +4,7 @@
 
 ## Run locally
 
-Install rustup, Node, and pnpm. CI, the Dockerfile, and local checks use the same versions: `rust-toolchain.toml` pins Rust (rustup installs it on first use), `.node-version` pins Node, and `web/package.json` pins pnpm. `scripts/check` fails when the Dockerfile drifts from these pins. Start MySQL with `docker compose up -d mysql` using the `.env` from [container setup](deployment.md#run-in-a-linux-container). In two terminals:
+Install rustup, Node, and pnpm. CI, the Dockerfile, and local checks use the same versions: `rust-toolchain.toml` pins Rust (rustup installs it on first use), `.node-version` pins Node, and `web/package.json` pins pnpm. `scripts/check` fails when the Dockerfile drifts from these pins. Start MySQL with `docker compose up -d mysql` using the `.env` from [Install](install.md). In two terminals:
 
 ```sh
 # Export BADDIE_ADMIN_PASSWORD and DATABASE_URL securely first. Sign in as admin.
@@ -17,7 +17,7 @@ pnpm --dir web run dev
 
 Vite+ proxies the API to the Rust server. A production build uses `pnpm --dir web run build`; Rust then serves `web/dist` directly. `.agents/setup` installs dependencies and builds both parts in an Amp orb. Vite+ runs through the project-local `vp` CLI, so no global Vite+ installation is required.
 
-See [server configuration](deployment.md#server-configuration) for environment variables and [CONTRACT.md](../CONTRACT.md) for the JSON API.
+See [Settings](settings.md) for environment variables and [CONTRACT.md](../CONTRACT.md) for the JSON API.
 
 ## Checks and tests
 
@@ -89,4 +89,4 @@ const MIGRATIONS: &[&str] = &[
 
 Versions are list positions, so a fork and upstream can both claim the next number. A database skips every version it has recorded, whatever statement sits there now. When a merge brings upstream entries at versions your databases already applied, keep your applied entries in place and append upstream's statements after them.
 
-For renderer code hosted in another app, see [headless integration](headless.md). For custom sign-in, see [authentication providers](authentication.md#supply-your-own-authentication). See [operating limits](deployment.md#backups-and-operating-limits) for features this version does not support.
+For renderer code hosted in another app, see [headless integration](headless.md). For custom sign-in, see [authentication providers](authentication.md#supply-your-own-authentication). See [limits](deployment.md#limits) for features this version does not support.

@@ -2,6 +2,7 @@
 .amp
 target
 data
+backups
 **/.env*
 examples/*/node_modules
 examples/*/.next

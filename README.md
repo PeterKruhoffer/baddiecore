@@ -8,7 +8,7 @@ A self-hosted CMS you can run in a Linux container and extend in source. It uses
 
 Editors build pages from templates and reusable components, save drafts, and publish or submit for review. Use the built-in site or fetch published content from your own app through the headless API.
 
-This is an early version. See [current limits](docs/deployment.md#backups-and-operating-limits) before using it for a production site.
+This is an early version. See [current limits](docs/deployment.md#limits) before using it for a production site.
 
 ## Quick start
 
@@ -24,13 +24,15 @@ docker compose up --build -d
 
 The first start takes about five minutes. Then open `http://localhost:3000/admin`, sign in as `admin` with the `BADDIE_ADMIN_PASSWORD` from `.env`, and publish Home to make `/` available.
 
-[Install](docs/install.md) has the commands for Windows and what to do when something goes wrong. To put Baddiecore on the Internet, see [Deployment and operations](docs/deployment.md).
+[Install](docs/install.md) has the commands for Windows and what to do when something goes wrong. To put Baddiecore on the Internet, see [Host it](docs/deployment.md).
 
 ## Documentation
 
 - [Install](docs/install.md) starts Baddiecore on Windows, Mac or Linux.
 - [How Baddiecore fits together](docs/overview.md) explains the parts and how a page goes live.
-- [Deployment and operations](docs/deployment.md) covers containers, Railway, server configuration, backups, and limits.
+- [Host it](docs/deployment.md) compares the ways to host it, with a guide for [a Linux server with HTTPS](docs/linux-server.md), [Railway](docs/railway.md), [Azure](docs/azure.md) and [AWS](docs/aws.md), and lists the limits of this version.
+- [Back up, restore and upgrade](docs/backup.md) has a script for each.
+- [Settings](docs/settings.md) lists every setting, and where images and PDFs can be kept.
 - [Authentication](docs/authentication.md) covers local accounts, administrator recovery, and custom providers.
 - [Editing and publishing](docs/editing.md) covers pages, templates, route aliases, permissions, reviews, and moving pages between installations as zip packages.
 - [Headless integration](docs/headless.md) covers content API keys, draft preview, editing components inside your Next.js, TanStack Start or Astro app, publication webhooks and registering your app's component types.

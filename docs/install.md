@@ -39,7 +39,7 @@ $settings | Set-Content .env -Encoding ascii
 docker compose up --build -d
 ```
 
-Run the scripts in `scripts/`, such as `scripts/content`, from Git Bash, which Git for Windows installs.
+Run the scripts in `scripts/`, such as `scripts/backup`, from Git Bash, which Git for Windows installs.
 
 These Windows steps have been tested with PowerShell 7 on Linux and with files as Git for Windows writes them, but not yet on a Windows computer. If something fails, please [open an issue](https://github.com/PeterKruhoffer/baddiecore/issues).
 
@@ -50,7 +50,7 @@ These Windows steps have been tested with PowerShell 7 on Linux and with files a
 3. Open **Home**, choose **Publish**, and confirm.
 4. Open `http://localhost:3000`. Until you publish Home, this address says that the page is not found.
 
-Next, read the [guide to editing and publishing](editing.md), or [connect your own frontend](headless.md). [Server configuration](deployment.md#server-configuration) lists what you can put in `.env`; run `docker compose up -d` after you change it.
+Next, read the [guide to editing and publishing](editing.md), or [connect your own frontend](headless.md). [Settings](settings.md) lists everything you can put in `.env`; run `docker compose up -d` after you change it.
 
 ## Everyday commands
 
@@ -61,7 +61,7 @@ Run these in the `baddiecore` folder.
 | Stop | `docker compose stop` |
 | Start again | `docker compose up -d` |
 | See what the server says | `docker compose logs cms` |
-| Upgrade | `git pull`, then `docker compose up --build -d`; [back up first](deployment.md#backups-and-operating-limits) |
+| Upgrade | See [upgrading](backup.md#upgrade) |
 | Remove everything, **including all pages and files** | `docker compose down -v` |
 
 Your pages are in the Docker volume `mysql_data` and your images and PDFs in `media_data`. Both survive a restart, an upgrade and `docker compose down` without `-v`.

@@ -1,0 +1,30 @@
+#!/bin/sh
+# Backs up a Docker Compose installation while it runs: the database and the uploaded files.
+#   scripts/backup [folder]    folder defaults to backups/<date and time>
+# Restore it with scripts/restore <folder>. Files in a bucket (BADDIE_MEDIA_STORE) are not
+# copied; back those up at the storage provider. Neither is .env, because it holds passwords.
+set -eu
+export MSYS_NO_PATHCONV=1 # Git Bash on Windows would rewrite /app/media
+folder=${1:-"$(cd "$(dirname "$0")/.." && pwd)/backups/$(date +%Y-%m-%d-%H%M%S)"}
+mkdir -p "$folder"
+folder=$(cd "$folder" && pwd)
+cd "$(dirname "$0")/.."
+[ -z "$(ls -A "$folder")" ] || { echo "$folder is not empty" >&2; exit 1; }
+umask 077
+
+# The database first: a file uploaded in between is then only an unused copy, never a
+# database row whose file is missing.
+docker compose exec -T mysql sh -c \
+  'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqldump -ubaddiecore --single-transaction --no-tablespaces --set-gtid-purged=OFF baddiecore' \
+  > "$folder/database.sql"
+docker compose run --rm --no-deps -T cms sh -c \
+  'test -n "${BADDIE_MEDIA_STORE:-}" || exec tar -c -C /app/media .' \
+  > "$folder/media.tar"
+if [ ! -s "$folder/media.tar" ]; then
+  rm "$folder/media.tar"
+  echo "BADDIE_MEDIA_STORE is set, so uploaded files are not in this backup" >&2
+fi
+# Going back after a failed upgrade needs the code of that time too. Git refuses to read a
+# folder of another user, such as when root's cron runs this, unless told that it is safe.
+git -c safe.directory="$PWD" rev-parse HEAD > "$folder/version" || rm -f "$folder/version"
+echo "backed up to $folder"

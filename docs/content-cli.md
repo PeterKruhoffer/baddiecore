@@ -43,7 +43,7 @@ The same rules let a deployment pipeline run `push` against dev, test and produc
 
 ## Use the CLI with Compose
 
-For a container-based instance, first [configure Compose](deployment.md#run-in-a-linux-container) and run `docker compose up --build -d`. You don't need Rust installed: `scripts/content` runs the CLI inside the CMS image against `baddiecore-content/` in the repository:
+For a container-based instance, first [install it](install.md). You don't need Rust installed: `scripts/content` runs the CLI inside the CMS image against `baddiecore-content/` in the repository:
 
 ```sh
 scripts/content status
