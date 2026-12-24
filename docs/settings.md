@@ -68,6 +68,8 @@ To encrypt the connection, add one of these to the end of `DATABASE_URL`. Withou
 
 Parameters of other programs, such as `ssl-mode` or `sslmode`, stop the server with a message that names them. The server opens connections when it needs them, up to `pool_max`, which is 100 unless the URL sets it and must be at least 32.
 
+When MySQL does not answer at startup, the server logs `waiting for MySQL` and tries again every second. A connection whose MySQL machine or network vanished fails after about 15 seconds. To change that, set `tcp_connect_timeout_ms`, `tcp_keepalive_time_ms` or `tcp_user_timeout_ms`. The server asks MySQL to end connections that are idle for 60 seconds, so when one of several servers dies during a save, the others can save again after a minute.
+
 ## Media storage
 
 MySQL keeps the names and descriptions of images and PDFs. The files themselves go to the place that `BADDIE_MEDIA_STORE` names:

@@ -13,8 +13,8 @@ use std::{
 
 use axum::http::StatusCode;
 use mysql::{
-    Binary, Opts, OptsBuilder, Params, Pool, PoolConstraints, PooledConn, QueryResult, Statement,
-    Text, Transaction, TxOpts,
+    Binary, Conn, DriverError, Opts, OptsBuilder, Params, Pool, PoolConstraints, PooledConn,
+    QueryResult, Statement, Text, Transaction, TxOpts,
     prelude::{AsStatement, Queryable},
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -39,6 +39,11 @@ const SESSION_JOBS: usize = 4;
 
 /// Connections a server pool needs so every slot can hold one.
 pub(crate) const CONNECTIONS: usize = EDITORIAL_JOBS + PUBLIC_JOBS + SESSION_JOBS;
+
+/// MySQL ends a connection that sends nothing for this long, and with it the transaction. A
+/// server whose machine died would otherwise keep the CMS lock, and every other server from
+/// saving, for MySQL's default of 8 hours. `checkout` replaces connections that ended idle.
+const IDLE_SECONDS: u32 = 60;
 
 /// Fails when the URL's pool_max cannot give `min_connections` jobs a connection each.
 pub(crate) fn connect(
@@ -77,10 +82,65 @@ pub(crate) fn connect(
     if !given.iter().any(|key| key == "check_health") {
         pool = pool.with_check_health(false);
     }
-    let opts: Opts = OptsBuilder::from_opts(opts).pool_opts(pool).into();
-    // No query has run yet, so the message holds no content: it names the address, the
+    let opts = notice_lost_peer(opts, &given)
+        .pool_opts(pool)
+        .init(vec![format!("SET SESSION wait_timeout={IDLE_SECONDS}")]);
+    // No query on content has run yet, so the message holds none: it names the address, the
     // user, or what is wrong with the certificate.
     Pool::new(opts).map_err(|e| format!("could not connect to MySQL: {e}"))
+}
+
+/// Fails a connection some 15 seconds after MySQL's machine or the network vanishes without
+/// a word. By default Linux waits many minutes, a job that only waits for an answer waits
+/// for good, and one slow connection attempt holds up everyone who needs the pool. A query
+/// may still take as long as it likes while MySQL's machine responds.
+fn notice_lost_peer(opts: Opts, given: &[String]) -> OptsBuilder {
+    let unset = |name: &str| !given.iter().any(|key| key == name);
+    let mut opts = OptsBuilder::from_opts(opts);
+    if unset("tcp_connect_timeout_ms") {
+        opts = opts.tcp_connect_timeout(Some(Duration::from_secs(5)));
+    }
+    if unset("tcp_keepalive_time_ms") {
+        opts = opts.tcp_keepalive_time_ms(Some(5_000));
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if unset("tcp_keepalive_probe_interval_secs") {
+        opts = opts.tcp_keepalive_probe_interval_secs(Some(5));
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if unset("tcp_keepalive_probe_count") {
+        opts = opts.tcp_keepalive_probe_count(Some(2));
+    }
+    // Keepalive says nothing while sent data waits for its receipt.
+    #[cfg(target_os = "linux")]
+    if unset("tcp_user_timeout_ms") {
+        opts = opts.tcp_user_timeout_ms(Some(15_000));
+    }
+    opts
+}
+
+/// Returns once MySQL answers, also when it refuses the sign-in. Until then the server cannot start,
+/// and a host that restarts it only a few times would leave it down for good.
+pub async fn wait_for_mysql(database_url: &str) {
+    let Ok(opts) = Opts::from_url(database_url) else {
+        return; // `connect` reports it
+    };
+    let opts: Opts = notice_lost_peer(opts, &[]).into();
+    loop {
+        let opts = opts.clone();
+        match tokio::task::spawn_blocking(move || Conn::new(opts)).await {
+            Ok(Err(
+                error @ (mysql::Error::IoError(_)
+                | mysql::Error::DriverError(
+                    DriverError::CouldNotConnect(_) | DriverError::ConnectTimeout,
+                )),
+            )) => {
+                eprintln!("waiting for MySQL: {error}");
+            }
+            _ => return,
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
 }
 
 #[derive(Clone)]
@@ -560,7 +620,10 @@ pub(crate) fn migrate(db: &Pool) -> Result<()> {
     }
     // DDL commits implicitly, which would release a lock taken on the same
     // connection. Hold the shared lock row on `lock` and migrate on `conn`.
-    let mut lock = db.get_conn().map_err(db_error)?;
+    let mut lock = db.get_conn().map_err(db_error)?.unwrap();
+    // It sends nothing while a long schema change runs on `conn`.
+    lock.query_drop("SET SESSION wait_timeout=DEFAULT")
+        .map_err(db_error)?;
     let mut tx = lock
         .start_transaction(TxOpts::default())
         .map_err(db_error)?;

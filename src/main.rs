@@ -69,6 +69,10 @@ async fn main() {
         eprintln!("{e}");
         std::process::exit(2)
     });
+    tokio::select! {
+        () = baddiecore::wait_for_mysql(&db) => {}
+        () = shutdown_signal() => return,
+    }
     let state = AppState::open(&db, admin_password, auth::secure_cookie_from_env(), media)
         .unwrap_or_else(|e| {
             eprintln!("startup failed: {e}");

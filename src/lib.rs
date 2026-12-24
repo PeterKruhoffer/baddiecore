@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize, de};
 use serde_json::value::RawValue;
 use tower_http::{limit::RequestBodyLimitLayer, services::ServeDir};
 
+pub use db::wait_for_mysql;
 use db::{Database, TransactionMode, db_error, load_all, load_data, migrate};
 use definitions::{
     create_component_type, create_item_type, create_template, delete_component_type,

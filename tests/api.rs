@@ -1214,6 +1214,88 @@ async fn connections_mysql_closed_while_idle_are_replaced() {
 }
 
 #[test]
+fn a_server_that_starts_before_mysql_waits_for_it() {
+    use std::io::{BufRead, BufReader};
+    let db = TestDatabase::new();
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = free.local_addr().unwrap();
+    drop(free);
+    let mut url = url::Url::parse(&db.url).unwrap();
+    url.set_port(Some(address.port())).unwrap();
+    let media = tempfile::tempdir().unwrap();
+    let mut server = std::process::Command::new(env!("CARGO_BIN_EXE_baddiecore"))
+        .env("DATABASE_URL", url.as_str())
+        .env("BADDIE_BIND", "127.0.0.1:0")
+        .env("BADDIE_ADMIN_PASSWORD", PASSWORD)
+        .env(
+            "BADDIE_MEDIA_STORE",
+            format!("file://{}", media.path().display()),
+        )
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut log = BufReader::new(server.stderr.take().unwrap());
+    let mut line = String::new();
+    log.read_line(&mut line).unwrap();
+    assert!(line.starts_with("waiting for MySQL"), "{line}");
+    let _mysql = LossyMySql::on(std::net::TcpListener::bind(address).unwrap(), &db);
+    line.clear();
+    BufReader::new(server.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    server.kill().unwrap();
+    server.wait().unwrap();
+    assert!(line.starts_with("listening"), "{line}");
+}
+
+/// Without probes, a job whose MySQL machine vanished would hold its slot for good.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn idle_mysql_connections_are_probed() {
+    let app = setup().await;
+    let mysql = LossyMySql::new(&app.db);
+    let port = url::Url::parse(&mysql.url).unwrap().port().unwrap();
+    let _state = AppState::open(&mysql.url, None, false, memory()).unwrap();
+    // Fields: number, local address, remote address, state, queues, then the running timer,
+    // which is 02 for keepalive.
+    let sockets = std::fs::read_to_string("/proc/net/tcp").unwrap();
+    let timers: Vec<&str> = sockets
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .filter(|fields| fields[2].ends_with(&format!(":{port:04X}")) && fields[3] == "01")
+        .map(|fields| &fields[5][..2])
+        .collect();
+    assert!(
+        !timers.is_empty() && timers.iter().all(|timer| *timer == "02"),
+        "{timers:?}"
+    );
+}
+
+/// A server whose machine dies during a save holds the CMS lock until MySQL ends its
+/// connection, and until then no other server can save.
+#[tokio::test]
+async fn mysql_soon_ends_the_save_of_a_server_that_died() {
+    let app = setup().await;
+    let mut conn = app.db.admin.get_conn().unwrap();
+    let name = &app.db.name;
+    for statement in [
+        format!("CREATE TABLE `{name}`.seen(seconds INT)"),
+        format!(
+            "CREATE TRIGGER `{name}`.seen BEFORE INSERT ON `{name}`.pages FOR EACH ROW \
+             INSERT INTO seen(seconds) VALUES(@@SESSION.wait_timeout)"
+        ),
+    ] {
+        conn.query_drop(statement).unwrap();
+    }
+    create_test_page(&app, "/saved").await;
+    let seconds: Option<u32> = conn
+        .query_first(format!("SELECT seconds FROM `{name}`.seen"))
+        .unwrap();
+    assert!(seconds.is_some_and(|seconds| seconds <= 60), "{seconds:?}");
+}
+
+#[test]
 fn failed_seed_rolls_back_all_inserts() {
     let db = TestDatabase::new();
     drop(AppState::open(&db.url, Some(PASSWORD.into()), false, memory()).unwrap());
@@ -5105,9 +5187,13 @@ struct LossyMySql {
 
 impl LossyMySql {
     fn new(db: &TestDatabase) -> Self {
+        Self::on(std::net::TcpListener::bind("127.0.0.1:0").unwrap(), db)
+    }
+
+    fn on(listener: std::net::TcpListener, db: &TestDatabase) -> Self {
         use std::{
             io::{Read, Write},
-            net::{Shutdown, TcpListener, TcpStream},
+            net::{Shutdown, TcpStream},
             sync::atomic::{AtomicBool, Ordering::SeqCst},
         };
         let mut url = url::Url::parse(&db.url).unwrap();
@@ -5115,7 +5201,6 @@ impl LossyMySql {
             url.host_str().unwrap().to_owned(),
             url.port().unwrap_or(3306),
         );
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         url.set_host(Some("127.0.0.1")).unwrap();
         url.set_port(Some(listener.local_addr().unwrap().port()))
             .unwrap();
