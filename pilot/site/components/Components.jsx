@@ -8,8 +8,8 @@ import { ArticleHead, Card, date, IssueHead, StandardHead } from "./Cards";
 const Heading = ({ component, as = "h2" }) => (
   <Text as={as} className="block-title" source={component} field="overskrift" />
 );
-const Picture = ({ source, field = "billede", content, cmsUrl, media = content.media, ...props }) => (
-  <Image source={source} field={field} media={media} cmsUrl={cmsUrl} loading="lazy" {...props} />
+const Picture = ({ source, field = "billede", content, cmsUrl }) => (
+  <Image source={source} field={field} media={content.media} cmsUrl={cmsUrl} loading="lazy" />
 );
 const Caption = ({ source }) => (
   <figcaption>

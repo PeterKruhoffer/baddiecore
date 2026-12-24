@@ -3,7 +3,7 @@
 [hidden] { display: none !important; }
 body { margin: 0; background: #fff; color: var(--ink); font: 1.125rem/1.6 var(--serif), Georgia, serif; }
 h1, h2, h3, .kicker, .meta, .button, .byline, nav, input, .block-title, .muted, .source, dt, .logo, .hint, figcaption, [role="tab"], th, .when { font-family: var(--display), system-ui, sans-serif; }
-h1, h2, h3 { line-height: 1.12; margin: 0; text-wrap: balance; font-weight: 700; letter-spacing: -.015em; overflow-wrap: break-word; }
+h1, h2, h3 { line-height: 1.12; margin: 0; text-wrap: balance; font-weight: 700; letter-spacing: -.015em; overflow-wrap: break-word; hyphens: auto; }
 p { margin: 0; } a { color: inherit; text-underline-offset: .18em; text-decoration-thickness: 1px; }
 a:hover { text-decoration-thickness: 2px; } :focus-visible { outline: 3px solid var(--red); outline-offset: 2px; }
 img { display: block; max-width: 100%; height: auto; } ul, ol { margin: 0; } figure { margin: 0; }
@@ -29,6 +29,8 @@ input { font-size: 1rem; padding: .55rem .7rem; border: 1px solid var(--ink); bo
 .card > img { width: 100%; aspect-ratio: 3/2; object-fit: cover; margin-bottom: .8rem; }
 .kicker { font-size: .9rem; font-weight: 600; color: var(--red); margin-bottom: .25rem; } .tone-gul .kicker, .tone-groen .kicker { color: var(--ink); }
 .card .summary { font-size: 1rem; line-height: 1.5; margin-top: .45rem; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; } .card .meta { margin-top: .5rem; }
+.cards-stor { grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); }
+.accordion .flow { gap: 0; } .accordion details .flow { gap: 1.5rem; }
 .cards-lille { grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr)); } .card-lille h3 { font-size: 1.1rem; }
 .cards-liste { grid-template-columns: 1fr; gap: 0; } .card-liste { display: grid; grid-template-columns: 11rem 1fr; gap: 1.25rem; border-top: 1px solid var(--line); padding-block: 1.25rem; } .card-liste > div:only-child { grid-column: 1/-1; } .card-liste > img { margin: 0; }
 .cards-overskrifter { gap: 0 1.75rem; } .card-overskrifter { border-top: 1px solid var(--line); padding-block: .8rem; } .card-overskrifter h3 { font-size: 1.1rem; }
@@ -59,5 +61,5 @@ figure > img { width: 100%; } .prose > * + * { margin-top: 1em; } .prose h2 { fo
 [role="tablist"] { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--ink); margin-bottom: 1.25rem; } [role="tab"] { background: none; border: 0; padding: .6rem 1rem; font-size: 1rem; color: inherit; cursor: pointer; } [role="tab"][aria-selected="true"] { background: var(--ink); color: #fff; } .tab-name { font-weight: 700; margin-bottom: 1rem; }
 .columns { display: grid; gap: 2rem; grid-template-columns: 1fr 1fr; } .columns-venstre { grid-template-columns: 2fr 1fr; } .columns-hoejre { grid-template-columns: 1fr 2fr; } .columns .flow { margin: 0; gap: 1.5rem; align-content: start; }
 .pager { display: flex; justify-content: space-between; border-top: 1px solid var(--ink); padding-top: 1rem; font-size: 1rem; }
-.footer { border-top: 1px solid var(--ink); padding-block: 2.5rem 4rem; display: grid; grid-template-columns: 2fr repeat(auto-fit, minmax(10rem, 1fr)); gap: 2rem; font-size: 1rem; } .footer h2 { font-size: 1rem; margin-bottom: .5rem; } .footer ul { list-style: none; padding: 0; } .footer .logo { font-size: 1.6rem; margin-bottom: 1rem; }
-@media (max-width: 44rem) { .lead-story .card, .issue, .columns, .footer, .quote-portrait { grid-template-columns: 1fr; } .card-liste { grid-template-columns: 6.5rem 1fr; } .masthead { grid-template-columns: 1fr; } .masthead input { width: 100%; } .masthead .strong { margin-left: 0; } .quote-portrait img { max-width: 9rem; } }
+.footer { border-top: 1px solid var(--ink); padding-block: 2.5rem 4rem; display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 2rem; font-size: 1rem; } .footer h2 { font-size: 1rem; margin-bottom: .5rem; } .footer ul { list-style: none; padding: 0; } .footer .logo { font-size: 1.6rem; margin-bottom: 1rem; }
+@media (max-width: 44rem) { .lead-story .card, .issue, .columns, .footer, .quote-portrait { grid-template-columns: minmax(0, 1fr); } .card-liste { grid-template-columns: 6.5rem 1fr; } .masthead { grid-template-columns: 1fr; } .masthead input { width: 100%; } .masthead .strong { margin-left: 0; } .quote-portrait img { max-width: 9rem; } }

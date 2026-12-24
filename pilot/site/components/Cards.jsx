@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Fragment } from "react";
 import { sharedItems } from "@baddiecore/kit/fields";
 
 const GENRES = { nyhed: "Nyhed", reportage: "Reportage", interview: "Interview", portraet: "Portræt", analyse: "Analyse", guide: "Guide", debat: "Debat", klumme: "Klumme", brevkasse: "Brevkasse" };
@@ -37,11 +38,11 @@ export function ArticleHead({ page, content, cmsUrl }) {
       <h1>{page.title}</h1>
       <p className="standfirst">{manchet}</p>
       <p className="byline">
-        {authors.map((a, i) => <span key={a.id}>{i ? " og " : "Af "}<Link href={`/skribent/${a.id}`}>{a.fields.name}</Link></span>)}
+        {authors.length > 0 && <span>Af {authors.map((a, i) => <Fragment key={a.id}>{i > 0 && " og "}<Link href={`/skribent/${a.id}`}>{a.fields.name}</Link></Fragment>)}</span>}
         <span><time dateTime={dato}>{date(dato)}</time>{opdateret && ` (opdateret ${date(opdateret)})`}</span>
         {laesetid && <span>{laesetid} min.</span>}
       </p>
-      {picture && <figure><img src={`${cmsUrl}/media/${billede}`} alt={picture.alt} />{fotograf && <figcaption>Foto: {fotograf}</figcaption>}</figure>}
+      {picture && <figure><img src={`${cmsUrl}/media/${billede}`} alt={picture.alt} />{fotograf && <figcaption>{fotograf}</figcaption>}</figure>}
       {topics.length > 0 && <ul className="topics">{topics.map((t) => <li key={t.id}><Link href={`/emne/${t.id}`}>{t.fields.name}</Link></li>)}</ul>}
     </header>
   );
