@@ -41,6 +41,10 @@ The first start takes about five minutes. Then open `http://localhost:3000/admin
 - [Development and extensions](docs/development.md) covers local setup, tests, styles, and renderers.
 - [API contract](CONTRACT.md) defines the JSON models and endpoints.
 
+## Contributing
+
+Bug reports, corrections and code are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems [privately](SECURITY.md). [CHANGELOG.md](CHANGELOG.md) says what changed in each version.
+
 ## License
 
 Baddiecore is open source under the [MIT License](LICENSE). You can use, change, share and sell it, also in closed-source products, as long as copies of the code keep the license text. That includes the [`kit`](kit) and the apps in [`examples`](examples).
