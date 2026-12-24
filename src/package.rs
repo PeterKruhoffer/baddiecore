@@ -47,7 +47,7 @@ pub(crate) async fn export(
     let path: SitePath = query.path.parse().map_err(ApiError::bad)?;
     let filename = package_filename(path.as_str());
     let data = state
-        .run_as(editor, move |db, access| {
+        .read_as(editor, move |db, access| {
             access.admin()?;
             let mut data = load_data(db, true)?;
             data.pages

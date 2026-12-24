@@ -208,7 +208,7 @@ pub(super) async fn set_password(
     Json(input): Json<NewPassword>,
 ) -> Result<StatusCode> {
     state
-        .run_as(editor.clone(), |_, access| access.admin())
+        .read_as(editor.clone(), |_, access| access.admin())
         .await?;
     let hash = auth::hash_password(input.password).await?;
     state
@@ -228,7 +228,7 @@ pub(super) async fn get_organization(
     Extension(editor): Extension<auth::Editor>,
 ) -> Result<Json<Organization>> {
     state
-        .run_as(editor, |db, access| {
+        .read_as(editor, |db, access| {
             access.admin()?;
             Ok(Json(organization(db)?))
         })

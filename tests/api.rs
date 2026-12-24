@@ -1230,27 +1230,25 @@ async fn public_reads_and_health_do_not_wait_for_editorial_transactions() {
             assert_eq!(content.page.published_revision, Some(page.revision));
         }
     }
-    // Bootstrap only reads, from a snapshot, so a held lock does not delay it.
-    let response = tokio::time::timeout(
-        std::time::Duration::from_secs(2),
-        call(
-            &app.app,
-            "GET",
-            "/api/admin/bootstrap",
-            Some(&app.cookie),
-            None::<&Value>,
-        ),
-    )
-    .await
-    .expect("bootstrap waited on the CMS lock");
-    assert_eq!(response.status(), StatusCode::OK);
-    let editorial = call(
-        &app.app,
-        "GET",
-        "/api/admin/organization",
-        Some(&app.cookie),
-        None::<&Value>,
-    );
+    // These only read, from a snapshot, so a held lock does not delay them.
+    for path in ["bootstrap", "organization", "package?path=/"] {
+        let response = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            call(
+                &app.app,
+                "GET",
+                &format!("/api/admin/{path}"),
+                Some(&app.cookie),
+                None::<&Value>,
+            ),
+        )
+        .await
+        .unwrap_or_else(|_elapsed| panic!("{path} waited on the CMS lock"));
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+    }
+    let publish = format!("/api/admin/pages/{}/publish", page.id);
+    let body = json!({"revision":page.revision});
+    let editorial = call(&app.app, "POST", &publish, Some(&app.cookie), Some(&body));
     tokio::pin!(editorial);
     assert!(
         tokio::time::timeout(std::time::Duration::from_millis(50), &mut editorial)
@@ -1310,16 +1308,11 @@ async fn editorial_lock_contention_leaves_public_site_available() {
     let mut queued = Vec::new();
     for _ in 0..16 {
         let (app, cookie) = (app.clone(), cookie.clone());
+        let (publish, body) = (publish.clone(), body.clone());
         queued.push(tokio::spawn(async move {
-            call(
-                &app,
-                "GET",
-                "/api/admin/organization",
-                Some(&cookie),
-                None::<&Value>,
-            )
-            .await
-            .status()
+            call(&app, "POST", &publish, Some(&cookie), Some(&body))
+                .await
+                .status()
         }));
     }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -1334,14 +1327,7 @@ async fn editorial_lock_contention_leaves_public_site_available() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     // Editorial capacity is full, and says so instead of queueing more work.
-    let response = call(
-        &app,
-        "GET",
-        "/api/admin/organization",
-        Some(&cookie),
-        None::<&Value>,
-    )
-    .await;
+    let response = call(&app, "POST", &publish, Some(&cookie), Some(&body)).await;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 
     for path in ["/health", "/api/content?slug=/", "/about", "/"] {

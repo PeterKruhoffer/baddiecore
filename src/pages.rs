@@ -336,17 +336,16 @@ fn remove_component(content: &mut Content, component_id: &str) {
 }
 /// Rejects a publication whose path or aliases another page's publication uses.
 pub(crate) fn check_published_paths(db: &mut impl Queryable, page: &Page) -> Result<()> {
-    let occupied: Vec<String> = db
-        .exec(
-            "SELECT slug FROM snapshots WHERE page_id<>? UNION ALL SELECT slug FROM route_aliases WHERE page_id<>?",
-            (&page.id, &page.id),
-        )
-        .map_err(db_error)?;
-    if occupied
-        .iter()
-        .any(|path| page.slug == path.as_str() || page.aliases.iter().any(|a| a == path.as_str()))
-    {
-        return Err(ApiError::conflict("a published path already exists"));
+    for path in std::iter::once(&page.slug).chain(&page.aliases) {
+        let taken: Option<i64> = db
+            .exec_first(
+                "SELECT 1 FROM snapshots WHERE slug=? AND page_id<>? UNION ALL SELECT 1 FROM route_aliases WHERE slug=? AND page_id<>?",
+                (path, &page.id, path, &page.id),
+            )
+            .map_err(db_error)?;
+        if taken.is_some() {
+            return Err(ApiError::conflict("a published path already exists"));
+        }
     }
     // A scheduled snapshot may hold paths its draft has since released. Another
     // page's draft may have claimed them; another draft's canonical path may

@@ -13,7 +13,8 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use mysql::{Pool, prelude::Queryable};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de};
+use serde_json::value::RawValue;
 use tower_http::{limit::RequestBodyLimitLayer, services::ServeDir};
 
 use db::{Database, TransactionMode, db_error, load_all, load_data, migrate};
@@ -225,15 +226,16 @@ pub struct Component {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
 }
+/// A server that only passes a page's components on reads them as `RawValue`, their JSON text.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct Page {
+pub struct Page<Components = Vec<Component>> {
     pub id: PageId,
     pub title: String,
     pub slug: SitePath,
     #[serde(default)]
     pub aliases: Vec<SitePath>,
     pub template_id: TemplateId,
-    pub components: Vec<Component>,
+    pub components: Components,
     #[serde(default)]
     pub seo: seo::Seo,
     /// Values of the template's page fields.
@@ -243,8 +245,8 @@ pub struct Page {
     pub published_revision: Option<i64>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Bootstrap {
-    pub pages: Vec<Page>,
+pub struct Bootstrap<Components = Vec<Component>> {
+    pub pages: Vec<Page<Components>>,
     pub previously_published: Vec<String>,
     pub recent_edits: Vec<(String, i64)>,
     pub templates: Vec<Template>,
@@ -448,7 +450,7 @@ pub fn reset_admin(
 
 pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
     let admin = Router::new()
-        .route("/bootstrap", get(bootstrap))
+        .route("/bootstrap", get(bootstrap::<Box<RawValue>>))
         .route("/pages", post(create_page))
         .route("/pages/{id}", put(update_page).delete(delete_page))
         .route("/pages/{id}/publish", post(publish_page))
@@ -711,17 +713,20 @@ async fn require_auth(
     }
 }
 
-async fn bootstrap(
+/// The admin only passes on the components of every page, so its route skips parsing them,
+/// which would take most of the time.
+async fn bootstrap<Components: de::DeserializeOwned + Send + 'static>(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
-) -> Result<Json<Bootstrap>> {
+) -> Result<Json<Bootstrap<Components>>> {
     let app_preview = state.headless.has_preview_url();
     let site_url = state.headless.app_origin().unwrap_or_else(|| "/".into());
     state
         .read_as(editor, move |db, access| {
-            let mut data = load_data(db, true)?;
-            data.pages.retain(|page| access.allows(&page.slug));
-            let visible: HashSet<&str> = data.pages.iter().map(|page| page.id.as_str()).collect();
+            let data = load_data(db, false)?;
+            let mut pages: Vec<Page<Components>> = load_all(db, "pages")?;
+            pages.retain(|page| access.allows(&page.slug));
+            let visible: HashSet<&str> = pages.iter().map(|page| page.id.as_str()).collect();
             let reviews: Vec<workflow::Review> = load_all(db, "reviews")?;
             let reviews = reviews
                 .into_iter()
@@ -768,9 +773,9 @@ async fn bootstrap(
             }
             Ok(Json(Bootstrap {
                 item_types: data.item_types,
-                items: data.items,
+                items: load_all(db, "items")?,
                 item_reviews: load_all(db, "item_reviews")?,
-                pages: data.pages,
+                pages,
                 previously_published,
                 recent_edits,
                 templates: data.templates,

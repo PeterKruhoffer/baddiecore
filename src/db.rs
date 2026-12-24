@@ -577,10 +577,14 @@ pub(crate) fn load_all<T: serde::de::DeserializeOwned>(
     db: &mut impl Queryable,
     table: &str,
 ) -> Result<Vec<T>> {
-    let rows: Vec<String> = db
-        .query(format!("SELECT data FROM {table} ORDER BY id"))
-        .map_err(db_error)?;
-    rows.into_iter().map(|v| parse(&v)).collect()
+    // Parses each row as it arrives, so the stored text is never all in memory.
+    db.query_map(
+        format!("SELECT data FROM {table} ORDER BY id"),
+        |raw: String| parse(&raw),
+    )
+    .map_err(db_error)?
+    .into_iter()
+    .collect()
 }
 
 pub(crate) fn require_page(db: &mut impl Queryable, id: &PageId) -> Result<Page> {
