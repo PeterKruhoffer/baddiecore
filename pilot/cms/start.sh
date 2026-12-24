@@ -10,7 +10,7 @@ mkdir -p ~/.local/share/pilot-magazine/media
 
 export DATABASE_URL="mysql://pilot:$PILOT_MYSQL_PASSWORD@127.0.0.1:3310/pilot"
 export BADDIE_BIND=127.0.0.1:4100
-export BADDIE_ORIGIN; BADDIE_ORIGIN=$(portal pilot-cms)
+export BADDIE_ORIGIN; BADDIE_ORIGIN=$(portal pilot-site)
 export BADDIE_PREVIEW_URL; BADDIE_PREVIEW_URL=$(portal pilot-site)/cms-preview
 export BADDIE_ADMIN_PASSWORD=$PILOT_ADMIN_PASSWORD
 export BADDIE_CONTENT_API_KEY=$PILOT_CONTENT_KEY

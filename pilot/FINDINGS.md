@@ -15,3 +15,6 @@ Raw notes, ranked at the end of the work.
 - **Old addresses can't be resolved in one call.** Aliases are in a page's full Content only. An app that gets an
   unknown path has no way to ask which page has it as an alias. Proposal: `GET /api/headless/content?slug=<alias>`
   answers with the target path.
+- **The page tree lists articles alphabetically, all of them open.** 48 articles per section sit under each other, so
+  "Debat" is several screens down, and the newest article is nowhere in particular. Compare: Sitecore editors usually
+  file articles in year and month folders. Proposal to weigh: closed folders by default, and newest-first per folder.
