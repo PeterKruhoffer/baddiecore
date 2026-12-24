@@ -679,6 +679,56 @@ test("search finds text inside pages, and opens the page on that component", asy
   await expect(page.getByText("Meet the team").first()).toBeVisible();
 });
 
+test("a large folder draws its first pages, more on request, and always the open page", async ({
+  page,
+}) => {
+  const data = bootstrap();
+  const team = data.pages[1];
+  for (let i = 0; i < 230; i++) {
+    const number = String(i).padStart(3, "0");
+    data.pages.push({
+      ...team,
+      id: `n${number}`,
+      title: `News ${number}`,
+      slug: `/news/n${number}`,
+    });
+  }
+  await openWorkspace(page, data);
+  await page.getByRole("button", { name: /^All pages/ }).click();
+  const table = page.getByRole("list", { name: "Page tree" });
+  const news = table.getByRole("button", { name: /^News / });
+  await expect(news).toHaveCount(100);
+  const more = table.getByRole("button", { name: /more pages in \/news$/ });
+  await expect(more).toHaveText("Show 100 more of 130");
+  await more.click();
+  await expect(news).toHaveCount(200);
+  await expect(more).toHaveText("Show 30 more of 30");
+  await more.click();
+  await expect(news).toHaveCount(230);
+  await expect(more).toHaveCount(0);
+
+  await news.last().click();
+  const sidebar = page.getByRole("navigation", { name: "Content navigation" });
+  await expect(sidebar.getByRole("button", { name: /^News / })).toHaveCount(101);
+  await expect(sidebar.getByRole("button", { name: "News 229" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+
+  // The menu of parents still offers every page, also the ones not drawn.
+  await page.getByRole("button", { name: /^All pages/ }).click();
+  await table
+    .getByRole("listitem")
+    .filter({ hasText: "/about/team" })
+    .last()
+    .getByRole("button", { name: "+ Child" })
+    .click();
+  const parent = page.getByRole("dialog", { name: "New page" }).getByLabel("Parent");
+  await expect(parent).toHaveValue("/about/team");
+  await parent.selectOption("/news/n229");
+  await expect(page.getByText("/news/n229/", { exact: true })).toBeVisible();
+});
+
 test("a page that cannot be opened can be tried again", async ({ page }) => {
   await openWorkspace(page);
   let fail = true;

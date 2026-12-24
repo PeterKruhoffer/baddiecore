@@ -1,4 +1,4 @@
-import { createSignal, For, Show, untrack } from "solid-js";
+import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import { createRequest } from "../lib/resource";
@@ -38,6 +38,7 @@ import { SharedContentScreen } from "./SharedContent";
 import type { DefinitionKind } from "./contentSearch";
 import {
   buildPageTree,
+  createFolderRows,
   joinPath,
   pageParentPaths,
   parentPath,
@@ -129,6 +130,12 @@ const styles = stylex.create({
     },
     alignItems: "center",
     gap: 12,
+    padding: "10px 18px",
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: "var(--line)",
+  },
+  moreRow: {
     padding: "10px 18px",
     borderTopWidth: 1,
     borderTopStyle: "solid",
@@ -780,14 +787,23 @@ function PageHome(p: {
   const requiredFields = () => chosenTemplate()?.fields?.filter((f) => f.required) ?? [];
   const [error, setError] = createSignal("");
   const [busy, setBusy] = createSignal(false);
-  const [expanded, setExpanded] = createSignal(untrack(() => new Set(pageParentPaths(p.pages))));
-  const tree = () => buildPageTree(p.pages);
+  const [collapsed, setCollapsed] = createSignal(new Set<string>());
+  const tree = createMemo(() => buildPageTree(p.pages));
+  const rows = createFolderRows();
+  const [creating, setCreating] = createSignal(false);
+  /** Every path can be a parent, so the menu is filled only while its dialog is open. */
+  const parents = createMemo(() =>
+    creating()
+      ? [...new Set([...pageParentPaths(p.pages), ...p.paths, ...p.paths.map(parentPath)])].sort()
+      : [],
+  );
   const openCreate = (path = p.paths[0] || "/") => {
     setParent(path);
     setSegment("");
     setTemplateId("");
     setFields({});
     setError("");
+    setCreating(true);
     createDialog.showModal();
   };
   async function submit(e: SubmitEvent) {
@@ -852,12 +868,13 @@ function PageHome(p: {
                   isAdmin={p.isAdmin}
                   schedules={p.schedules}
                   expiries={p.expiries}
-                  expanded={expanded()}
+                  collapsed={collapsed()}
+                  rows={rows}
                   onToggle={(path) => {
-                    const next = new Set(expanded());
+                    const next = new Set(collapsed());
                     if (next.has(path)) next.delete(path);
                     else next.add(path);
-                    setExpanded(next);
+                    setCollapsed(next);
                   }}
                   onChoose={p.onChoose}
                   onAdd={openCreate}
@@ -892,6 +909,7 @@ function PageHome(p: {
           createDialog.querySelector("form")?.reset();
           setSegment("");
           setParent("/");
+          setCreating(false);
         }}
       >
         <form onSubmit={submit}>
@@ -910,13 +928,7 @@ function PageHome(p: {
               value={parent()}
               onChange={(e) => setParent(e.currentTarget.value)}
             >
-              <For
-                each={[
-                  ...new Set([...pageParentPaths(p.pages), ...p.paths, ...p.paths.map(parentPath)]),
-                ].sort()}
-              >
-                {(path) => <option value={path}>{path}</option>}
-              </For>
+              <For each={parents()}>{(path) => <option value={path}>{path}</option>}</For>
             </select>
           </label>
           <label {...stylex.attrs(common.label)}>
@@ -1003,12 +1015,13 @@ function PageTreeRows(p: {
   isAdmin: boolean;
   schedules: Schedule[];
   expiries: Expiry[];
-  expanded: Set<string>;
+  collapsed: Set<string>;
+  rows: ReturnType<typeof createFolderRows>;
   onToggle: (path: string) => void;
   onChoose: (id: string) => void;
   onAdd: (path: string) => void;
 }) {
-  const open = () => p.expanded.has(p.node.path);
+  const open = () => !p.collapsed.has(p.node.path);
   return (
     <li>
       <div {...stylex.attrs(styles.treeRow)}>
@@ -1105,9 +1118,20 @@ function PageTreeRows(p: {
       </div>
       <Show when={open() && p.node.children.length}>
         <ul {...stylex.attrs(styles.treeList)}>
-          <For each={p.node.children}>
+          <For each={p.rows.shown(p.node)}>
             {(child) => <PageTreeRows {...p} node={child} level={p.level + 1} />}
           </For>
+          <Show when={p.rows.left(p.node)}>
+            <li {...stylex.attrs(styles.moreRow)}>
+              <button
+                {...stylex.attrs(common.button)}
+                aria-label={`Show ${p.rows.next(p.node)} more pages in ${p.node.path}`}
+                onClick={() => p.rows.showMore(p.node)}
+              >
+                Show {p.rows.next(p.node)} more of {p.rows.left(p.node)}
+              </button>
+            </li>
+          </Show>
         </ul>
       </Show>
     </li>

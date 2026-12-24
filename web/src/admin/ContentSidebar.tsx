@@ -10,7 +10,7 @@ import type {
   Template,
 } from "../types";
 import { api } from "../lib/api";
-import { buildPageTree, type PageTreeNode } from "./pageTree";
+import { buildPageTree, createFolderRows, type PageTreeNode } from "./pageTree";
 import { searchContent, type ContentSearchResult, type DefinitionKind } from "./contentSearch";
 
 const resultLabels: Record<ContentSearchResult["kind"], string> = {
@@ -95,6 +95,7 @@ const styles = stylex.create({
   active: { fontWeight: 600 },
   toggle: { width: 26, flexShrink: 0, padding: "8px 3px", textAlign: "center" },
   folder: { color: "var(--muted)", fontStyle: "italic" },
+  more: { color: "var(--muted)", textDecorationLine: "underline" },
   detail: { display: "block", color: "var(--muted)", fontSize: 11, lineHeight: 1.5, marginTop: 3 },
   hint: { padding: "4px 8px", fontSize: 12, color: "var(--muted)", overflowWrap: "anywhere" },
 });
@@ -102,7 +103,11 @@ const styles = stylex.create({
 export function ContentSidebar(props: ContentSidebarProps) {
   const [query, setQuery] = createSignal("");
   const [collapsedPaths, setCollapsedPaths] = createSignal(new Set<string>());
-  const tree = () => buildPageTree([...props.pages]);
+  const tree = createMemo(() => buildPageTree([...props.pages]));
+  const rows = createFolderRows();
+  const openPath = createMemo(
+    () => props.pages.find((page) => page.id === props.selectedPageId)?.slug,
+  );
   const [found, setFound] = createSignal<FoundComponents>();
   const [failed, setFailed] = createSignal(false);
   const [searching, setSearching] = createSignal(false);
@@ -168,6 +173,25 @@ export function ContentSidebar(props: ContentSidebarProps) {
       return props.selectedSection === "items" && props.selectedItemId === result.itemId;
     return definitionSelected(result.kind, result.definitionId);
   }
+  function PageRows(p: { folder: PageTreeNode }) {
+    return (
+      <>
+        <For each={rows.shown(p.folder, openPath())}>{(node) => <PageNode node={node} />}</For>
+        <Show when={rows.left(p.folder)}>
+          <li>
+            <button
+              type="button"
+              {...stylex.attrs(styles.button, styles.more)}
+              aria-label={`Show ${rows.next(p.folder)} more pages in ${p.folder.path}`}
+              onClick={() => rows.showMore(p.folder)}
+            >
+              Show {rows.next(p.folder)} more of {rows.left(p.folder)}
+            </button>
+          </li>
+        </Show>
+      </>
+    );
+  }
   function PageNode(p: { node: PageTreeNode }) {
     const expanded = () => !collapsedPaths().has(p.node.path);
     function toggle() {
@@ -219,7 +243,7 @@ export function ContentSidebar(props: ContentSidebarProps) {
         </div>
         <Show when={expanded() && p.node.children.length > 0}>
           <ul {...stylex.attrs(styles.list, styles.nested)}>
-            <For each={p.node.children}>{(node) => <PageNode node={node} />}</For>
+            <PageRows folder={p.node} />
           </ul>
         </Show>
       </li>
@@ -318,7 +342,7 @@ export function ContentSidebar(props: ContentSidebarProps) {
                       </li>
                     )}
                   </Show>
-                  <For each={tree().children}>{(node) => <PageNode node={node} />}</For>
+                  <PageRows folder={tree()} />
                 </ul>
                 <Show when={!props.pages.length}>
                   <p {...stylex.attrs(styles.hint)}>No pages available.</p>
