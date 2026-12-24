@@ -7499,6 +7499,21 @@ async fn webhooks_sign_each_live_change_and_deliver_without_blocking_editors() {
         .unwrap()
         .get_conn()
         .unwrap()
+        .query_drop(
+            "UPDATE webhook_deliveries SET next_attempt_at=0, attempts=200 WHERE error IS NOT NULL",
+        )
+        .unwrap();
+    // After hours of failures the app is still told, and soon after it is back.
+    assert_eq!(worker.deliver_due_webhooks().await, Ok(0));
+    receiver.take();
+    let log: baddiecore::webhooks::DeliveryLog =
+        serde_json::from_value(admin_call(&app, "GET", "/api/admin/webhooks", None).await).unwrap();
+    let next = log.deliveries[0].next_attempt_at.expect("gave up");
+    assert!(next <= unix_now() + 600);
+    Pool::new(Opts::from_url(&app.db.url).unwrap())
+        .unwrap()
+        .get_conn()
+        .unwrap()
         .query_drop("UPDATE webhook_deliveries SET next_attempt_at=0 WHERE error IS NOT NULL")
         .unwrap();
     receiver
@@ -7516,7 +7531,7 @@ async fn webhooks_sign_each_live_change_and_deliver_without_blocking_editors() {
             retried.error.as_deref(),
             retried.next_attempt_at
         ),
-        (2, None, None)
+        (202, None, None)
     );
 
     members(&app).await;

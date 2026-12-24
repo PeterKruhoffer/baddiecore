@@ -339,7 +339,7 @@ export async function POST(request) {
 }
 ```
 
-Answer with any 2xx status within 10 seconds; do slow work such as a full rebuild after responding. Redirects count as failures. Failed deliveries retry for about three hours with growing gaps, keeping the same `id`. Deliveries can repeat, arrive late, or arrive out of order after a retry, so treat each one as a signal to refetch the listed paths from the API, and use `id` to skip duplicates. Administrators see the latest 50 deliveries, with failures and the next retry, under **Webhooks** in `/admin`; the server log also records each failed attempt. Sending never holds up editors: the CMS records each event with its change and sends it afterwards, from whichever server instance claims it first.
+Answer with any 2xx status within 10 seconds; do slow work such as a full rebuild after responding. Redirects count as failures. Failed deliveries retry for three days, at most ten minutes apart, keeping the same `id`. Deliveries can repeat, arrive late, or arrive out of order after a retry, so treat each one as a signal to refetch the listed paths from the API, and use `id` to skip duplicates. Administrators see the latest 50 deliveries, with failures and the next retry, under **Webhooks** in `/admin`; the server log also records each failed attempt. Sending never holds up editors: the CMS records each event with its change and sends it afterwards, from whichever server instance claims it first.
 
 ### Rebuild a site that reads content when it builds
 

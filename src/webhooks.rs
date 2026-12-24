@@ -18,8 +18,9 @@ use crate::{
     schedule::now,
 };
 
-/// Attempts before a delivery is marked failed and no longer retried.
-const MAX_ATTEMPTS: i64 = 10;
+/// How long a failing delivery is retried: an app that is down over a weekend still hears
+/// which pages it must no longer show.
+const RETRY_SECONDS: i64 = 3 * 24 * 60 * 60;
 /// How long an instance owns a delivery it is sending; longer than the request timeout.
 const CLAIM_SECONDS: i64 = 60;
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -295,9 +296,10 @@ impl Target {
     }
 }
 
-/// Seconds to wait after the given failed attempt: 30 s, doubling, at most an hour.
+/// Seconds to wait after the given failed attempt: 30 s, doubling, at most ten minutes,
+/// which is also how far behind an app can be once it is back.
 fn backoff(attempts: i64) -> i64 {
-    (15 << attempts.clamp(1, 8)).min(3600)
+    (15 << attempts.clamp(1, 6)).min(600)
 }
 
 impl AppState {
@@ -334,7 +336,7 @@ impl AppState {
         let mut delivered = 0;
         for id in due {
             let claim = id.clone();
-            let claimed: Option<(String, i64)> = self
+            let claimed: Option<(String, i64, i64)> = self
                 .db
                 .unlocked(move |db| {
                     let now = now();
@@ -347,14 +349,14 @@ impl AppState {
                         return Ok(None);
                     }
                     db.exec_first(
-                        "SELECT body,attempts FROM webhook_deliveries WHERE id=?",
+                        "SELECT body,attempts,created_at FROM webhook_deliveries WHERE id=?",
                         (&claim,),
                     )
                     .map_err(db_error)
                 })
                 .await
                 .map_err(|e| e.1)?;
-            let Some((body, attempts)) = claimed else {
+            let Some((body, attempts, created_at)) = claimed else {
                 continue;
             };
             let result = target.send(&id, body).await;
@@ -366,7 +368,8 @@ impl AppState {
                 }
                 Err(error) => {
                     eprintln!("webhook delivery {id} attempt {attempts} failed: {error}");
-                    let next = (attempts < MAX_ATTEMPTS).then(|| finished + backoff(attempts));
+                    let next = (finished - created_at < RETRY_SECONDS)
+                        .then(|| finished + backoff(attempts));
                     (next, None, Some(error))
                 }
             };
@@ -407,8 +410,11 @@ impl AppState {
             return;
         }
         loop {
-            if let Err(error) = self.deliver_due_webhooks().await {
-                eprintln!("webhook delivery failed: {error}");
+            match self.deliver_due_webhooks().await {
+                // One run sends at most 50, so there may be more.
+                Ok(1..) => continue,
+                Ok(0) => {}
+                Err(error) => eprintln!("webhook delivery failed: {error}"),
             }
             tokio::select! {
                 _ = self.webhooks.wake.notified() => {}
@@ -442,10 +448,10 @@ mod tests {
     }
 
     #[test]
-    fn retries_back_off_from_thirty_seconds_to_an_hour() {
+    fn retries_back_off_from_thirty_seconds_to_ten_minutes() {
         assert_eq!(
-            (1..=MAX_ATTEMPTS).map(backoff).collect::<Vec<_>>(),
-            [30, 60, 120, 240, 480, 960, 1920, 3600, 3600, 3600]
+            (1..=8).map(backoff).collect::<Vec<_>>(),
+            [30, 60, 120, 240, 480, 600, 600, 600]
         );
     }
 }
