@@ -154,6 +154,7 @@ dialog .choice[aria-pressed=true]{outline:3px solid var(--cut);outline-offset:-3
 .run button:hover{background:var(--rail-on)}
 .back dl{grid-column:1/-1;display:grid;grid-template-columns:repeat(6,auto);justify-content:space-between;gap:24px;border-top:4px solid currentColor;padding-top:18px}
 .back dd{font:900 52px/1 "Sofia XC"}
+.back dd small{display:block;margin-top:4px;font:600 17px/1.3 "Sofia"}
 .back .fine{grid-column:1/-1;max-width:62em;font-size:17px;padding-bottom:30px}
 
 @media(max-width:1320px){.back dl{grid-template-columns:repeat(3,auto)}}
