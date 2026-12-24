@@ -19,7 +19,7 @@ use object_store::{
     ObjectStore, ObjectStoreExt, ObjectStoreScheme, aws::AmazonS3Builder,
     azure::MicrosoftAzureBuilder, local::LocalFileSystem, path::Path as Key, prefix::PrefixStore,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use url::Url;
 use uuid::Uuid;
 
@@ -453,6 +453,27 @@ pub(super) async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The rows of `table` that may reference `id`. Most rows do not contain it, and
+/// parsing them is what costs time. The text of a rich-text link may spell any
+/// character as an escape, so a row with such escapes counts as well.
+fn mentioning<T: DeserializeOwned>(
+    db: &mut impl Queryable,
+    table: &str,
+    id: &MediaId,
+) -> Result<Vec<T>> {
+    let mut found = Vec::new();
+    let rows = db
+        .query_iter(format!("SELECT data FROM {table}"))
+        .map_err(db_error)?;
+    for row in rows {
+        let raw: String = mysql::from_row(row.map_err(db_error)?);
+        if raw.contains(id.as_str()) || raw.contains("\\u00") {
+            found.push(parse(&raw)?);
+        }
+    }
+    Ok(found)
+}
+
 /// Paths of pages whose draft, published snapshot, scheduled snapshot or review uses `id`.
 fn page_users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<SitePath>> {
     let component_types: HashMap<ComponentTypeId, ComponentType> =
@@ -465,7 +486,7 @@ fn page_users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<SitePath
         .map(|template| (template.id.clone(), template))
         .collect();
     let mut users = BTreeSet::new();
-    for page in load_all::<Page>(db, "pages")? {
+    for page in mentioning::<Page>(db, "pages", id)? {
         let page_fields = templates
             .get(&page.template_id)
             .map_or(&[][..], |t| &t.fields);
@@ -473,15 +494,10 @@ fn page_users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<SitePath
             users.insert(page.slug);
         }
     }
-    let snapshots: Vec<String> = db
-        .query("SELECT data FROM snapshots UNION ALL SELECT data FROM scheduled_publications")
-        .map_err(db_error)?;
-    let mut contents = snapshots
-        .iter()
-        .map(|raw| parse::<Content>(raw))
-        .collect::<Result<Vec<_>>>()?;
+    let mut contents: Vec<Content> = mentioning(db, "snapshots", id)?;
+    contents.extend(mentioning(db, "scheduled_publications", id)?);
     contents.extend(
-        load_all::<workflow::Review>(db, "reviews")?
+        mentioning::<workflow::Review>(db, "reviews", id)?
             .into_iter()
             .map(|review| review.content),
     );
@@ -500,21 +516,15 @@ fn item_users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<String>>
         .into_iter()
         .map(|kind| (kind.id.clone(), kind))
         .collect();
-    for item in load_all::<Item>(db, "items")? {
+    for item in mentioning::<Item>(db, "items", id)? {
         let fields = types.get(&item.type_id).map_or(&[][..], |t| &t.fields);
         if referenced_values(fields, &item.fields).contains(id) {
             users.insert(format!("item {}", item.name));
         }
     }
-    let live: Vec<String> = db
-        .query("SELECT data FROM item_snapshots")
-        .map_err(db_error)?;
-    let mut contents = live
-        .iter()
-        .map(|raw| parse::<ItemContent>(raw))
-        .collect::<Result<Vec<_>>>()?;
+    let mut contents: Vec<ItemContent> = mentioning(db, "item_snapshots", id)?;
     contents.extend(
-        load_all::<ItemReview>(db, "item_reviews")?
+        mentioning::<ItemReview>(db, "item_reviews", id)?
             .into_iter()
             .map(|review| review.content),
     );

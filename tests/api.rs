@@ -5346,6 +5346,17 @@ async fn pdfs_fit_file_fields_and_links_and_stay_while_anything_points_to_them()
         Some(&publish),
     )
     .await;
+
+    // A link in a draft counts however its JSON spells the address.
+    let (first, rest) = pdf.id.as_str().split_at(1);
+    let escaped = format!("\\u{:04x}{rest}", first.as_bytes()[0]);
+    let before = home["components"][0]["fields"]["body"].clone();
+    home["components"][0]["fields"]["body"] =
+        link(&pdf.path()).replace(pdf.id.as_str(), &escaped).into();
+    home = read(save(&home).await).await;
+    assert_eq!(send(&app, "DELETE", &uri, None).await, StatusCode::CONFLICT);
+    home["components"][0]["fields"]["body"] = before;
+    save(&home).await;
     assert_eq!(
         send(&app, "DELETE", &uri, None).await,
         StatusCode::NO_CONTENT
