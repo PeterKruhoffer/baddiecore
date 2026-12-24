@@ -75,3 +75,18 @@ Raw notes. The ranked list is in the "Magazine pilot findings" artifact.
   template on the field (`templates: ["artikel"]`), and let one dialog pick several into a group.
 - **All pages can't be filtered or sorted**: no "changed since published", author, date, template or section. The work queue
   lists drafts, so unfinished work is found there; "all articles by X" or "everything in issue 8" is not possible.
+
+## By hand in the admin, 24 December
+
+The ranked list is https://ampcode.com/artifacts/magazine-pilot-findings-cd206ebd-4101-4170-8cab-b4dff46d3cf7. These are the notes behind it.
+
+- Schedule: the page view says only "Draft saved" after a late edit. The notice and Cancel schedule are under Form. Publish on a scheduled page starts at "Now" and suggests tomorrow at the current minute, not the time already set.
+- Restore: worked, page fields included. History sits 3463 px down in a 900 px window.
+- Correction: Rettelse has a required date, so adding it saved nothing and showed nothing until "Not saved" was clicked and the date filled. Moving it from last to first took 6 clicks and made 6 revisions.
+- Approve: no confirmation. The next submission appears with the same button in the same spot, and focus goes to the body.
+- Move /karriere under /arbejdsliv: the old address gave 404 and the 48 articles became drafts in Work queue. Publishing one of them moved its address alone.
+- Issue: the item says "Used on 0 live pages" while its pages are planned. Each page is rescheduled on its own.
+- Keyboard: 423 stops on Work queue, and the first one in the content is number 401. In Edit on page, Enter on a link selects its component; other components can't be reached. The toolbar comes after the whole page.
+- Zoom, 720 × 450 at 2x: the page starts 335 px down in the page editor.
+- axe-core 4.14.1: no contrast errors. No main landmark except on Work queue and Edit on page.
+- The admin address is always /admin, and the title always "Baddiecore".
