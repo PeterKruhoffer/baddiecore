@@ -4,16 +4,36 @@
 
 ## Run locally
 
-Install rustup, Node, and pnpm. CI, the Dockerfile, and local checks use the same versions: `rust-toolchain.toml` pins Rust (rustup installs it on first use), `.node-version` pins Node, and `web/package.json` pins pnpm. `scripts/check` fails when the Dockerfile drifts from these pins. Start MySQL with `docker compose up -d mysql` using the `.env` from [Install](install.md). In two terminals:
+Install Git, Docker, [rustup](https://rustup.rs), [Node](https://nodejs.org) and [pnpm](https://pnpm.io/installation). `rust-toolchain.toml` pins the Rust version, and rustup installs it on first use. `.node-version` pins Node, and `web/package.json` pins pnpm. `scripts/check` fails when the Dockerfile drifts from these pins.
+
+The commands below are for a Mac or Linux terminal. On Windows, use Git Bash.
+
+Clone the repository, write passwords to `.env`, and start only the database. If the CMS from [Install](install.md) runs on this computer, stop it with `docker compose stop cms` in its folder, because both use port 3000.
 
 ```sh
-# Export BADDIE_ADMIN_PASSWORD and DATABASE_URL securely first. Sign in as admin.
-# DATABASE_URL uses mysql://baddiecore:<MYSQL_PASSWORD>@127.0.0.1:3306/baddiecore
-cargo run
+git clone https://github.com/PeterKruhoffer/baddiecore && cd baddiecore
+for name in BADDIE_ADMIN_PASSWORD MYSQL_PASSWORD MYSQL_ROOT_PASSWORD; do
+  echo "$name=$(openssl rand -hex 32)"
+done > .env
+docker compose up -d --wait mysql
+```
 
+Start the server. It does not read `.env` by itself, so the first line loads it:
+
+```sh
+set -a; . ./.env; set +a
+export DATABASE_URL="mysql://baddiecore:$MYSQL_PASSWORD@127.0.0.1:${MYSQL_PORT:-3306}/baddiecore"
+cargo run
+```
+
+In a second terminal, start the admin:
+
+```sh
 pnpm --dir web install --frozen-lockfile
 pnpm --dir web run dev
 ```
+
+Open `http://localhost:5173/admin` and sign in as `admin` with the `BADDIE_ADMIN_PASSWORD` from `.env`. Changes in `web/` show at once; after a change in `src/`, stop `cargo run` and start it again.
 
 Vite+ proxies the API to the Rust server. A production build uses `pnpm --dir web run build`; Rust then serves `web/dist` directly. `.agents/setup` installs dependencies and builds both parts in an Amp orb. Vite+ runs through the project-local `vp` CLI, so no global Vite+ installation is required.
 

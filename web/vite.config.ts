@@ -3,6 +3,10 @@ import stylex from "@stylexjs/unplugin";
 import { defineConfig } from "vite-plus";
 import { version } from "./package.json";
 
+// `changeOrigin: false` keeps the browser's Host, which the server compares with Origin.
+// Giving the proxy a plain URL turns it on, and every sign-in and save is then refused.
+const cms = { target: "http://localhost:3000", changeOrigin: false };
+
 export default defineConfig(({ mode }) => ({
   define: { __APP_VERSION__: JSON.stringify(`${version} (${mode} build)`) },
   lint: {
@@ -37,10 +41,6 @@ export default defineConfig(({ mode }) => ({
     holdUntilCrawlEnd: false,
   },
   server: {
-    proxy: {
-      "/api": "http://localhost:3000",
-      "/health": "http://localhost:3000",
-      "/media": "http://localhost:3000",
-    },
+    proxy: { "/api": cms, "/health": cms, "/media": cms },
   },
 }));
