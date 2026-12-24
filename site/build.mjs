@@ -13,10 +13,10 @@ const repo = dirname(site);
 const dist = join(site, "dist");
 const github = "https://github.com/PeterKruhoffer/baddiecore";
 
-// The docs menu. `section` takes one "## " section of a file instead of all of it.
+// The docs menu.
 const menu = {
   "Start here": [
-    { slug: "quick-start", label: "Quick start", file: "README.md", section: "Quick start" },
+    { slug: "quick-start", label: "Install", file: "docs/install.md" },
     { slug: "overview", label: "How it fits together", file: "docs/overview.md" },
     { slug: "glossary", label: "Glossary", file: "GLOSSARY.md" },
   ],
@@ -61,13 +61,7 @@ const anchor = (text) =>
   text.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s/g, "-");
 
 function render(page) {
-  let source = read(page.file).replace(/^\[Back to README\].*$/m, "");
-  if (page.section) {
-    const start = source.indexOf(`## ${page.section}\n`);
-    if (start < 0) throw new Error(`${page.file} has no section "${page.section}"`);
-    const end = source.indexOf("\n## ", start);
-    source = source.slice(start + 1, end < 0 ? undefined : end);
-  }
+  const source = read(page.file).replace(/^\[Back to README\].*$/m, "");
   page.anchors = new Set();
   page.links = [];
   page.contents = [];
@@ -100,7 +94,6 @@ function render(page) {
     },
   });
   const html = marked.parse(source);
-  page.title ??= page.section;
   // Wide tables scroll on their own instead of widening the page.
   page.html = html.replace(/<table>[\s\S]*?<\/table>/g, '<div class="scroll" tabindex="0">$&</div>');
 }
@@ -176,7 +169,7 @@ function build() {
             : "",
       }),
     );
-  write("docs/index.html", '<!doctype html><meta http-equiv="refresh" content="0;url=/docs/quick-start"><a href="/docs/quick-start">Quick start</a>');
+  write("docs/index.html", '<!doctype html><meta http-equiv="refresh" content="0;url=/docs/quick-start"><a href="/docs/quick-start">Install</a>');
   // The benchmark's figures, which the cover and the last section both show.
   const numbers = JSON.parse(readFileSync(join(site, "numbers.json"), "utf8"));
   write("index.html", fill(template("index.html"), { github, ...numbers }));

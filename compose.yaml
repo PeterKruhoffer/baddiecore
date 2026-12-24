@@ -1,20 +1,32 @@
+# Settings come from .env; docs/deployment.md lists them. CMS_PORT and MYSQL_PORT
+# change the ports on this computer.
 services:
   cms:
     build: .
     restart: unless-stopped
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${CMS_PORT:-3000}:3000"
     environment:
-      BADDIE_ADMIN_PASSWORD: ${BADDIE_ADMIN_PASSWORD:-}
-      BADDIE_SECURE_COOKIE: ${BADDIE_SECURE_COOKIE:-}
-      BADDIE_ORIGIN: ${BADDIE_ORIGIN:-}
-      BADDIE_CONTENT_API_KEY: ${BADDIE_CONTENT_API_KEY:-}
-      BADDIE_COMPONENT_API_KEY: ${BADDIE_COMPONENT_API_KEY:-}
-      BADDIE_PREVIEW_URL: ${BADDIE_PREVIEW_URL:-}
-      BADDIE_MCP: ${BADDIE_MCP:-false}
-      BADDIE_WEBHOOK_URL: ${BADDIE_WEBHOOK_URL:-}
-      BADDIE_WEBHOOK_SECRET: ${BADDIE_WEBHOOK_SECRET:-}
       DATABASE_URL: mysql://baddiecore:${MYSQL_PASSWORD:?Set a URL-safe MYSQL_PASSWORD in .env}@mysql:3306/baddiecore
+      # A name without a value is passed on when .env sets it, and left out otherwise.
+      BADDIE_ADMIN_PASSWORD:
+      BADDIE_ORIGIN:
+      BADDIE_SECURE_COOKIE:
+      BADDIE_LANG:
+      BADDIE_CONTENT_API_KEY:
+      BADDIE_COMPONENT_API_KEY:
+      BADDIE_PREVIEW_URL:
+      BADDIE_WEBHOOK_URL:
+      BADDIE_WEBHOOK_SECRET:
+      BADDIE_MCP:
+      BADDIE_MEDIA_STORE:
+      AWS_ACCESS_KEY_ID:
+      AWS_SECRET_ACCESS_KEY:
+      AWS_REGION:
+      AWS_ENDPOINT:
+      AWS_VIRTUAL_HOSTED_STYLE_REQUEST:
+      AZURE_STORAGE_ACCOUNT_NAME:
+      AZURE_STORAGE_ACCOUNT_KEY:
     volumes:
       - media_data:/app/media
     depends_on:
@@ -33,8 +45,9 @@ services:
       MYSQL_USER: baddiecore
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set a URL-safe MYSQL_PASSWORD in .env}
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+    # Only for running the CMS or its CLI outside Docker.
     ports:
-      - "127.0.0.1:3306:3306"
+      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
