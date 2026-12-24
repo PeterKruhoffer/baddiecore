@@ -164,6 +164,8 @@ impl Cache {
         // Requests that missed together each insert the response; count it once.
         if !entries.responses.contains_key(&key) {
             entries.bytes += size;
+            // A body keeps the spare room it was built with, up to its own size again.
+            let body = Bytes::copy_from_slice(&body);
             entries.responses.insert(key, body);
         }
     }
