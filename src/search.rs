@@ -108,6 +108,7 @@ pub(crate) async fn components(
 }
 
 /// The words a reader would see in these values: no media, file, page, item or date values.
+/// Any whitespace may be between them, which `snippet` tidies for the few texts it shows.
 pub(crate) fn text_of(fields: &[Field], values: &Fields) -> String {
     let mut text = String::new();
     visit_values(fields, values, &mut |field, value| {
@@ -136,7 +137,7 @@ pub(crate) fn text_of(fields: &[Field], values: &Fields) -> String {
         }
         text.push(' ');
     });
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    text
 }
 
 fn richtext_text(node: &Value, icons: &[Icon], text: &mut String) {
@@ -159,6 +160,7 @@ fn richtext_text(node: &Value, icons: &[Icon], text: &mut String) {
 
 /// About 140 characters around the first match.
 pub(crate) fn snippet(text: &str, terms: &[String]) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let characters: Vec<char> = text.chars().collect();
     let lower: Vec<String> = characters
         .iter()
@@ -200,7 +202,8 @@ mod tests {
         ]}]});
         let values =
             serde_json::from_value(serde_json::json!({"body": document.to_string()})).unwrap();
-        assert_eq!(text_of(&fields, &values), "Copenhagen Site star");
+        let text = text_of(&fields, &values);
+        assert_eq!(snippet(&text, &["site".into()]), "Copenhagen Site star");
     }
     #[test]
     fn snippets_cut_on_characters() {
