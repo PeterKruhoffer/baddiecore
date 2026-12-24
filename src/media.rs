@@ -367,7 +367,12 @@ pub(super) async fn upload(
         })
         .await;
     if created.is_err() {
-        forget(&state.media, &id).await;
+        // MySQL may have saved the row although its answer got lost. Waiting for the lock
+        // settles that. When MySQL cannot tell, keep the bytes: an orphan is harmless.
+        let row = id.clone();
+        if let Ok(None) = state.db.run(move |db| find(db, &row)).await {
+            forget(&state.media, &id).await;
+        }
     }
     created
 }

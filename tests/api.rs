@@ -5096,6 +5096,91 @@ async fn body_bytes(response: axum::response::Response) -> Vec<u8> {
         .to_vec()
 }
 
+/// Passes connections on to MySQL. While `lose_commits` is set, MySQL commits but its
+/// answer never arrives, as when the network or MySQL fails at that moment.
+struct LossyMySql {
+    url: String,
+    lose_commits: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl LossyMySql {
+    fn new(db: &TestDatabase) -> Self {
+        use std::{
+            io::{Read, Write},
+            net::{Shutdown, TcpListener, TcpStream},
+            sync::atomic::{AtomicBool, Ordering::SeqCst},
+        };
+        let mut url = url::Url::parse(&db.url).unwrap();
+        let mysql = (
+            url.host_str().unwrap().to_owned(),
+            url.port().unwrap_or(3306),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        url.set_host(Some("127.0.0.1")).unwrap();
+        url.set_port(Some(listener.local_addr().unwrap().port()))
+            .unwrap();
+        let lose_commits = std::sync::Arc::new(AtomicBool::new(false));
+        let lose = lose_commits.clone();
+        std::thread::spawn(move || {
+            for client in listener.incoming() {
+                let client = client.unwrap();
+                let server = TcpStream::connect(&mysql).unwrap();
+                let lost = std::sync::Arc::new(AtomicBool::new(false));
+                let copy = |mut from: TcpStream, mut to: TcpStream, requests: bool| {
+                    let (lose, lost) = (lose.clone(), lost.clone());
+                    std::thread::spawn(move || {
+                        let mut buffer = [0; 64 * 1024];
+                        while let Ok(n @ 1..) = from.read(&mut buffer) {
+                            // A query packet: four bytes of header, then 3 and the SQL.
+                            if requests && buffer[4..n].starts_with(b"\x03COMMIT") {
+                                lost.store(lose.load(SeqCst), SeqCst);
+                            }
+                            if (!requests && lost.load(SeqCst))
+                                || to.write_all(&buffer[..n]).is_err()
+                            {
+                                break;
+                            }
+                        }
+                        let _ = from.shutdown(Shutdown::Both);
+                        let _ = to.shutdown(Shutdown::Both);
+                    });
+                };
+                copy(
+                    client.try_clone().unwrap(),
+                    server.try_clone().unwrap(),
+                    true,
+                );
+                copy(server, client, false);
+            }
+        });
+        Self {
+            url: url.into(),
+            lose_commits,
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_upload_that_mysql_kept_keeps_its_file_when_the_answer_is_lost() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let app = setup().await;
+    let mysql = LossyMySql::new(&app.db);
+    let cms = router(
+        AppState::open(&mysql.url, None, false, app.media.clone()).unwrap(),
+        app._dir.path(),
+    );
+    mysql.lose_commits.store(true, SeqCst);
+    let response = upload(&cms, &app.cookie, "kept.png", PNG.to_vec()).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    mysql.lose_commits.store(false, SeqCst);
+    // The library lists the file, so its bytes must still be there.
+    let media = bootstrap(&app).await.media;
+    assert_eq!(media.len(), 1);
+    let uri = format!("/media/{}", media[0].media.id.as_str());
+    let served = call(&cms, "GET", &uri, None, None::<&Value>).await;
+    assert_eq!(served.status(), StatusCode::OK);
+}
+
 /// Downloads stream from the store in chunks; the whole file must still arrive intact.
 #[tokio::test]
 async fn media_downloads_stream_every_byte_from_a_folder_store() {
