@@ -145,12 +145,18 @@ async function check(app, cwd) {
     stdio: "ignore",
   });
   try {
+    const open = async (path) => {
+      const response = await fetch(`http://localhost:${port}${path}`);
+      return problem(response.status, await response.text());
+    };
     for (let attempt = 0; attempt < 120; attempt++) {
       await new Promise((resolve) => setTimeout(resolve, 250));
-      const response = await fetch(`http://localhost:${port}/cms-preview?token=sample`).catch(
-        () => undefined, // not listening yet
-      );
-      if (response) return problem(response.status, await response.text());
+      const draft = await open("/cms-preview?token=sample").catch(() => "not listening yet");
+      if (draft === "not listening yet") continue;
+      if (draft || app !== "next-app") return draft;
+      // The admin's View site button opens the published page.
+      const published = await open("/");
+      return published && `published page: ${published}`;
     }
     return "did not start within 30 seconds";
   } finally {
