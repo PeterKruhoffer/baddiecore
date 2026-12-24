@@ -8,6 +8,9 @@ license = "MIT"
 # return it, or name why it can go, as in `map_err(|_panicked| ...)`.
 [lints.clippy]
 map_err_ignore = "warn"
+# Copies and lists nobody needs: borrow, or iterate directly.
+redundant_clone = "warn"
+needless_collect = "warn"
 
 [dependencies]
 axum = "0.8"
