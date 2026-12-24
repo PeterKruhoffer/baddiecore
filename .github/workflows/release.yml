@@ -76,6 +76,7 @@ jobs:
   programs:
     needs: version
     strategy:
+      fail-fast: false
       matrix:
         include:
           # The oldest Ubuntu that GitHub offers, so the program runs on systems from 2022 on.
