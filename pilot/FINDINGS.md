@@ -1,6 +1,6 @@
 # Working notes: what the pilot magazine runs into
 
-Raw notes, ranked at the end of the work.
+Raw notes. The ranked list is in the "Magazine pilot findings" artifact.
 
 - **Handpicked teasers need a second data source.** A page field gives the app `{id, slug, title}` in `links`.
   A teaser also needs the image, summary, date and genre. `/api/headless/query` has no `id` filter, so the app
@@ -29,7 +29,7 @@ Raw notes, ranked at the end of the work.
 - **The title is cut off after about 20 letters in the page editor's head** (`min(320px, 100%)`), with empty space beside it.
   Magazine headlines are 40-70 letters, and the head is the only place to edit the title.
 - **Add a component is one long alphabetical list.** 24 types in an article, no search, no groups, no recent ones.
-  Every component costs a scroll. Sitecore groups renderings by folder and has a search box in the dialog.
+  Every component costs a scroll.
 - **Pasting a table joins its cells without a space.** From Word, "Uge 1 | 31 møder" becomes "Uge 131 møder". Nothing
   warns the editor, and the number is now wrong. Rich text has no tables. Smallest fix: keep cells apart on paste
   (a separator per cell, a line per row) and say so. Larger: tables in rich text. (Page editor thread)
