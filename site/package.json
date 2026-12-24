@@ -10,5 +10,5 @@
   "devDependencies": {
     "marked": "18.4.4"
   },
-  "packageManager": "pnpm@12.10.0"
+  "packageManager": "pnpm@12.25.0"
 }
