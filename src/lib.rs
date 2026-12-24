@@ -725,7 +725,7 @@ async fn require_auth(
             request.extensions_mut().insert(editor);
             next.run(request).await
         }
-        Err(status) => ApiError(status, "authentication required".into()).into_response(),
+        Err(status) => auth::sign_in_error(status).into_response(),
     }
 }
 

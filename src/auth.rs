@@ -71,6 +71,17 @@ fn secure_cookie(setting: &str, origin: &str) -> bool {
     setting == "1" || setting.eq_ignore_ascii_case("true")
 }
 
+/// Tells an editor who is signed out from one whose session could not be looked up, who
+/// must not leave the page and lose unsaved text.
+pub(crate) fn sign_in_error(status: StatusCode) -> ApiError {
+    let message = if status.is_server_error() {
+        "could not check your sign-in; try again"
+    } else {
+        "authentication required"
+    };
+    ApiError(status, message.into())
+}
+
 const SESSION_LIFETIME: Duration = Duration::from_secs(12 * 60 * 60);
 const MAX_FAILURES: u32 = 5;
 const FAILURE_WINDOW: Duration = Duration::from_secs(15 * 60);
@@ -348,10 +359,7 @@ async fn change_password(
     Json(input): Json<PasswordChange>,
 ) -> Result<Response> {
     auth.origin.check(&headers)?;
-    let editor = auth
-        .authorize(&headers)
-        .await
-        .map_err(|status| ApiError(status, "authentication required".into()))?;
+    let editor = auth.authorize(&headers).await.map_err(sign_in_error)?;
     let hash = hash_password(input.password).await?;
     auth.check_password(&editor.id, input.current_password, &headers)
         .await

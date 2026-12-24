@@ -346,6 +346,27 @@ async fn admin_api_rejects_unauthorized_requests() {
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
 }
 
+/// An editor who reads "authentication required" signs in again and loses unsaved text.
+#[tokio::test]
+async fn a_database_failure_does_not_look_like_a_lost_sign_in() {
+    let app = setup().await;
+    let mut conn = app.db.admin.get_conn().unwrap();
+    let name = &app.db.name;
+    conn.query_drop(format!("RENAME TABLE `{name}`.sessions TO `{name}`.away"))
+        .unwrap();
+    let request = call(
+        &app.app,
+        "GET",
+        "/api/admin/bootstrap",
+        Some(&app.cookie),
+        None::<&Value>,
+    );
+    let response = request.await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let error = read::<Value>(response).await["error"].to_string();
+    assert!(error.contains("try again"), "{error}");
+}
+
 #[tokio::test]
 async fn rejects_invalid_components_urls_and_stale_revisions() {
     let app = setup().await;
