@@ -7474,6 +7474,14 @@ async fn page_fields_drive_headless_listings() {
     );
     let visible = query("under=/news&field.hide_in_nav=false&field.date.gte=2026-01-01").await;
     assert_eq!(slugs(&visible), ["/news/a", "/news/b"]);
+    // An empty value also accepts pages that do not set the field.
+    let unset = query(&format!(
+        "template={template}&field.category=law&field.category="
+    ))
+    .await;
+    assert_eq!(slugs(&unset), ["/news", "/news/b"]);
+    let related = query(&format!("field.related={}", ids["/news/a"])).await;
+    assert_eq!(slugs(&related), ["/news/b"]);
     let response = key_call(
         &app.app,
         "GET",

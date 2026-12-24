@@ -434,12 +434,27 @@ impl Query {
             params.push(name.clone());
             params.push(format!("$.page.fields.{}", json(name)?));
         }
-        // Drops most rows of other sections early; `matches` decides.
+        // Drops most rows that cannot match early; `matches` decides. A range on `slug` instead of
+        // LEFT makes MySQL use the index, which is slower when most pages are in one section.
         let mut within = String::new();
         for path in self.parent.iter().chain(&self.under) {
             let prefix = format!("{}/", path.as_str().trim_end_matches('/'));
             within.push_str(&format!(" AND LEFT(slug, {})=?", prefix.len()));
             params.push(prefix);
+        }
+        // Only text and IDs can equal these values, so MySQL can compare them as `equals` does.
+        let only_text = |wanted: &String| {
+            !matches!(wanted.as_str(), "" | "true" | "false") && wanted.parse::<f64>().is_err()
+        };
+        for (name, wanted) in &self.equals {
+            if wanted.iter().all(only_text) {
+                let any = vec!["JSON_CONTAINS(summary, ?, ?)"; wanted.len()].join(" OR ");
+                within.push_str(&format!(" AND ({any})"));
+                for wanted in wanted {
+                    params.push(json(wanted)?);
+                    params.push(format!("$.page.fields.{}", json(name)?));
+                }
+            }
         }
         db.exec_map(
             format!(
