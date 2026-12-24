@@ -1,0 +1,151 @@
+name: Release
+
+# A pushed tag such as v0.2.0 publishes a release; docs/development.md has the steps.
+# Started by hand, it builds and tests everything and publishes nothing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/peterkruhoffer/baddiecore
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "The tag is $GITHUB_REF_NAME, but Cargo.toml says $version. Change one of them." >&2
+            exit 1
+          fi
+          scripts/release notes "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  # Each on a machine of its own kind, because compiling Rust in an emulator takes hours.
+  image:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: amd64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: >-
+          docker build --tag "$IMAGE:$VERSION"
+          --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY"
+          --label "org.opencontainers.image.version=$VERSION"
+          --label org.opencontainers.image.licenses=MIT .
+      - name: Install from the release's Compose folder, back up and restore
+        run: |
+          scripts/release compose "$VERSION" /tmp/pack
+          cd /tmp/pack/baddiecore
+          for name in BADDIE_ADMIN_PASSWORD MYSQL_PASSWORD MYSQL_ROOT_PASSWORD; do
+            echo "$name=$(openssl rand -hex 32)"
+          done > .env
+          docker compose up -d --wait
+          scripts/backup /tmp/backup
+          scripts/restore /tmp/backup
+          curl --fail --silent --show-error --head http://localhost:3000/health | grep -i "x-baddiecore-version: $VERSION"
+      - if: github.ref_type == 'tag'
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag "$IMAGE:$VERSION" "$IMAGE:$VERSION-${{ matrix.arch }}"
+          docker push "$IMAGE:$VERSION-${{ matrix.arch }}"
+
+  programs:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          # The oldest Ubuntu that GitHub offers, so the program runs on systems from 2022 on.
+          - { runner: ubuntu-22.04, name: linux-x64 }
+          - { runner: ubuntu-22.04-arm, name: linux-arm64 }
+          - { runner: macos-15, name: mac-arm64 }
+          - { runner: windows-2025, name: windows-x64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      FOLDER: baddiecore-${{ needs.version.outputs.version }}-${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup toolchain install
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - run: pnpm --dir web install --frozen-lockfile
+      - run: pnpm --dir web run build
+      - run: cargo build --locked --release
+      # The program looks for web/dist where it runs, so it works from its own folder.
+      - run: |
+          mkdir -p "$FOLDER/web" "$FOLDER/licenses"
+          cp target/release/baddiecore* "$FOLDER/" 2>/dev/null || true
+          rm -f "$FOLDER"/*.d "$FOLDER"/*.pdb
+          cp -R web/dist "$FOLDER/web/dist"
+          cp LICENSE "$FOLDER/licenses/"
+          scripts/crate-licenses > "$FOLDER/licenses/crates.txt"
+          cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$FOLDER/licenses/rust-library.html"
+          "$FOLDER/baddiecore" --version
+          tar -czf "$FOLDER.tar.gz" "$FOLDER"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ env.FOLDER }}
+          path: ${{ env.FOLDER }}.tar.gz
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [version, check, image, programs]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          tags=(--tag "$IMAGE:$VERSION")
+          # A version such as 0.2.0-rc.1 must not become what everyone gets.
+          [[ "$VERSION" == *-* ]] || tags+=(--tag "$IMAGE:latest")
+          docker buildx imagetools create "${tags[@]}" "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
+      - run: |
+          gh run download "$GITHUB_RUN_ID" --pattern 'baddiecore-*' --dir downloads
+          mkdir files && mv downloads/*/*.tar.gz files/
+          scripts/release compose "$VERSION" pack
+          tar -czf files/baddiecore-compose.tar.gz -C pack baddiecore
+          (cd files && sha256sum ./* > SHA256SUMS)
+          scripts/release notes "$VERSION" > notes.md
+          prerelease=(); [[ "$VERSION" == *-* ]] && prerelease=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" files/* --verify-tag --title "Baddiecore $VERSION" \
+            --notes-file notes.md "${prerelease[@]}"

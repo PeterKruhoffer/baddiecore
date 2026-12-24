@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# The parts of a release that .github/workflows/release.yml puts together.
+#   scripts/release notes <version>             print the version's section of CHANGELOG.md
+#   scripts/release compose <version> <folder>  write what a server needs to run it: compose.yaml
+#                                               with the published image, and the scripts
+set -euo pipefail
+version=$2
+[ "$1" = compose ] && mkdir -p "$3" && folder=$(cd "$3" && pwd)/baddiecore
+cd "$(dirname "$0")/.."
+case $1 in
+  notes)
+    notes=$(awk -v heading="## $version" '$0 == heading { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md)
+    [ -n "${notes//[[:space:]]/}" ] ||
+      { echo "CHANGELOG.md has no \"## $version\" section with text; write what changed for people who run it" >&2; exit 1; }
+    echo "$notes"
+    ;;
+  compose)
+    mkdir -p "$folder/scripts"
+    sed "s|^    build: \.\$|    image: ghcr.io/peterkruhoffer/baddiecore:$version|" compose.yaml > "$folder/compose.yaml"
+    grep -q "image: ghcr.io/peterkruhoffer/baddiecore:$version" "$folder/compose.yaml" ||
+      { echo "compose.yaml has no 'build: .' line to replace with the image" >&2; exit 1; }
+    cp scripts/backup scripts/restore scripts/content "$folder/scripts/"
+    cp LICENSE "$folder/"
+    ;;
+  *) echo "usage: scripts/release notes|compose <version> [folder]" >&2; exit 1 ;;
+esac

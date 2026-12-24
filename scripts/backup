@@ -24,7 +24,12 @@ if [ ! -s "$folder/media.tar" ]; then
   rm "$folder/media.tar"
   echo "BADDIE_MEDIA_STORE is set, so uploaded files are not in this backup" >&2
 fi
-# Going back after a failed upgrade needs the code of that time too. Git refuses to read a
-# folder of another user, such as when root's cron runs this, unless told that it is safe.
-git -c safe.directory="$PWD" rev-parse HEAD > "$folder/version" || rm -f "$folder/version"
+# Going back after a failed upgrade needs the version of that time too: the commit of a
+# checkout, or the image of an installation without the source.
+if [ -e .git ]; then
+  # Root's cron may run this in another user's folder, which Git refuses unless told it is safe.
+  git -c safe.directory="$PWD" rev-parse HEAD
+else
+  sed -n 's/^ *image: .*baddiecore://p' compose.yaml
+fi > "$folder/version"
 echo "backed up to $folder"

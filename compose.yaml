@@ -1,5 +1,5 @@
-# Settings come from .env; docs/settings.md lists them. The parts of this file that you
-# may need to change can be set there too: CMS_PORT, MYSQL_PORT and COMPOSE_PROFILES.
+# Settings come from .env, also the ports on this computer and HTTPS. All of them:
+# https://github.com/PeterKruhoffer/baddiecore/blob/main/docs/settings.md
 services:
   cms:
     build: .

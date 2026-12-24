@@ -28,6 +28,10 @@ async fn main() {
         print_serialization_help();
         return;
     }
+    if args.first().is_some_and(|a| a == "--version") {
+        println!("baddiecore {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     if !args.is_empty() {
         cli_fail("unknown command; use --help, or no arguments to start the server");
     }
@@ -238,7 +242,10 @@ fn print_status(changes: &[serialization::Change]) {
 
 fn print_serialization_help() {
     println!(
-        "baddiecore status [directory]
+        "baddiecore
+  Start the server. Its settings are environment variables; docs/settings.md lists them.
+
+baddiecore status [directory]
   Show which component types, templates and item types changed in the database and in the files
   since the last pull or push.
 
@@ -256,7 +263,10 @@ baddiecore reset-admin <username>
   Prompts for the password, or reads one line from stdin when it is not a terminal.
   Use it to create the first account or to recover access.
 
-Both stop when an item changed on both sides, until you choose a side with --force.
+baddiecore --version
+  Print the version.
+
+Pull and push stop when an item changed on both sides, until you choose a side with --force.
 The database keeps one sync record, not one per checkout or Git branch. After switching
 branches, files missing from that branch count as file-side deletions, so push deletes them
 from the database. Use one export directory per database and run status before pushing.

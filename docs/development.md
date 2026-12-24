@@ -37,6 +37,25 @@ The `lint` step catches mistakes that reached this repository before. Each error
 
 `scripts/check examples` builds the four apps in `examples/`, opens each one against a stand-in CMS and checks that the draft is readable. It takes about a minute and downloads packages, so it is not part of `scripts/check`; CI runs it as a separate job. `INSTALL_DATE` in `tests/examples.mjs` limits which package versions it installs.
 
+## Make a release
+
+`.github/workflows/release.yml` builds a release from a tag. It runs every check, builds the Docker image for Intel and ARM processors, installs it with Compose, and backs it up and restores it. Then it publishes:
+
+- the image, as `ghcr.io/peterkruhoffer/baddiecore:<version>` and `latest`;
+- a [GitHub release](https://github.com/PeterKruhoffer/baddiecore/releases) with the notes from `CHANGELOG.md`;
+- `baddiecore-compose.tar.gz`, which holds `compose.yaml` with that image and the scripts, for people who do not need the source;
+- the program for Linux, Mac and Windows, each with the admin and the licenses.
+
+To see that a release would work, choose **Run workflow** on the Release workflow in GitHub's **Actions** tab. That builds and tests everything and publishes nothing.
+
+To publish one:
+
+1. Set the version in `Cargo.toml`, and run `cargo check` so that `Cargo.lock` follows. Raise the middle number when people must do something to upgrade or when there are new features, and the last number for fixes.
+2. In `CHANGELOG.md`, give the lines under **Unreleased** a heading with the version, such as `## 0.2.0`.
+3. Commit, push, and wait until CI passes. Then run `git tag v0.2.0` and `git push origin v0.2.0`.
+
+A version with a hyphen, such as `0.2.0-rc.1`, becomes a pre-release and does not move `latest`. After the first release, make the package public in its settings on GitHub, or nobody else can download the image.
+
 ## Third-party licenses
 
 The image build collects the license texts of everything it ships. `scripts/crate-licenses` prints those of the Rust crates and fails when a crate has no license file. Vite writes those of the bundled JavaScript to `web/dist/third-party-licenses.md`; `web/public/stylex-license.txt` adds the text the StyleX package leaves out. If you hand someone a build made without the Dockerfile, include both. Before adding a dependency, font or image, check that its license allows use in an MIT project.
