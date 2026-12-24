@@ -41,7 +41,7 @@ docker compose up --build -d
 
 Run the scripts in `scripts/`, such as `scripts/backup`, from Git Bash, which Git for Windows installs.
 
-These Windows steps have been tested with PowerShell 7 on Linux and with files as Git for Windows writes them, but not yet on a Windows computer. If something fails, please [open an issue](https://github.com/PeterKruhoffer/baddiecore/issues).
+These steps have been tested on Windows Server 2025 with Windows PowerShell and Git for Windows, up to the last line. Docker Desktop itself could not run there, so the start of the containers on Windows is untested. If something fails, please [open an issue](https://github.com/PeterKruhoffer/baddiecore/issues).
 
 ## Sign in and publish the first page
 

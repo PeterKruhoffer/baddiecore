@@ -6,8 +6,11 @@
 #   scripts/content push [--force] [--dry-run]
 # BADDIE_CONTENT_DIR selects the directory, relative to the repository (default: baddiecore-content).
 set -eu
+export MSYS_NO_PATHCONV=1 # Git Bash on Windows would rewrite /content
 cd "$(dirname "$0")/.."
 dir=${BADDIE_CONTENT_DIR:-baddiecore-content}
 mkdir -p "$dir"
+# Docker on Windows needs C:/folder, which only the pwd of Git Bash can print.
+folder=$(cd "$dir" && { pwd -W 2>/dev/null || pwd; })
 exec docker compose run --rm --no-deps --user "$(id -u):$(id -g)" \
-  --volume "$(cd "$dir" && pwd):/content" cms baddiecore "$@" /content
+  --volume "$folder:/content" cms baddiecore "$@" /content
