@@ -34,6 +34,7 @@ The first start takes about five minutes. Then open `http://localhost:3000/admin
 - [Back up, restore and upgrade](docs/backup.md) has a script for each.
 - [Settings](docs/settings.md) lists every setting, and where images and PDFs can be kept.
 - [Authentication](docs/authentication.md) covers local accounts, administrator recovery, and custom providers.
+- [Guide for editors](docs/editors.md) shows the everyday tasks, with pictures.
 - [Editing and publishing](docs/editing.md) covers pages, templates, route aliases, permissions, reviews, and moving pages between installations as zip packages.
 - [Headless integration](docs/headless.md) covers content API keys, draft preview, editing components inside your Next.js, TanStack Start or Astro app, publication webhooks and registering your app's component types.
 - [Agents](docs/agents.md) covers connecting Claude, ChatGPT, Codex and other AI agents over MCP, and what they may do.

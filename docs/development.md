@@ -72,7 +72,7 @@ Component styles live beside their components in `stylex.create` declarations an
 
 ## Marketing and docs site
 
-`site/` builds the public site as static files, separately from the CMS. Its docs pages are rendered from `docs/`, `CONTRACT.md` and `GLOSSARY.md`, so edit those files and not a copy. Its colors are the admin's, copied from `web/src/theme.css` during the build. The benchmark figures on the landing page come from `site/numbers.json`. The menu is the `menu` list in `site/build.mjs`. A link in the docs to a missing file or heading fails the build, which `scripts/check site` runs.
+`site/` builds the public site as static files, separately from the CMS. Its docs pages are rendered from `docs/`, `CONTRACT.md` and `GLOSSARY.md`, so edit those files and not a copy. `scripts/docs-screenshots.mjs` takes the pictures in the guide for editors again; run it when the admin looks different. Its colors are the admin's, copied from `web/src/theme.css` during the build. The benchmark figures on the landing page come from `site/numbers.json`. The menu is the `menu` list in `site/build.mjs`. A link in the docs to a missing file or heading fails the build, which `scripts/check site` runs.
 
 ```sh
 pnpm --dir site install

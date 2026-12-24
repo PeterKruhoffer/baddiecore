@@ -25,6 +25,7 @@ Baddiecore is one program, a MySQL database, and a place to keep images and PDFs
 
 | Area | What it covers |
 | --- | --- |
+| [Guide for editors](editors.md) | The everyday tasks, with pictures, for people who are not developers |
 | [Editing and publishing](editing.md) | Pages, components, shared items, images and PDFs, rich text, reviews, scheduling, expiry, history, route aliases, moving pages between installations |
 | [Headless integration](headless.md) | Reading content from your own frontend, listing and filtering pages, preview, editing on the page, webhooks, registering component types |
 | [Agents](agents.md) | Connecting Claude, ChatGPT, Codex and others over MCP, and what they may do |

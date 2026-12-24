@@ -20,7 +20,10 @@ const menu = {
     { slug: "overview", label: "How it fits together", file: "docs/overview.md" },
     { slug: "glossary", label: "Glossary", file: "GLOSSARY.md" },
   ],
-  "Edit a site": [{ slug: "editing", label: "Editing and publishing", file: "docs/editing.md" }],
+  "Edit a site": [
+    { slug: "editors", label: "Guide for editors", file: "docs/editors.md" },
+    { slug: "editing", label: "Editing and publishing", file: "docs/editing.md" },
+  ],
   "Build a site": [
     { slug: "headless", label: "Headless integration", file: "docs/headless.md" },
     { slug: "agents", label: "Agents", file: "docs/agents.md" },

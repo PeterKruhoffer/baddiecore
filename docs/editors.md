@@ -1,0 +1,96 @@
+# Guide for editors
+
+[Back to README](../README.md)
+
+This guide is for people who write and update pages. It needs no technical knowledge. The pictures show an invented library; your own site has other pages, and may have other buttons, because the people who built it decide what a page can hold.
+
+## Words you will meet
+
+- A **page** has an address, such as `/events/story-time`, and is made of components.
+- A **component** is one piece of a page, such as a large heading with an image, or a text.
+- A **draft** is your saved work. Visitors cannot see it.
+- **Publishing** puts the draft on the site. Until then nothing changes for visitors, so you cannot break the site by trying things out.
+- A **review** is when a colleague checks your page before it goes live.
+
+## Sign in
+
+Open the address of your site's admin, which ends in `/admin`, and sign in with the username and password you were given. You can change the password under **Account**.
+
+![The work queue, with a menu on the left, tasks in the middle and recent edits on the right](images/editors-work-queue.png)
+
+You start at the **Work queue**. It lists what waits for you, such as unfinished drafts and pages that a colleague sent back. On the left, the **Page tree** shows the pages you may edit. If a page is missing there, ask an administrator to give you access. The search field above finds pages and the text on them.
+
+## Change a page
+
+1. Choose the page in the page tree.
+2. Choose the component you want to change, such as **Hero**. Its fields open below it.
+3. Type in the fields. A star means that the field cannot be empty.
+4. Choose **Preview** to see the page with your changes. **Tablet** and **Mobile** show it on smaller screens.
+5. Choose **Save draft**. Visitors still see the old page.
+
+![The page editor, with the fields of a component and the buttons to save and submit above](images/editors-page.png)
+
+On some sites the editor opens on the site itself instead. Then you click a text on the page and type, and your changes save by themselves. The button **Form** shows the same page as fields.
+
+To **add** a component, choose one from **+ Add component** below the others. To **move** one, drag it by its name or use the arrows. **Remove component** takes it out of the draft.
+
+## Use an image
+
+Choose **Choose media** in a component that has an image field. Pick an image that is already there, or choose **Upload images**. An image can be up to 10 MB.
+
+![A window that shows the images in the library, with a search field and an upload button](images/editors-choose-image.png)
+
+Then open **Media** in the menu and write the image's **Alt text**: one sentence that says what the image shows. People who cannot see the image hear it read aloud. Use only images that you have the right to use.
+
+To let visitors download a PDF, see [offer a PDF for download](editing.md#offer-a-pdf-for-download). Images and PDFs are public as soon as you upload them, so do not upload anything secret.
+
+## Put your changes on the site
+
+If you see **Publish**, you can put the page on the site yourself. If you see **Submit for review**, a colleague approves it first. Both save your changes and ask the same questions:
+
+![The window for submitting a page, with a choice of when it goes live and when it expires](images/editors-submit.png)
+
+- **When should it go live?** At once, or at a date and time you choose, such as early on a holiday.
+- **When should it expire?** Choose a time if the page should disappear by itself, such as after an event.
+
+You can follow a page that you submitted under **Reviews**. If your colleague asks for changes, the page editor shows what they wrote. Change the page and submit it again.
+
+## Create a page
+
+1. Choose **Work queue**, then **New page**.
+2. Write a title.
+3. Under **Parent**, choose the page it belongs under.
+4. Under **URL segment**, write the last part of the address. Use small letters and hyphens, such as `book-swap`.
+5. Choose a template and then **Create page**.
+
+![The window for a new page, with title, parent, URL segment and template](images/editors-new-page.png)
+
+The new page is empty and is not on the site. Add components, and publish it when it is ready.
+
+To change the address of a page later, open **Page details** in the page editor. Links from other sites to the old address stop working, unless you add the old address under **Route aliases**.
+
+## Go back to an earlier version
+
+Open **History** at the bottom of the page editor. It shows who published the page and when.
+
+![The history of a page, with one entry for the review and one for the publication](images/editors-history.png)
+
+Choose **View** to see an earlier version, and **Restore into draft** to continue from it. Restoring changes only your draft. Save and publish it to put it back on the site. Drafts themselves have no history, so a draft that you save replaces the one before.
+
+## Take something off the site
+
+**Unpublish** takes the whole page off the site at once. The draft stays, so you can publish it again. **Unpublish component** hides one component; choose **Show on live site** and publish again to bring it back.
+
+## Text that several pages share
+
+Some content shows on many pages, such as a contact person or the text at the bottom of every page. You find it under **Shared content**. Change it there once, and publish it, and every page follows. The window for publishing lists the pages that will change.
+
+## When something is in the way
+
+**“Not saved: someone else saved a newer version after you opened this.”** A colleague worked on the same page. Copy what you wrote, reload the browser, and paste it in.
+
+**You cannot delete an image or a page:** something still uses it. The message says what.
+
+**A message you do not understand:** choose **Copy diagnostics** beside it, and send what it copied to the person who runs your site.
+
+More about each subject is in [Editing and publishing](editing.md).

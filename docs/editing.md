@@ -2,6 +2,8 @@
 
 [Back to README](../README.md)
 
+This page describes every feature in detail. New to the CMS? Start with the [guide for editors](editors.md).
+
 ## Editing model
 
 - Pages have a path, template, ordered components, and a draft revision.
@@ -144,7 +146,7 @@ If a submission asks for an expiry that passes before anyone approves it, it can
 
 ## History and restore
 
-Open **History** at the bottom of the page editor's left column to see what happened to the page, newest first: every publication, whether published directly, on schedule or on approval, every submission, approval and request for changes, every time the page went offline, and every change to its expiry, each with the member and time. A page that expired shows the member who set the expiry. Requests for changes show their feedback.
+Open **History** at the bottom of the page editor to see what happened to the page, newest first: every publication, whether published directly, on schedule or on approval, every submission, approval and request for changes, every time the page went offline, and every change to its expiry, each with the member and time. A page that expired shows the member who set the expiry. Requests for changes show their feedback.
 
 Choose **View** on a publication to preview exactly what went live, with the template and component types of that time. Links to other pages point where those pages are published today, as on the live site. **Restore into draft** copies that version's title, template, components and search details (SEO title, description and image) into the editor. The page path and aliases stay as they are. Nothing changes until you save: then publish, schedule or submit for review as usual, under your normal permissions. Saving checks the restored components against today's definitions, so a version that used a since-removed component type, field or image must be adjusted first. History does not keep images from being deleted. Components that were hidden at the time were not published, so they are not part of the version.
 
