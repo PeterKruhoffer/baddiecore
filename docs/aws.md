@@ -106,4 +106,4 @@ The image also runs on ECS and Fargate, and can use the task's role for S3. Keep
 
 ## What has been tested
 
-On 24 December 2026 every `aws` command here ran against [Moto](https://docs.getmoto.org), a stand-in for AWS, and nothing was created in a real AWS account. The CMS was tested with an S3-compatible store, once with keys and once with a role from a stand-in for EC2's metadata service, and with a MySQL server that has a certificate from its own authority, as RDS has. If a step fails, please [open an issue](https://github.com/PeterKruhoffer/baddiecore/issues).
+On 24 December 2026 every `aws` command here ran against [Moto](https://docs.getmoto.org), a stand-in for AWS, and nothing was created in a real AWS account. Moto does not know the `resolve:ssm:` address of the Ubuntu image, so that part of `run-instances` is untested. The CMS was tested with an S3-compatible store, once with keys and once with a role from a stand-in for EC2's metadata service, and with a MySQL server that has a certificate from its own authority, as RDS has. If a step fails, please [open an issue](https://github.com/PeterKruhoffer/baddiecore/issues).

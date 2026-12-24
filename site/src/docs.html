@@ -17,6 +17,17 @@
           document.documentElement.dataset.theme = select.value;
           localStorage.setItem("theme", select.value);
         };
+        for (const block of document.querySelectorAll(".code")) {
+          const button = Object.assign(document.createElement("button"), { type: "button", textContent: "Copy", ariaLive: "polite" });
+          button.onclick = async () => {
+            button.textContent = await navigator.clipboard.writeText(block.querySelector("pre").textContent).then(
+              () => "Copied",
+              () => "Failed",
+            );
+            setTimeout(() => (button.textContent = "Copy"), 2000);
+          };
+          block.prepend(button);
+        }
       });
     </script>
   </head>

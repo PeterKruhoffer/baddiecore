@@ -76,6 +76,8 @@ To publish one:
 
 A version with a hyphen, such as `0.2.0-rc.1`, becomes a pre-release and does not move `latest`. After the first release, make the package public in its settings on GitHub, or nobody else can download the image.
 
+GitHub sometimes has no free Mac machine and cancels that job after 15 minutes. Choose **Re-run failed jobs**; nothing is published until every job has passed.
+
 ## Third-party licenses
 
 The image build collects the license texts of everything it ships. `scripts/crate-licenses` prints those of the Rust crates and fails when a crate has no license file. Vite writes those of the bundled JavaScript to `web/dist/third-party-licenses.md`; `web/public/stylex-license.txt` adds the text the StyleX package leaves out. If you hand someone a build made without the Dockerfile, include both. Before adding a dependency, font or image, check that its license allows use in an MIT project.

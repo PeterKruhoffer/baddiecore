@@ -62,7 +62,7 @@ function code(text, language = "") {
       ? /(^|\s)(\/\/.*)$/gm
       : null;
   const html = escape(text);
-  return `<pre tabindex="0"><code>${comment ? html.replace(comment, "$1<i>$2</i>") : html}</code></pre>`;
+  return `<div class="code"><pre tabindex="0"><code>${comment ? html.replace(comment, "$1<i>$2</i>") : html}</code></pre></div>`;
 }
 
 /** The anchor GitHub gives a heading, so links work there and here. */
