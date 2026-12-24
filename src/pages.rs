@@ -15,8 +15,7 @@ use crate::{
     ApiError, AppState, Component, ComponentType, ComponentTypeId, Content, FieldKind, Fields,
     Json, Page, PageId, PageLink, Result, SitePath, TemplateId, auth, cache,
     db::{
-        Locked, constraint_error, db_error, in_snapshot, json, live_version, load_all, parse,
-        require_page,
+        Locked, constraint_error, db_error, in_snapshot, json, live_version, parse, require_page,
     },
     definitions,
     history::{self, Via},
@@ -104,29 +103,39 @@ pub(crate) async fn update_page(
                 if page.slug.is_descendant_of(&old.slug) {
                     return Err(ApiError::bad("a page cannot move into its own subtree"));
                 }
-                let mut pages: Vec<Page> = load_all(db, "pages")?;
-                for child in &mut pages {
-                    if child.id == page.id {
-                        *child = page.clone();
-                    } else if child.slug.is_descendant_of(&old.slug) {
-                        access.page(&child.slug)?;
-                        child.slug = child.slug.rebase(&old.slug, &page.slug).ok_or_else(|| {
-                            ApiError::bad(format!(
-                                "moving {} would give it an invalid path",
-                                child.slug
-                            ))
-                        })?;
-                        child.revision += 1;
-                        access.page(&child.slug)?;
-                        changed.push(child.clone());
-                    }
-                }
-                let mut paths = HashSet::new();
-                if pages.iter().any(|p| !paths.insert(&p.slug)) {
-                    return Err(ApiError::conflict("a destination path already exists"));
+                let children: Vec<String> = db
+                    .exec(
+                        "SELECT data FROM pages WHERE slug>? AND slug<? ORDER BY id",
+                        old.slug.below(),
+                    )
+                    .map_err(db_error)?;
+                for child in children {
+                    let mut child: Page = parse(&child)?;
+                    access.page(&child.slug)?;
+                    child.slug = child.slug.rebase(&old.slug, &page.slug).ok_or_else(|| {
+                        ApiError::bad(format!(
+                            "moving {} would give it an invalid path",
+                            child.slug
+                        ))
+                    })?;
+                    child.revision += 1;
+                    access.page(&child.slug)?;
+                    changed.push(child);
                 }
             }
             changed.push(page.clone());
+            if page.slug != old.slug {
+                // A page that moves too leaves its path free.
+                let moving: HashSet<&str> = changed.iter().map(|page| page.id.as_str()).collect();
+                for page in &changed {
+                    let owner: Option<String> = db
+                        .exec_first("SELECT id FROM pages WHERE slug=?", (&page.slug,))
+                        .map_err(db_error)?;
+                    if owner.is_some_and(|id| !moving.contains(id.as_str())) {
+                        return Err(ApiError::conflict("a destination path already exists"));
+                    }
+                }
+            }
             store::save_pages(db, &changed)?;
             Ok(Json(page))
         })

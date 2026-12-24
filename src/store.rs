@@ -10,7 +10,7 @@ use crate::{
     ApiError, ComponentType, ComponentTypeId, FieldKind, Item, ItemType, ItemTypeId, Page, PageId,
     Result, Template, TemplateId, cache,
     db::Locked,
-    db::{constraint_error, db_error, json, load_all, require_page},
+    db::{constraint_error, db_error, json, load_all, load_naming, require_page},
     definitions::{Definitions, values_of_kind, visit_values},
     uses::{self, Source, State},
 };
@@ -77,8 +77,13 @@ pub(crate) fn mark_published(
 
 pub(crate) fn delete_page(db: &mut Locked<'_>, id: &PageId) -> Result<()> {
     let page = require_page(db, id)?;
-    let pages: Vec<Page> = load_all(db, "pages")?;
-    if pages.iter().any(|p| p.slug.is_descendant_of(&page.slug)) {
+    let child: Option<i64> = db
+        .exec_first(
+            "SELECT 1 FROM pages WHERE slug>? AND slug<? LIMIT 1",
+            page.slug.below(),
+        )
+        .map_err(db_error)?;
+    if child.is_some() {
         return Err(ApiError::conflict("move or delete child pages first"));
     }
     // Keep other drafts valid: their page fields must name existing pages.
@@ -91,7 +96,7 @@ pub(crate) fn delete_page(db: &mut Locked<'_>, id: &PageId) -> Result<()> {
         .into_iter()
         .map(|template| (template.id.clone(), template))
         .collect();
-    let mut linking: Vec<String> = pages
+    let mut linking: Vec<String> = load_naming::<Page>(db, "pages", page.id.as_str())?
         .iter()
         .filter(|p| p.id != page.id)
         .filter(|p| {
@@ -105,7 +110,7 @@ pub(crate) fn delete_page(db: &mut Locked<'_>, id: &PageId) -> Result<()> {
         .into_iter()
         .map(|kind| (kind.id.clone(), kind))
         .collect();
-    for item in load_all::<Item>(db, "items")? {
+    for item in load_naming::<Item>(db, "items", page.id.as_str())? {
         let fields = types.get(&item.type_id).map_or(&[][..], |t| &t.fields);
         let mut links = false;
         visit_values(fields, &item.fields, &mut |field, value| {

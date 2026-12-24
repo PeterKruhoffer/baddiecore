@@ -65,6 +65,22 @@ pub(crate) fn collect(fields: &[Field], values: &Fields, found: &mut BTreeSet<St
     );
 }
 
+/// The path to each field that holds items, group fields included, and whether it holds a
+/// list. Definitions with the same ones find the same references in any values.
+fn item_fields(fields: &[Field]) -> BTreeSet<(Vec<&str>, bool)> {
+    let mut found = BTreeSet::new();
+    for field in fields {
+        if matches!(field.kind, FieldKind::Item | FieldKind::Items) {
+            found.insert((vec![field.name.as_str()], field.kind == FieldKind::Items));
+        }
+        for (mut path, list) in item_fields(&field.fields) {
+            path.insert(0, &field.name);
+            found.insert((path, list));
+        }
+    }
+    found
+}
+
 /// The items that a page's page fields and components reference directly.
 pub(crate) fn of_page(
     page: &Page,
@@ -127,7 +143,16 @@ pub(crate) fn clear_all(db: &mut Locked<'_>, source: Source<'_>) -> Result<()> {
     .map_err(db_error)
 }
 
-/// Recomputes every draft's uses after a definition changed, since a field may
+/// Keeps the uses of drafts right after a stored definition's fields changed from `old` to
+/// `new`. Most changes leave its item fields alone, and then no draft's uses change.
+pub(crate) fn fields_changed(db: &mut Locked<'_>, old: &[Field], new: &[Field]) -> Result<()> {
+    if item_fields(old) == item_fields(new) {
+        return Ok(());
+    }
+    reindex_drafts(db)
+}
+
+/// Recomputes every draft's uses after definitions changed, since a field may
 /// have become, or stopped being, a reference. Stored live versions, schedules
 /// and reviews keep the definitions they captured, so theirs never change.
 pub(crate) fn reindex_drafts(db: &mut Locked<'_>) -> Result<()> {

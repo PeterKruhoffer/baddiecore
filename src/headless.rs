@@ -407,6 +407,7 @@ async fn register_component_type(
                     (json(&item)?, &id),
                 )
                 .map_err(db_error)?;
+                uses::fields_changed(db, &previous.fields, &item.fields)?;
                 StatusCode::OK
             } else {
                 db.exec_drop(
@@ -416,7 +417,6 @@ async fn register_component_type(
                 .map_err(db_error)?;
                 StatusCode::CREATED
             };
-            uses::reindex_drafts(db)?;
             Ok((status, Json(item)))
         })
         .await

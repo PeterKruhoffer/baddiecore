@@ -170,6 +170,13 @@ impl SitePath {
                     .is_some_and(|rest| rest.starts_with('/')))
     }
 
+    /// In byte order, exactly the paths below this one sort between these two.
+    pub(crate) fn below(&self) -> (String, String) {
+        let parent = self.0.trim_end_matches('/');
+        // `0` is the byte after `/`.
+        (format!("{parent}/"), format!("{parent}0"))
+    }
+
     /// Moves this path from below `from` to the same place below `to`.
     /// Returns `None` when it is not below `from` or the result is not a valid path.
     pub fn rebase(&self, from: &SitePath, to: &SitePath) -> Option<Self> {
@@ -252,6 +259,25 @@ mod tests {
         assert!(!p("/newspaper").is_descendant_of(&p("/news")));
         assert!(!p("/news").is_descendant_of(&p("/news")));
         assert!(p("/news").is_descendant_of(&SitePath::root()));
+        for parent in ["/", "/news", "/news-2"] {
+            let (from, to) = p(parent).below();
+            for path in [
+                "/",
+                "/news",
+                "/news/a",
+                "/news/a/b",
+                "/news-2",
+                "/news-2/a",
+                "/news0",
+                "/news_",
+            ] {
+                assert_eq!(
+                    from.as_str() < path && path < to.as_str(),
+                    p(path).is_descendant_of(&p(parent)),
+                    "{path} below {parent}"
+                );
+            }
+        }
         assert_eq!(
             p("/news/a/b").rebase(&p("/news"), &p("/blog")),
             Some(p("/blog/a/b"))

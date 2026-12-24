@@ -581,14 +581,43 @@ pub(crate) fn load_all<T: serde::de::DeserializeOwned>(
     db: &mut impl Queryable,
     table: &str,
 ) -> Result<Vec<T>> {
+    load_matching(db, &format!("SELECT data FROM {table} ORDER BY id"), |_| {
+        true
+    })
+}
+
+/// The `data` that `query` selects whose text passes `matches`. Parsing a row costs far more
+/// than searching its text, so a caller that needs a few rows gives a check that lets
+/// those through, and then checks the parsed values itself.
+pub(crate) fn load_matching<T: serde::de::DeserializeOwned>(
+    db: &mut impl Queryable,
+    query: &str,
+    matches: impl Fn(&str) -> bool,
+) -> Result<Vec<T>> {
+    let mut found = Vec::new();
     // Parses each row as it arrives, so the stored text is never all in memory.
-    db.query_map(
-        format!("SELECT data FROM {table} ORDER BY id"),
-        |raw: String| parse(&raw),
+    let rows = db.query_iter(query).map_err(db_error)?;
+    for row in rows {
+        let raw: String = mysql::from_row(row.map_err(db_error)?);
+        if matches(&raw) {
+            found.push(parse(&raw)?);
+        }
+    }
+    Ok(found)
+}
+
+/// The rows of `table` that hold `id` as a whole value anywhere, which every reference is.
+pub(crate) fn load_naming<T: serde::de::DeserializeOwned>(
+    db: &mut impl Queryable,
+    table: &str,
+    id: &str,
+) -> Result<Vec<T>> {
+    let quoted = json(&id)?;
+    load_matching(
+        db,
+        &format!("SELECT data FROM {table} ORDER BY id"),
+        |raw| raw.contains(&quoted),
     )
-    .map_err(db_error)?
-    .into_iter()
-    .collect()
 }
 
 pub(crate) fn require_page(db: &mut impl Queryable, id: &PageId) -> Result<Page> {

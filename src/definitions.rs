@@ -15,7 +15,7 @@ use crate::{
     ApiError, AppState, Component, ComponentType, ComponentTypeId, Field, FieldKind, FieldValue,
     Fields, Item, ItemType, ItemTypeId, Json, Page, Region, Renderer, Result, Template, TemplateId,
     auth,
-    db::{Locked, db_error, json, load_all, require_component_type, require_template},
+    db::{Locked, db_error, json, load_all, load_naming, require_component_type, require_template},
     items, media, richtext, uses,
     workflow::Access,
 };
@@ -113,6 +113,15 @@ impl SchemaChange<'_> {
         }
     }
 
+    /// The fields of the stored definition this change would replace.
+    fn stored_fields(self, db: &mut impl Queryable) -> Result<Vec<Field>> {
+        Ok(match self {
+            Self::Template(item) => require_template(db, &item.id)?.fields,
+            Self::ComponentType(item) => require_component_type(db, &item.id)?.fields,
+            Self::ItemType(item) => items::require_type(db, &item.id)?.fields,
+        })
+    }
+
     /// The `revision` of the stored definition this change would replace.
     fn stored_revision(self, db: &mut impl Queryable) -> Result<String> {
         match self {
@@ -178,6 +187,11 @@ where
         .run_as(editor, move |db, access| {
             let change = SchemaChange::from(&item);
             check_save(db, &access, change, &base)?;
+            // No draft uses a new definition yet.
+            let replaced = match base {
+                Base::New => None,
+                Base::Any | Base::Revision(_) => Some(change.stored_fields(db)?),
+            };
             let table = change.kind().table();
             let statement = match base {
                 Base::New => format!("INSERT INTO {table}(data,id) VALUES(?,?)"),
@@ -185,7 +199,9 @@ where
             };
             db.exec_drop(statement, (change.json()?, change.id()))
                 .map_err(db_error)?;
-            uses::reindex_drafts(db)?;
+            if let Some(old) = replaced {
+                uses::fields_changed(db, &old, change.fields())?;
+            }
             Ok(item)
         })
         .await
@@ -285,7 +301,6 @@ pub(crate) async fn delete_template(
 
 /// Delete an unused template or component type. Published snapshots keep their own copies.
 pub(crate) fn delete_definition(db: &mut Locked<'_>, kind: DefinitionKind, id: &str) -> Result<()> {
-    let pages: Vec<Page> = load_all(db, "pages")?;
     let mut users = Vec::new();
     match kind {
         DefinitionKind::ItemType => {
@@ -310,14 +325,14 @@ pub(crate) fn delete_definition(db: &mut Locked<'_>, kind: DefinitionKind, id: &
                     users.push(format!("item type {}", item.name));
                 }
             }
-            for item in load_all::<Item>(db, "items")? {
+            for item in load_naming::<Item>(db, "items", id)? {
                 if item.type_id == id {
                     users.push(format!("item {}", item.name));
                 }
             }
         }
         DefinitionKind::Template => users.extend(
-            pages
+            load_naming::<Page>(db, "pages", id)?
                 .iter()
                 .filter(|p| p.template_id == id)
                 .map(|p| format!("page {}", p.slug)),
@@ -342,7 +357,7 @@ pub(crate) fn delete_definition(db: &mut Locked<'_>, kind: DefinitionKind, id: &
                     .map(|c| format!("component type {}", c.name)),
             );
             users.extend(
-                pages
+                load_naming::<Page>(db, "pages", id)?
                     .iter()
                     .filter(|p| p.components.iter().any(|b| b.type_id == id))
                     .map(|p| format!("page {}", p.slug)),
@@ -523,7 +538,7 @@ pub(crate) fn validate_schema_change(
     change: SchemaChange<'_>,
 ) -> Result<()> {
     if let SchemaChange::ItemType(kind) = change {
-        let mut items: Vec<Item> = load_all(db, "items")?;
+        let mut items: Vec<Item> = load_naming(db, "items", kind.id.as_str())?;
         items.retain(|item| item.type_id == kind.id);
         let types = HashMap::from([(kind.id.clone(), kind.clone())]);
         let definitions = Definitions::load_for_items(db, &items, &types)?;
@@ -534,13 +549,13 @@ pub(crate) fn validate_schema_change(
         }
         return Ok(());
     }
-    let mut pages: Vec<Page> = load_all(db, "pages")?;
+    let mut pages: Vec<Page> = load_naming(db, "pages", change.id())?;
     pages.retain(|page| match change {
         SchemaChange::ItemType(_) => false,
         SchemaChange::Template(t) => t.id == page.template_id,
         SchemaChange::ComponentType(c) => page.components.iter().any(|b| b.type_id == c.id),
     });
-    let mut definitions = Definitions::load(db, &pages)?;
+    let mut definitions = Definitions::load_types(db, &pages)?;
     match change {
         SchemaChange::Template(t) => {
             definitions.templates.insert(t.id.clone(), t.clone());
@@ -576,6 +591,13 @@ pub(crate) struct Definitions {
 
 impl Definitions {
     pub(crate) fn load(db: &mut impl Queryable, pages: &[Page]) -> Result<Self> {
+        let mut definitions = Self::load_types(db, pages)?;
+        definitions.load_media(db, pages)?;
+        Ok(definitions)
+    }
+
+    /// As `load`, but without media, which depends on what the definitions say.
+    fn load_types(db: &mut impl Queryable, pages: &[Page]) -> Result<Self> {
         let mut templates = HashMap::new();
         let mut component_types = HashMap::new();
         for page in pages {
@@ -600,7 +622,7 @@ impl Definitions {
             .into_iter()
             .collect();
         ids.extend(pages.iter().map(|page| page.id.to_string()));
-        let mut definitions = Self {
+        Ok(Self {
             templates,
             component_types,
             media: HashMap::new(),
@@ -610,9 +632,7 @@ impl Definitions {
                 .map_err(db_error)?
                 .into_iter()
                 .collect(),
-        };
-        definitions.load_media(db, pages)?;
-        Ok(definitions)
+        })
     }
 
     /// What validating `items` needs, given their types. The items count as

@@ -26,7 +26,7 @@ use uuid::Uuid;
 use crate::{
     ApiError, AppState, ComponentType, ComponentTypeId, Content, FieldKind, Item, ItemType,
     ItemTypeId, Json, Page, Result, SitePath, Template, TemplateId, auth,
-    db::{db_error, json, load_all, parse},
+    db::{db_error, json, load_all, load_matching, parse},
     item_admin::ItemReview,
     items::ItemContent,
     richtext, schedule, workflow,
@@ -262,6 +262,8 @@ pub(crate) fn in_value(field: &crate::Field, value: &str) -> Vec<MediaId> {
     match field.kind {
         FieldKind::Media | FieldKind::File => MediaId::parse(value.trim()).into_iter().collect(),
         FieldKind::Url => linked(value.trim()).into_iter().collect(),
+        // Any other spelling of the address has a backslash.
+        FieldKind::Richtext if !value.contains("/media/") && !value.contains('\\') => Vec::new(),
         FieldKind::Richtext => richtext::links(value)
             .iter()
             .filter_map(|href| linked(href))
@@ -453,25 +455,16 @@ pub(super) async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The rows of `table` that may reference `id`. Most rows do not contain it, and
-/// parsing them is what costs time. The text of a rich-text link may spell any
-/// character as an escape, so a row with such escapes counts as well.
+/// The rows of `table` that may reference `id`. The text of a rich-text link may
+/// spell any character as an escape, so a row with such escapes counts as well.
 fn mentioning<T: DeserializeOwned>(
     db: &mut impl Queryable,
     table: &str,
     id: &MediaId,
 ) -> Result<Vec<T>> {
-    let mut found = Vec::new();
-    let rows = db
-        .query_iter(format!("SELECT data FROM {table}"))
-        .map_err(db_error)?;
-    for row in rows {
-        let raw: String = mysql::from_row(row.map_err(db_error)?);
-        if raw.contains(id.as_str()) || raw.contains("\\u00") {
-            found.push(parse(&raw)?);
-        }
-    }
-    Ok(found)
+    load_matching(db, &format!("SELECT data FROM {table}"), |raw| {
+        raw.contains(id.as_str()) || raw.contains("\\u00")
+    })
 }
 
 /// Paths of pages whose draft, published snapshot, scheduled snapshot or review uses `id`.

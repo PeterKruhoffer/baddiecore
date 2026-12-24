@@ -8347,6 +8347,61 @@ async fn one_response_never_mixes_two_moments_of_live_content() {
 /// Everything a model reads about the tools, checked in so that a change to it
 /// shows in review. UPDATE_SNAPSHOT=1 rewrites the file.
 #[tokio::test]
+async fn an_item_counts_as_used_while_the_field_that_names_it_is_an_item_field() {
+    let app = headless_setup().await;
+    let kind = create_id(
+        &app,
+        "/api/admin/item-types",
+        json!({"name":"Teacher", "description":"", "fields":[]}),
+    )
+    .await;
+    let field = |name: &str, extra: Value| {
+        let mut field = json!({"name":name, "label":name, "kind":"text", "required":false});
+        for (key, value) in extra.as_object().unwrap() {
+            field[key] = value.clone();
+        }
+        field
+    };
+    let mut template = json!({"name":"Course", "description":"", "regions":[],
+        "fields":[field("rows", json!({"kind":"group", "fields":[field("who", json!({}))]}))]});
+    let id = create_id(&app, "/api/admin/templates", template.clone()).await;
+    template["id"] = json!(id);
+    let item = create_id(
+        &app,
+        "/api/admin/items",
+        json!({"type_id":kind, "name":"Mette", "fields":{}}),
+    )
+    .await;
+    create_id(
+        &app,
+        "/api/admin/pages",
+        json!({"title":"Law", "slug":"/law", "template_id":id, "fields":{"rows":[{"who":item}]}}),
+    )
+    .await;
+    let mut change = async |who: Value| {
+        template["fields"][0]["fields"][0] = who;
+        let uri = format!("/api/admin/templates/{id}");
+        assert_eq!(
+            send(&app, "PUT", &uri, Some(&template)).await,
+            StatusCode::OK
+        );
+    };
+    let uri = format!("/api/admin/items/{item}");
+
+    change(field(
+        "who",
+        json!({"kind":"item", "item_types":[kind.clone()]}),
+    ))
+    .await;
+    assert_eq!(send(&app, "DELETE", &uri, None).await, StatusCode::CONFLICT);
+    change(field("who", json!({}))).await;
+    assert_eq!(
+        send(&app, "DELETE", &uri, None).await,
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[tokio::test]
 async fn mcp_tool_definitions_match_the_snapshot() {
     let app = mcp_setup().await;
     let token = agent_token(&app, &app.cookie, true).await;
