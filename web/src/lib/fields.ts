@@ -7,6 +7,7 @@ import type {
   Item,
   ItemType,
   Page,
+  PageSummary,
   PageLink,
   RichTextFeature,
   RichTextIcon,
@@ -146,7 +147,7 @@ export const itemStatus = (item: Pick<Item, "revision" | "published_revision">) 
       : ({ key: "draft", label: "Live, newer draft" } as const);
 
 /** Draft pages as links, for previews in the editor where nothing is published yet. */
-export const draftLinks = (pages: Page[]): PageLink[] =>
+export const draftLinks = (pages: PageSummary[]): PageLink[] =>
   pages.map(({ id, slug, title }) => ({ id, slug, title }));
 
 /** Formats a `YYYY-MM-DD` date for readers, without shifting it across time zones. */

@@ -1,4 +1,5 @@
 import { createSignal, For, Show, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import { createRequest } from "../lib/resource";
 import { api, ApiError } from "../lib/api";
@@ -10,6 +11,7 @@ import type {
   ItemType,
   Media,
   Page,
+  PageSummary,
   Schedule,
   Expiry,
   Template,
@@ -42,6 +44,7 @@ import {
   type PageTreeNode,
 } from "./pageTree";
 const styles = stylex.create({
+  opening: { padding: 24 },
   shell: {
     display: { default: "grid", "@media (max-width: 720px)": "block" },
     height: "100vh",
@@ -199,8 +202,42 @@ const deleteDefinition: Record<DefinitionKind, (id: string) => Promise<void>> = 
   "component-types": api.deleteComponentType,
   "item-types": api.deleteItemType,
 };
+/** Reads a page when it opens. `children` get it, and a way to replace it after a save. */
+function OpenedPage(p: {
+  id: string;
+  children: (page: () => Page, set: (page: Page) => void) => JSX.Element;
+}) {
+  const request = createRequest(() => api.page(untrack(() => p.id)));
+  return (
+    <Show
+      when={request.value()}
+      fallback={
+        <Show
+          when={request.error()}
+          fallback={
+            <p {...stylex.attrs(common.muted, styles.opening)} role="status">
+              Opening page…
+            </p>
+          }
+        >
+          <div {...stylex.attrs(styles.opening)}>
+            <ErrorAlert
+              message={`Could not open this page: ${(request.error() as Error).message}`}
+              screen="Open page"
+            />
+            <button {...stylex.attrs(common.button)} onClick={() => void request.refetch()}>
+              Retry
+            </button>
+          </div>
+        </Show>
+      }
+    >
+      {(page) => p.children(page, (saved) => request.update(() => saved))}
+    </Show>
+  );
+}
 export function AdminApp() {
-  const request = createRequest(() => api.bootstrap());
+  const request = createRequest(() => api.overview());
   const authConfig = createRequest(api.authConfig);
   const passwords = () => authConfig.value()?.method === "password";
   const data = () => (request.error() ? undefined : request.value());
@@ -590,103 +627,115 @@ export function AdminApp() {
                           {(id) => (
                             <For each={[`${id()}:${navigation()}`]}>
                               {() => (
-                                <PageEditor
-                                  page={page()!}
-                                  previouslyPublished={d().previously_published.includes(id())}
-                                  initialComponentId={componentId()}
-                                  pages={d().pages}
-                                  templates={d().templates}
-                                  componentTypes={d().component_types}
-                                  media={d().media}
-                                  shared={shared}
-                                  onMediaUploaded={refresh}
-                                  isAdmin={d().access.role === "admin"}
-                                  paths={d().access.role === "editor" ? d().access.paths : ["/"]}
-                                  review={d().reviews.find((r) => r.id === pageId())}
-                                  schedule={d().schedules.find((s) => s.page_id === pageId())}
-                                  canCancelSchedule={d().access.role !== "editor"}
-                                  expiry={d().expiries.find((e) => e.page_id === pageId())}
-                                  onChangeExpiry={async (value, unpublishAt) => {
-                                    await (unpublishAt === undefined
-                                      ? api.removeExpiry(value.id)
-                                      : api.setExpiry(value.id, unpublishAt));
-                                    await refresh();
-                                  }}
-                                  onSchedule={async (value, publishAt, unpublishAt) => {
-                                    await api.schedule(value, publishAt, unpublishAt);
-                                    await refresh();
-                                    return value;
-                                  }}
-                                  onCancelSchedule={async (value) => {
-                                    await api.cancelSchedule(value.id);
-                                    await refresh();
-                                  }}
-                                  onSubmit={async (value, publishAt, unpublishAt) => {
-                                    await api.submit(value, publishAt, unpublishAt);
-                                    await refresh();
-                                    return value;
-                                  }}
-                                  onPreview={(value, edit) => api.preview(value.id, edit)}
-                                  appPreview={d().app_preview}
-                                  onDirty={setDirty}
-                                  onSave={async (value) => {
-                                    const result = await api.savePage(value);
-                                    await refresh();
-                                    return result;
-                                  }}
-                                  onAutosave={async (value) => {
-                                    const saved = await api.savePage(value);
-                                    // Moving a page also moves the pages under it.
-                                    if (saved.slug !== page()?.slug) {
-                                      await refresh();
-                                      return saved;
-                                    }
-                                    request.update((current) => ({
-                                      ...current,
-                                      pages: current.pages.map((p) =>
-                                        p.id === saved.id ? saved : p,
-                                      ),
-                                      recent_edits: [
-                                        [saved.id, Math.floor(Date.now() / 1000)],
-                                        ...current.recent_edits
-                                          .filter(([id]) => id !== saved.id)
-                                          .slice(0, 4),
-                                      ],
-                                    }));
-                                    return saved;
-                                  }}
-                                  onSaveItem={async (value) => {
-                                    const saved = await api.saveItem(value);
-                                    request.update((current) => ({
-                                      ...current,
-                                      items: current.items.map((i) =>
-                                        i.id === saved.id ? saved : i,
-                                      ),
-                                    }));
-                                    return saved;
-                                  }}
-                                  onPublish={async (value, unpublishAt) => {
-                                    const result = await api.publish(value, unpublishAt);
-                                    await refresh();
-                                    return result;
-                                  }}
-                                  onUnpublish={async (value) => {
-                                    const result = await api.unpublish(value.id);
-                                    await refresh();
-                                    return result;
-                                  }}
-                                  onUnpublishComponent={async (value, componentId) => {
-                                    const result = await api.unpublishComponent(value, componentId);
-                                    await refresh();
-                                    return result;
-                                  }}
-                                  onDelete={async (value) => {
-                                    await api.deletePage(value.id);
-                                    setPageId();
-                                    setDirty(false);
-                                    await refresh();
-                                  }}
-                                />
+                                <OpenedPage id={id()}>
+                                  {(opened, setOpened) => (
+                                    <PageEditor
+                                      page={opened()}
+                                      previouslyPublished={d().previously_published.includes(id())}
+                                      initialComponentId={componentId()}
+                                      pages={d().pages}
+                                      templates={d().templates}
+                                      componentTypes={d().component_types}
+                                      media={d().media}
+                                      shared={shared}
+                                      onMediaUploaded={refresh}
+                                      isAdmin={d().access.role === "admin"}
+                                      paths={
+                                        d().access.role === "editor" ? d().access.paths : ["/"]
+                                      }
+                                      review={d().reviews.find((r) => r.id === pageId())}
+                                      schedule={d().schedules.find((s) => s.page_id === pageId())}
+                                      canCancelSchedule={d().access.role !== "editor"}
+                                      expiry={d().expiries.find((e) => e.page_id === pageId())}
+                                      onChangeExpiry={async (value, unpublishAt) => {
+                                        await (unpublishAt === undefined
+                                          ? api.removeExpiry(value.id)
+                                          : api.setExpiry(value.id, unpublishAt));
+                                        await refresh();
+                                      }}
+                                      onSchedule={async (value, publishAt, unpublishAt) => {
+                                        await api.schedule(value, publishAt, unpublishAt);
+                                        await refresh();
+                                        return value;
+                                      }}
+                                      onCancelSchedule={async (value) => {
+                                        await api.cancelSchedule(value.id);
+                                        await refresh();
+                                      }}
+                                      onSubmit={async (value, publishAt, unpublishAt) => {
+                                        await api.submit(value, publishAt, unpublishAt);
+                                        await refresh();
+                                        return value;
+                                      }}
+                                      onPreview={(value, edit) => api.preview(value.id, edit)}
+                                      appPreview={d().app_preview}
+                                      onDirty={setDirty}
+                                      onSave={async (value) => {
+                                        const result = await api.savePage(value);
+                                        setOpened(result);
+                                        await refresh();
+                                        return result;
+                                      }}
+                                      onAutosave={async (value) => {
+                                        const saved = await api.savePage(value);
+                                        // Moving a page also moves the pages under it.
+                                        const moved = saved.slug !== page()?.slug;
+                                        setOpened(saved);
+                                        if (moved) {
+                                          await refresh();
+                                          return saved;
+                                        }
+                                        request.update((current) => ({
+                                          ...current,
+                                          pages: current.pages.map((p) =>
+                                            p.id === saved.id ? saved : p,
+                                          ),
+                                          recent_edits: [
+                                            [saved.id, Math.floor(Date.now() / 1000)],
+                                            ...current.recent_edits
+                                              .filter(([id]) => id !== saved.id)
+                                              .slice(0, 4),
+                                          ],
+                                        }));
+                                        return saved;
+                                      }}
+                                      onSaveItem={async (value) => {
+                                        const saved = await api.saveItem(value);
+                                        request.update((current) => ({
+                                          ...current,
+                                          items: current.items.map((i) =>
+                                            i.id === saved.id ? saved : i,
+                                          ),
+                                        }));
+                                        return saved;
+                                      }}
+                                      onPublish={async (value, unpublishAt) => {
+                                        const result = await api.publish(value, unpublishAt);
+                                        await refresh();
+                                        return result;
+                                      }}
+                                      onUnpublish={async (value) => {
+                                        const result = await api.unpublish(value.id);
+                                        await refresh();
+                                        return result;
+                                      }}
+                                      onUnpublishComponent={async (value, componentId) => {
+                                        const result = await api.unpublishComponent(
+                                          value,
+                                          componentId,
+                                        );
+                                        await refresh();
+                                        return result;
+                                      }}
+                                      onDelete={async (value) => {
+                                        await api.deletePage(value.id);
+                                        setPageId();
+                                        setDirty(false);
+                                        await refresh();
+                                      }}
+                                    />
+                                  )}
+                                </OpenedPage>
                               )}
                             </For>
                           )}
@@ -707,7 +756,7 @@ function PageHome(p: {
   previouslyPublished: string[];
   queue?: Bootstrap;
   onWebhooks: () => void;
-  pages: Page[];
+  pages: PageSummary[];
   schedules: Schedule[];
   expiries: Expiry[];
   templates: Template[];

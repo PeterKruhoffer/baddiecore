@@ -4,6 +4,7 @@ import type {
   Bootstrap,
   ComponentType,
   Content,
+  FoundComponents,
   HistoryEntry,
   HistoryEvent,
   Item,
@@ -116,7 +117,10 @@ export const api = {
       body: JSON.stringify({ password }),
     }),
   logout: () => request<{ redirect_url: string } | undefined>("/api/logout", { method: "POST" }),
-  bootstrap: () => request<Bootstrap>("/api/admin/bootstrap"),
+  overview: () => request<Bootstrap>("/api/admin/overview"),
+  page: (id: string) => request<Page>(`/api/admin/pages/${encodeURIComponent(id)}`),
+  searchComponents: (query: string) =>
+    request<FoundComponents>(`/api/admin/search?query=${encodeURIComponent(query)}`),
   organization: () => request<Organization>("/api/admin/organization"),
   saveOrganization: (value: Organization) =>
     request<Organization>("/api/admin/organization", {

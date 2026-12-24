@@ -21,12 +21,14 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    ApiError, AppState, Bootstrap, ComponentType, ComponentTypeId, FieldKind, FieldValue, Item,
-    ItemType, ItemTypeId, Json, Page, PageId, Result, SitePath, Template, TemplateId,
+    ApiError, AppState, Bootstrap, ComponentType, ComponentTypeId, FieldValue, Item, ItemType,
+    ItemTypeId, Json, Omitted, Page, PageId, Result, SitePath, Template, TemplateId,
     agents::{self, Caller},
     db::{db_error, require_page},
-    definitions::{self, Base, visit_values},
-    headless, history, item_admin, items, pages, path_id, workflow,
+    definitions::{self, Base},
+    headless, history, item_admin, items, pages, path_id,
+    search::{snippet, terms_of, text_of},
+    workflow,
 };
 
 const MODERN: &str = "2026-07-28";
@@ -1008,7 +1010,7 @@ struct ItemsQuery {
     query: String,
 }
 
-fn list_items(data: Bootstrap, input: ItemsQuery) -> Result<Value> {
+fn list_items(data: Bootstrap<Omitted>, input: ItemsQuery) -> Result<Value> {
     let query = input.query.trim().to_lowercase();
     let mut found: Vec<&Item> = data
         .items
@@ -1041,7 +1043,7 @@ fn list_items(data: Bootstrap, input: ItemsQuery) -> Result<Value> {
     Ok(json!({"total": total, "items": items}))
 }
 
-fn get_site(data: Bootstrap) -> Result<Value> {
+fn get_site(data: Bootstrap<Omitted>) -> Result<Value> {
     let pages: Vec<Value> = data
         .pages
         .iter()
@@ -1088,14 +1090,7 @@ struct SearchQuery {
 }
 
 fn search(data: &Bootstrap, input: &SearchQuery) -> Result<Value> {
-    let terms: Vec<String> = input
-        .query
-        .split_whitespace()
-        .map(str::to_lowercase)
-        .collect();
-    if terms.is_empty() {
-        return Err(ApiError::bad("query needs at least one word"));
-    }
+    let terms = terms_of(&input.query)?;
     let matches = |text: &str| {
         let text = text.to_lowercase();
         terms.iter().all(|term| text.contains(term))
@@ -1141,76 +1136,13 @@ fn search(data: &Bootstrap, input: &SearchQuery) -> Result<Value> {
     Ok(json!({"total": total, "results": found}))
 }
 
-/// The words a reader would see in these values: no media, file, page, item or date values.
-fn text_of(fields: &[crate::Field], values: &crate::Fields) -> String {
-    let mut text = String::new();
-    visit_values(fields, values, &mut |field, value| {
-        let Some(value) = value.as_str() else { return };
-        match field.kind {
-            FieldKind::Media
-            | FieldKind::File
-            | FieldKind::Page
-            | FieldKind::Item
-            | FieldKind::Date => return,
-            FieldKind::Richtext => match serde_json::from_str::<Value>(value) {
-                Ok(document @ Value::Object(_)) => richtext_text(&document, &mut text),
-                _ => text.push_str(value),
-            },
-            FieldKind::Select => {
-                let option = field.options.iter().find(|option| option.value == value);
-                text.push_str(option.map_or(value, |option| &option.label));
-            }
-            _ => text.push_str(value),
-        }
-        text.push(' ');
-    });
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn richtext_text(node: &Value, text: &mut String) {
-    if let Some(value) = node["text"].as_str() {
-        text.push_str(value);
-    }
-    for child in node["content"].as_array().into_iter().flatten() {
-        richtext_text(child, text);
-    }
-    // Text runs of one paragraph join; other nodes are separate words.
-    if node["type"] != "text" {
-        text.push(' ');
-    }
-}
-
-/// About 140 characters around the first match.
-fn snippet(text: &str, terms: &[String]) -> String {
-    let characters: Vec<char> = text.chars().collect();
-    let lower: Vec<String> = characters
-        .iter()
-        .map(|c| c.to_lowercase().to_string())
-        .collect();
-    let at = (0..lower.len())
-        .find(|&start| {
-            let rest = lower[start..].iter().take(60).map(String::as_str);
-            let rest: String = rest.collect();
-            terms.iter().any(|term| rest.starts_with(term.as_str()))
-        })
-        .unwrap_or(0);
-    let start = at.saturating_sub(35);
-    let end = (start + 140).min(characters.len());
-    let middle: String = characters[start..end].iter().collect();
-    format!(
-        "{}{middle}{}",
-        if start > 0 { "…" } else { "" },
-        if end < characters.len() { "…" } else { "" }
-    )
-}
-
 #[derive(Deserialize)]
 struct SchemaQuery {
     #[serde(default)]
     template_id: Option<TemplateId>,
 }
 
-fn get_schema(mut data: Bootstrap, query: SchemaQuery) -> Result<Value> {
+fn get_schema(mut data: Bootstrap<Omitted>, query: SchemaQuery) -> Result<Value> {
     if let Some(id) = query.template_id {
         data.templates.retain(|template| template.id == id);
         let template = data.templates.first().ok_or_else(ApiError::not_found)?;
@@ -1283,7 +1215,7 @@ enum MediaKind {
     File,
 }
 
-fn list_media(data: Bootstrap, input: MediaQuery) -> Result<Value> {
+fn list_media(data: Bootstrap<Omitted>, input: MediaQuery) -> Result<Value> {
     let query = input.query.unwrap_or_default().trim().to_lowercase();
     let mut found: Vec<Value> = data
         .media
@@ -1413,13 +1345,5 @@ mod tests {
         ] {
             assert_eq!(unix_time(bad), None, "{bad}");
         }
-    }
-
-    #[test]
-    fn snippets_cut_on_characters() {
-        let text = format!("{}Ærø færge {}", "å".repeat(100), "ø".repeat(200));
-        let cut = snippet(&text, &["færge".into()]);
-        assert!(cut.starts_with('…') && cut.ends_with('…'));
-        assert!(cut.contains("færge"), "{cut}");
     }
 }

@@ -1,15 +1,6 @@
 import { type Page as BrowserPage } from "@playwright/test";
-import { bootstrap, expect, test } from "./admin-fixture";
-import type {
-  Component,
-  Bootstrap,
-  ComponentType,
-  Item,
-  Media,
-  Page,
-  Schedule,
-  Template,
-} from "../src/types";
+import { bootstrap, expect, test, type Workspace } from "./admin-fixture";
+import type { Component, ComponentType, Item, Media, Page, Schedule, Template } from "../src/types";
 
 const organization = {
   revision: 1,
@@ -17,7 +8,7 @@ const organization = {
   groups: [],
 };
 
-async function openWorkspace(page: BrowserPage, data: Bootstrap = bootstrap()) {
+async function openWorkspace(page: BrowserPage, data: Workspace = bootstrap()) {
   const writes: { url: string; body: Record<string, any> }[] = [];
   const failures = { save: false, publish: false, review: false };
   await page.route("**/api/**", async (route) => {
@@ -25,7 +16,10 @@ async function openWorkspace(page: BrowserPage, data: Bootstrap = bootstrap()) {
     const url = new URL(req.url()).pathname;
     const body = req.method() === "GET" ? undefined : req.postDataJSON();
     if (body) writes.push({ url, body });
-    if (url === "/api/admin/bootstrap") return route.fulfill({ json: data });
+    if (url === "/api/admin/overview")
+      return route.fulfill({
+        json: { ...data, pages: data.pages.map((p) => ({ ...p, components: null })) },
+      });
     if (url === "/api/auth/config") return route.fulfill({ json: { method: "password" } });
     if (url === "/api/account/password")
       return body.current_password === "old-password"
@@ -37,6 +31,8 @@ async function openWorkspace(page: BrowserPage, data: Bootstrap = bootstrap()) {
         json: req.method() === "PUT" ? { ...body, revision: body.revision + 1 } : organization,
       });
     if (/^\/api\/admin\/members\/[^/]+\/password$/.test(url)) return route.fulfill({ status: 204 });
+    if (/^\/api\/admin\/pages\/[^/]+$/.test(url) && req.method() === "GET")
+      return route.fulfill({ json: data.pages.find((p) => p.id === url.split("/").at(-1)) });
     if (/^\/api\/admin\/pages\/[^/]+$/.test(url) && req.method() === "PUT") {
       if (failures.save)
         return route.fulfill({
@@ -652,11 +648,56 @@ test("templates preview each region's own allowlist and limits, then remain open
   ]);
 });
 
+test("search finds text inside pages, and opens the page on that component", async ({ page }) => {
+  await openWorkspace(page);
+  await page.route("**/api/admin/search?*", (route) => {
+    const query = new URL(route.request().url()).searchParams.get("query");
+    return route.fulfill({
+      json: {
+        total: query === "small" ? 1 : 0,
+        components:
+          query === "small"
+            ? [
+                {
+                  page_id: "team",
+                  component_id: "team-copy",
+                  component_type: "Text",
+                  snippet: "Meet the team Small team, clear ideas.",
+                },
+              ]
+            : [],
+      },
+    });
+  });
+  const search = page.getByRole("searchbox", { name: "Search pages and content" });
+  const results = page.getByRole("region", { name: "Search results" });
+  await search.fill("nothing here");
+  await expect(results.getByRole("status")).toHaveText(/^No results/);
+  await search.fill("small");
+  await expect(results.getByRole("status")).toHaveText("1 result");
+  await results.getByRole("button", { name: /Text · Team/ }).click();
+  await expect(page.getByText("Meet the team").first()).toBeVisible();
+});
+
+test("a page that cannot be opened can be tried again", async ({ page }) => {
+  await openWorkspace(page);
+  let fail = true;
+  await page.route("**/api/admin/pages/team", (route) =>
+    fail ? route.fulfill({ status: 503, json: { error: "database is busy" } }) : route.fallback(),
+  );
+  await page.getByRole("button", { name: /^All pages/ }).click();
+  await page.getByRole("button", { name: /^Team/ }).first().click();
+  await expect(page.getByRole("alert")).toHaveText("Could not open this page: database is busy");
+  fail = false;
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByLabel("Page title")).toHaveValue("Team");
+});
+
 test("admins export page branches and install packages as drafts", async ({ page }) => {
   const state = await openWorkspace(page);
   const uploads: string[] = [];
   let bootstraps = 0;
-  await page.route("**/api/admin/bootstrap", (route) => {
+  await page.route("**/api/admin/overview", (route) => {
     bootstraps++;
     return route.fulfill({ json: state.data });
   });
@@ -1838,7 +1879,7 @@ test("editors change the app's own page by working on it, and each change saves 
 });
 
 /** An accordion with two closed, empty sections after the hero, and nothing in the aside. */
-function withAccordion(data: Bootstrap = bootstrap()): Bootstrap {
+function withAccordion(data: Workspace = bootstrap()): Workspace {
   const title = { name: "title", label: "Title", kind: "text" as const, required: true };
   const type = { description: "", renderer: "external" as const, fields: [title] };
   const region = (name: string, ...allowed_component_types: string[]) => [
@@ -2040,7 +2081,7 @@ test("the form shows components inside their parents, and a definition can gain 
 });
 
 /** One teacher that is live with a newer draft, one that never was, and a field for them on pages. */
-function withTeachers(data: Bootstrap = bootstrap()): Bootstrap {
+function withTeachers(data: Workspace = bootstrap()): Workspace {
   data.item_types = [
     {
       id: "teacher",
@@ -2066,7 +2107,7 @@ function withTeachers(data: Bootstrap = bootstrap()): Bootstrap {
   return data;
 }
 /** Answers item requests like the server and records what was sent. */
-async function serveItems(page: BrowserPage, data: Bootstrap) {
+async function serveItems(page: BrowserPage, data: Workspace) {
   const sent: { path: string; method: string; body?: Record<string, any> }[] = [];
   await page.route("**/api/admin/items**", async (route) => {
     const request = route.request();

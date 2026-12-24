@@ -3,7 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import { api } from "../lib/api";
 import { emptyFields, itemIds, itemStatus } from "../lib/fields";
 import { common } from "../common.stylex";
-import type { Field, Fields, FieldValue, Item, ItemType, Media, Page } from "../types";
+import type { Field, Fields, FieldValue, Item, ItemType, Media, PageSummary } from "../types";
 import { ErrorAlert } from "./ErrorAlert";
 import { FieldInput } from "./FieldInput";
 
@@ -53,7 +53,7 @@ export function ItemField(p: {
   field: Field;
   value: FieldValue | undefined;
   shared: SharedContent;
-  pages: Page[];
+  pages: PageSummary[];
   media: Media[];
   onMediaUploaded: () => Promise<void>;
   onChange: (value: FieldValue) => void;
@@ -284,7 +284,7 @@ function ItemPicker(p: {
 export function NewItemDialog(p: {
   types: ItemType[];
   shared: SharedContent;
-  pages: Page[];
+  pages: PageSummary[];
   media: Media[];
   onMediaUploaded: () => Promise<void>;
   onCreated: (item: Item) => void;

@@ -2158,6 +2158,55 @@ async fn opening_an_older_database_indexes_existing_draft_aliases() {
 }
 
 #[tokio::test]
+async fn the_admin_reads_and_searches_page_content_only_within_grants() {
+    let app = setup().await;
+    members(&app).await;
+    let scoped = member_app(&app);
+    let read_as = |who: &'static str, path: String| {
+        let scoped = scoped.clone();
+        async move { call(&scoped, "GET", &path, Some(who), None::<&Value>).await }
+    };
+    let mut ids = Vec::new();
+    for slug in ["/news/hours", "/private"] {
+        let mut page = create_test_page(&app, slug).await;
+        page.components = serde_json::from_value(json!([{"id":"a", "type_id":"text",
+            "region":"main", "fields":{"title":"Opening hours", "body":"Open until five"}}]))
+        .unwrap();
+        let url = format!("/api/admin/pages/{}", page.id);
+        let saved: Page = read(call(&scoped, "PUT", &url, Some("admin"), Some(&page)).await).await;
+        assert_eq!(
+            read::<Page>(read_as("admin", url).await).await,
+            saved,
+            "{slug}"
+        );
+        ids.push(page.id.to_string());
+    }
+    let private = read_as("editor", format!("/api/admin/pages/{}", ids[1])).await;
+    assert_eq!(private.status(), StatusCode::FORBIDDEN);
+    let missing = read_as("admin", "/api/admin/pages/missing".into()).await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+    let overview: Value = read(read_as("editor", "/api/admin/overview".into()).await).await;
+    let pages = overview["pages"].as_array().unwrap();
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0]["slug"], "/news/hours");
+    assert_eq!(pages[0]["components"], Value::Null);
+
+    let search = |who: &'static str, query: &str| {
+        let found = read_as(who, format!("/api/admin/search?query={query}"));
+        async move { read::<Value>(found.await).await }
+    };
+    assert_eq!(search("admin", "UNTIL").await["total"], 2);
+    // One word may come from the page's path, but its words alone do not find its components.
+    let found = search("editor", "until%20news").await;
+    assert_eq!(found["total"], 1);
+    assert_eq!(found["components"][0]["page_id"], ids[0]);
+    assert_eq!(found["components"][0]["component_id"], "a");
+    assert_eq!(search("editor", "news").await["total"], 0);
+    assert_eq!(search("editor", "private%20until").await["total"], 0);
+}
+
+#[tokio::test]
 async fn editors_need_alias_path_grants_and_review_approval_publishes_aliases() {
     let app = setup().await;
     members(&app).await;

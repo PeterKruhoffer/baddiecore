@@ -3,7 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import { common } from "../common.stylex";
 import { Components } from "../components/Renderer";
 import { draftLinks } from "../lib/fields";
-import type { ComponentType, Item, Media, Page, Template } from "../types";
+import type { ComponentType, Item, Media, Page, PageSummary, Template } from "../types";
 
 const styles = stylex.create({
   hidden: { display: "none" },
@@ -38,7 +38,7 @@ const styles = stylex.create({
 export function PagePreview(p: {
   page: Page;
   template?: Template;
-  pages: Page[];
+  pages: PageSummary[];
   componentTypes: ComponentType[];
   media: Media[];
   items: Item[];

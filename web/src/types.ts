@@ -147,6 +147,13 @@ export interface Page {
   revision: number;
   published_revision: number | null;
 }
+/** A page in the admin's overview, which leaves out what the page holds. */
+export type PageSummary = Omit<Page, "components">;
+/** Components that contain the words of a search, at most the first 100 of `total`. */
+export interface FoundComponents {
+  total: number;
+  components: { page_id: string; component_id: string; component_type: string; snippet: string }[];
+}
 export interface Seo {
   title: string;
   description: string;
@@ -154,7 +161,7 @@ export interface Seo {
 }
 export interface Bootstrap {
   previously_published: string[];
-  pages: Page[];
+  pages: PageSummary[];
   recent_edits: [pageId: string, editedAt: number][];
   templates: Template[];
   component_types: ComponentType[];

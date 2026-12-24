@@ -1,9 +1,9 @@
-import type { Page } from "../types";
+import type { PageSummary } from "../types";
 
 export type PageTreeNode = {
   path: string;
   name: string;
-  page?: Page;
+  page?: PageSummary;
   children: PageTreeNode[];
 };
 
@@ -22,7 +22,7 @@ export function joinPath(parent: string, segment: string) {
   return `${parent === "/" ? "" : parent}/${segment}`;
 }
 
-export function buildPageTree(pages: Page[]) {
+export function buildPageTree(pages: PageSummary[]) {
   const root: PageTreeNode = { path: "/", name: "/", children: [] };
   const nodes = new Map<string, PageTreeNode>([["/", root]]);
 
@@ -54,7 +54,7 @@ export function buildPageTree(pages: Page[]) {
   return root;
 }
 
-export function pageParentPaths(pages: Page[]) {
+export function pageParentPaths(pages: PageSummary[]) {
   const paths = new Set<string>(["/"]);
   for (const page of pages) {
     let path = "";

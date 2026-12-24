@@ -2,7 +2,7 @@ import { createEffect, createSignal, createUniqueId, For, Show, untrack } from "
 import { Editor, Node } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import * as stylex from "@stylexjs/stylex";
-import type { Field, Media, Page, RichTextFeature } from "../types";
+import type { Field, Media, PageSummary, RichTextFeature } from "../types";
 import {
   defaultRichTextFeatures,
   richTextDocument,
@@ -139,7 +139,7 @@ function ToolIcon(p: { name: string }) {
 
 export function RichTextEditor(p: {
   field: Field;
-  pages: Page[];
+  pages: PageSummary[];
   media: Media[];
   onMediaUploaded: () => Promise<void>;
   value: string;

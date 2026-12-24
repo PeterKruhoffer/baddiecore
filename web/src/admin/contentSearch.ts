@@ -1,4 +1,13 @@
-import type { ComponentType, Field, Fields, Item, ItemType, Page, Template } from "../types";
+import type {
+  ComponentType,
+  Field,
+  Fields,
+  FoundComponents,
+  Item,
+  ItemType,
+  PageSummary,
+  Template,
+} from "../types";
 import { richTextPlainText } from "../lib/richtext.ts";
 
 export type DefinitionKind = "templates" | "component-types" | "item-types";
@@ -30,10 +39,11 @@ function searchableText(values: Fields, fields: Field[]): string {
     .join(" ");
 }
 
-/** Searches only the accessible content supplied by the caller. No network requests. */
+/** Joins what the server found in components with matches in the data the admin already has. */
 export function searchContent(
   query: string,
-  pages: readonly Page[],
+  pages: readonly PageSummary[],
+  found: FoundComponents["components"],
   componentTypes: readonly ComponentType[],
   templates: readonly Template[],
   canManageDefinitions = true,
@@ -53,35 +63,25 @@ export function searchContent(
     const start = Number.isFinite(matchAt) ? Math.max(0, matchAt - 35) : 0;
     return `${start ? "…" : ""}${text.slice(start, start + 140)}${text.length > start + 140 ? "…" : ""}`;
   }
-  const definitions = new Map(
-    componentTypes.map((componentType) => [componentType.id, componentType]),
-  );
+  const components = new Map<string, FoundComponents["components"]>();
+  for (const component of found) {
+    const others = components.get(component.page_id);
+    if (others) others.push(component);
+    else components.set(component.page_id, [component]);
+  }
   const results: ContentSearchResult[] = [];
   for (const page of pages) {
     if (matches(`${page.title} ${page.slug}`)) {
       results.push({ kind: "page", pageId: page.id, title: page.title, detail: page.slug });
     }
-    for (const component of page.components) {
-      const definition = definitions.get(component.type_id);
-      const name = definition?.name ?? "Unknown component";
-      const text = searchableText(component.fields, definition?.fields ?? [])
-        .replace(/\s+/g, " ")
-        .trim();
-      // Page context helps qualify content queries, but title-only matches belong to the page.
-      const content = `${name} ${text}`;
-      if (
-        terms.some((term) => content.toLocaleLowerCase().includes(term)) &&
-        matches(`${page.title} ${page.slug} ${content}`)
-      ) {
-        const snippet = snippetOf(text);
-        results.push({
-          kind: "component",
-          pageId: page.id,
-          componentId: component.id,
-          title: `${name} · ${page.title}`,
-          detail: `${page.slug}${snippet ? ` · ${snippet}` : ""}`,
-        });
-      }
+    for (const component of components.get(page.id) ?? []) {
+      results.push({
+        kind: "component",
+        pageId: page.id,
+        componentId: component.component_id,
+        title: `${component.component_type} · ${page.title}`,
+        detail: `${page.slug}${component.snippet ? ` · ${component.snippet}` : ""}`,
+      });
     }
   }
   for (const item of items) {

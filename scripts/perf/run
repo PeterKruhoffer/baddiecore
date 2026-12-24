@@ -123,6 +123,8 @@ for bin in "$@"; do
   load alias_redirect 301 20000 10 /old5
   load asset_js 200 3000 10 "$asset"
   load bootstrap 200 300 8 /api/admin/bootstrap -H "$login"
+  # What the admin loads when it opens. Commits before this route existed loaded bootstrap.
+  curl -sf -o /dev/null -H "$login" "$URL/api/admin/overview" && load overview 200 300 8 /api/admin/overview -H "$login"
   # The routes above that serve published content mostly answer from memory. These addresses
   # are all different, so the server builds each response.
   load uncached_content 200 10000 10 "/api/headless/content\\?slug=/p5&n=[0-9]{12}" "${key[@]}" --rand-regex-url

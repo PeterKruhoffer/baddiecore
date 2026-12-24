@@ -10,6 +10,7 @@ import type {
   Media,
   MediaId,
   Page,
+  PageSummary,
   Review,
   PreviewLink,
   Schedule,
@@ -200,7 +201,7 @@ type Props = {
   page: Page;
   previouslyPublished: boolean;
   initialComponentId?: string;
-  pages: Page[];
+  pages: PageSummary[];
   templates: Template[];
   componentTypes: ComponentType[];
   media: Media[];

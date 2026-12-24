@@ -1,6 +1,6 @@
 import { For, lazy, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
-import type { Field, FieldValue, Fields, Media, Page } from "../types";
+import type { Field, FieldValue, Fields, Media, PageSummary } from "../types";
 import { common } from "../common.stylex";
 import { emptyFields, items, text } from "../lib/fields";
 import { MediaField } from "./MediaLibrary";
@@ -45,7 +45,7 @@ type Props = {
   issues?: FieldIssue[];
   field: Field;
   value: FieldValue | undefined;
-  pages: Page[];
+  pages: PageSummary[];
   media: Media[];
   shared: SharedContent;
   onMediaUploaded: () => Promise<void>;

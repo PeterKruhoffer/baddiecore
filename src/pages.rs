@@ -59,6 +59,19 @@ pub(crate) async fn create_page(
         })
         .await
 }
+pub(crate) async fn read_page(
+    State(state): State<AppState>,
+    Extension(editor): Extension<auth::Editor>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<Page>> {
+    state
+        .read_as(editor, move |db, access| {
+            let page = require_page(db, &path_id(&id)?)?;
+            access.page(&page.slug)?;
+            Ok(Json(page))
+        })
+        .await
+}
 pub(crate) async fn update_page(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,

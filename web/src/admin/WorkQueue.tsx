@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
-import type { Bootstrap, Page } from "../types";
+import type { Bootstrap, PageSummary } from "../types";
 import { api, mediaUrl } from "../lib/api";
 import { createRequest } from "../lib/resource";
 import { formatTime, timeZone } from "../lib/time";
@@ -7,7 +7,7 @@ import { type AnyReview, ReviewOverview, submitted } from "./ReviewOverview";
 import { Icon } from "./Icon";
 
 /** The page's social image. A shared item has none and shows its icon. */
-function Cover(p: { page?: Page }) {
+function Cover(p: { page?: PageSummary }) {
   return (
     <Show
       when={p.page?.seo.image}

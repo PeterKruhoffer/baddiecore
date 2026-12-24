@@ -1,5 +1,5 @@
 import { test as base } from "@playwright/test";
-import type { Bootstrap, Role } from "../src/types";
+import type { Bootstrap, Page, Role } from "../src/types";
 
 export { expect } from "@playwright/test";
 
@@ -30,7 +30,9 @@ export const test = base.extend<{ consoleProblems: void }>({
 });
 
 // Browser tests intercept the API. No server credentials or database are used.
-export function bootstrap(role: Role = "admin"): Bootstrap {
+/** What the mocked server holds: the admin's data with every page in full. */
+export type Workspace = Omit<Bootstrap, "pages"> & { pages: Page[] };
+export function bootstrap(role: Role = "admin"): Workspace {
   const component_types: Bootstrap["component_types"] = [
     {
       id: "hero",
@@ -75,7 +77,7 @@ export function bootstrap(role: Role = "admin"): Bootstrap {
       ],
     },
   ];
-  const pages: Bootstrap["pages"] = [
+  const pages: Page[] = [
     {
       id: "home",
       title: "Home",

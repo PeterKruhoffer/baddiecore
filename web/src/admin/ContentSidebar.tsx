@@ -1,7 +1,15 @@
-import { createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
-import type { ComponentType, Item, ItemType, Page, Template } from "../types";
+import type {
+  ComponentType,
+  FoundComponents,
+  Item,
+  ItemType,
+  PageSummary,
+  Template,
+} from "../types";
+import { api } from "../lib/api";
 import { buildPageTree, type PageTreeNode } from "./pageTree";
 import { searchContent, type ContentSearchResult, type DefinitionKind } from "./contentSearch";
 
@@ -15,7 +23,7 @@ const resultLabels: Record<ContentSearchResult["kind"], string> = {
 };
 
 export interface ContentSidebarProps {
-  pages: readonly Page[];
+  pages: readonly PageSummary[];
   componentTypes: readonly ComponentType[];
   templates: readonly Template[];
   items: readonly Item[];
@@ -95,16 +103,53 @@ export function ContentSidebar(props: ContentSidebarProps) {
   const [query, setQuery] = createSignal("");
   const [collapsedPaths, setCollapsedPaths] = createSignal(new Set<string>());
   const tree = () => buildPageTree([...props.pages]);
-  const results = () =>
+  const [found, setFound] = createSignal<FoundComponents>();
+  const [failed, setFailed] = createSignal(false);
+  const [searching, setSearching] = createSignal(false);
+  // Searches again when the workspace reloads, because a save can change the matches.
+  createEffect(
+    () => ({ query: query().trim(), pages: props.pages }),
+    ({ query }) => {
+      setFailed(false);
+      setSearching(Boolean(query));
+      if (!query) return setFound(undefined);
+      let current = true;
+      const timer = setTimeout(async () => {
+        try {
+          const result = await api.searchComponents(query);
+          if (current) setFound(result);
+        } catch {
+          if (current) setFailed(true);
+        } finally {
+          if (current) setSearching(false);
+        }
+      }, 200);
+      return () => {
+        current = false;
+        clearTimeout(timer);
+      };
+    },
+  );
+  const results = createMemo(() =>
     searchContent(
       query(),
       props.pages,
+      found()?.components ?? [],
       props.componentTypes,
       props.templates,
       props.canManageDefinitions,
       props.items,
       props.itemTypes,
-    );
+    ),
+  );
+  const status = () => {
+    if (failed()) return "Could not search inside pages. Change the search to try again.";
+    const hidden = (found()?.total ?? 0) - (found()?.components.length ?? 0);
+    const count = results().length + hidden;
+    if (!count)
+      return searching() ? "Searching…" : "No results. Try a page title, path, or content text.";
+    return `${count} ${count === 1 ? "result" : "results"}${hidden ? ". Add a word to narrow them down." : ""}`;
+  };
   const pageSelected = (id?: string) =>
     props.selectedSection === "pages" && props.selectedPageId === id;
   const definitionSelected = (kind: string, id?: string) =>
@@ -299,9 +344,7 @@ export function ContentSidebar(props: ContentSidebarProps) {
       >
         <section {...stylex.attrs(styles.section)} aria-label="Search results">
           <p {...stylex.attrs(styles.hint)} role="status">
-            {results().length
-              ? `${results().length} ${results().length === 1 ? "result" : "results"}`
-              : "No results. Try a page title, path, or content text."}
+            {status()}
           </p>
           <ul {...stylex.attrs(styles.list)}>
             <For each={results()}>

@@ -24,8 +24,8 @@ use definitions::{
 };
 pub use ids::{ComponentTypeId, ItemId, ItemTypeId, PageId, SitePath, TemplateId};
 use pages::{
-    content, create_page, delete_page, publish_page, unpublish_component, unpublish_page,
-    update_page,
+    content, create_page, delete_page, publish_page, read_page, unpublish_component,
+    unpublish_page, update_page,
 };
 use seed::seed;
 
@@ -46,6 +46,7 @@ mod pages;
 mod query;
 pub mod richtext;
 pub mod schedule;
+mod search;
 mod seed;
 pub mod seo;
 pub mod serialization;
@@ -243,6 +244,15 @@ pub struct Page<Components = Vec<Component>> {
     pub fields: Fields,
     pub revision: i64,
     pub published_revision: Option<i64>,
+}
+/// Stands in for the components of a page where only the page itself is needed. Reading skips
+/// them; writing gives null, which no save accepts, so it cannot empty the page.
+#[derive(Debug, Clone, Serialize)]
+pub struct Omitted;
+impl<'de> Deserialize<'de> for Omitted {
+    fn deserialize<D: de::Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
+        de::IgnoredAny::deserialize(input).map(|_| Self)
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bootstrap<Components = Vec<Component>> {
@@ -451,8 +461,13 @@ pub fn reset_admin(
 pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
     let admin = Router::new()
         .route("/bootstrap", get(bootstrap::<Box<RawValue>>))
+        .route("/overview", get(bootstrap::<Omitted>))
+        .route("/search", get(search::components))
         .route("/pages", post(create_page))
-        .route("/pages/{id}", put(update_page).delete(delete_page))
+        .route(
+            "/pages/{id}",
+            get(read_page).put(update_page).delete(delete_page),
+        )
         .route("/pages/{id}/publish", post(publish_page))
         .route("/pages/{id}/unpublish", post(unpublish_page))
         .route(
@@ -713,8 +728,7 @@ async fn require_auth(
     }
 }
 
-/// The admin only passes on the components of every page, so its route skips parsing them,
-/// which would take most of the time.
+/// `/bootstrap` passes on the components of every page unparsed, and `/overview` leaves them out.
 async fn bootstrap<Components: de::DeserializeOwned + Send + 'static>(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,

@@ -1,6 +1,6 @@
 import { createSignal, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
-import type { Expiry, Item, ItemReview, Page, Review, Role } from "../types";
+import type { Expiry, Item, ItemReview, PageSummary, Review, Role } from "../types";
 import { api } from "../lib/api";
 import { formatTime } from "../lib/time";
 import { common } from "../common.stylex";
@@ -74,7 +74,7 @@ export function ReviewOverview(p: {
   reviews: AnyReview[];
   single?: boolean;
   /** Resolves page fields in previews, since reviews are not published yet. */
-  pages: Page[];
+  pages: PageSummary[];
   items: Item[];
   expiries: Expiry[];
   role: Role;
