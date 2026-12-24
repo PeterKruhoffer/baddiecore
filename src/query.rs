@@ -3,7 +3,7 @@
 //! fields a listing asks for and the items those reach.
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
 };
 
 use axum::extract::{RawQuery, State};
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     ApiError, AppState, Field, FieldKind, FieldValue, Fields, ItemTypeId, Json, PageLink, Result,
     SitePath, TemplateId,
-    db::{db_error, parse},
+    db::{db_error, in_snapshot, json, live_version, parse},
     definitions::visit_values,
     headless::PublishedPage,
     items::{self, PublishedItem, View},
@@ -25,7 +25,20 @@ use crate::{
 const DEFAULT_LIMIT: usize = 20;
 const MAX_LIMIT: usize = 100;
 
-/// One published snapshot summary, which has no components or component types.
+/// What filtering and sorting need of a published page. Reading only that takes a fraction of
+/// the time that reading every page's summary does.
+struct Candidate {
+    id: String,
+    slug: SitePath,
+    /// Empty unless the query sorts by title.
+    title: String,
+    /// Empty unless the query filters by template.
+    template_id: String,
+    /// The fields that the query names, and no others.
+    fields: Fields,
+}
+
+/// The summary of a published page that a listing returns.
 #[derive(Deserialize)]
 struct Snapshot {
     page: PublishedPage,
@@ -76,22 +89,22 @@ pub(crate) struct Reached {
 }
 
 impl Reached {
+    /// Also returns whether that took any query.
     pub(crate) fn from(
         db: &mut impl Queryable,
         view: View,
         returned: &[PublishedItem],
-    ) -> Result<Self> {
+    ) -> Result<(Self, bool)> {
         let mut ids = BTreeSet::new();
         for item in returned {
             uses::collect(&item.definitions, &item.fields, &mut ids);
         }
-        let related = items::resolve(db, view, ids)?;
         let mut pages = items::linked_pages(returned);
+        let queried = !ids.is_empty() || !pages.is_empty();
+        let related = items::resolve(db, view, ids)?;
         pages.extend(items::linked_pages(&related));
-        Ok(Self {
-            links: published_links(db, &pages)?,
-            related,
-        })
+        let links = published_links(db, &pages)?;
+        Ok((Self { related, links }, queried))
     }
 }
 
@@ -102,20 +115,13 @@ pub(crate) async fn query(
     let query = Query::parse(Subject::Pages, raw.as_deref().unwrap_or(""))?;
     state
         .db
-        .read_snapshot(move |db| {
-            // Parses each row as it arrives.
-            let snapshots = db
-                .query_map("SELECT summary FROM snapshots", |raw: String| {
-                    parse::<Snapshot>(&raw)
-                })
-                .map_err(db_error)?
-                .into_iter()
-                .collect::<Result<Vec<_>>>()?;
-            let (mut listing, used, mut linked) = query.run(snapshots);
-            listing.items = items::resolve(db, View::Live, used)?;
-            linked.extend(items::linked_pages(&listing.items));
-            listing.links = published_links(db, &linked)?;
-            Ok(Json(listing))
+        .read(move |db| {
+            let version = live_version(db)?;
+            let listing = query.list(db)?;
+            if live_version(db)? == version {
+                return Ok(Json(listing));
+            }
+            in_snapshot(db, |db| Ok(Json(query.list(db)?)))
         })
         .await
 }
@@ -128,26 +134,16 @@ pub(crate) async fn items(
     let view = state.headless.item_view(query.token.as_deref())?;
     state
         .db
-        .read_snapshot(move |db| {
-            let mut found = items::of_types(db, view, &query.types)?;
-            found.retain(|item| query.matches_fields(&item.fields));
-            found.sort_by(|a, b| query.order(&Row::from(a), &Row::from(b)));
-            let total = found.len();
-            let mut items: Vec<_> = found
-                .into_iter()
-                .skip(query.offset)
-                .take(query.limit)
-                .collect();
-            for item in &mut items {
-                query.keep_requested(&mut item.fields);
+        .read(move |db| {
+            // `live_version` does not follow drafts.
+            if view == View::Live {
+                let version = live_version(db)?;
+                let listing = query.list_items(db, view)?;
+                if live_version(db)? == version {
+                    return Ok(Json(listing));
+                }
             }
-            Ok(Json(ItemListing {
-                reached: Reached::from(db, view, &items)?,
-                items,
-                total,
-                offset: query.offset,
-                limit: query.limit,
-            }))
+            in_snapshot(db, |db| Ok(Json(query.list_items(db, view)?)))
         })
         .await
 }
@@ -168,8 +164,8 @@ struct Row<'a> {
     fields: &'a Fields,
 }
 
-impl<'a> From<&'a PublishedPage> for Row<'a> {
-    fn from(page: &'a PublishedPage) -> Self {
+impl<'a> From<&'a Candidate> for Row<'a> {
+    fn from(page: &'a Candidate) -> Self {
         Self {
             title: &page.title,
             key: page.slug.as_str(),
@@ -350,7 +346,7 @@ impl Query {
         Ok(query)
     }
 
-    fn matches(&self, page: &PublishedPage) -> bool {
+    fn matches(&self, page: &Candidate) -> bool {
         let in_parent = |parent: &SitePath| {
             page.slug.is_descendant_of(parent)
                 && !page.slug.as_str()[parent.as_str().len()..]
@@ -362,7 +358,11 @@ impl Query {
                 .under
                 .as_ref()
                 .is_none_or(|path| page.slug.is_descendant_of(path))
-            && (self.templates.is_empty() || self.templates.contains(&page.template_id))
+            && (self.templates.is_empty()
+                || self
+                    .templates
+                    .iter()
+                    .any(|id| *id == page.template_id.as_str()))
             && self.matches_fields(&page.fields)
     }
 
@@ -408,22 +408,100 @@ impl Query {
             .unwrap_or_else(|| a.key.cmp(b.key))
     }
 
-    /// The listing without `items` and `links`, then the IDs of the items and of
-    /// the pages that the returned fields reference.
-    fn run(&self, snapshots: Vec<Snapshot>) -> (Listing, BTreeSet<String>, BTreeSet<String>) {
-        let mut matching: Vec<Snapshot> = snapshots
+    /// Every published page as filtering and sorting see it.
+    fn candidates(&self, db: &mut impl Queryable) -> Result<Vec<Candidate>> {
+        let sorted_by = |by: &SortBy| self.sort.iter().any(|(key, _)| key == by);
+        let title = if sorted_by(&SortBy::Title) {
+            "JSON_UNQUOTE(JSON_EXTRACT(summary, '$.page.title'))"
+        } else {
+            "''"
+        };
+        let template_id = if self.templates.is_empty() {
+            "''"
+        } else {
+            "JSON_UNQUOTE(JSON_EXTRACT(summary, '$.page.template_id'))"
+        };
+        let filtered = self.equals.keys().chain(self.ranges.iter().map(|r| &r.0));
+        let sorted = self.sort.iter().filter_map(|(by, _)| match by {
+            SortBy::Field(name) => Some(name),
+            SortBy::Title | SortBy::Slug => None,
+        });
+        let names: BTreeSet<&String> = filtered.chain(sorted).collect();
+        let pairs = vec!["?,JSON_EXTRACT(summary, ?)"; names.len()].join(",");
+        let mut params: Vec<String> = Vec::new();
+        for name in names {
+            // A quoted JSON string is a valid key in a JSON path, whatever it holds.
+            params.push(name.clone());
+            params.push(format!("$.page.fields.{}", json(name)?));
+        }
+        // Drops most rows of other sections early; `matches` decides.
+        let mut within = String::new();
+        for path in self.parent.iter().chain(&self.under) {
+            let prefix = format!("{}/", path.as_str().trim_end_matches('/'));
+            within.push_str(&format!(" AND LEFT(slug, {})=?", prefix.len()));
+            params.push(prefix);
+        }
+        db.exec_map(
+            format!(
+                "SELECT page_id,slug,{title},{template_id},JSON_OBJECT({pairs}) FROM snapshots WHERE TRUE{within}"
+            ),
+            params,
+            |(id, slug, title, template_id, fields): (String, String, String, String, String)| {
+                let fields: BTreeMap<String, Option<FieldValue>> = parse(&fields)?;
+                Ok(Candidate {
+                    id,
+                    slug: slug.parse().map_err(ApiError::bad)?,
+                    title,
+                    template_id,
+                    // JSON_OBJECT holds null for a field that the page does not set.
+                    fields: fields
+                        .into_iter()
+                        .filter_map(|(name, value)| Some((name, value?)))
+                        .collect(),
+                })
+            },
+        )
+        .map_err(db_error)?
+        .into_iter()
+        .collect()
+    }
+
+    /// The summaries of `chosen` in that order.
+    fn summaries(db: &mut impl Queryable, chosen: &[Candidate]) -> Result<Vec<Snapshot>> {
+        if chosen.is_empty() {
+            return Ok(Vec::new());
+        }
+        let marks = vec!["?"; chosen.len()].join(",");
+        let mut found: HashMap<String, String> = db
+            .exec(
+                format!("SELECT page_id,summary FROM snapshots WHERE page_id IN ({marks})"),
+                chosen.iter().map(|page| &page.id).collect::<Vec<_>>(),
+            )
+            .map_err(db_error)?
             .into_iter()
-            .filter(|s| self.matches(&s.page))
             .collect();
-        matching.sort_by(|a, b| self.order(&Row::from(&a.page), &Row::from(&b.page)));
+        chosen
+            .iter()
+            .filter_map(|page| found.remove(&page.id))
+            .map(|raw| parse(&raw))
+            .collect()
+    }
+
+    fn list(&self, db: &mut impl Queryable) -> Result<Listing> {
+        let mut matching = self.candidates(db)?;
+        matching.retain(|page| self.matches(page));
+        matching.sort_by(|a, b| self.order(&Row::from(a), &Row::from(b)));
         let total = matching.len();
-        let mut media = BTreeMap::new();
-        let mut used = BTreeSet::new();
-        let mut linked = BTreeSet::new();
-        let pages = matching
+        let chosen: Vec<_> = matching
             .into_iter()
             .skip(self.offset)
             .take(self.limit)
+            .collect();
+        let mut media = BTreeMap::new();
+        let mut used = BTreeSet::new();
+        let mut linked = BTreeSet::new();
+        let pages = Self::summaries(db, &chosen)?
+            .into_iter()
             .map(|snapshot| {
                 let mut page = snapshot.page;
                 self.keep_requested(&mut page.fields);
@@ -446,16 +524,39 @@ impl Query {
                 page
             })
             .collect();
-        let listing = Listing {
+        let items = items::resolve(db, View::Live, used)?;
+        linked.extend(items::linked_pages(&items));
+        Ok(Listing {
             pages,
             total,
             offset: self.offset,
             limit: self.limit,
             media: media.into_values().collect(),
-            links: Vec::new(),
-            items: Vec::new(),
-        };
-        (listing, used, linked)
+            links: published_links(db, &linked)?,
+            items,
+        })
+    }
+
+    fn list_items(&self, db: &mut impl Queryable, view: View) -> Result<ItemListing> {
+        let mut found = items::of_types(db, view, &self.types)?;
+        found.retain(|item| self.matches_fields(&item.fields));
+        found.sort_by(|a, b| self.order(&Row::from(a), &Row::from(b)));
+        let total = found.len();
+        let mut items: Vec<_> = found
+            .into_iter()
+            .skip(self.offset)
+            .take(self.limit)
+            .collect();
+        for item in &mut items {
+            self.keep_requested(&mut item.fields);
+        }
+        Ok(ItemListing {
+            reached: Reached::from(db, view, &items)?.0,
+            items,
+            total,
+            offset: self.offset,
+            limit: self.limit,
+        })
     }
 }
 
@@ -516,21 +617,19 @@ fn sort_key(value: Option<&FieldValue>) -> Option<SortKey<'_>> {
 mod tests {
     use super::*;
 
-    fn page(slug: &str, template: &str, fields: serde_json::Value) -> PublishedPage {
-        serde_json::from_value(serde_json::json!({
-            "id": slug.trim_matches('/').replace('/', "."),
-            "title": slug,
-            "slug": slug,
-            "template_id": template,
-            "revision": 1,
-            "fields": fields,
-        }))
-        .unwrap()
+    fn page(slug: &str, template: &str, fields: serde_json::Value) -> Candidate {
+        Candidate {
+            id: slug.trim_matches('/').replace('/', "."),
+            slug: slug.parse().unwrap(),
+            title: slug.into(),
+            template_id: template.into(),
+            fields: serde_json::from_value(fields).unwrap(),
+        }
     }
 
-    fn slugs(query: &str, pages: &[PublishedPage]) -> Vec<String> {
+    fn slugs(query: &str, pages: &[Candidate]) -> Vec<String> {
         let query = Query::parse(Subject::Pages, query).unwrap();
-        let mut found: Vec<&PublishedPage> = pages.iter().filter(|p| query.matches(p)).collect();
+        let mut found: Vec<&Candidate> = pages.iter().filter(|p| query.matches(p)).collect();
         found.sort_by(|a, b| query.order(&Row::from(*a), &Row::from(*b)));
         found.iter().map(|p| p.slug.to_string()).collect()
     }

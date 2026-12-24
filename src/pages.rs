@@ -14,7 +14,10 @@ use serde::Deserialize;
 use crate::{
     ApiError, AppState, Component, ComponentType, ComponentTypeId, Content, FieldKind, Fields,
     Json, Page, PageId, PageLink, Result, SitePath, TemplateId, auth, cache,
-    db::{Locked, constraint_error, db_error, in_snapshot, json, load_all, parse, require_page},
+    db::{
+        Locked, constraint_error, db_error, in_snapshot, json, live_version, load_all, parse,
+        require_page,
+    },
     definitions,
     history::{self, Via},
     items, media, path_id, schedule, store, uses,
@@ -477,27 +480,28 @@ pub(crate) async fn content(
     state
         .db
         .read(move |db| {
-            // One statement sees one moment, so a page that references nothing needs no
-            // transaction, whose round trips would more than halve throughput.
-            let content = content_at(db, &slug)?;
-            if References::of(&content).is_empty() {
+            let (content, one_moment) = content_at(db, &slug)?;
+            if one_moment {
                 return Ok(Json(content));
             }
-            in_snapshot(db, |db| {
-                let mut content = content_at(db, &slug)?;
-                resolve(db, items::View::Live, &mut content)?;
-                Ok(Json(content))
-            })
+            in_snapshot(db, |db| Ok(Json(content_at(db, &slug)?.0)))
         })
         .await
 }
 
-/// The live version of the page at `slug`, before `resolve`.
-fn content_at(db: &mut impl Queryable, slug: &SitePath) -> Result<Content> {
-    let raw: Option<String> = db
-        .exec_first("SELECT data FROM snapshots WHERE slug=?", (slug,))
+/// The live version of the page at `slug`, and whether all of it is from one moment.
+fn content_at(db: &mut impl Queryable, slug: &SitePath) -> Result<(Content, bool)> {
+    let row: Option<(String, Option<String>)> = db
+        .exec_first(
+            "SELECT data,(SELECT version FROM live_version WHERE id=1) FROM snapshots WHERE slug=?",
+            (slug,),
+        )
         .map_err(db_error)?;
-    parse(&raw.ok_or_else(ApiError::not_found)?)
+    let (raw, version) = row.ok_or_else(ApiError::not_found)?;
+    let mut content = parse(&raw)?;
+    // One statement sees one moment, so a page that references nothing needs no check.
+    let queried = resolve(db, items::View::Live, &mut content)?;
+    Ok((content, !queried || live_version(db)? == version))
 }
 
 /// The IDs of the items and pages that a page's own fields and components reference.
@@ -528,26 +532,23 @@ impl References {
             .collect(),
         }
     }
-
-    fn is_empty(&self) -> bool {
-        self.items.is_empty() && self.pages.is_empty()
-    }
 }
 
 /// Fills in what is looked up on every read and never stored: the items that
 /// `content` reaches, as `view` shows them, and the live pages that it or those
-/// items link to.
+/// items link to. Returns whether that took any query.
 pub(crate) fn resolve(
     db: &mut impl Queryable,
     view: items::View,
     content: &mut Content,
-) -> Result<()> {
+) -> Result<bool> {
     let References { items, mut pages } = References::of(content);
+    let queried = !items.is_empty() || !pages.is_empty();
     let items = items::resolve(db, view, items)?;
     pages.extend(items::linked_pages(&items));
     content.links = published_links(db, &pages)?;
     content.items = items;
-    Ok(())
+    Ok(queried)
 }
 
 /// The current publication of each page in `ids`, sorted by ID. Unpublished

@@ -270,12 +270,8 @@ pub(crate) fn of_types(
 }
 
 /// One item as `view` shows it.
-pub(crate) fn find(
-    db: &mut impl Queryable,
-    view: View,
-    id: String,
-) -> Result<Option<PublishedItem>> {
-    let contents = load_contents(db, view, "id", vec![id])?;
+pub(crate) fn find(db: &mut impl Queryable, view: View, id: &str) -> Result<Option<PublishedItem>> {
+    let contents = load_contents(db, view, "id", vec![id.to_owned()])?;
     Ok(contents.into_iter().next().map(PublishedItem::from))
 }
 

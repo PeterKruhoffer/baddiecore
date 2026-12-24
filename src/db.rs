@@ -238,6 +238,14 @@ pub(crate) fn in_snapshot<T>(
     Ok(result)
 }
 
+/// The value of `live_version`, which every transaction that changes live content changes; see
+/// cache. When it is the same before and after some queries, they all saw the same content.
+/// Public reads check that instead of opening a transaction, which takes more round trips.
+pub(crate) fn live_version(db: &mut impl Queryable) -> Result<Option<String>> {
+    db.query_first("SELECT version FROM live_version WHERE id=1")
+        .map_err(db_error)
+}
+
 /// Checks out a connection, pinging it unless it was checked out within
 /// `TRUST_RECENT` and no connection was lost since. One that fails the ping is
 /// discarded: resetting a closed connection fails, so the pool drops it.

@@ -8180,6 +8180,78 @@ async fn mcp_serves_current_and_older_clients_and_is_off_by_default() {
     );
 }
 
+/// A package or a push can change a page and an item it shows in one transaction. A reader gets
+/// both from before it or both from after it, however the server queries them.
+#[tokio::test]
+async fn one_response_never_mixes_two_moments_of_live_content() {
+    let app = headless_setup().await;
+    let author = json!({"name":"Author", "description":"", "fields":[]});
+    admin_call(&app, "POST", "/api/admin/item-types", Some(author)).await;
+    let item = json!({"type_id":"author", "name":"v0", "fields":{}});
+    let item = admin_call(&app, "POST", "/api/admin/items", Some(item)).await;
+    let template = admin_call(
+        &app,
+        "POST",
+        "/api/admin/templates",
+        Some(json!({"name":"Article", "description":"", "regions":[], "fields":[
+            {"name":"author", "label":"Author", "kind":"item", "required":false, "item_types":["author"]}
+        ]})),
+    )
+    .await;
+    let page = json!({"title":"v0", "slug":"/a", "template_id":template["id"], "fields":{"author":item["id"]}});
+    let page = admin_call(&app, "POST", "/api/admin/pages", Some(page)).await;
+    for (kind, id) in [("items", &item["id"]), ("pages", &page["id"])] {
+        let url = format!("/api/admin/{kind}/{}/publish", id.as_str().unwrap());
+        admin_call(&app, "POST", &url, Some(json!({"revision":1}))).await;
+    }
+
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writer = std::thread::spawn({
+        let (done, pool) = (
+            done.clone(),
+            Pool::new(Opts::from_url(&app.db.url).unwrap()).unwrap(),
+        );
+        move || {
+            let mut conn = pool.get_conn().unwrap();
+            for n in 1.. {
+                if done.load(std::sync::atomic::Ordering::Relaxed) {
+                    return n;
+                }
+                let mut tx = conn.start_transaction(mysql::TxOpts::default()).unwrap();
+                for update in [
+                    "UPDATE snapshots SET data=JSON_SET(data,'$.page.title',?)",
+                    "UPDATE item_snapshots SET data=JSON_SET(data,'$.item.name',?)",
+                    "UPDATE live_version SET version=?",
+                ] {
+                    tx.exec_drop(update, (format!("v{n}"),)).unwrap();
+                }
+                tx.commit().unwrap();
+            }
+            unreachable!()
+        }
+    });
+    let mut seen = std::collections::HashSet::new();
+    for n in 0..300 {
+        for (uri, page) in [
+            (format!("content?slug=/a&n={n}"), "/page/title"),
+            (format!("query?fields=author,n{n}"), "/pages/0/title"),
+        ] {
+            let uri = format!("/api/headless/{uri}");
+            let body: Value = read(key_call(&app.app, "GET", &uri, CONTENT_KEY, None).await).await;
+            let title = body.pointer(page).unwrap();
+            assert_eq!(title, &body["items"][0]["name"], "{uri}");
+            seen.insert(title.to_string());
+        }
+    }
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    writer.join().unwrap();
+    assert!(
+        seen.len() > 20,
+        "the content changed only {} times",
+        seen.len()
+    );
+}
+
 /// Everything a model reads about the tools, checked in so that a change to it
 /// shows in review. UPDATE_SNAPSHOT=1 rewrites the file.
 #[tokio::test]

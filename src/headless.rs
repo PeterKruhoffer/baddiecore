@@ -18,7 +18,7 @@ use subtle::ConstantTimeEq;
 use crate::{
     ApiError, AppState, ComponentType, Content, Fields, Json, PageId, Renderer, Result, SitePath,
     TemplateId, auth, cache,
-    db::{db_error, json, parse, require_page},
+    db::{db_error, in_snapshot, json, live_version, parse, require_page},
     definitions::{
         SchemaChange, check_accepted_types, validate_component_type, validate_schema_change,
     },
@@ -232,15 +232,11 @@ async fn pages(State(state): State<AppState>) -> Result<Json<Vec<PublishedPage>>
     state
         .db
         .read(|db| {
-            #[derive(Deserialize)]
-            struct Snapshot {
-                page: PublishedPage,
-            }
             // Parses each row as it arrives, so the snapshots are never all in memory.
             let pages = db
                 .query_map(
-                    "SELECT summary FROM snapshots ORDER BY slug",
-                    |raw: String| Ok(parse::<Snapshot>(&raw)?.page),
+                    "SELECT JSON_EXTRACT(summary, '$.page') FROM snapshots ORDER BY slug",
+                    |raw: String| parse(&raw),
                 )
                 .map_err(db_error)?
                 .into_iter()
@@ -346,15 +342,25 @@ async fn item(
     Path(id): Path<String>,
     Query(query): Query<ItemQuery>,
 ) -> Result<Json<ItemResponse>> {
+    fn read(db: &mut impl Queryable, view: View, id: &str) -> Result<(Json<ItemResponse>, bool)> {
+        let item = items::find(db, view, id)?.ok_or_else(ApiError::not_found)?;
+        let (reached, queried) = Reached::from(db, view, std::slice::from_ref(&item))?;
+        Ok((Json(ItemResponse { item, reached }), queried))
+    }
     let view = state.headless.item_view(query.token.as_deref())?;
     state
         .db
-        .read_snapshot(move |db| {
-            let item = items::find(db, view, id)?.ok_or_else(ApiError::not_found)?;
-            Ok(Json(ItemResponse {
-                reached: Reached::from(db, view, std::slice::from_ref(&item))?,
-                item,
-            }))
+        .read(move |db| {
+            // `live_version` does not follow drafts.
+            if view == View::Live {
+                let version = live_version(db)?;
+                let (found, queried) = read(db, view, &id)?;
+                // One statement sees one moment, so an item that references nothing is done.
+                if !queried || live_version(db)? == version {
+                    return Ok(found);
+                }
+            }
+            in_snapshot(db, |db| Ok(read(db, view, &id)?.0))
         })
         .await
 }
