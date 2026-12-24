@@ -1,8 +1,8 @@
 {
   "binary": "15 MB",
   "idle": "11 MB",
-  "peak": "169 MB",
-  "requests": "7,500",
-  "median": "23 ms",
-  "p99": "96 ms"
+  "peak": "141 MB",
+  "requests": "27,000",
+  "median": "6 ms",
+  "p99": "34 ms"
 }
