@@ -1,0 +1,43 @@
+/* The cover: patent leather, drawn by zip.js, closed by a zip over a page the visitor can change. */
+.stage{--screen:100svh;--ink:#fff;--glow:#7a0040;position:relative;isolation:isolate;height:max(var(--screen),660px);overflow:clip;background:#0c0b0b;user-select:none;-webkit-user-select:none}
+.stage .topbar{position:absolute;z-index:5;inset:0 0 auto;height:54px;background:#0c0b0b;color:#f6eee3}
+/* Plain pink until the first drawing, so the page inside does not flash and the words can be read without JavaScript. */
+.leather{position:absolute;z-index:1;inset:0;width:100%;height:100%;background:#d4006f;pointer-events:none}
+.stage[data-cover]>.leather{background:none}
+.stage[data-cover]>.inside{cursor:pointer}.stage[data-cover]>.inside:not([inert]){cursor:auto}
+.stage[data-cover=bone]{--ink:#171313;--glow:#fff8}
+.stage[data-cover=black]{--ink:#f6eee3;--glow:#000}
+.print>*{position:absolute;z-index:2;bottom:78px;color:var(--ink);text-shadow:0 2px 14px var(--glow)}
+.print h1{left:var(--pad);max-width:37vw;font-size:clamp(56px,min(8vw,14.4svh),160px)}
+.say{right:var(--pad);width:min(29vw,430px)}
+.say p{font-size:clamp(18px,1.5vw,24px);line-height:1.35;font-weight:600;margin-bottom:18px;text-wrap:pretty}
+.stage .cta{text-shadow:none;background:var(--ink);color:#110f0f}
+.stage[data-cover=bone] .cta{color:#fffdfa}
+.stage .cta:hover{background:#171313;color:#fff}.stage[data-cover=black] .cta:hover,.stage[data-cover=bone] .cta:hover{background:#ff5c9e;color:#110f0f}
+.pull{position:absolute;z-index:3;left:50%;top:0;width:88px;height:158px;margin:-14px 0 0 -44px;padding:0 9px;border:0;background:none;cursor:grab;touch-action:none;-webkit-tap-highlight-color:transparent;will-change:translate}
+.pull svg{display:block;width:70px;height:150px;overflow:visible;pointer-events:none;filter:drop-shadow(0 7px 6px #000a)}
+.pull:active{cursor:grabbing}
+.pull:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.pull .tab{transform-origin:35px 38px;rotate:var(--swing,0deg)}
+/* While the zip is half open only the middle shows, so the first block has its name there. */
+.inside[inert] .tools button:not(.move){display:none}
+.inside[inert] .first .move{margin:auto}
+.inside .logo{transition:scale .4s cubic-bezier(.2,.8,.3,1)}
+.inside[inert] .first .logo{scale:.74;transform-origin:50% 0}
+@media(max-aspect-ratio:1/1){
+  .stage{height:max(var(--screen),740px)}
+  .inside[inert] .first .logo{scale:.5}
+  /* The words sit on a patch sewn over the zip, so that the teeth do not run through them. */
+  .print{position:absolute;z-index:2;left:14px;right:14px;bottom:max(58px,100% - var(--screen) + 14px);padding:20px 22px 22px;background:var(--patch,#b0005c);outline:2px dashed var(--thread,#fff);outline-offset:-8px;box-shadow:0 6px 20px #0009}
+  .stage[data-cover=black]{--patch:#110f0f;--thread:#ff5c9e}.stage[data-cover=bone]{--patch:#efe8df;--thread:#d4006f}
+  .print>*{position:static;width:auto;text-shadow:none}
+  .print h1{max-width:5em;font-size:clamp(46px,13.4vw,116px)}
+  .say p{font-size:clamp(17px,2.7vw,24px);line-height:1.28;margin:10px 0 13px;max-width:27em}
+}
+/* A small phone has the button beside the headline, so that the first screen has room for the zip. */
+@media(max-aspect-ratio:1/1) and (max-height:700px){
+  .print{display:grid;grid-template-columns:1fr auto;align-items:center;padding:16px 20px 18px}
+  .say{display:contents}.say p{grid-row:2;grid-column:1/-1;margin-bottom:0}
+  .print h1{font-size:40px}.stage .cta{font-size:26px;padding:13px 16px 14px}
+  .inside[inert] .first .logo{scale:.4}
+}

@@ -1,0 +1,93 @@
+/* The page inside the zip: components in a grid, the bar above them and the figures below. */
+.inside{position:absolute;z-index:0;inset:54px 0 0;display:flex;flex-direction:column;background:#171313;color:#f6eee3;--edge:#ff5c9e}
+.strip{flex:none;position:relative;z-index:30;display:flex;justify-content:center;align-items:center;gap:10px;height:52px;padding:0 var(--pad);background:#fffdfa;color:#171313;font-size:16px;--edge:#d4006f}
+.strip b{font-weight:800}
+.state{display:inline-block;margin-left:8px;padding:4px 9px;background:#ffe9ad;color:#6b4000;font-size:14px;font-weight:700}
+.live .state{background:#cdeed9;color:#0b5230}
+.strip button{height:36px;padding:0 13px;border:1px solid #7d7269;background:none;color:inherit;font-weight:700;white-space:nowrap}
+.strip button:hover{background:#ece5db}
+.strip button:disabled{color:#7d7269;border-color:#d6cdc2;background:none;cursor:default}
+.strip .primary{background:#171313;border-color:#171313;color:#fffdfa}.strip .primary:hover{background:#d4006f;border-color:#d4006f}
+.adder{position:relative}
+#add-menu{position:absolute;top:calc(100% + 8px);left:0;display:grid;min-width:150px;background:#fffdfa;box-shadow:0 0 0 1px #171313,0 14px 40px #0006}
+#add-menu button{height:44px;border:0;text-align:left}
+.live :is(.adder,#reset){display:none}
+
+/* Each number of blocks has its own grid, so that no arrangement leaves a hole. */
+.blocks{flex:1;min-height:0;display:grid;gap:3px;padding-top:3px;grid-template-columns:repeat(12,minmax(0,1fr));grid-auto-rows:minmax(0,1fr)}
+.block{grid-column:span 4}
+.blocks[data-count="1"] .block,.blocks[data-count="2"] .block,.blocks:is([data-count="3"],[data-count="4"]) .block.first{grid-column:1/-1}
+.blocks[data-count="3"] .block,.blocks[data-count="5"] .block:is(.first,.second){grid-column:span 6}
+.blocks[data-count="4"]{grid-template-rows:minmax(0,1fr) minmax(0,1.25fr)}
+.block{container-type:size;position:relative;overflow:hidden;background:var(--bg);color:var(--fg);--edge:var(--mark);display:grid;align-items:center;transition:background .2s,color .2s}
+.block[data-look=pink]{--bg:#ff5c9e;--fg:#171313;--mark:#171313;--tag:#fff}
+.block[data-look=black]{--bg:#0c0b0b;--fg:#f6eee3;--mark:#ff5c9e;--tag:#110f0f}
+.block[data-look=bone]{--bg:#e5ddd2;--fg:#171313;--mark:#d4006f;--tag:#fff}
+.block[data-look=white]{--bg:#fffdfa;--fg:#171313;--mark:#d4006f;--tag:#fff}
+.block::after{content:"";position:absolute;inset:0;pointer-events:none}
+.block:is(:hover,:focus-within)::after{box-shadow:inset 0 0 0 4px var(--mark)}
+.block.over::after{box-shadow:inset 0 0 0 10px var(--mark)}
+.block.held{z-index:20;opacity:.95;pointer-events:none;box-shadow:0 24px 60px #000a}
+.block.held *{pointer-events:none!important}
+.tools{position:absolute;z-index:2;inset:0 0 auto;display:flex;pointer-events:none}
+.tools button{pointer-events:auto;border:0;height:34px;padding:0 11px;background:var(--mark);color:var(--tag);font:700 15px/1 "Sofia";white-space:nowrap}
+.tools .move{display:flex;align-items:center;gap:8px;margin-right:auto;cursor:grab;touch-action:none}
+.move::before{content:"";flex:none;width:9px;height:14px;background:radial-gradient(circle,currentColor 1.4px,#0000 1.7px) 0 0/4.5px 4.7px}
+.tools .move:active{cursor:grabbing}
+.tools button+button{border-left:1px solid var(--bg)}
+.tools button:hover{text-decoration:underline;text-underline-offset:3px}
+.tools button:focus-visible{outline:3px solid var(--fg);outline-offset:-3px}
+@media(hover:hover) and (pointer:fine){.tools button:not(.move){opacity:0}.block:is(:hover,:focus-within) .tools button{opacity:1}}
+/* As visitors see it: no tools, no outlines. */
+.live .tools,.live .block::after{display:none}
+.block [data-edit]{cursor:text;outline-offset:4px;user-select:text;-webkit-user-select:text}
+.block [data-edit]:focus{outline:3px solid var(--mark)}
+.live [data-edit]{cursor:auto}
+.block>:is(.logo,.mid,.list,.big){margin-top:22px}
+.live .block>*{margin-top:0}
+.logo{justify-self:center;width:min(94cqw,calc(80cqh*3.02));aspect-ratio:4342/1437;background:var(--fg);mask:url(/media/roots.svg) center/contain no-repeat}
+.mid{display:grid;justify-items:center;text-align:center;padding:0 5cqw}
+.mid h2,.big{font-size:min(17cqw,26cqh);line-height:.88}
+.mid p{margin-top:.55em;font-size:clamp(17px,min(5cqw,8.4cqh),26px);line-height:1.28;font-weight:600;max-width:23em;text-wrap:balance}
+.big{justify-self:center;text-align:center;padding:0 5cqw}
+.list{list-style:none;padding:0 7cqw;font:900 min(15cqw,16cqh)/1.02 "Sofia XC"}
+.go{align-self:stretch;display:grid;place-items:center;color:inherit;font:900 min(36cqw,52cqh)/1 "Sofia XC";text-decoration:none}
+.go:hover{background:#d4006f;color:#fff}
+.block canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.live canvas{touch-action:auto;cursor:auto}
+.draw-hint{justify-self:center;font:900 min(13cqw,20cqh)/1 "Sofia XC";color:var(--mark);pointer-events:none;transition:opacity .2s}
+.drawn .draw-hint,.live .draw-hint{opacity:0}
+/* The photo takes the block's own two colors. */
+.photo{position:absolute;inset:0;margin:0!important;background:var(--bg)}
+.photo::before{content:"";position:absolute;inset:0;background:url(/media/keys.webp) center/cover;filter:grayscale(1) contrast(1.35);mix-blend-mode:luminosity}
+.empty{display:none;grid-column:1/-1;place-content:center;font:900 clamp(44px,7vw,110px)/.9 "Sofia XC";text-align:center;padding:0 var(--pad)}
+.blocks[data-count="0"] .empty{display:grid}
+
+.base{flex:none;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px 40px;padding:18px var(--pad) 56px}
+.base dl{display:flex;flex-wrap:wrap;gap:8px clamp(24px,4vw,64px);font-size:clamp(17px,1.35vw,21px);font-weight:600;line-height:1.2}
+.base dd{font:900 2.7em/.95 "Sofia XC";color:#ff5c9e}
+.base small{display:block;font-size:16px;font-weight:500;color:#b8ada4}
+.covers{display:flex;align-items:center;gap:8px;font-weight:650}
+.covers span{margin-right:4px;white-space:nowrap}
+.covers button{height:46px;padding:0 15px;border:2px solid #f6eee3;font-weight:750}
+.covers [data-cover=black]{background:#0c0b0b;color:#f6eee3}
+.covers [data-cover=pink]{background:#d4006f;color:#fff}
+.covers [data-cover=bone]{background:#e5ddd2;color:#171313}
+.covers button:hover{box-shadow:0 0 0 3px #ff5c9e}
+
+@media(max-width:860px){
+  .strip{gap:7px;padding:0 12px;font-size:15px}.strip button{padding:0 10px}
+  .blocks.blocks{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:none}
+  .blocks .block.block{grid-column:span 1}
+  .blocks:is([data-count="1"],[data-count="2"],[data-count="3"]) .block.block,.blocks[data-count="4"] .block.block:is(.first,.second),.blocks[data-count="5"] .block.block.first{grid-column:1/-1}
+  .tools button:not(.move){position:relative;width:38px;padding:0;font-size:0}
+  .tools button:not(.move)::before{content:"";position:absolute;inset:10px 12px;border-radius:50%;background:linear-gradient(90deg,currentColor 50%,#0000 0);box-shadow:0 0 0 1.5px currentColor}
+  .tools .delete.delete::before{border-radius:0;box-shadow:none;background:linear-gradient(45deg,#0000 44%,currentColor 44% 56%,#0000 56%),linear-gradient(-45deg,#0000 44%,currentColor 44% 56%,#0000 56%)}
+  .base{padding:12px 20px 54px;gap:12px}
+  .base dl{gap:6px 18px;font-size:16px}.base dd{font-size:32px}
+  .base dl div:last-child{flex-basis:100%;display:flex;align-items:center;gap:10px}
+  .mid p{font-size:17px;line-height:1.22;margin-top:.35em}
+  .covers{gap:6px;font-size:16px}.covers button{height:44px;padding:0 11px}
+}
+/* Half a phone wide, the text needs the room that its name and buttons leave. */
+@container (max-width:260px){.block .mid{margin-top:32px}.mid h2{font-size:min(15cqw,18cqh)}.block .mid p{font-size:16px;line-height:1.14}}

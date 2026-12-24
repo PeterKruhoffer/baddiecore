@@ -8,8 +8,13 @@
 <link rel="icon" href="/icon.svg">
 <link rel="preload" href="/fonts/sofia-xc.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/colors.css">
-<link rel="stylesheet" href="/cover.css">
-<script type="module" src="/cover.js"></script>
+<link rel="stylesheet" href="/landing.css">
+<link rel="stylesheet" href="/zip.css">
+<link rel="stylesheet" href="/page.css">
+<link rel="preload" href="/media/roots.svg" as="image">
+<script type="module" src="/zip.js"></script>
+<script type="module" src="/page.js"></script>
+<script type="module" src="/landing.js"></script>
 </head>
 <body>
 <header class="stage" id="stage">
@@ -17,30 +22,48 @@
     <a class="brand" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" transform="translate(2) skewX(-9)" d="M3 3h10.5a4.5 4.5 0 0 1 0 9H3zM3 14h14a3.5 3.5 0 0 1 0 7H3z"/></svg>Baddiecore</a>
     <nav aria-label="Main"><a href="/docs/quick-start">Quick start</a><a href="/docs/overview">Docs</a><a href="{{github}}" target="_blank" rel="noopener">GitHub</a></nav>
   </div>
-  <div class="side front">
-    <p class="masthead" role="img" aria-label="Baddiecore"></p>
-    <img class="star" src="/media/star.webp" width="1024" height="1536" alt="A woman in a black patent jacket with chrome shoulder spikes, looking down at the camera" draggable="false">
-    <div class="words left">
-      <h1 data-edit aria-label="Headline, editable">A CMS that’s wild&nbsp;on&nbsp;top</h1>
-      <p data-edit aria-label="Text, editable">Baddiecore is an open source CMS you run yourself. Edit the words right on the page, like these ones.</p>
-      <a class="cta" href="/docs/quick-start">Run it</a>
-    </div>
-    <div class="words right"><h2>and yours to change</h2><p>The code is all there. Restyle it, extend it, or take out what you don’t need.</p></div>
+  <div class="print" id="print">
+    <h1 id="print-left">An open source CMS</h1>
+    <div class="say" id="print-right"><p>Baddiecore is where you write and edit the pages of your website. It runs on your own server, and the code is yours to change. Open the zip to try it.</p><a class="cta" href="/docs/quick-start">Run it</a></div>
   </div>
-  <button class="grip" id="grip" type="button" role="slider" aria-label="Tear the cover off" aria-valuemin="0" aria-valuemax="100"></button>
-  <span class="hint" id="hint" aria-hidden="true">Pull the cover off</span>
-  <div class="shadow" aria-hidden="true"><div class="side white"></div></div>
-  <div class="side under">
-    <div class="masthead" aria-hidden="true"></div>
-    <img class="star" src="/media/xray.webp" width="820" height="1230" alt="" draggable="false">
-    <div class="words left" aria-hidden="true"><div class="headline box" data-tag="title · text · required" data-copy></div><p class="box" data-tag="body · textarea" data-copy></p></div>
-    <div class="words right"><h2>and solid underneath</h2>
-      <ul class="facts"><li><b>{{binary}}</b> server program</li><li><b>{{idle}}</b> of memory when idle</li><li><b>{{requests}}</b> requests per second <small>on a small machine (2 CPUs, 4 GB of memory) shared with the database and the load test</small> <small>{{bigRequests}} with 8 CPUs and 16 GB</small></li></ul></div>
+  <canvas class="leather" id="leather" aria-hidden="true"></canvas>
+  <button class="pull" id="pull" type="button" role="slider" aria-orientation="vertical" aria-label="Zip" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+    <svg viewBox="0 0 70 150" aria-hidden="true">
+      <defs>
+        <linearGradient id="chrome"><stop stop-color="#5f5650"/><stop offset=".14" stop-color="#f3eeea"/><stop offset=".3" stop-color="#fff"/><stop offset=".46" stop-color="#9c938d"/><stop offset=".56" stop-color="#241f1d"/><stop offset=".72" stop-color="#8b827c"/><stop offset=".88" stop-color="#fffdfa"/><stop offset="1" stop-color="#4b4441"/></linearGradient>
+        <linearGradient id="lacquer" x2="1" y2=".25"><stop stop-color="#ffa3c9"/><stop offset=".22" stop-color="#ff5c9e"/><stop offset=".5" stop-color="#d4006f"/><stop offset=".72" stop-color="#ff7fb4"/><stop offset="1" stop-color="#a80058"/></linearGradient>
+        <g id="zip-slider"><path d="M12 4Q35 -4 58 4L52 40Q50 50 42 50H28Q20 50 18 40Z" fill="url(#chrome)" stroke="#171313"/><path d="M27 9h16v30q-8 7-16 0z" fill="url(#chrome)" stroke="#171313" stroke-width=".8"/></g>
+        <g id="zip-tab"><path d="M35 26a14 14 0 0 1 14 14v10a14 14 0 0 1-28 0V40a14 14 0 0 1 14-14zm0 8a7 7 0 0 0-7 7v8a7 7 0 0 0 14 0v-8a7 7 0 0 0-7-7z" fill="url(#chrome)" stroke="#171313" stroke-width=".8"/><path d="M22 56h26l7 76q0 14-20 14t-20-14z" fill="url(#lacquer)" stroke="#171313"/><path d="M24.5 59h21" stroke="#ffd3e3" stroke-width="2"/></g>
+        <g id="zip-pull"><use href="#zip-slider"/><use href="#zip-tab"/></g>
+      </defs>
+      <use href="#zip-slider"/>
+      <g class="tab"><use href="#zip-tab"/><path d="M35 84v36M25 110l10 11 10-11" fill="none" stroke="#fff" stroke-width="5"/></g>
+    </svg>
+  </button>
+  <div class="inside" id="inside" role="group" aria-label="A page you can edit">
+    <div class="strip">
+      <p><b>Home page</b> <span class="state" id="state" role="status">Draft</span></p>
+      <div class="adder"><button type="button" id="add" aria-expanded="false" aria-controls="add-menu">+ Add</button><div id="add-menu" hidden></div></div>
+      <button type="button" id="reset" hidden>Undo all</button>
+      <button type="button" class="primary" id="publish">Publish</button>
+    </div>
+    <div class="blocks" id="blocks" data-count="4">
+      <p class="empty">This page is empty</p>
+      <section class="block first" data-name="Logo" data-look="bone"><p class="logo" role="img" aria-label="Baddiecore"></p></section>
+      <section class="block second" data-name="Text" data-look="pink"><div class="mid"><h2 data-edit>Change this page</h2><p data-edit>Click the words to edit them. Drag a block by its name to move it. Then publish.</p></div></section>
+      <section class="block" data-name="Drawing" data-look="white"><canvas></canvas><p class="draw-hint">Draw here</p></section>
+      <section class="block" data-name="Button" data-look="black"><a class="go" href="/docs/quick-start">Run it</a></section>
+    </div>
+    <div class="base">
+      <dl><div><dd>{{binary}}</dd><dt>server program</dt></div><div><dd>{{idle}}</dd><dt>of memory when idle</dt></div><div><dd>{{requests}}</dd><dt>requests per second <small>on a small machine (2 CPUs, 4 GB)</small></dt></div></dl>
+      <div class="covers" role="group" aria-label="Close the zip"><span>Close the zip in</span><button type="button" data-cover="black">Black</button><button type="button" data-cover="pink">Pink</button><button type="button" data-cover="bone">Bone</button></div>
+    </div>
   </div>
 </header>
 
 <main>
 <section class="demo" id="demo">
+  <div class="seam" aria-hidden="true"><i class="gap"></i><i class="up shut"></i><i class="down shut"></i><i class="up open"></i><i class="down open"></i><svg viewBox="0 0 70 150"><use href="#zip-pull"/></svg></div>
   <div class="demo-intro">
     <h2>From draft to live page</h2>
     <div>
@@ -80,9 +103,10 @@
 </section>
 
 <section class="bag">
+  <div class="seam" aria-hidden="true"><i class="gap"></i><i class="up shut"></i><i class="down shut"></i><i class="up open"></i><i class="down open"></i><svg viewBox="0 0 70 150"><use href="#zip-pull"/></svg></div>
   <img src="/media/work-queue.webp" width="1680" height="1050" alt="The work queue in the admin: two articles waiting for review, two drafts in progress and one article scheduled for January 6" loading="lazy">
   <div class="bag-text">
-    <h2>What’s in the box</h2>
+    <h2>What’s inside</h2>
     <div class="cols">
       <div><h3>For editors</h3><ul>
         <li><a href="/docs/headless#edit-on-the-page">Edit on page.</a> Click to change text, replace an image or drag a component into place.</li>
@@ -101,6 +125,7 @@
 </section>
 
 <section class="back">
+  <div class="seam" aria-hidden="true"><i class="gap"></i><i class="up shut"></i><i class="down shut"></i><i class="up open"></i><i class="down open"></i><svg viewBox="0 0 70 150"><use href="#zip-pull"/></svg></div>
   <h2>Take it home</h2>
   <div><p>Paste this into a terminal with Docker running. It generates three passwords in <code>.env</code> and starts two containers: Baddiecore and MySQL.</p>
   <div class="run"><pre tabindex="0"><code id="commands"><b>git</b> clone {{github}} <i>&amp;&amp;</i> <b>cd</b> baddiecore <i>&amp;&amp;</i>
@@ -112,7 +137,7 @@
   <p>This is an early version, and only the author runs it so far.</p>
   <a class="cta" href="/docs/quick-start">Read the quick start</a></div>
   <dl><div><dt>Server program</dt><dd>{{binary}}</dd></div><div><dt>Memory when idle</dt><dd>{{idle}}</dd></div><div><dt>Peak memory under load</dt><dd>{{peak}} <small>{{bigPeak}} on 8 CPUs</small></dd></div><div><dt>Requests per second</dt><dd>{{requests}} <small>{{bigRequests}} on 8 CPUs</small></dd></div><div><dt>Median response</dt><dd>{{median}} <small>{{bigMedian}} on 8 CPUs</small></dd></div><div><dt>99% of responses within</dt><dd>{{p99}} <small>{{bigP99}} on 8 CPUs</small></dd></div></dl>
-  <p class="fine">Measured on 24 December 2026 on a simulated news site with 500 articles, with 200 requests in progress at all times and an article published every two seconds. No request failed. The memory figures leave out MySQL. The server, database and load generator shared one Linux machine with two CPUs and 4 GB of memory. The figures for 8 CPUs are the same test on a machine with 16 GB. Baddiecore keeps answers in memory until something is published, and almost every request got one of those. When it had to build every answer, it served {{uncached}} requests per second on two CPUs and {{bigUncached}} on eight. <a href="{{github}}/blob/main/scripts/perf/site">Run the benchmark</a>. The cover photo and the lettering of the name are generated images. Baddiecore has no connection to Sitecore or any band.</p>
+  <p class="fine">Measured on 24 December 2026 on a simulated news site with 500 articles, with 200 requests in progress at all times and an article published every two seconds. No request failed. The memory figures leave out MySQL. The server, database and load generator shared one Linux machine with two CPUs and 4 GB of memory. The figures for 8 CPUs are the same test on a machine with 16 GB. Baddiecore keeps answers in memory until something is published, and almost every request got one of those. When it had to build every answer, it served {{uncached}} requests per second on two CPUs and {{bigUncached}} on eight. <a href="{{github}}/blob/main/scripts/perf/site">Run the benchmark</a>. The lettering of the name is a generated image. Baddiecore has no connection to Sitecore or any band.</p>
 </section>
 </main>
 </body>

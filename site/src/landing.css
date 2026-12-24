@@ -14,62 +14,31 @@ button{font:inherit;cursor:pointer}
 .cta:hover{background:var(--cut);color:var(--on-mark)}
 .back .cta:hover{background:var(--paper);color:var(--ink)}
 
-/* The torn cover. The front is clipped along the tear, which cover.js draws, and the x-ray lies under it.
-   Everything on both sides shares one unit, so the two always line up. */
-.stage{--u:min(1vw,1.62svh);position:relative;isolation:isolate;height:max(100svh,600px);overflow:clip;background:#0c0b0b;user-select:none;-webkit-user-select:none}
-/* The difference with bone is near black, and the difference with black is bone. */
-.topbar{position:absolute;inset:0 0 auto;z-index:5;mix-blend-mode:difference;color:#f6eee3;--edge:currentColor;display:flex;align-items:center;gap:20px;padding:12px var(--pad);font-size:17px;font-weight:650}
+.topbar{--edge:currentColor;display:flex;align-items:center;gap:20px;padding:12px var(--pad);font-size:17px;font-weight:650}
 .brand{display:flex;align-items:center;gap:8px;font-size:21px;font-weight:850;letter-spacing:-.02em;text-decoration:none}.brand svg{width:24px}
 .topbar nav{margin-left:auto;display:flex;gap:20px;white-space:nowrap}
-.side{position:absolute;inset:0}
-.front{z-index:3;background:var(--rail);color:var(--ink);clip-path:var(--cut-line)}
-.shadow{position:absolute;inset:0;z-index:2;filter:drop-shadow(5px 4px 9px #000);pointer-events:none}
-.white{background:#fff;clip-path:var(--paper-line)}
-.under,.demo{color-scheme:dark;color:var(--ink);background:repeating-linear-gradient(0deg,#ff5c9e12 0 1px,#0000 1px 40px),repeating-linear-gradient(90deg,#ff5c9e12 0 1px,#0000 1px 40px),var(--rail)}
-.under{z-index:1}
-/* The lettering is a mask, so it takes the color of each side. */
-.masthead{position:absolute;top:calc(3.4*var(--u));left:50%;width:calc(86*var(--u));translate:-50% 0;aspect-ratio:4342/1437;background:var(--cut);mask:url(/media/roots.svg) center/contain no-repeat}
-.under .masthead{opacity:.42}
-.star{position:absolute;left:50%;top:calc(19*var(--u));width:calc(49*var(--u));height:auto;translate:-50% 0;pointer-events:none}
-.words{position:absolute;top:calc(31.5*var(--u));width:min(30vw,calc(30*var(--u)))}
-.left{left:var(--pad)}.right{right:var(--pad);text-align:right}
-.words :is(h1,h2,.headline){font:900 calc(6.5*var(--u))/.86 "Sofia XC",sans-serif;letter-spacing:-.012em;text-wrap:balance}
-.words p{font-size:clamp(17px,calc(1.42*var(--u)),24px);line-height:1.32;font-weight:600;margin-top:.8em}
-.words p{max-width:calc(20*var(--u))}.right p{margin-left:auto}.left .cta{margin-top:18px}
-[data-edit]{cursor:text;outline-offset:4px;user-select:text;-webkit-user-select:text}
-[data-edit]:hover{outline:2px dashed var(--edge)}
-[data-edit]:focus{outline:3px solid var(--edge)}
-.box{position:relative;outline:1.5px solid var(--cut);outline-offset:7px}
-.box::before{content:attr(data-tag);position:absolute;left:-8px;bottom:calc(100% + 8px);padding:4px 7px;background:var(--cut);color:var(--on-mark);font:700 12px/1 ui-monospace,monospace;letter-spacing:0;white-space:nowrap}
-.headline{color:#0000;-webkit-text-stroke:1.5px var(--cut)}.headline::before{-webkit-text-stroke:0}
-.words p.box{margin-top:46px}
-.facts{list-style:none;margin-top:16px;font-weight:700;font-size:clamp(16px,calc(1.35*var(--u)),22px)}
-.facts b{font:900 1.75em/1 "Sofia XC";color:var(--cut)}
-.facts small{display:block;margin-top:2px;font-size:max(13px,.7em);font-weight:500;line-height:1.3;opacity:.8;text-wrap:balance}
-.grip{position:absolute;z-index:4;left:var(--grip-x);top:var(--grip-y);width:78px;height:78px;margin:-39px;border:0;border-radius:50%;background:#d4006f;color:#fff;font:900 30px/1 "Sofia XC";box-shadow:0 0 0 5px #fff,0 8px 26px #000a;cursor:grab;touch-action:none}
-.grip:active{cursor:grabbing;scale:.94}
-.grip:focus-visible{outline:4px solid #171313;outline-offset:5px;box-shadow:0 0 0 5px #fff,0 0 0 13px #fff}
-.hint{position:absolute;z-index:4;left:var(--grip-x);top:var(--grip-y);translate:52px -50%;padding:6px 11px;background:#fff;color:#171313;font-size:16px;font-weight:750;white-space:nowrap;pointer-events:none;transition:opacity .4s}
-.hint.gone{opacity:0}
-@media(max-aspect-ratio:1/1){
-  .stage{--height:max(100svh,740px);--u:min(1vw,.0046*var(--height));height:var(--height)}
-  .topbar{gap:10px;font-size:15px}.topbar nav{gap:clamp(9px,3.4vw,16px)}.brand{font-size:19px;gap:6px}
-  .masthead{top:52px;width:calc(94*var(--u))}
-  .star{top:calc(52px + 78*var(--u));width:calc(88*var(--u))}
-  .words :is(h1,h2,.headline){font-size:calc(14.4*var(--u))}
-  .words{max-width:calc(92*var(--u))}
-  .words p{font-size:17px;margin-top:9px;max-width:none}
-  .front .left{top:calc(52px + 31*var(--u));width:auto;right:var(--pad)}
-  .front :is(.cta,.right),.under .left{display:none}
-  .under .right{top:auto;bottom:58px;left:var(--pad);width:auto;text-align:left}
-  .facts{margin-top:8px;font-size:17px}
-  .hint{translate:calc(-100% - 46px) 4px}
-}
+@media(max-width:640px){.topbar{gap:10px;font-size:15px}.topbar nav{gap:clamp(9px,3.4vw,16px)}.brand{font-size:19px;gap:6px}}
+.demo{color-scheme:dark;color:var(--ink);background:var(--rail)}
 
-/* Each section below lies over the one before it with a torn edge: white paper, then its own color. */
-main section{position:relative;--sheet:var(--rail)}
-main section::before,main section::after{content:"";position:absolute;left:0;right:0;bottom:calc(100% - 1px);height:40px;background:var(--sheet);mask:url(/media/torn.svg) 0 0/1600px 40px repeat-x;pointer-events:none}
-main section::before{bottom:calc(100% + 5px);background:#fff;mask-position:-31px 0}
+/* A zip joins each section to the one before it. Its slider moves along as the page scrolls, and behind the
+   slider the two sides stand apart. Browsers without scroll timelines show it halfway. */
+@property --at{syntax:"<number>";inherits:true;initial-value:.5}
+main section{position:relative}
+.seam{--gape:1.5deg;--x:calc(var(--at)*100vw);--teeth:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='13'%3E%3ClinearGradient id='a' x2='0' y2='1'%3E%3Cstop stop-color='%23fff'/%3E%3Cstop offset='.55' stop-color='%23cfc8c2'/%3E%3Cstop offset='1' stop-color='%236d6560'/%3E%3C/linearGradient%3E%3Crect x='3.500' y='.5' width='7' height='12' rx='2' fill='url(%23a)' stroke='%23171313'/%3E%3C/svg%3E");position:absolute;z-index:1;left:0;right:0;top:0;height:0;pointer-events:none;color-scheme:light;animation:seam linear both;animation-timeline:view(block 5% 5%)}
+@keyframes seam{from{--at:.1}to{--at:.9}}
+.seam i{position:absolute;height:24px;background:#171313}
+.seam i::before{content:"";position:absolute;inset:4px 0 auto;border-top:2px dashed #d4006f}
+.seam i::after{content:"";position:absolute;left:0;right:0;bottom:-6px;height:13px;background:var(--teeth) 0 0/14px 13px repeat-x}
+.seam .up{bottom:0}.seam .down{top:0}
+.seam .down::before{inset:auto 0 4px}.seam .down::after{bottom:auto;top:-6px;background-position-x:7px}
+.seam .shut{left:var(--x);right:0}
+.seam .open{left:-4px;width:calc(var(--x) + 4px)}
+.seam .open.up{transform-origin:100% 100%;rotate:var(--gape)}
+.seam .open.down{transform-origin:100% 0;rotate:calc(-1*var(--gape))}
+.seam .gap{--rise:calc(tan(var(--gape))*var(--x));height:160px;top:-80px;left:0;width:var(--x);background:#ff5c9e;clip-path:polygon(0 calc(50% - var(--rise)),100% 50%,0 calc(50% + var(--rise)))}
+.seam .gap::before,.seam .gap::after{display:none}
+.seam svg{position:absolute;left:var(--x);top:0;width:44px;height:94px;margin:-9px 0 0 -22px;transform-origin:22px 9px;rotate:90deg;filter:drop-shadow(3px 0 3px #0008)}
+@media(max-width:640px){.seam{--gape:4deg}main section[class]{padding-top:104px}}
 
 /* The page editor, drawn with the admin's colors. The demo sits in it. */
 .editor{color-scheme:light;background:var(--paper);color:var(--ink);border:1px solid var(--field-line);font-size:15px;line-height:1.4;min-width:0}
@@ -119,7 +88,6 @@ iframe{display:block;width:100%;height:100%;border:0;background:#fff}
 .panel-head{display:flex;justify-content:space-between;align-items:center}
 /* As tall as the editor beside it, however long the response is. */
 .output{display:grid;grid-template-rows:minmax(0,1.15fr) minmax(0,1fr);gap:20px;min-width:0;height:0;min-height:100%}
-/* What visitors and frontends get is drawn like the x-ray under the cover. */
 .view{display:flex;flex-direction:column;min-width:0;border:1.5px solid var(--cut);background:var(--rail)}
 .view>p{padding:7px 12px;background:var(--cut);color:var(--on-mark);font:13px/1.4 ui-monospace,monospace}
 .view>p code{font:inherit;overflow-wrap:anywhere}
@@ -140,7 +108,7 @@ dialog .choice[aria-pressed=true]{outline:3px solid var(--cut);outline-offset:-3
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:32px 48px;margin-top:40px}
 .cols h3{font:900 36px/1 "Sofia XC";color:var(--cut);margin-bottom:12px}
 .cols ul{list-style:none}.cols li{padding:0 0 15px;line-height:1.38}.cols a{font-weight:750}
-.back{--sheet:var(--cut);background:var(--cut);color:var(--on-mark);--edge:var(--on-mark);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:40px clamp(40px,6vw,100px);align-items:start}
+.back{background:var(--cut);color:var(--on-mark);--edge:var(--on-mark);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:40px clamp(40px,6vw,100px);align-items:start}
 .back h2{font-size:clamp(90px,16vw,280px);line-height:.76}
 .back p{max-width:34em}.back pre{background:var(--fill);color:var(--on-fill);font:clamp(13px,1.04vw,15px)/1.6 ui-monospace,monospace;padding:22px;margin:20px 0 24px;overflow-x:auto}
 .run{position:relative;margin:20px 0 24px}.run~p{margin-bottom:24px}
@@ -161,12 +129,11 @@ dialog .choice[aria-pressed=true]{outline:3px solid var(--cut);outline-offset:-3
 @media(max-width:1080px){
   .bag>img{position:static}
   .demo-intro,.bench,.bag,.cols,.back{grid-template-columns:minmax(0,1fr)}
-  .intro h1{font-size:clamp(50px,13.5vw,104px)}.intro{gap:14px}
   .back dl{grid-template-columns:1fr}
   .output{grid-template-rows:auto;height:auto}
   .view :is(iframe,pre){flex:none;height:min(460px,70svh)}
 }
 @media(max-width:640px){
-  .top .editor,.bench{margin-inline:calc(8px - var(--pad))}
+  .bench{margin-inline:calc(8px - var(--pad))}
   .demo .canvas{height:min(600px,74svh)}
 }
