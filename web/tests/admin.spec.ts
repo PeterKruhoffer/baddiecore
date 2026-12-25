@@ -700,8 +700,13 @@ test("review decisions target the selected submitted snapshot, require change fe
 test("approval publishes with empty optional feedback and moves out of the pending queue", async ({
   page,
 }) => {
-  const state = await openWorkspace(page, bootstrap("reviewer"));
+  const data = bootstrap("reviewer");
+  data.pages[0].published_revision = null;
+  const state = await openWorkspace(page, data);
   await page.getByRole("button", { name: /Reviews .*pending/ }).click();
+  const changes = page.getByRole("region", { name: "Changes" });
+  await expect(changes).toHaveText("All of it is new. Readers see nothing of it today.");
+  data.pages[0].published_revision = 12;
   // A second click in the same place must not publish the next page, which nobody has read.
   await page
     .getByRole("button", { name: "Approve and publish", exact: true })
@@ -719,6 +724,7 @@ test("approval publishes with empty optional feedback and moves out of the pendi
   expect(state.writes).toHaveLength(1);
   await page.getByRole("button", { name: /Approved \(1\)/ }).click();
   await expect(page.getByText("Approved and published", { exact: true })).toBeVisible();
+  await expect(changes).toHaveText("Nothing of it was live before. Now it is.");
 });
 
 test("a reviewer reads submissions on the app's own pages and decides from the keyboard", async ({

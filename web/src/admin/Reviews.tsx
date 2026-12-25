@@ -751,10 +751,12 @@ type Opened =
   | { state: "failed"; message: string }
   | { state: "open"; review: FullReview };
 
+const isLive = (review: FullReview, data: Bootstrap) =>
+  (isItemReview(review) ? data.items : data.pages).find((draft) => draft.id === review.id)
+    ?.published_revision !== null;
+
 async function compare(review: FullReview, data: Bootstrap): Promise<Comparison> {
-  const drafts = isItemReview(review) ? data.items : data.pages;
-  if (drafts.find((draft) => draft.id === review.id)?.published_revision === null)
-    return { state: "new" };
+  if (!isLive(review, data)) return { state: "new" };
   const links = draftLinks(data.pages);
   const media = (more: Media[]) => [...data.media, ...more];
   if (isItemReview(review)) {
@@ -1170,7 +1172,12 @@ function AboutContent(p: {
         <NotLiveNotice ids={used()} items={p.data.items} />
       </div>
       <section {...stylex.attrs(styles.section)} aria-label="Changes">
-        <Compared comparison={p.comparison} at={p.at} onShow={p.onShow} />
+        <Compared
+          comparison={p.comparison}
+          live={isLive(p.review, p.data)}
+          at={p.at}
+          onShow={p.onShow}
+        />
       </section>
       <Show when={hasFields()}>
         <section
@@ -1218,10 +1225,19 @@ function AboutContent(p: {
 const imageField: Field = { name: "image", label: "Image", kind: "media", required: false };
 
 /** What differs from the live version, or why there is nothing to compare. */
-function Compared(p: { comparison?: Comparison; at?: number; onShow: (index: number) => void }) {
+function Compared(p: {
+  comparison?: Comparison;
+  /** Whether readers see the page or item now, which approving can have changed since the comparison. */
+  live: boolean;
+  at?: number;
+  onShow: (index: number) => void;
+}) {
   const found = () => (p.comparison?.state === "compared" ? p.comparison : undefined);
   const message = () => {
-    if (p.comparison?.state === "new") return "All of it is new. Readers see nothing of it today.";
+    if (p.comparison?.state === "new")
+      return p.live
+        ? "Nothing of it was live before. Now it is."
+        : "All of it is new. Readers see nothing of it today.";
     if (p.comparison?.state === "failed")
       return `Could not compare with the live version: ${p.comparison.message}`;
     return found() ? "The same as the live version." : "Comparing with the live version…";
