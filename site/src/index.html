@@ -134,6 +134,7 @@
 <i>for</i> name <i>in</i> BADDIE_ADMIN_PASSWORD MYSQL_PASSWORD MYSQL_ROOT_PASSWORD<i>;</i> <i>do</i>
   <b>echo</b> <i>"</i>$name=<i>$(</i><b>openssl</b> rand -hex 32<i>)"</i>
 <i>done</i> <i>&gt;</i> .env <i>&amp;&amp;</i>
+<b>chmod</b> 600 .env <i>&amp;&amp;</i>
 <b>docker</b> compose up -d</code></pre><button type="button" id="copy">Copy</button></div>
   <p>Then open <code>http://localhost:3000/admin</code> and sign in as <code>admin</code> with the <code>BADDIE_ADMIN_PASSWORD</code> from <code>.env</code>.</p>
   <p>This is an early version, and only the author runs it so far.</p>

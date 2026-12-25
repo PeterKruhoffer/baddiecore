@@ -21,6 +21,7 @@ cd baddiecore &&
 for name in BADDIE_ADMIN_PASSWORD MYSQL_PASSWORD MYSQL_ROOT_PASSWORD; do
   echo "$name=$(openssl rand -hex 32)"
 done > .env &&
+chmod 600 .env &&
 docker compose up -d
 ```
 
