@@ -201,7 +201,7 @@ A grant for `/news` covers `/news` and `/news/story`, not `/newspaper`. Grants a
 
 Use **Submit for review** in the page editor or on a shared item, and write a message to the reviewer if there is something to know or check. **Reviews** then shows the page exactly as it was submitted, in your site's own design when your app has a [preview route](headless.md#edit-on-the-page). A submitted shared item shows on a live page that uses it. The panel beside the page lists the fields that the page may not show, such as a summary or a picture for listings, and **All fields** lists every field of every component.
 
-A component added on the page starts with the names of its required fields as text, so that you can see it. The submit and publish dialogs, and the review, name any of that text that nobody has replaced. It is a warning and stops nothing.
+A component added on the page starts with the names of its required fields as text, so that you can see it. The submit and publish dialogs, and the review, name any of that text that nobody has replaced. It is a warning and stops nothing. When a component needs something that cannot start as text, such as a date, a picture or an author, its settings open at that field. The component is saved and appears on the page once the field is filled in.
 
 **Changes** lists what differs from the version that is live: the page's own fields, its components, and the words in each. New words are marked, and words that are gone are struck through. On the page, components that changed have a pink outline. **Live now** shows the page as readers see it today, at the same change. A submitted shared item is compared with its own live version.
 

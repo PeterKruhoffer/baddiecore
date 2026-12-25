@@ -608,9 +608,19 @@ export function PageEditor(p: Props) {
   }
   /** Lets an editor type in the component they just added. */
   function focusAdded() {
-    const row = added && document.querySelector(`[data-component-id="${added}"]`);
+    const id = added;
     added = undefined;
-    if (!row || experience()) return;
+    if (!id) return;
+    if (experience()) {
+      // The page cannot show a component that is not saved, so what it still needs comes first.
+      const missing = fieldIssues(draft(), template(), p.componentTypes).find(
+        (issue) => issue.component === id,
+      );
+      if (missing) showField(missing);
+      return;
+    }
+    const row = document.querySelector(`[data-component-id="${id}"]`);
+    if (!row) return;
     row.scrollIntoView({ block: "center" });
     const field = "[data-field-path] :is(input,textarea,select,[contenteditable=true],button)";
     (row.querySelector<HTMLElement>(field) ?? row.querySelector("button"))?.focus();

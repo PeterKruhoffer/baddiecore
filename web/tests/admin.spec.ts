@@ -3270,6 +3270,53 @@ test("editors change the app's own page by working on it, and each change saves 
   expect(state.writes.length).toBe(settled);
 });
 
+test("a component added on the page opens at the first field it cannot do without", async ({
+  page,
+}) => {
+  const data = { ...bootstrap(), app_preview: true };
+  data.component_types.push({
+    id: "correction",
+    name: "Correction",
+    description: "",
+    renderer: "external",
+    fields: [
+      { name: "text", label: "Text", kind: "text", required: true },
+      { name: "day", label: "Corrected on", kind: "date", required: true },
+    ],
+  });
+  data.templates[0].regions[0].allowed_component_types.push("correction");
+  const state = await openWorkspace(page, data);
+  await page.route("**/api/admin/pages/home/preview?edit=true", (route) =>
+    route.fulfill({ json: { token: "t", expires_at: 1, url: "https://app.example/" } }),
+  );
+  await page.route("https://app.example/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<!doctype html><title>App</title>" }),
+  );
+  const add = async (name: RegExp) => {
+    await page.getByRole("button", { name: "+ Add component" }).click();
+    await page
+      .getByRole("dialog", { name: "Add a component" })
+      .getByRole("option", { name })
+      .first()
+      .click();
+  };
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await add(/^Correction/);
+  const day = page.getByRole("textbox", { name: "Corrected on *" });
+  await expect(day).toBeFocused();
+  await expect(page.getByRole("button", { name: /Not saved.*Corrected on/ })).toBeVisible();
+  await capture(page, "added-needs-date");
+  await day.fill("2026-12-24");
+  await expect
+    .poll(() => (state.writes.at(-1)?.body.components as Component[] | undefined)?.at(-1)?.fields)
+    .toEqual({ text: "Text", day: "2026-12-24" });
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  // One that has all it needs leaves the page as it is.
+  await add(/^Hero/);
+  await expect.poll(() => state.writes.at(-1)?.body.components.length).toBe(5);
+  await expect(page.getByRole("button", { name: "Close", exact: true })).toHaveCount(0);
+});
+
 test("a site that does not load says why, and loads again when it is fixed", async ({ page }) => {
   const state = await openWorkspace(page, { ...bootstrap(), app_preview: true });
   let broken = true;
