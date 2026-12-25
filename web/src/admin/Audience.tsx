@@ -2,7 +2,7 @@ import { createEffect, createSignal, For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type { Audience, Media, MemberGroup, PageSummary, ShownTo } from "../types";
 import { common } from "../common.stylex";
-import { audienceLabel, audienceStatus } from "../lib/fields";
+import { audienceLabel, audienceStatus, isWithin } from "../lib/fields";
 import { api } from "../lib/api";
 import { createAction } from "../lib/resource";
 import { ErrorAlert } from "./ErrorAlert";
@@ -104,6 +104,8 @@ export function AudienceChange(p: { audience: Audience; live: boolean; liveForMe
 function GroupChoice(p: {
   chosen: string[];
   groups: MemberGroup[];
+  /** Whether a group can be added. Without it, each can. */
+  canAdd?: (id: string) => boolean;
   onChange: (chosen: string[]) => void;
 }) {
   return (
@@ -114,6 +116,7 @@ function GroupChoice(p: {
             <input
               type="checkbox"
               checked={p.chosen.includes(group.id)}
+              disabled={!p.chosen.includes(group.id) && p.canAdd?.(group.id) === false}
               onChange={(e) =>
                 p.onChange(
                   e.currentTarget.checked
@@ -212,6 +215,8 @@ export function FileAudience(p: {
   /** The files to ask about, or undefined while closed. */
   files?: Media[];
   groups: MemberGroup[];
+  /** Whether the member may open a PDF to more people. Editors may only close one. */
+  canOpen: boolean;
   onSaved: (file: Media) => void;
   onClose: () => void;
 }) {
@@ -231,6 +236,8 @@ export function FileAudience(p: {
     const audience = chosen();
     return typeof audience === "object" ? audience.groups : undefined;
   };
+  const allowed = (audience: Audience) =>
+    p.canOpen || (p.files ?? []).every((file) => isWithin(audience, file.audience ?? "public"));
   async function save() {
     const saved = await run(async () => {
       for (const file of p.files ?? [])
@@ -257,8 +264,12 @@ export function FileAudience(p: {
             setChosen(value === "groups" ? { groups: [] } : (value as "public" | "members"));
           }}
         >
-          <option value="public">{audienceLabel("public")}</option>
-          <option value="members">{audienceLabel("members")}</option>
+          <option value="public" disabled={!allowed("public")}>
+            {audienceLabel("public")}
+          </option>
+          <option value="members" disabled={!allowed("members")}>
+            {audienceLabel("members")}
+          </option>
           <Show when={p.groups.length || groups()}>
             <option value="groups">Certain member groups</option>
           </Show>
@@ -269,9 +280,15 @@ export function FileAudience(p: {
           <GroupChoice
             chosen={ids()}
             groups={p.groups}
+            canAdd={(id) => allowed({ groups: [id] })}
             onChange={(groups) => setChosen({ groups })}
           />
         )}
+      </Show>
+      <Show when={!allowed("public")}>
+        <p {...stylex.attrs(styles.help)}>
+          Only reviewers and administrators can open a PDF to more people. Ask one of them.
+        </p>
       </Show>
       <p {...stylex.attrs(styles.help)}>
         <Show
@@ -298,7 +315,7 @@ export function FileAudience(p: {
         <button
           {...stylex.attrs(common.button, common.primary)}
           type="button"
-          disabled={busy() || groups()?.length === 0}
+          disabled={busy() || groups()?.length === 0 || !allowed(chosen())}
           onClick={() => void save()}
         >
           {busy() ? "Saving…" : "Save"}

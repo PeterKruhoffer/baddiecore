@@ -222,6 +222,15 @@ impl Audience {
         }
     }
 
+    /// Whether nobody is in this audience who is not in `other`.
+    pub(crate) fn is_within(&self, other: &Self) -> bool {
+        match (self, other) {
+            (_, Self::Public) | (Self::Members | Self::Groups(_), Self::Members) => true,
+            (Self::Groups(groups), Self::Groups(of)) => groups.iter().all(|g| of.contains(g)),
+            (Self::Public, _) | (Self::Members, Self::Groups(_)) => false,
+        }
+    }
+
     /// The table that holds the live version of a page for this audience.
     pub(crate) fn live_table(&self) -> &'static str {
         match self {
@@ -404,6 +413,27 @@ mod tests {
             assert_eq!(who.may_read(&Audience::Members), members, "{who:?}");
             assert_eq!(who.may_read(&some), groups, "{who:?}");
             assert!(!who.may_read(&Audience::Groups(vec![])), "{who:?}");
+        }
+    }
+
+    #[test]
+    fn an_audience_is_within_another_only_when_it_adds_nobody() {
+        let groups = |ids: &[&str]| Audience::Groups(ids.iter().map(|id| group(id)).collect());
+        let (public, members) = (Audience::Public, Audience::Members);
+        let (one, other, both) = (groups(&["a"]), groups(&["b"]), groups(&["b", "a"]));
+        for (new, old, within) in [
+            (&members, &public, true),
+            (&one, &public, true),
+            (&public, &members, false),
+            (&one, &members, true),
+            (&members, &one, false),
+            (&public, &one, false),
+            (&one, &both, true),
+            (&both, &one, false),
+            (&other, &one, false),
+            (&one, &one, true),
+        ] {
+            assert_eq!(new.is_within(old), within, "{new:?} in {old:?}");
         }
     }
 

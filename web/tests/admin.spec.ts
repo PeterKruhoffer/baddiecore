@@ -2829,7 +2829,13 @@ test("a PDF is offered only where one fits, and rich text links to it by filenam
 
 test("a PDF can be closed to all but some members, and an image cannot", async ({ page }) => {
   const data = bootstrap("editor");
-  data.member_groups = { revision: 1, groups: [{ id: "students", name: "Students" }] };
+  data.member_groups = {
+    revision: 1,
+    groups: [
+      { id: "students", name: "Students" },
+      { id: "retired", name: "Retired" },
+    ],
+  };
   const item = (id: string, filename: string, content_type: string) =>
     ({
       id,
@@ -2884,6 +2890,11 @@ test("a PDF can be closed to all but some members, and an image cannot", async (
   );
   await open.click();
   await expect(dialog.getByLabel("Students")).toBeChecked();
+  // An editor cannot open it to more people.
+  await expect(dialog.getByLabel("Retired")).toBeDisabled();
+  await expect(dialog.getByRole("option", { name: "Everyone" })).toHaveAttribute("disabled");
+  await expect(dialog.getByRole("option", { name: "Members only" })).toHaveAttribute("disabled");
+  await expect(dialog).toContainText("Only reviewers and administrators");
 });
 
 test("a new version of a component lands where its visitors get it, and one that nobody gets says so", async ({

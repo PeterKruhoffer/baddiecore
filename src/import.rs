@@ -36,6 +36,9 @@ pub struct Outcome {
     /// Entries that differ from the package but were changed or deleted in the CMS.
     pub kept: Vec<Change>,
     pub unchanged: usize,
+    /// PDFs that are saved, but whose bytes could not go where their audience needs them, each
+    /// with the reason.
+    pub misplaced: Vec<String>,
 }
 
 /// The bytes of one media file inside a package.
@@ -153,12 +156,11 @@ pub async fn import(
         .map_err(|e| Error(e.1))
     });
     let installed = match installed {
-        Ok(outcome) => {
-            protected::settle_all(db, store, bytes.keys().filter(|id| !written.contains(id)))
-                .await
-                .map(|()| outcome)
-                .map_err(|e| Error(e.1))
-        }
+        // Also those written above, because a stopped import may have left another copy.
+        Ok(outcome) => Ok(Outcome {
+            misplaced: protected::place_imported(db, store, bytes.keys()).await,
+            ..outcome
+        }),
         failed => failed,
     };
     // MySQL may have saved the rows although its answer got lost, so ask which there are.
@@ -221,6 +223,8 @@ fn install(
     let audiences: HashMap<&MediaId, &Audience> = library
         .iter()
         .map(|item| (&item.media.id, &item.media.audience))
+        // Without one, `media::save` leaves it open whether someone opened the file.
+        .filter(|(_, audience)| !audience.is_public())
         .collect();
     for draft in &mut items.media {
         let kept = || audiences.get(&draft.id).copied().cloned();

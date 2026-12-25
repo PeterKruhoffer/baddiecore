@@ -8843,6 +8843,9 @@ async fn a_pdf_for_members_leaves_its_public_address_and_opens_for_whom_it_is() 
     };
     assert_eq!(shown().await, Value::Null);
     assert_eq!(opens_for().await, [true; 4]);
+    // Asking for a smaller copy, which only images have, must not leave one of the PDF.
+    let smaller = format!("/media/{id}?w=640");
+    assert_eq!(status_of(&smaller).await, StatusCode::OK);
 
     // The answers were in memory; they follow without a publication.
     for (audience, expected) in [
@@ -8859,6 +8862,7 @@ async fn a_pdf_for_members_leaves_its_public_address_and_opens_for_whom_it_is() 
         }
     }
     for uri in [
+        smaller,
         format!("/media/members/{id}"),
         format!("/media/members%2F{id}"),
     ] {
@@ -8993,6 +8997,16 @@ async fn imports_and_exports_keep_a_pdf_for_members_closed() {
             is_open
         );
     }
+    // An import that was stopped left a public copy of a file that has no row yet.
+    let late = setup().await;
+    let late_store = dir.path().join("late");
+    std::fs::create_dir(&late_store).unwrap();
+    std::fs::write(late_store.join(id), PDF).unwrap();
+    package(Some(json!("members")));
+    let (ok, text) = package_cli(&late, &late_store, &["import", name, "--apply"]);
+    assert!(ok, "{text}");
+    assert!(!late_store.join(id).exists() && late_store.join("members").join(id).exists());
+
     // Groups are written as in JSON, for pages, components and files alike.
     let students = json!({"groups":["students"]});
     let named = json!({"revision":0, "groups":[{"id":"students", "name":"Students"}]});
@@ -9141,6 +9155,112 @@ async fn a_package_that_does_not_say_who_sees_a_component_opens_nothing() {
     install(package("Opened", Some(Value::Null))).await;
     let page = admin_call(&app, "GET", &url, None).await;
     assert_eq!(page["components"][0].get("shown_to"), None);
+}
+
+/// Closing counts at once and nobody reviews it, so editors can do only that.
+#[tokio::test]
+async fn editors_close_pdfs_but_do_not_open_them_to_more_people() {
+    let app = setup().await;
+    members(&app).await;
+    let scoped = member_app(&app);
+    let named = json!([{"id":"a", "name":"A"}, {"id":"b", "name":"B"}]);
+    let groups = json!({"revision":0, "groups":named});
+    admin_call(&app, "PUT", "/api/admin/member-groups", Some(groups)).await;
+    let file: Value = read(upload(&app.app, &app.cookie, "a.pdf", PDF.to_vec()).await).await;
+    let uri = format!("/api/admin/media/{}", file["id"].as_str().unwrap());
+    let set = async |who: &str, audience: Value| {
+        let body = json!({"audience": audience});
+        call(&scoped, "PUT", &uri, Some(who), Some(&body))
+            .await
+            .status()
+    };
+    let (both, one) = (json!({"groups":["a", "b"]}), json!({"groups":["a"]}));
+    for (audience, status) in [
+        (json!("members"), StatusCode::OK),
+        (json!("public"), StatusCode::FORBIDDEN),
+        (both.clone(), StatusCode::OK),
+        (json!("members"), StatusCode::FORBIDDEN),
+        (one.clone(), StatusCode::OK),
+        (one, StatusCode::OK),
+        (both, StatusCode::FORBIDDEN),
+    ] {
+        assert_eq!(set("editor", audience.clone()).await, status, "{audience}");
+    }
+    assert_eq!(set("reviewer", json!("members")).await, StatusCode::OK);
+    assert_eq!(set("admin", json!("public")).await, StatusCode::OK);
+
+    // One request makes one change, so nobody takes a file for closed that is not.
+    let both = json!({"alt":"A", "audience":"members"});
+    assert_eq!(
+        send(&app, "PUT", &uri, Some(&both)).await,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+/// What a stopped server or a slow store leaves behind.
+#[tokio::test]
+async fn pdfs_return_to_where_their_audience_needs_them() {
+    let app = setup().await;
+    let state = AppState::open(&app.db.url, None, false, app.media.clone()).unwrap();
+    let mut ids = Vec::new();
+    for name in ["closed.pdf", "open.pdf", "never.pdf", "edited.pdf"] {
+        let file: Value = read(upload(&app.app, &app.cookie, name, PDF.to_vec()).await).await;
+        ids.push(file["id"].as_str().unwrap().to_owned());
+    }
+    for (id, audience) in [
+        (&ids[0], "members"),
+        (&ids[1], "members"),
+        (&ids[1], "public"),
+        (&ids[3], "members"),
+    ] {
+        let uri = format!("/api/admin/media/{id}");
+        admin_call(&app, "PUT", &uri, Some(json!({"audience":audience}))).await;
+    }
+    app.media
+        .put(&ids[0].clone().into(), PDF.to_vec().into())
+        .await
+        .unwrap();
+    app.media.delete(&ids[1].clone().into()).await.unwrap();
+    // A server from before audiences edits the last one, and a later edit does not open it either.
+    let mut db = Pool::new(Opts::from_url(&app.db.url).unwrap())
+        .unwrap()
+        .get_conn()
+        .unwrap();
+    db.exec_drop(
+        "UPDATE media SET data=JSON_REMOVE(data,'$.audience','$.opened') WHERE id=?",
+        (&ids[3],),
+    )
+    .unwrap();
+    let uri = format!("/api/admin/media/{}", ids[3]);
+    admin_call(&app, "PUT", &uri, Some(json!({"folder":"New"}))).await;
+    state.place_files().await.unwrap();
+    for (id, status) in ids.iter().zip([
+        StatusCode::NOT_FOUND,
+        StatusCode::OK,
+        StatusCode::OK,
+        StatusCode::NOT_FOUND,
+    ]) {
+        assert_eq!(
+            call(
+                &app.app,
+                "GET",
+                &format!("/media/{id}"),
+                None,
+                None::<&Value>
+            )
+            .await
+            .status(),
+            status
+        );
+    }
+    // Someone who may open files decides again.
+    admin_call(&app, "PUT", &uri, Some(json!({"audience":"public"}))).await;
+    let again = format!("/media/{}", ids[3]);
+    let again = call(&app.app, "GET", &again, None, None::<&Value>).await;
+    assert_eq!(again.status(), StatusCode::OK);
+    let own = format!("/api/admin/media/{}/file", ids[0]);
+    let own = call(&app.app, "GET", &own, Some(&app.cookie), None::<&Value>).await;
+    assert_eq!(body_bytes(own).await, PDF);
 }
 
 /// The address of a page for members must not be confirmed by asking for it.

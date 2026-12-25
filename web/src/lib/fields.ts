@@ -246,6 +246,13 @@ export const audienceLabel = (audience: Audience, groups: MemberGroup[] = []) =>
         ? `Only ${groupNames(audience.groups, groups)}`
         : "Certain members only";
 
+/** Whether nobody is in `audience` who is not in `other`. The server's `Audience::is_within`. */
+export const isWithin = (audience: Audience, other: Audience) =>
+  other === "public" ||
+  (audience !== "public" &&
+    (other === "members" ||
+      (audience !== "members" && audience.groups.every((id) => other.groups.includes(id)))));
+
 /** Who sees a component. `versions` says that it has other versions, for other visitors. */
 export const shownToLabel = (
   shown_to: ShownTo | undefined,

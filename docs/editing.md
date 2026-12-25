@@ -224,6 +224,7 @@ To show others something in its place, choose **Add a version for other visitors
 Select one or more PDFs in **Media** and choose **Who can open…**. A lock marks a PDF that is not for everyone. Images are always public.
 
 - **It counts at once**, without publishing, on every page that links to the file. Its public address stops working.
+- **Only reviewers and administrators can open a PDF to more people**, such as everyone, all members or one more group. Editors can close a PDF, or take a group away, unless a page outside their paths uses it.
 - **Copies stay out there.** A browser or another server that already has the file can keep it for up to a year. For a secret, upload the PDF again, close the new one before you link to it, and delete the old one.
 - **Your own site passes the file on** after it has checked the sign-in, so ask the people who run it first. In a file field, the built-in site shows only the name of the file.
 - **The name is not secret.** It shows on every page that links to the file.

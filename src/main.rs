@@ -143,6 +143,7 @@ async fn main() {
     tokio::spawn(state.clone().deliver_webhooks());
     tokio::spawn(state.clone().confirm_members());
     tokio::spawn(state.clone().measure_images());
+    tokio::spawn(state.clone().keep_files_in_place());
     println!("listening on {address}");
     let server =
         axum::serve(listener, router(state, static_dir)).with_graceful_shutdown(shutdown_signal());
@@ -316,6 +317,12 @@ async fn package_cli(args: &[String]) {
     );
     if !apply {
         println!("Nothing was changed. Run again with --apply to import.");
+    }
+    if !outcome.misplaced.is_empty() {
+        cli_fail(&format!(
+            "everything above is imported, but the media store did not open or close these PDFs, so one for members may still be public. A running server tries again every ten minutes, or run the import again:\n  {}",
+            outcome.misplaced.join("\n  ")
+        ));
     }
 }
 

@@ -356,6 +356,11 @@ pub struct LibraryItem {
     pub media: Media,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub folder: String,
+    /// Whether someone let everyone open this PDF. A server from before audiences drops this
+    /// together with the audience when it edits the file. The file then says neither, and no
+    /// job may put it back at its public address.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) opened: bool,
 }
 
 /// A media file in a content package. Its bytes sit beside it, under its ID.
@@ -490,6 +495,7 @@ pub(super) async fn upload(
                         audience: Audience::Public,
                     },
                     folder,
+                    opened: content_type == PDF,
                 };
                 db.exec_drop(
                     "INSERT INTO media(id,data) VALUES(?,?)",
@@ -559,6 +565,12 @@ pub(crate) fn save(
     dimensions: Option<(u32, u32)>,
 ) -> Result<()> {
     let old = library_item(db, &draft.id)?;
+    let opened = content_type == PDF
+        && match (&draft.audience, &old) {
+            (Some(audience), _) => audience.is_public(),
+            (None, Some(old)) => old.opened,
+            (None, None) => true,
+        };
     let audience = draft.audience.unwrap_or_default();
     protected::check_groups(db, &audience)?;
     if old
@@ -590,6 +602,7 @@ pub(crate) fn save(
             audience,
         },
         folder: draft.folder,
+        opened,
     };
     db.exec_drop(
         "INSERT INTO media(id,data) VALUES(?,?) ON DUPLICATE KEY UPDATE data=VALUES(data)",
@@ -603,15 +616,36 @@ fn is_pdf_name(filename: &str) -> bool {
 }
 
 #[derive(Deserialize)]
-#[serde(untagged)]
+#[serde(try_from = "MediaUpdate")]
 pub(super) enum MediaEdit {
     Description { alt: String },
     Move { folder: String },
     Protect { audience: Audience },
 }
 
+#[derive(Deserialize)]
+struct MediaUpdate {
+    alt: Option<String>,
+    folder: Option<String>,
+    audience: Option<Audience>,
+}
+
+impl TryFrom<MediaUpdate> for MediaEdit {
+    type Error = &'static str;
+
+    fn try_from(update: MediaUpdate) -> std::result::Result<Self, Self::Error> {
+        match (update.alt, update.folder, update.audience) {
+            (Some(alt), None, None) => Ok(Self::Description { alt }),
+            (None, Some(folder), None) => Ok(Self::Move { folder }),
+            (None, None, Some(audience)) => Ok(Self::Protect { audience }),
+            _ => Err("send one of alt, folder and audience"),
+        }
+    }
+}
+
 /// Editors may change a file unless a page outside their paths uses it: its alt
-/// text goes live there at the next publication.
+/// text goes live there at the next publication. They may close a PDF, which counts at once, but
+/// not open it to anyone new, because nobody reviews that.
 pub(super) async fn update(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
@@ -639,7 +673,16 @@ pub(super) async fn update(
                 MediaEdit::Description { alt } => media.media.alt = alt,
                 MediaEdit::Move { folder } => media.folder = library_folder(&folder)?,
                 MediaEdit::Protect { audience } => {
+                    let opens = !audience.is_within(&media.media.audience)
+                        || audience.is_public() && !media.opened;
+                    if access.role == workflow::Role::Editor && opens {
+                        return Err(ApiError(
+                            StatusCode::FORBIDDEN,
+                            "only reviewers and administrators can open a PDF to more people; ask one of them".into(),
+                        ));
+                    }
                     protected::change(db, &store, &media.media, &audience)?;
+                    media.opened = audience.is_public();
                     media.media.audience = audience;
                 }
             }

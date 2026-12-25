@@ -8,6 +8,7 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use futures_util::StreamExt;
 use mysql::{Pool, prelude::Queryable};
 use object_store::{ObjectStoreExt, path::Path as Key};
 
@@ -15,8 +16,8 @@ use crate::{
     ApiError, AppState, Audience, Json, Result,
     audience::Asked,
     cache,
-    db::{Locked, db_error},
-    media::{self, Media, MediaId, PDF, Store, answered, public_key, store_error},
+    db::{Locked, TransactionMode, db_error, transaction},
+    media::{self, LibraryItem, Media, MediaId, PDF, Store, answered, public_key, store_error},
     member_groups,
     pages::stored_audience,
 };
@@ -90,15 +91,7 @@ fn settle_now(store: &Store, id: &MediaId, audience: &Audience) -> Result<()> {
 /// public copy stays of a file that is still for members.
 pub(crate) async fn undo(state: &AppState, id: MediaId) {
     let store = state.media.clone();
-    let undone = state
-        .db
-        .run(move |db| match media::find(db, &id)? {
-            Some(media) if media.content_type == PDF => {
-                settle_now(&store, &media.id, &media.audience)
-            }
-            _ => Ok(()),
-        })
-        .await;
+    let undone = state.db.run(move |db| place(db, &store, &id)).await;
     if let Err(error) = undone {
         eprintln!(
             "could not put a file back after a failed change: {}",
@@ -128,19 +121,112 @@ async fn settle(store: &Store, id: &MediaId, audience: &Audience) -> Result<()> 
     }
 }
 
-/// After an import: puts the bytes of each PDF among `ids` where its row says.
-pub(crate) async fn settle_all(
+/// Whether the row says who may open this PDF; see `LibraryItem::opened`.
+fn is_settled(item: &LibraryItem) -> bool {
+    item.media.content_type == PDF && (item.opened || !item.media.audience.is_public())
+}
+
+/// Puts the bytes of a PDF where its row says now. The lock keeps the row from changing meanwhile.
+fn place(db: &mut Locked<'_>, store: &Store, id: &MediaId) -> Result<()> {
+    match media::library_item(db, id)? {
+        Some(item) if is_settled(&item) => settle_now(store, id, &item.media.audience),
+        _ => Ok(()),
+    }
+}
+
+/// Whether a PDF has a public copy although it is for members, or has none although it is for
+/// everyone. Cheap enough to ask without the lock; `place` then decides again.
+async fn is_misplaced(store: &Store, media: &Media) -> Result<bool> {
+    let is_open = media::stored_size(store, &public_key(&media.id))
+        .await?
+        .is_some();
+    Ok(is_open != media.audience.is_public())
+}
+
+/// After an import: puts the bytes of each PDF among `ids` where its row says. Returns the name
+/// of each file for which that failed, with the reason.
+pub(crate) async fn place_imported(
     db: &Pool,
     store: &Store,
     ids: impl Iterator<Item = &MediaId>,
-) -> Result<()> {
+) -> Vec<String> {
     let ids: BTreeSet<&MediaId> = ids.collect();
-    let mut library = media::list(&mut db.get_conn().map_err(db_error)?)?;
-    library.retain(|item| item.media.content_type == PDF && ids.contains(&item.media.id));
-    for item in library {
-        settle(store, &item.media.id, &item.media.audience).await?;
+    let library = db
+        .get_conn()
+        .map_err(db_error)
+        .and_then(|mut conn| media::list(&mut conn));
+    let mut library = match library {
+        Ok(library) => library,
+        Err(error) => return vec![format!("the media library: {}", error.1)],
+    };
+    library.retain(|item| is_settled(item) && ids.contains(&item.media.id));
+    let mut failed = Vec::new();
+    for LibraryItem { media, .. } in library {
+        let placed = match is_misplaced(store, &media).await {
+            Ok(false) => Ok(()),
+            Ok(true) => {
+                let (db, store, id) = (db.clone(), store.clone(), media.id.clone());
+                tokio::task::spawn_blocking(move || {
+                    transaction(&db, TransactionMode::Commit, |tx| place(tx, &store, &id))
+                })
+                .await
+                .expect("placing a file does not panic")
+            }
+            Err(error) => Err(error),
+        };
+        if let Err(error) = placed {
+            failed.push(format!("{}: {}", media.filename, error.1));
+        }
     }
-    Ok(())
+    failed
+}
+
+impl AppState {
+    /// Finishes changes that failed halfway: a PDF for members loses a public copy that a stopped
+    /// server, an import or a slow store left, and one for everyone gets its own back.
+    pub async fn place_files(&self) -> std::result::Result<(), String> {
+        // Whatever was ever for members has a copy here, so no other file needs a look.
+        let copies: Vec<_> = self.media.list(Some(&Key::from("members"))).collect().await;
+        let mut closed = BTreeSet::new();
+        for copy in copies {
+            match copy {
+                Ok(copy) => closed.extend(copy.location.filename().and_then(MediaId::parse)),
+                // A store may refuse to list. Closing files must not depend on it.
+                Err(error) => eprintln!("could not list the PDFs for members: {error}"),
+            }
+        }
+        let mut library = self
+            .db
+            .snapshot(|db| media::list(db))
+            .await
+            .map_err(|e| e.1)?;
+        library.retain(|item| {
+            is_settled(item)
+                && (!item.media.audience.is_public() || closed.contains(&item.media.id))
+        });
+        for LibraryItem { media, .. } in library {
+            let (store, id) = (self.media.clone(), media.id.clone());
+            let placed = match is_misplaced(&self.media, &media).await {
+                Ok(false) => Ok(()),
+                Ok(true) => self.db.run(move |db| place(db, &store, &id)).await,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = placed {
+                eprintln!("could not put {} in its place: {}", media.filename, error.1);
+            }
+        }
+        Ok(())
+    }
+
+    /// Calls `place_files` at the start and every ten minutes. Several servers may.
+    pub async fn keep_files_in_place(self) {
+        loop {
+            if let Err(error) = self.place_files().await {
+                eprintln!("could not check the PDFs for members: {error}");
+            }
+            tokio::time::sleep(Duration::from_secs(600)).await;
+        }
+    }
 }
 
 /// Gives PDFs in an answer the audience they have now, because that changes without a

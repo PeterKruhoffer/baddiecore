@@ -99,6 +99,8 @@ const names = (items: Media[]) =>
 export function MediaLibrary(p: {
   media: Media[];
   isAdmin: boolean;
+  /** Whether the member may open a PDF to more people. */
+  canOpenFiles: boolean;
   memberGroups: MemberGroup[];
   /** The folder that is open. */
   folder: FolderChoice;
@@ -424,6 +426,7 @@ export function MediaLibrary(p: {
       </MediaBrowser>
       <FileAudience
         files={protecting()}
+        canOpen={p.canOpenFiles}
         groups={p.memberGroups}
         onSaved={(file) =>
           p.onChange((media) => media.map((item) => (item.id === file.id ? file : item)))
