@@ -9,6 +9,7 @@ import {
 } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { api } from "../lib/api";
+import { createAction } from "../lib/resource";
 import { defaultFields, emptyFields, itemStatus, referencedIds, shortDate } from "../lib/fields";
 import { common } from "../common.stylex";
 import type { Field, FieldValue, Item, ItemType, Media, PageSummary } from "../types";
@@ -206,8 +207,7 @@ export function NewItemDialog(p: {
   const [typeId, setTypeId] = createSignal(untrack(() => p.types[0]?.id ?? ""));
   const [name, setName] = createSignal("");
   const [fields, setFields] = createSignal(untrack(() => defaultFields(p.types[0]?.fields ?? [])));
-  const [error, setError] = createSignal("");
-  const [busy, setBusy] = createSignal(false);
+  const { busy, error, run } = createAction();
   const type = () => p.types.find((type) => type.id === typeId());
   const required = () => type()?.fields.filter((field) => field.required) ?? [];
   openOnMount(() => dialog);
@@ -215,10 +215,7 @@ export function NewItemDialog(p: {
     e.preventDefault();
     // This form may sit inside the new page form.
     e.stopPropagation();
-    if (busy()) return;
-    setBusy(true);
-    setError("");
-    try {
+    await run(async () => {
       const item = await api.createItem({
         type_id: typeId(),
         name: name(),
@@ -227,11 +224,7 @@ export function NewItemDialog(p: {
       await p.shared.refresh();
       p.onCreated(item);
       dialog.close();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not create the shared item");
-    } finally {
-      setBusy(false);
-    }
+    });
   }
   return (
     <dialog

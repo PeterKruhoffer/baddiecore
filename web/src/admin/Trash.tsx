@@ -2,7 +2,7 @@ import { createMemo, createSignal, flush, For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type { ItemType, TrashedItem, TrashedPage } from "../types";
 import { api } from "../lib/api";
-import { createRequest } from "../lib/resource";
+import { createAction, createRequest, errorMessage } from "../lib/resource";
 import { formatTime } from "../lib/time";
 import { common } from "../common.stylex";
 import { AudienceMark } from "./Audience";
@@ -66,8 +66,7 @@ export function Trash(p: {
       ...(request.value()?.items ?? []).map((draft) => ({ kind: "item" as const, draft })),
     ].sort((a, b) => b.draft.deleted_at - a.draft.deleted_at),
   );
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal("");
+  const { busy, error, setError, run } = createAction();
   const [restored, setRestored] = createSignal<Entry>();
   const [restoring, setRestoring] = createSignal<Entry>();
   const [purging, setPurging] = createSignal<Entry[]>([]);
@@ -84,19 +83,6 @@ export function Trash(p: {
     return new Set(pages.map((page) => page.slug).filter((slug) => isBelow(slug, entry.draft.slug)))
       .size;
   });
-  /** Runs one request at a time, and keeps its error for the dialog that asked for it. */
-  async function run(action: () => Promise<void>) {
-    if (busy()) return;
-    setBusy(true);
-    setError("");
-    try {
-      await action();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Request failed");
-    } finally {
-      setBusy(false);
-    }
-  }
   let checks = 0;
   /** Runs beside `run`, so that pressing Enter in a changed path still restores. */
   async function check(entry: Entry, to: string, withBelow: boolean) {
@@ -111,7 +97,7 @@ export function Trash(p: {
     } catch (e) {
       if (mine !== checks) return;
       setPlan(undefined);
-      setError(e instanceof Error ? e.message : "Request failed");
+      setError(errorMessage(e));
     }
   }
   function askRestore(entry: Entry) {

@@ -2,6 +2,7 @@ import { createMemo, createSignal, flush, For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type { PageSummary, ReviewSummary } from "../types";
 import { api, type BatchAction } from "../lib/api";
+import { createAction } from "../lib/resource";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import { ParentField } from "./ParentField";
@@ -195,8 +196,7 @@ export function SelectionBar(p: {
   }>();
   let stopping = false;
   const [parent, setParent] = createSignal("");
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal("");
+  const { busy, error, setError, run } = createAction();
   const [done, setDone] = createSignal("");
   const kinds = (): Kind[] =>
     p.isAdmin
@@ -255,15 +255,14 @@ export function SelectionBar(p: {
   const overLimit = () => (asked()?.pages.length ?? 0) > MAX_PAGES;
   const inSteps = () => overLimit() && splits(asked()!.kind);
   const tooMany = () => overLimit() && !inSteps();
-  async function run() {
-    let now = asked();
-    if (!now || busy() || tooMany()) return;
-    const { kind } = now;
-    setBusy(true);
-    setError("");
+  async function start() {
+    const first = asked();
+    if (!first || busy() || tooMany()) return;
+    const { kind } = first;
     stopping = false;
-    let alongside = 0;
-    try {
+    await run(async () => {
+      let now = first;
+      let alongside = 0;
       while (now.pages.length && !stopping) {
         const batch = now.pages.slice(0, MAX_PAGES);
         const changed = await api.batch(
@@ -286,11 +285,7 @@ export function SelectionBar(p: {
       );
       dialog.close();
       all.focus();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Request failed");
-    } finally {
-      setBusy(false);
-    }
+    });
   }
   return (
     <>
@@ -369,7 +364,7 @@ export function SelectionBar(p: {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void run();
+                void start();
               }}
             >
               <h2 id="batch-heading" {...stylex.attrs(common.heading)}>

@@ -39,6 +39,10 @@ lint() {
     { fail "take path parameters as String and convert with path_id in src/lib.rs; a typed Path extractor answers a bad ID with axum's plain-text 400 instead of a JSON 404"; status=1; }
   perl -0777 -ne 'print "$ARGV: imports axum Json\n" if /use axum::(\{[^;]*\bJson\b|(extract::)?Json\b)/ || /\baxum::(extract::)?Json</' $(find src -name '*.rs') | grep . &&
     { fail "use crate::Json from src/lib.rs, not axum::Json; axum's rejection is a plain-text 422, not the contract's {error} 400"; status=1; }
+  grep -rnE 'instanceof Error\b' web/src/admin &&
+    { fail "turn a caught error into text with errorMessage from web/src/lib/resource.ts; copies drifted into different texts for the same failure"; status=1; }
+  grep -rnE '\[busy, *setBusy\] = createSignal\(false\)' web/src/admin &&
+    { fail "run the action through createAction in web/src/lib/resource.ts, which owns busy and error state; hand-written copies differ in whether a second click runs twice"; status=1; }
   [ -e web/vite.config.js ] &&
     { fail "delete web/vite.config.js; Vite loads it before vite.config.ts, so the dev server and UI tests run a stale config"; status=1; }
   local node rust

@@ -1,6 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { api } from "../lib/api";
+import { createAction } from "../lib/resource";
 import { chooseTheme, currentTheme, type Theme } from "../lib/theme";
 import { common } from "../common.stylex";
 import { Agents } from "./Agents";
@@ -20,8 +21,7 @@ const styles = stylex.create({
 });
 
 export function AccountEditor(p: { id: string; isAdmin: boolean; hasPassword: boolean }) {
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal("");
+  const { busy, error, setError, run } = createAction();
   const [done, setDone] = createSignal(false);
   async function submit(e: SubmitEvent) {
     e.preventDefault();
@@ -34,16 +34,11 @@ export function AccountEditor(p: { id: string; isAdmin: boolean; hasPassword: bo
       setError("The new passwords do not match.");
       return;
     }
-    setBusy(true);
-    try {
+    await run(async () => {
       await api.changePassword(String(data.get("current")), password);
       form.reset();
       setDone(true);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not change password");
-    } finally {
-      setBusy(false);
-    }
+    });
   }
   return (
     <section {...stylex.attrs(common.screen)}>

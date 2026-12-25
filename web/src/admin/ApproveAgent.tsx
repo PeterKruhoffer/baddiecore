@@ -1,7 +1,7 @@
 import { createSignal, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { api, ApiError } from "../lib/api";
-import { createRequest } from "../lib/resource";
+import { createAction, createRequest, errorMessage } from "../lib/resource";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import { Icon } from "./Icon";
@@ -63,23 +63,15 @@ export function ApproveAgent() {
   };
   const [switching, setSwitching] = createSignal(false);
   const [write, setWrite] = createSignal(false);
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal("");
+  const { busy, error, run } = createAction();
   const [done, setDone] = createSignal(false);
   const [cancelled, setCancelled] = createSignal(false);
-  async function allow() {
-    setBusy(true);
-    setError("");
-    try {
+  const allow = () =>
+    run(async () => {
       const { redirect_url } = await api.approveAgent(query, write());
       setDone(true);
       window.location.assign(redirect_url);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Request failed");
-    } finally {
-      setBusy(false);
-    }
-  }
+    });
   return (
     <Show
       when={!signedOut() && !switching()}
@@ -99,14 +91,7 @@ export function ApproveAgent() {
           </div>
           <Show when={client.error()}>
             <h1 {...stylex.attrs(styles.heading)}>This sign-in cannot continue</h1>
-            <ErrorAlert
-              message={
-                client.error() instanceof Error
-                  ? (client.error() as Error).message
-                  : "Request failed"
-              }
-              screen="Approve agent"
-            />
+            <ErrorAlert message={errorMessage(client.error())} screen="Approve agent" />
           </Show>
           <Show when={!client.error() && client.value()}>
             {(app) => (

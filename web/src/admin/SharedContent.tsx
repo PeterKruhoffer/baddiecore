@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, Show, untrack } from "soli
 import * as stylex from "@stylexjs/stylex";
 import { api, ApiError } from "../lib/api";
 import { itemStatus } from "../lib/fields";
-import { createRequest } from "../lib/resource";
+import { createAction, createRequest, errorMessage } from "../lib/resource";
 import { formatTime } from "../lib/time";
 import { common } from "../common.stylex";
 import { FieldValues } from "../components/Renderer";
@@ -282,8 +282,7 @@ function ItemEditor(p: Props & { item: Item }) {
   // The editor is remounted per item, so it seeds its draft from props once.
   const [draft, setDraft] = createSignal(untrack(() => structuredClone(p.item)));
   const [dirty, setDirty] = createSignal(false);
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal("");
+  const { busy, error, setError, run } = createAction();
   const [rejected, setRejected] = createSignal(false);
   const [confirming, setConfirming] = createSignal<Confirming>("publish");
   const [message, setMessage] = createSignal("");
@@ -320,20 +319,11 @@ function ItemEditor(p: Props & { item: Item }) {
       throw e;
     }
   }
-  /** Runs one request at a time and reloads the workspace after it. */
-  async function run(action: () => Promise<void>) {
-    if (busy()) return;
-    setBusy(true);
-    setError("");
-    try {
+  const runAndReload = (action: () => Promise<unknown>) =>
+    run(async () => {
       await action();
       await Promise.all([p.onRefresh(), uses.refetch()]);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Request failed");
-    } finally {
-      setBusy(false);
-    }
-  }
+    });
   function ask(action: Confirming) {
     setError("");
     setConfirming(action);
@@ -341,7 +331,7 @@ function ItemEditor(p: Props & { item: Item }) {
     dialog.showModal();
   }
   const confirmed = () =>
-    run(async () => {
+    runAndReload(async () => {
       if (confirming() === "unpublish") {
         const result = await api.unpublishItem(id);
         // Unpublishing never changes the draft, so unsaved edits stay in place.
@@ -357,17 +347,12 @@ function ItemEditor(p: Props & { item: Item }) {
   async function remove() {
     if (busy() || !confirm(`Move ${draft().name} to the trash? Administrators can restore it.`))
       return;
-    setBusy(true);
-    setError("");
-    try {
+    await run(async () => {
       await api.deleteItem(id);
       markDirty(false);
       p.onClose();
       await p.onRefresh();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not delete the shared item");
-      setBusy(false);
-    }
+    });
   }
   const verb = () =>
     ({ publish: "Publish", submit: "Submit", unpublish: "Unpublish" })[confirming()];
@@ -391,7 +376,7 @@ function ItemEditor(p: Props & { item: Item }) {
           <button
             {...stylex.attrs(common.button)}
             disabled={busy()}
-            onClick={() => void run(async () => void (await save()))}
+            onClick={() => void runAndReload(save)}
           >
             Save draft
           </button>
@@ -634,7 +619,7 @@ function ItemHistory(p: {
       setVersion(await api.itemVersion(p.item.id, entry.id));
       dialog.showModal();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load version");
+      setError(errorMessage(e));
     }
   }
   return (

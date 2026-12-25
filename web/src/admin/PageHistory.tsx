@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type { Expiry, HistoryEntry, HistoryEvent, Page, Version } from "../types";
 import { api } from "../lib/api";
+import { errorMessage } from "../lib/resource";
 import { formatTime } from "../lib/time";
 import { Components } from "../components/Renderer";
 import { common } from "../common.stylex";
@@ -93,7 +94,7 @@ export function PageHistory(p: Props) {
       const found = await api.version(p.page.id, entry.id);
       if (asked === entry.id) setVersion(found);
     } catch (e) {
-      if (asked === entry.id) setError(e instanceof Error ? e.message : "Could not load version");
+      if (asked === entry.id) setError(errorMessage(e));
     }
   }
   return (

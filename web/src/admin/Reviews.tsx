@@ -23,7 +23,7 @@ import {
   unpublishAt,
 } from "../lib/reviews";
 import { outdated } from "../lib/queue";
-import { createRequest } from "../lib/resource";
+import { createAction, createRequest, errorMessage } from "../lib/resource";
 import { NotLiveNotice } from "./ItemField";
 import { PlaceholderNotice } from "./PlaceholderNotice";
 import { PreviewWidths } from "./PreviewWidths";
@@ -250,8 +250,7 @@ export function Reviews(p: {
   /** The change that the reviewer is at, from the top. */
   const [at, setAt] = createSignal<number>();
   const [width, setWidth] = createSignal(0);
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal("");
+  const { busy, setBusy, error, setError, run } = createAction();
   /**
    * The last decision, which stays open until the reviewer goes on. If the next submission
    * took its place, a second click on Approve would publish a page that nobody has read.
@@ -319,7 +318,6 @@ export function Reviews(p: {
     const open = (opened: Opened) => setContents((others) => ({ ...others, [id]: opened }));
     const settle = (comparison: Comparison) =>
       setCompared((others) => ({ ...others, [id]: comparison }));
-    const reason = (e: unknown) => (e instanceof Error ? e.message : "Request failed");
     open({ state: "loading" });
     settle({ state: "loading" });
     let full: FullReview;
@@ -327,13 +325,13 @@ export function Reviews(p: {
       full = isItemReview(review) ? review : await api.submission(review.id);
       if (full.submission_id !== id) throw new Error("someone submitted a newer version of this");
     } catch (e) {
-      return open({ state: "failed", message: reason(e) });
+      return open({ state: "failed", message: errorMessage(e) });
     }
     open({ state: "open", review: full });
     try {
       settle(await compare(full, p.data));
     } catch (e) {
-      settle({ state: "failed", message: reason(e) });
+      settle({ state: "failed", message: errorMessage(e) });
     }
   }
   createEffect(loaded, (ids) => {
@@ -413,9 +411,7 @@ export function Reviews(p: {
       : later > Date.now() / 1000
         ? `Approved “${title}”. It goes live ${formatTime(later)}.`
         : `Published “${title}”.`;
-    setBusy(true);
-    setError("");
-    try {
+    await run(async () => {
       const saved = isItemReview(review)
         ? await api.reviewItem(review, approve, text)
         : await api.review(review, approve, text);
@@ -425,11 +421,7 @@ export function Reviews(p: {
       flush();
       confirmation?.focus();
       await p.onRefresh();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Review failed");
-    } finally {
-      setBusy(false);
-    }
+    });
   }
   const shortcuts: Record<string, () => void> = {
     j: () => step(decided() ? following() : next()),

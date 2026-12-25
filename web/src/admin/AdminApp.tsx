@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
-import { createRequest } from "../lib/resource";
+import { createAction, createRequest, errorMessage } from "../lib/resource";
 import { api, ApiError } from "../lib/api";
 import { setDiagnosticsContext } from "../lib/diagnostics";
 import type {
@@ -671,14 +671,7 @@ export function AdminApp() {
             >
               <div {...stylex.attrs(styles.state)}>
                 <h1>Could not open workspace</h1>
-                <ErrorAlert
-                  message={
-                    request.error() instanceof Error
-                      ? (request.error() as Error).message
-                      : "Request failed"
-                  }
-                  screen="Opening workspace"
-                />
+                <ErrorAlert message={errorMessage(request.error())} screen="Opening workspace" />
                 <button {...stylex.attrs(common.button)} onClick={() => void refetch()}>
                   Try again
                 </button>
@@ -1076,8 +1069,7 @@ function PageHome(p: {
   const fieldValue = (name: string) => (name in fields() ? fields()[name] : starts()[name]);
   // A page cannot be saved without its required page fields, so the dialog asks for them.
   const requiredFields = () => chosenTemplate()?.fields?.filter((f) => f.required) ?? [];
-  const [error, setError] = createSignal("");
-  const [busy, setBusy] = createSignal(false);
+  const { busy, error, setError, run } = createAction();
   const [collapsed, setCollapsed] = createSignal(new Set<string>());
   const tree = createMemo(() => buildPageTree(p.pages, p.templates));
   const rows = createFolderRows();
@@ -1144,9 +1136,6 @@ function PageHome(p: {
   };
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (busy()) return;
-    setBusy(true);
-    setError("");
     const form = new FormData(e.currentTarget as HTMLFormElement);
     const slug = joinPath(parent(), segment());
     const original = source();
@@ -1156,7 +1145,7 @@ function PageHome(p: {
       const value = fieldValue(name);
       if (value !== undefined) values[name] = value;
     }
-    try {
+    await run(async () => {
       await (original
         ? p.onDuplicate(original.id, { title: title(), slug, descendants: form.has("descendants") })
         : p.onCreate({ title: title(), slug, template_id: template.id, fields: values }));
@@ -1167,13 +1156,7 @@ function PageHome(p: {
           // Without storage the dialog starts at the member's first path.
         }
       createDialog.close();
-    } catch (e) {
-      setError(
-        e instanceof Error ? e.message : `Could not ${original ? "duplicate" : "create"} page`,
-      );
-    } finally {
-      setBusy(false);
-    }
+    });
   }
   return (
     <section {...stylex.attrs(common.screen)}>

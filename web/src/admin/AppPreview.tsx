@@ -1,5 +1,6 @@
 import { createEffect, createSignal, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
+import { errorMessage } from "../lib/resource";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import type { Link } from "./LinkForm";
@@ -270,7 +271,7 @@ export function AppPreview(p: {
         ));
       found = previewProblem(check, url, new URL(location.origin), reachable);
     } catch (e) {
-      const advice = `The CMS could not check why: ${e instanceof Error ? e.message : "request failed"}`;
+      const advice = `The CMS could not check why: ${errorMessage(e)}`;
       found = { what: "Your site's page did not open.", advice, visible: false };
     }
     if (!waiting()) return;
@@ -309,7 +310,7 @@ export function AppPreview(p: {
         (e) =>
           setProblem({
             what: "The CMS could not open a preview of this page.",
-            advice: e instanceof Error ? e.message : "Request failed",
+            advice: errorMessage(e),
           }),
       );
     },

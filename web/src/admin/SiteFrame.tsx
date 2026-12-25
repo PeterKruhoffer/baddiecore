@@ -1,5 +1,6 @@
 import { createEffect, createSignal, flush, onCleanup, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
+import { errorMessage } from "../lib/resource";
 import type { PreviewLink } from "../types";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
@@ -78,7 +79,7 @@ export function SiteFrame(p: {
   }
   untrack(() => p.load()).then(
     (link) => (link.url ? setUrl(link.url) : setError("The CMS has no BADDIE_PREVIEW_URL.")),
-    (e) => setError(e instanceof Error ? e.message : "Could not open the site's preview"),
+    (e) => setError(errorMessage(e)),
   );
   createEffect(
     () => true,

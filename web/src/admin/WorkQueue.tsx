@@ -3,7 +3,7 @@ import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import type { Bootstrap, Item, PageSummary } from "../types";
 import { api, mediaUrl } from "../lib/api";
-import { createRequest } from "../lib/resource";
+import { createRequest, errorMessage } from "../lib/resource";
 import { formatTime, timeZone } from "../lib/time";
 import { type DraftTask, toDo, workQueue } from "../lib/queue";
 import { type AnyReview, reviewKey, submitted } from "../lib/reviews";
@@ -216,7 +216,7 @@ export function WorkQueue(p: {
       await (expiry ? api.removeExpiry(id) : api.cancelSchedule(id));
       await p.onRefresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not change the schedule");
+      setError(errorMessage(e));
     }
   }
   return (

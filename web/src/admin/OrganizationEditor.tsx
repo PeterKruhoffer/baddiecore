@@ -2,7 +2,7 @@ import { createSignal, For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type { Group, Member, Organization, Role } from "../types";
 import { api } from "../lib/api";
-import { createRequest } from "../lib/resource";
+import { createAction, createRequest } from "../lib/resource";
 import { formatTime } from "../lib/time";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
@@ -38,25 +38,15 @@ export function OrganizationEditor(p: {
   const [search, setSearch] = createSignal("");
   const matches = (m: Member) =>
     `${m.name} ${m.id}`.toLowerCase().includes(search().trim().toLowerCase());
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal("");
-  async function save(org: Organization, after?: () => Promise<void>) {
-    setBusy(true);
-    setError("");
-    try {
+  const { busy, error, run } = createAction();
+  const save = (org: Organization, after?: () => Promise<void>) =>
+    run(async () => {
       await api.saveOrganization(org);
       await after?.();
       p.onDirty(false);
       await request.refetch();
       await p.onRefresh();
-      return true;
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not save membership");
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  }
+    });
   /** How a member's single sign-on stands, or undefined for a local account. */
   const signedOn = (id?: string) =>
     request.value()?.single_sign_on.find((account) => account.id === id);

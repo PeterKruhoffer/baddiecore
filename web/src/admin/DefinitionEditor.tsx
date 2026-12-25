@@ -1,6 +1,7 @@
 import { createSignal, For, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
+import { createAction } from "../lib/resource";
 import type {
   ComponentType,
   Field,
@@ -158,8 +159,7 @@ export function DefinitionEditor(p: Props) {
   const [draft, setDraft] = createSignal<Definition>(
     initial ? structuredClone(initial) : untrack(kind).blank(),
   );
-  const [error, setError] = createSignal("");
-  const [busy, setBusy] = createSignal(false);
+  const { busy, error, setError, run } = createAction();
   function markDirty(value: boolean) {
     setDirty(value);
     p.onDirty(value);
@@ -182,35 +182,22 @@ export function DefinitionEditor(p: Props) {
   }
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (busy()) return;
-    setBusy(true);
-    setError("");
-    try {
+    await run(async () => {
       const saved = await p.onSave(draft(), !selected());
       setSelected(saved.id);
       setDraft(structuredClone(saved));
       markDirty(false);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not save");
-    } finally {
-      setBusy(false);
-    }
+    });
   }
   async function remove() {
     const kept = p.kind === "item-types" ? "" : " Pages already published keep it.";
     if (busy() || !confirm(`Delete the ${kind().noun} ${draft().name}?${kept}`)) return;
-    setBusy(true);
-    setError("");
-    try {
+    await run(async () => {
       await p.onDelete(selected());
       setSelected("");
       setDraft(kind().blank());
       markDirty(false);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not delete");
-    } finally {
-      setBusy(false);
-    }
+    });
   }
   return (
     <section {...stylex.attrs(common.screen)}>

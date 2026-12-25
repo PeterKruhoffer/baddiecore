@@ -35,6 +35,7 @@ import { PlaceholderNotice } from "./PlaceholderNotice";
 import { NotLiveNotice, type SharedContent } from "./ItemField";
 import { fieldIssues, itemIssues, type FieldIssue } from "./fieldIssues";
 import { ApiError } from "../lib/api";
+import { errorMessage } from "../lib/resource";
 import { MediaField, MediaPicker } from "./MediaPicker";
 import { Picker } from "./Picker";
 import {
@@ -514,7 +515,7 @@ export function PageEditor(p: Props) {
         setItemSaves(itemSaves() + 1);
         setError("");
       } catch (e) {
-        setError(`${sent.name}: ${e instanceof Error ? e.message : "could not save the draft"}`);
+        setError(`${sent.name}: ${errorMessage(e)}`);
       } finally {
         setSaving(false);
       }
@@ -540,7 +541,7 @@ export function PageEditor(p: Props) {
       } else autosaveSoon();
       setError("");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not save the draft");
+      setError(errorMessage(e));
     } finally {
       setSaving(false);
     }
@@ -786,7 +787,7 @@ export function PageEditor(p: Props) {
       setDirty(false);
       p.onDirty(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Request failed");
+      setError(errorMessage(e));
     } finally {
       setBusy("");
     }
@@ -824,7 +825,7 @@ export function PageEditor(p: Props) {
       publishDialog.close();
       setToReviewer("");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Request failed");
+      setError(errorMessage(e));
     } finally {
       setBusy("");
     }
@@ -842,7 +843,7 @@ export function PageEditor(p: Props) {
       }
       setPreview(await p.onPreview(draft()));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Request failed");
+      setError(errorMessage(e));
     } finally {
       setBusy("");
     }
@@ -853,7 +854,7 @@ export function PageEditor(p: Props) {
     try {
       await p.onCancelSchedule(draft());
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not cancel schedule");
+      setError(errorMessage(e));
     } finally {
       setBusy("");
     }
@@ -865,7 +866,7 @@ export function PageEditor(p: Props) {
       await p.onChangeExpiry(draft(), at);
       unpublishDialog.close();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not change the expiry");
+      setError(errorMessage(e));
     } finally {
       setBusy("");
     }
@@ -888,7 +889,7 @@ export function PageEditor(p: Props) {
       site.changed();
       unpublishDialog.close();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Request failed");
+      setError(errorMessage(e));
     } finally {
       setBusy("");
     }
@@ -911,7 +912,7 @@ export function PageEditor(p: Props) {
     try {
       await p.onDelete(draft());
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not delete page");
+      setError(errorMessage(e));
       setBusy("");
     }
   }

@@ -1,7 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { api } from "../lib/api";
-import { createRequest } from "../lib/resource";
+import { createRequest, errorMessage } from "../lib/resource";
 import { formatTime } from "../lib/time";
 import { outcome } from "../lib/webhooks";
 import { common } from "../common.stylex";
@@ -92,12 +92,7 @@ export function Webhooks() {
         </button>
       </header>
       <Show when={log.error()}>
-        {(error) => (
-          <ErrorAlert
-            message={error() instanceof Error ? (error() as Error).message : "Request failed"}
-            screen="Webhooks"
-          />
-        )}
+        {(error) => <ErrorAlert message={errorMessage(error())} screen="Webhooks" />}
       </Show>
       <Show when={log.value()}>
         {(value) => (

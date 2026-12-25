@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { api } from "../lib/api";
+import { createAction, errorMessage } from "../lib/resource";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import { ParentField } from "./ParentField";
@@ -64,8 +65,7 @@ export function MovePage(p: {
   const [segment, setSegment] = createSignal("");
   const [plan, setPlan] = createSignal<MovePlan>();
   const [live, setLive] = createSignal(true);
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal("");
+  const { busy, error, setError, run } = createAction();
   const to = () => joinPath(parent(), segment());
   const valid = () => /^[A-Za-z0-9_-]+$/.test(segment());
   /** What a finished move changed, so that it can be undone. */
@@ -100,7 +100,7 @@ export function MovePage(p: {
         if (mine === latest && (path !== from || found.pages.some((page) => page.live_to)))
           setPlan(found);
       } catch (e) {
-        if (mine === latest) setError(e instanceof Error ? e.message : "Could not check the move");
+        if (mine === latest) setError(errorMessage(e));
       }
     }, 300);
   }
@@ -113,19 +113,13 @@ export function MovePage(p: {
   }
   async function move() {
     const chosen = plan();
-    if (!chosen || busy()) return;
-    setBusy(true);
-    setError("");
-    try {
+    if (!chosen) return;
+    await run(async () => {
       const moved = await api.movePage(p.page.id, chosen, p.isAdmin && (live() || inPlace()));
       dialog.close();
       setUndo(inPlace() ? undefined : chosen.from);
       await p.onMoved(moved);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not move the page");
-    } finally {
-      setBusy(false);
-    }
+    });
   }
   return (
     <>

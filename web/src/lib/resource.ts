@@ -4,9 +4,9 @@ export const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : "Request failed";
 
 /** Runs one action at a time. `error` says why the last one failed, until the next one starts. */
-export function createAction() {
+export function createAction(initialError = "") {
   const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal("");
+  const [error, setError] = createSignal(initialError);
   /** Returns whether the action ran and succeeded. */
   async function run(action: () => Promise<unknown>) {
     if (busy()) return false;
@@ -22,7 +22,7 @@ export function createAction() {
       setBusy(false);
     }
   }
-  return { busy, error, setError, run };
+  return { busy, setBusy, error, setError, run };
 }
 
 export function createRequest<T>(load: () => Promise<T>) {

@@ -1,7 +1,7 @@
 import { createSignal, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { api } from "../lib/api";
-import { createRequest } from "../lib/resource";
+import { createAction, createRequest } from "../lib/resource";
 import { leaveForProvider } from "../lib/signIn";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
@@ -51,13 +51,12 @@ export function Login(p: { onSuccess: () => void; switchAccount?: boolean }) {
   const [username, setUsername] = createSignal("");
   const [password, setPassword] = createSignal("");
   const failure = new URLSearchParams(window.location.search).get("auth_error");
-  const [error, setError] = createSignal(
+  const { busy, setBusy, error, setError, run } = createAction(
     failure === null
       ? ""
       : (failures[failure] ??
           "Sign-in failed. Try again or ask your administrator to check your access."),
   );
-  const [busy, setBusy] = createSignal(false);
   // With single sign-on, few people have a password, so the form stays out of the way.
   const [asked, setAsked] = createSignal(false);
   const singleSignOn = () => config.value()?.single_sign_on;
@@ -72,16 +71,10 @@ export function Login(p: { onSuccess: () => void; switchAccount?: boolean }) {
     e.preventDefault();
     if (config.value()?.method === "redirect") return leave();
     if (!passwordForm()) return;
-    setBusy(true);
-    setError("");
-    try {
+    await run(async () => {
       await api.login(username(), password());
       p.onSuccess();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not sign in");
-    } finally {
-      setBusy(false);
-    }
+    });
   }
   return (
     <main id="sign-in" {...stylex.attrs(styles.login)}>
