@@ -2319,10 +2319,10 @@ async fn opening_an_older_database_indexes_existing_draft_aliases() {
         .get_conn()
         .unwrap();
     conn.query_drop(
-        "DROP TABLE page_paths, scheduled_publications, media, page_history, item_history, webhook_deliveries, member_pages, member_snapshots",
+        "DROP TABLE page_paths, scheduled_publications, media, page_history, item_history, webhook_deliveries, member_pages, member_snapshots, live_fields",
     )
     .unwrap();
-    conn.query_drop("ALTER TABLE snapshots DROP FOREIGN KEY snapshots_not_for_members, DROP COLUMN older_server, DROP COLUMN summary, DROP COLUMN unpublish_at, DROP COLUMN expiry_set_by")
+    conn.query_drop("ALTER TABLE snapshots DROP FOREIGN KEY snapshots_not_for_members, DROP COLUMN older_server, DROP COLUMN indexed, DROP COLUMN summary, DROP COLUMN unpublish_at, DROP COLUMN expiry_set_by")
         .unwrap();
     conn.query_drop("ALTER TABLE pages DROP INDEX id_audience, DROP COLUMN audience")
         .unwrap();
@@ -8035,6 +8035,129 @@ async fn publish_changed(app: &TestApp, id: &str, change: impl FnOnce(&mut Value
     let saved = admin_call(app, "PUT", &url, Some(page)).await;
     let revision = json!({"revision": saved["revision"]});
     admin_call(app, "POST", &format!("{url}/publish"), Some(revision)).await;
+}
+
+/// More pages than a listing reads when it can find the first ones in `live_fields`. MySQL
+/// inserts them as a server from before that table does, so until the next start listings
+/// read every page, and both ways must answer the same.
+#[tokio::test]
+async fn listings_of_a_large_site_answer_the_same_from_the_field_table() {
+    let app = headless_setup().await;
+    let first = create_test_page(&app, "/news").await.id.to_string();
+    publish_changed(&app, &first, |_| {}).await;
+    let mut sql = Pool::new(Opts::from_url(&app.db.url).unwrap())
+        .unwrap()
+        .get_conn()
+        .unwrap();
+    sql.query_drop("SET SESSION cte_max_recursion_depth=5000")
+        .unwrap();
+    // `word` has many pages per value and is unset on every fifth page; `long` differs only after
+    // the part that fits in an index; `mixed` is a number on some pages.
+    for (table, column, wrap) in [("pages", "id", "'$'"), ("snapshots", "page_id", "'$.page'")] {
+        sql.query_drop(
+            format!(
+                "INSERT INTO {table}({column},slug,data)
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2600)
+             SELECT CONCAT('n',i),CONCAT(IF(i%4=0,'/other/p','/news/p'),i),JSON_SET(data,
+               CONCAT({wrap},'.id'),CONCAT('n',i),
+               CONCAT({wrap},'.slug'),CONCAT(IF(i%4=0,'/other/p','/news/p'),i),
+               CONCAT({wrap},'.fields'),JSON_OBJECT(
+                 'date',CONCAT('2026-',LPAD(1+i%12,2,'0'),'-',LPAD(1+i%28,2,'0')),
+                 'word',ELT(1+i%5,'','a','B','å','😀'),
+                 'long',CONCAT(REPEAT('x',255),i%7),
+                 'mixed',CAST(IF(i%2=0,'\"text\"',i%9) AS JSON),
+                 'tags',CAST(IF(i%3=0,'[\"t1\",\"t2\"]','[\"t2\"]') AS JSON)))
+             FROM n JOIN {table} t WHERE t.{column}=?"
+            )
+            .replace('?', &format!("'{first}'")),
+        )
+        .unwrap();
+    }
+    let queries = [
+        "sort=-field.date&limit=7",
+        "sort=field.date,-slug&limit=7&offset=300",
+        "sort=field.word&limit=5&offset=1000",
+        // Reaches the pages that do not set the field.
+        "sort=-field.word&limit=5&offset=2078",
+        "sort=field.long,-slug&limit=9",
+        "sort=-field.mixed&limit=9",
+        "sort=field.mixed&limit=9",
+        "sort=field.tags&limit=9",
+        "limit=3&offset=1500",
+        "sort=-slug&limit=3",
+        "sort=-title&limit=3",
+        "under=/news&sort=-field.date&limit=4",
+        "parent=/news&field.word=a&field.word=B&sort=field.date&limit=4",
+        "field.tags=t1&field.tags=t2&sort=field.date&limit=4",
+        "field.tags=t1&sort=-field.date",
+        "template=homepage&field.date.gte=2026-05-10&sort=field.date&limit=4",
+        "field.date.lt=2026-11-01&field.word.gt=a&sort=-field.date&limit=4",
+        "field.mixed=text&field.mixed.gte=a&sort=field.date&limit=4",
+        "field.word=&sort=field.date&limit=4",
+        "field.word=none",
+    ];
+    // Another parameter each time, so that no answer comes from memory.
+    let ask_all = async |round: &str| {
+        let mut answers = Vec::new();
+        for query in queries {
+            let uri = format!("/api/headless/query?{query}&fields=date,word,{round}");
+            let (status, listing) = app_reads(&app, &uri).await;
+            assert_eq!(status, StatusCode::OK, "{uri}");
+            answers.push((query, listing));
+        }
+        answers
+    };
+    let total = |answers: &[(&str, Value)], query: &str| {
+        let (_, listing) = answers.iter().find(|(q, _)| *q == query).unwrap();
+        listing["total"].as_u64().unwrap()
+    };
+    let reopen = || drop(AppState::open(&app.db.url, None, false, memory()).unwrap());
+
+    let read_all = ask_all("a").await;
+    assert_eq!(total(&read_all, "limit=3&offset=1500"), 2600 + 1);
+    assert_eq!(total(&read_all, "field.tags=t1&sort=-field.date"), 2600 / 3);
+    reopen();
+    let missing: i64 = sql
+        .query_first("SELECT COUNT(*) FROM snapshots WHERE NOT indexed")
+        .unwrap()
+        .unwrap();
+    assert_eq!(missing, 0);
+    for (before, after) in read_all.iter().zip(ask_all("b").await) {
+        assert_eq!(*before, after);
+    }
+
+    // A publication is in the next listing, and what it replaced or took offline is not.
+    let newest = async |round: &str| {
+        let uri = format!("/api/headless/query?sort=-field.date&limit=2&fields=date,{round}");
+        let listing = app_reads(&app, &uri).await.1;
+        let slugs = listing["pages"].as_array().unwrap().iter();
+        let slugs: Vec<String> = slugs
+            .map(|page| page["slug"].as_str().unwrap().into())
+            .collect();
+        (slugs, listing["total"].as_u64().unwrap())
+    };
+    let before = newest("c").await;
+    let old_server = "INSERT INTO snapshots(page_id,slug,data,unpublish_at,expiry_set_by) SELECT page_id,slug,JSON_SET(data,'$.page.fields.date',?),NULL,NULL FROM kept";
+    sql.query_drop(
+        "CREATE TEMPORARY TABLE kept AS SELECT page_id,slug,data FROM snapshots WHERE page_id='n1'",
+    )
+    .unwrap();
+    sql.query_drop("DELETE FROM snapshots WHERE page_id='n1'")
+        .unwrap();
+    assert_eq!(newest("d").await, (before.0.clone(), before.1 - 1));
+    sql.exec_drop(old_server, ("2027-01-01",)).unwrap();
+    let after = (vec!["/news/p1".to_owned(), before.0[0].clone()], before.1);
+    assert_eq!(newest("e").await, after);
+    reopen();
+    assert_eq!(newest("f").await, after);
+    admin_call(
+        &app,
+        "POST",
+        "/api/admin/pages/n1/unpublish",
+        Some(json!({"revision": 1})),
+    )
+    .await;
+    assert_eq!(newest("g").await, (before.0, before.1 - 1));
 }
 
 #[tokio::test]

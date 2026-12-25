@@ -1,6 +1,8 @@
 //! `GET /api/headless/query` and `GET /api/headless/items`: published pages and
 //! shared items filtered by their fields, sorted, paged, and returned with the
 //! fields a listing asks for and the items those reach.
+mod narrow;
+
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -21,6 +23,7 @@ use crate::{
     pages::{follow_links, linked_in, published_links},
     uses,
 };
+use narrow::Narrowed;
 
 const DEFAULT_LIMIT: usize = 20;
 const MAX_LIMIT: usize = 100;
@@ -207,6 +210,15 @@ enum Op {
 }
 
 impl Op {
+    fn sql(self) -> &'static str {
+        match self {
+            Self::Gt => ">",
+            Self::Gte => ">=",
+            Self::Lt => "<",
+            Self::Lte => "<=",
+        }
+    }
+
     fn accepts(self, ordering: Ordering) -> bool {
         match self {
             Self::Gt => ordering.is_gt(),
@@ -446,8 +458,13 @@ impl Query {
             .unwrap_or_else(|| a.key.cmp(b.key))
     }
 
-    /// Every published page as filtering and sorting see it.
-    fn candidates(&self, db: &mut impl Queryable) -> Result<Vec<Candidate>> {
+    /// The published pages in the live table of `audience` as filtering and sorting see them.
+    fn candidates(
+        &self,
+        db: &mut impl Queryable,
+        audience: Audience,
+        narrowed: Option<&Narrowed>,
+    ) -> Result<Vec<Candidate>> {
         let sorted_by = |by: &SortBy| self.sort.iter().any(|(key, _)| key == by);
         let title = if sorted_by(&SortBy::Title) {
             "JSON_UNQUOTE(JSON_EXTRACT(summary, '$.page.title'))"
@@ -479,21 +496,27 @@ impl Query {
             params.extend(self.ids.iter().map(ToString::to_string));
         }
         // Drops most rows that cannot match early; `matches` decides. A range on `slug` instead of
-        // LEFT makes MySQL use the index, which is slower when most pages are in one section.
+        // LEFT makes MySQL use the index, which is slower when most pages are in one section,
+        // unless other conditions leave few of them.
         // Nobody links to the 404 page from a menu or list.
         within.push_str(" AND slug<>?");
         params.push(SitePath::NOT_FOUND.into());
         for path in self.parent.iter().chain(&self.under) {
-            let prefix = format!("{}/", path.as_str().trim_end_matches('/'));
-            within.push_str(&format!(" AND LEFT(slug, {})=?", prefix.len()));
-            params.push(prefix);
+            let (from, to) = path.below();
+            if narrowed.is_some_and(|narrowed| !narrowed.within.text.is_empty()) {
+                within.push_str(" AND slug>? AND slug<?");
+                params.extend([from, to]);
+            } else {
+                within.push_str(&format!(" AND LEFT(slug, {})=?", from.len()));
+                params.push(from);
+            }
         }
-        // Only text and IDs can equal these values, so MySQL can compare them as `equals` does.
-        let only_text = |wanted: &String| {
-            !matches!(wanted.as_str(), "" | "true" | "false") && wanted.parse::<f64>().is_err()
-        };
-        for (name, wanted) in &self.equals {
-            if wanted.iter().all(only_text) {
+        if let Some(narrowed) = narrowed {
+            within.push_str(&narrowed.within.text);
+            params.extend(narrowed.within.params.iter().cloned());
+        }
+        for (name, wanted) in self.equals.iter().filter(|_| narrowed.is_none()) {
+            if wanted.iter().all(|wanted| only_text(wanted)) {
                 let any = vec!["JSON_CONTAINS(summary, ?, ?)"; wanted.len()].join(" OR ");
                 within.push_str(&format!(" AND ({any})"));
                 for wanted in wanted {
@@ -502,20 +525,12 @@ impl Query {
                 }
             }
         }
-        let selects: Vec<String> = self
-            .audience
-            .sees()
-            .iter()
-            .map(|audience| {
-                let table = audience.live_table();
-                format!(
-                    "SELECT page_id,slug,{title},{template_id},JSON_OBJECT({pairs}) FROM {table} WHERE TRUE{within}"
-                )
-            })
-            .collect();
+        let table = audience.live_table();
         db.exec_map(
-            selects.join(" UNION ALL "),
-            vec![params; selects.len()].concat(),
+            format!(
+                "SELECT page_id,slug,{title},{template_id},JSON_OBJECT({pairs}) FROM {table} WHERE TRUE{within}"
+            ),
+            params,
             |(id, slug, title, template_id, fields): (String, String, String, String, String)| {
                 let fields: BTreeMap<String, Option<FieldValue>> = parse(&fields)?;
                 Ok(Candidate {
@@ -561,14 +576,26 @@ impl Query {
     }
 
     fn list(&self, db: &mut impl Queryable) -> Result<Listing> {
-        let mut matching = self.candidates(db)?;
-        matching.retain(|page| self.matches(page));
+        let narrowed = self.narrowed(db)?;
+        let mut matching = Vec::new();
+        // Matching pages that `narrowed` keeps from being read.
+        let mut unread = 0;
+        for &audience in self.audience.sees() {
+            let narrowed = narrowed.as_ref().filter(|_| audience.is_public());
+            let mut found = self.candidates(db, audience, narrowed)?;
+            found.retain(|page| self.matches(page));
+            if let Some(total) = narrowed.and_then(|narrowed| narrowed.total) {
+                // Content that changed in between makes the caller list again.
+                unread = total.saturating_sub(found.len());
+            }
+            matching.append(&mut found);
+        }
         if self.sort.is_empty() && !self.ids.is_empty() {
             matching.sort_by_key(|page| self.ids.iter().position(|id| *id == page.id.as_str()));
         } else {
             matching.sort_by(|a, b| self.order(&Row::from(a), &Row::from(b)));
         }
-        let total = matching.len();
+        let total = matching.len() + unread;
         let chosen: Vec<_> = matching
             .into_iter()
             .skip(self.offset)
@@ -647,6 +674,11 @@ impl Query {
             limit: self.limit,
         })
     }
+}
+
+/// Whether only text and IDs can equal `wanted`, so that MySQL can compare them as `equals` does.
+fn only_text(wanted: &str) -> bool {
+    !matches!(wanted, "" | "true" | "false") && wanted.parse::<f64>().is_err()
 }
 
 /// An unset value, or a field the page's template lacks, equals only `""` or `false`.

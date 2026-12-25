@@ -45,6 +45,7 @@ pub mod ids;
 pub mod import;
 pub mod item_admin;
 pub mod items;
+mod live_fields;
 mod mcp;
 pub mod media;
 pub mod moves;
@@ -498,6 +499,7 @@ fn prepare(db: &Pool) -> std::result::Result<(), String> {
             store::backfill_paths(tx)?;
         }
         audience::drop_replaced(tx)?;
+        live_fields::add_missing(tx)?;
         workflow::initialize(tx)
     })
     .map_err(|e| e.1)?;

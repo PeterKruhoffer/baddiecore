@@ -541,6 +541,10 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS member_snapshots(page_id VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY, slug VARBINARY(2048) NOT NULL UNIQUE, data LONGTEXT NOT NULL, summary JSON AS (JSON_REMOVE(data, '$.page.components', '$.template.regions', '$.component_types')) STORED, unpublish_at BIGINT NULL, expiry_set_by VARCHAR(255) COLLATE utf8mb4_bin NULL, INDEX(unpublish_at), FOREIGN KEY(page_id) REFERENCES pages(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
     "ALTER TABLE snapshots ADD COLUMN older_server VARCHAR(16) COLLATE utf8mb4_bin NULL DEFAULT 'public', ADD CONSTRAINT snapshots_not_for_members FOREIGN KEY(page_id, older_server) REFERENCES pages(id, audience) ON DELETE CASCADE",
     "CREATE TABLE IF NOT EXISTS member_pages(page_id VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY, FOREIGN KEY(page_id) REFERENCES pages(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+    // 46-47: the page fields of live pages for everyone, for listings. A snapshot that a server
+    // from before them inserts has no rows and says so. See live_fields.
+    "CREATE TABLE IF NOT EXISTS live_fields(name VARCHAR(64) COLLATE utf8mb4_bin NOT NULL, value VARCHAR(255) COLLATE utf8mb4_0900_bin NOT NULL, page_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, PRIMARY KEY(name, value, page_id), INDEX(page_id, name), FOREIGN KEY(page_id) REFERENCES snapshots(page_id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+    "ALTER TABLE snapshots ADD COLUMN indexed BOOLEAN NOT NULL DEFAULT FALSE, ADD INDEX(indexed)",
 ];
 
 /// Migration 28. Renames the keys by their place in the document, because editors may

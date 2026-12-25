@@ -4,6 +4,8 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 
 ## Unreleased
 
+- Lists of pages, such as the newest articles in a category, stay fast on sites with thousands of pages. The first start after the upgrade reads every published page once, which took 4 seconds for 5,000 pages and up to 30 seconds for 20,000.
+
 ## 0.1.0
 
 The first release. Baddiecore is a CMS that you host yourself: one program for Linux and a MySQL 8.4 database.

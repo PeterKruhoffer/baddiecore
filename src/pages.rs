@@ -23,7 +23,7 @@ use crate::{
     definitions::{self, Definitions},
     history::{self, Via},
     items::{self, View},
-    media, path_id, richtext, schedule, store, trash, uses,
+    live_fields, media, path_id, richtext, schedule, store, trash, uses,
     webhooks::{Event, Webhooks, live_paths},
     workflow::{self, Access},
 };
@@ -762,7 +762,7 @@ fn go_live(
     db.exec_drop(
         if page.audience.is_public() {
             // `older_server` is NULL, because this server may publish what the draft no longer says.
-            "INSERT INTO snapshots(page_id,slug,data,unpublish_at,expiry_set_by,older_server) VALUES(?,?,?,?,?,NULL)"
+            "INSERT INTO snapshots(page_id,slug,data,unpublish_at,expiry_set_by,older_server,indexed) VALUES(?,?,?,?,?,NULL,TRUE)"
         } else {
             "INSERT INTO member_snapshots(page_id,slug,data,unpublish_at,expiry_set_by) VALUES(?,?,?,?,?)"
         },
@@ -775,6 +775,9 @@ fn go_live(
         ),
     )
     .map_err(constraint_error)?;
+    if page.audience.is_public() {
+        live_fields::add(db, &page.id, &page.slug, &page.template_id, &page.fields)?;
+    }
     cache::clear(db)?;
     uses::replace_content(db, uses::State::Live, &snapshot)?;
     for alias in &page.aliases {
