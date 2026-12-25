@@ -19,7 +19,7 @@ use subtle::ConstantTimeEq;
 use crate::{
     ApiError, AppState, Audience, ComponentType, Content, Fields, ItemId, Json, PageId, Renderer,
     Result, SitePath, TemplateId,
-    audience::{self, each_text},
+    audience::{self, Asked, Reader, each_text},
     auth, cache,
     db::{db_error, in_snapshot, json, live_version, load_one, parse, require_page},
     definitions::{
@@ -292,23 +292,16 @@ pub(crate) struct PublishedPage {
     pub(crate) audience: Audience,
 }
 
-/// Whom a response is for. Pages for members are left out unless the request names members.
-#[derive(Deserialize)]
-struct For {
-    #[serde(default)]
-    audience: Audience,
-}
-
 async fn pages(
     State(state): State<AppState>,
-    Query(For { audience }): Query<For>,
+    Query(asked): Query<Asked>,
 ) -> Result<Json<Vec<PublishedPage>>> {
+    let reader = asked.reader()?;
     /// Also returns whether that took more than one query.
-    fn list(db: &mut impl Queryable, audience: Audience) -> Result<(Vec<PublishedPage>, bool)> {
+    fn list(db: &mut impl Queryable, reader: &Reader) -> Result<(Vec<PublishedPage>, bool)> {
         // Parses each row as it arrives, so the snapshots are never all in memory.
         let mut pages: Vec<PublishedPage> = Vec::new();
-        for audience in audience.sees() {
-            let table = audience.live_table();
+        for table in reader.live_tables() {
             let found = db
                 .exec_map(
                     format!("SELECT JSON_EXTRACT(summary, '$.page') FROM {table} WHERE slug<>? ORDER BY slug"),
@@ -318,7 +311,8 @@ async fn pages(
                 .map_err(db_error)?;
             pages.extend(found.into_iter().collect::<Result<Vec<_>>>()?);
         }
-        if !audience.is_public() {
+        if reader.is_member {
+            pages.retain(|page| reader.may_read(&page.audience));
             pages.sort_by(|a, b| a.slug.as_str().cmp(b.slug.as_str()));
         }
         let mut values: Vec<_> = pages.iter_mut().map(|page| &mut page.fields).collect();
@@ -329,7 +323,7 @@ async fn pages(
                 linked.extend(richtext::linked_pages(text))
             });
         }
-        let links = published_links(db, audience, &linked)?;
+        let links = published_links(db, reader, &linked)?;
         for fields in values.iter_mut().filter(|_| !linked.is_empty()) {
             each_text(fields, &mut |text| {
                 if let Some(followed) = richtext::follow_pages(text, &links, false) {
@@ -337,19 +331,19 @@ async fn pages(
                 }
             });
         }
-        let queried = audience::hide_links(db, audience, &mut values)?;
-        let one_query = audience.is_public() && linked.is_empty() && !queried;
+        let queried = audience::hide_links(db, reader, &mut values)?;
+        let one_query = !reader.is_member && linked.is_empty() && !queried;
         Ok((pages, !one_query))
     }
     state
         .db
         .read(move |db| {
             let version = live_version(db)?;
-            let (pages, queried) = list(db, audience)?;
+            let (pages, queried) = list(db, &reader)?;
             if !queried || live_version(db)? == version {
                 return Ok(Json(pages));
             }
-            in_snapshot(db, |db| Ok(Json(list(db, audience)?.0)))
+            in_snapshot(db, |db| Ok(Json(list(db, &reader)?.0)))
         })
         .await
 }
@@ -407,8 +401,8 @@ pub(crate) async fn issue_preview(
 struct PreviewQuery {
     token: String,
     /// Decides only which links the draft has; the token itself grants the page.
-    #[serde(default)]
-    audience: Audience,
+    #[serde(flatten)]
+    asked: Asked,
 }
 
 /// The version of a page that the token names, as `/content` would send it.
@@ -419,6 +413,7 @@ async fn preview(
     let Preview {
         page: id, version, ..
     } = state.headless.check_preview(&query.token)?;
+    let reader = query.asked.reader()?;
     state
         .db
         .read_snapshot(move |db| {
@@ -441,7 +436,7 @@ async fn preview(
             };
             // Page links show what is live now, as in `/api/content`.
             let view = version.items();
-            resolve(db, &view, query.audience, &mut content)?;
+            resolve(db, &view, &reader, &mut content)?;
             follow_all_links(&mut content, &view);
             Ok(Json(content))
         })
@@ -451,8 +446,8 @@ async fn preview(
 #[derive(Deserialize)]
 struct ItemQuery {
     token: Option<String>,
-    #[serde(default)]
-    audience: Audience,
+    #[serde(flatten)]
+    asked: Asked,
 }
 
 #[derive(Serialize)]
@@ -472,28 +467,28 @@ async fn item(
     fn read(
         db: &mut impl Queryable,
         view: &View,
-        audience: Audience,
+        reader: &Reader,
         id: &str,
     ) -> Result<(Json<ItemResponse>, bool)> {
         let mut item = items::find(db, view, id)?.ok_or_else(ApiError::not_found)?;
-        let (reached, queried) =
-            Reached::from(db, view, audience, std::slice::from_mut(&mut item))?;
+        let (reached, queried) = Reached::from(db, view, reader, std::slice::from_mut(&mut item))?;
         Ok((Json(ItemResponse { item, reached }), queried))
     }
     let view = state.headless.item_view(query.token.as_deref())?;
+    let reader = query.asked.reader()?;
     state
         .db
         .read(move |db| {
             // `live_version` does not follow drafts.
             if view == View::Live {
                 let version = live_version(db)?;
-                let (found, queried) = read(db, &view, query.audience, &id)?;
+                let (found, queried) = read(db, &view, &reader, &id)?;
                 // One statement sees one moment, so an item that references nothing is done.
                 if !queried || live_version(db)? == version {
                     return Ok(found);
                 }
             }
-            in_snapshot(db, |db| Ok(read(db, &view, query.audience, &id)?.0))
+            in_snapshot(db, |db| Ok(read(db, &view, &reader, &id)?.0))
         })
         .await
 }

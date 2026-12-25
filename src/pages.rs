@@ -15,10 +15,11 @@ use serde::Deserialize;
 use crate::{
     ApiError, AppState, Audience, Component, ComponentType, ComponentTypeId, Content, Field,
     FieldKind, FieldValue, Fields, Json, Page, PageId, PageLink, Result, SitePath, TemplateId,
-    audience::{self, LIVE_TABLES},
+    audience::{self, Asked, LIVE_TABLES, Reader},
     auth, cache,
     db::{
-        Locked, constraint_error, db_error, in_snapshot, json, live_version, parse, require_page,
+        Locked, PAGE_DATA, constraint_error, db_error, in_snapshot, json, live_version, parse,
+        require_page,
     },
     definitions::{self, Definitions},
     history::{self, Via},
@@ -123,15 +124,15 @@ fn audience_above(db: &mut impl Queryable, slug: &SitePath) -> Result<Audience> 
         .map(|(end, _)| &slug[..end.max(1)])
         .collect();
     let marks = vec!["?"; above.len()].join(",");
-    let nearest: Option<String> = db
+    let nearest: Option<Option<String>> = db
         .exec_first(
             format!(
-                "SELECT audience FROM pages WHERE slug IN ({marks}) ORDER BY LENGTH(slug) DESC LIMIT 1"
+                "SELECT JSON_EXTRACT({PAGE_DATA}, '$.audience') FROM pages WHERE slug IN ({marks}) ORDER BY LENGTH(slug) DESC LIMIT 1"
             ),
             above,
         )
         .map_err(db_error)?;
-    Ok(nearest.map_or(Audience::Public, |stored| Audience::from_stored(&stored)))
+    stored_audience(nearest.flatten())
 }
 pub(crate) async fn read_page(
     State(state): State<AppState>,
@@ -158,7 +159,7 @@ pub(crate) async fn read_live(
             access.page(&page.slug)?;
             let mut live = live_content(db, &page.id)?.ok_or_else(ApiError::not_found)?;
             access.page(&live.page.slug)?;
-            resolve(db, &View::Live, Audience::Members, &mut live)?;
+            resolve(db, &View::Live, &Reader::editor(), &mut live)?;
             Ok(Json(live))
         })
         .await
@@ -175,7 +176,7 @@ pub(crate) struct PageUpdate {
 impl From<Page> for PageUpdate {
     fn from(page: Page) -> Self {
         Self {
-            audience: Some(page.audience),
+            audience: Some(page.audience.clone()),
             page,
         }
     }
@@ -193,7 +194,7 @@ pub(crate) async fn update_page(
             }
             let old = require_page(db, &page.id)?;
             access.page(&old.slug)?;
-            page.audience = audience.unwrap_or(old.audience);
+            page.audience = audience.unwrap_or_else(|| old.audience.clone());
             page.published_revision = old.published_revision;
             if page == old {
                 // A new revision would cancel a waiting review for nothing.
@@ -831,7 +832,14 @@ pub(crate) fn move_to_trash(
     for (page, paths) in pages.iter().zip(live) {
         let id = &page.id;
         let kind = trash::Kind::Page;
-        trash::keep(db, kind, id.as_str(), page, page.audience, &access.id)?;
+        trash::keep(
+            db,
+            kind,
+            id.as_str(),
+            page,
+            page.audience.clone(),
+            &access.id,
+        )?;
         let entry = history::Entry::of(page, history::Event::Deleted, &access.id);
         history::record(db, &entry, None)?;
         if !paths.is_empty() {
@@ -851,14 +859,14 @@ pub(crate) async fn site_content(
     State(state): State<AppState>,
     Query(query): Query<SiteQuery>,
 ) -> Result<Response> {
-    published_content(&state, &query.slug, Audience::Public).await
+    published_content(&state, &query.slug, Reader::default()).await
 }
 
 #[derive(Deserialize)]
 pub(crate) struct ContentQuery {
     slug: String,
-    #[serde(default)]
-    audience: Audience,
+    #[serde(flatten)]
+    asked: Asked,
 }
 
 /// The headless `/content`. Without `audience=members`, a page for members is a 404 that says
@@ -867,41 +875,43 @@ pub(crate) async fn headless_content(
     State(state): State<AppState>,
     Query(query): Query<ContentQuery>,
 ) -> Result<Response> {
-    let found = published_content(&state, &query.slug, query.audience).await;
-    if !matches!(found, Err(ApiError(StatusCode::NOT_FOUND, _))) || !query.audience.is_public() {
+    let found = published_content(&state, &query.slug, query.asked.reader()?).await;
+    if !matches!(found, Err(ApiError(StatusCode::NOT_FOUND, _))) {
         return found;
     }
-    let for_members: Option<i64> = state
+    let closed: Option<String> = state
         .db
         .read(move |db| {
-            db.exec_first("SELECT 1 FROM member_snapshots WHERE slug=?", (query.slug,))
-                .map_err(db_error)
+            db.exec_first(
+                "SELECT JSON_EXTRACT(summary,'$.page.audience') FROM member_snapshots WHERE slug=?",
+                (query.slug,),
+            )
+            .map_err(db_error)
         })
         .await?;
-    if for_members.is_none() {
+    let Some(audience) = closed else {
         return found;
-    }
-    Err(ApiError(
-        StatusCode::NOT_FOUND,
-        "this page is for members; check the visitor's sign-in and request it with audience=members"
-            .into(),
-    ))
+    };
+    let audience: Audience = parse(&audience)?;
+    let error = "this page is not for everyone; check the visitor's sign-in and request it with audience=members and their groups";
+    let body = serde_json::json!({"error": error, "audience": audience});
+    Ok((StatusCode::NOT_FOUND, Json(body)).into_response())
 }
 
-async fn published_content(state: &AppState, slug: &str, audience: Audience) -> Result<Response> {
+async fn published_content(state: &AppState, slug: &str, reader: Reader) -> Result<Response> {
     let slug: SitePath = slug.parse().map_err(ApiError::bad)?;
     state
         .db
         .read(move |db| {
-            if let Some((content, true)) = content_at(db, &slug, audience)? {
+            if let Some((content, true)) = content_at(db, &slug, &reader)? {
                 return Ok(Json(content).into_response());
             }
             // A page may return to an old address between two queries, so one moment decides.
             in_snapshot(db, |db| {
-                if let Some((content, _)) = content_at(db, &slug, audience)? {
+                if let Some((content, _)) = content_at(db, &slug, &reader)? {
                     return Ok(Json(content).into_response());
                 }
-                let Some(moved_to) = alias_target(db, &slug, audience)? else {
+                let Some(moved_to) = alias_target(db, &slug, &reader)? else {
                     return Err(ApiError::not_found());
                 };
                 let body = serde_json::json!({"error": "not found", "moved_to": moved_to});
@@ -911,35 +921,43 @@ async fn published_content(state: &AppState, slug: &str, audience: Audience) -> 
         .await
 }
 
-/// The published path of the page that `path` is a live alias of, if `audience` may see it.
+/// The published path of the page that `path` is a live alias of, if `reader` may read it.
 pub(crate) fn alias_target(
     db: &mut impl Queryable,
     path: &SitePath,
-    audience: Audience,
+    reader: &Reader,
 ) -> Result<Option<String>> {
-    let selects: Vec<String> = audience
-        .sees()
+    let selects: Vec<String> = reader
+        .live_tables()
         .iter()
-        .map(|audience| {
-            let table = audience.live_table();
-            format!("SELECT s.slug FROM route_aliases a JOIN {table} s ON s.page_id=a.page_id WHERE a.slug=?")
+        .map(|table| {
+            format!("SELECT s.slug,JSON_EXTRACT(s.summary,'$.page.audience') FROM route_aliases a JOIN {table} s ON s.page_id=a.page_id WHERE a.slug=?")
         })
         .collect();
-    db.exec_first(selects.join(" UNION ALL "), vec![path; selects.len()])
-        .map_err(db_error)
+    let found: Option<(String, Option<String>)> = db
+        .exec_first(selects.join(" UNION ALL "), vec![path; selects.len()])
+        .map_err(db_error)?;
+    let Some((slug, audience)) = found else {
+        return Ok(None);
+    };
+    Ok(reader.may_read(&stored_audience(audience)?).then_some(slug))
+}
+
+/// The audience in a live version. Versions from before audiences have none, and are public.
+pub(crate) fn stored_audience(raw: Option<String>) -> Result<Audience> {
+    raw.map_or(Ok(Audience::Public), |raw| parse(&raw))
 }
 
 /// The live version of the page at `slug`, and whether all of it is from one moment.
 fn content_at(
     db: &mut impl Queryable,
     slug: &SitePath,
-    audience: Audience,
+    reader: &Reader,
 ) -> Result<Option<(Content, bool)>> {
-    let selects: Vec<String> = audience
-        .sees()
+    let selects: Vec<String> = reader
+        .live_tables()
         .iter()
-        .map(|audience| {
-            let table = audience.live_table();
+        .map(|table| {
             format!("SELECT data,(SELECT version FROM live_version WHERE id=1) FROM {table} WHERE slug=?")
         })
         .collect();
@@ -950,15 +968,18 @@ fn content_at(
         return Ok(None);
     };
     let mut content: Content = parse(&raw)?;
+    if !reader.may_read(&content.page.audience) {
+        return Ok(None);
+    }
     // One statement sees one moment, so a page that references nothing needs no check.
-    let mut queried = resolve(db, &View::Live, audience, &mut content)?;
+    let mut queried = resolve(db, &View::Live, reader, &mut content)?;
     follow_all_links(&mut content, &View::Live);
     let page = &mut content.page;
     let mut values: Vec<&mut Fields> = std::iter::once(&mut page.fields)
         .chain(page.components.iter_mut().map(|c| &mut c.fields))
         .chain(content.items.iter_mut().map(|item| &mut item.fields))
         .collect();
-    queried |= audience::hide_links(db, audience, &mut values)?;
+    queried |= audience::hide_links(db, reader, &mut values)?;
     let one_moment = !queried || live_version(db)? == version;
     Ok(Some((content, one_moment)))
 }
@@ -995,18 +1016,18 @@ impl References {
 
 /// Fills in what is looked up on every read and never stored: the items that
 /// `content` reaches, as `view` shows them, and the live pages that it or those
-/// items link to, as far as `audience` may see them. Returns whether that took any query.
+/// items link to, as far as `reader` may read them. Returns whether that took any query.
 pub(crate) fn resolve(
     db: &mut impl Queryable,
     view: &View,
-    audience: Audience,
+    reader: &Reader,
     content: &mut Content,
 ) -> Result<bool> {
     let References { items, mut pages } = References::of(content);
     let queried = !items.is_empty() || !pages.is_empty();
     let items = items::resolve(db, view, items)?;
     pages.extend(items::linked_pages(&items));
-    content.links = published_links(db, audience, &pages)?;
+    content.links = published_links(db, reader, &pages)?;
     content.items = items;
     Ok(queried)
 }
@@ -1069,11 +1090,11 @@ pub(crate) fn follow_all_links(content: &mut Content, view: &View) {
 }
 
 /// The current publication of each page in `ids`, sorted by ID. Unpublished
-/// pages, and pages that `audience` may not see, are left out, so renderers show links to
+/// pages, and pages that `reader` may not read, are left out, so renderers show links to
 /// them as plain text.
 pub(crate) fn published_links(
     db: &mut impl Queryable,
-    audience: Audience,
+    reader: &Reader,
     ids: &BTreeSet<String>,
 ) -> Result<Vec<PageLink>> {
     if ids.is_empty() {
@@ -1081,17 +1102,20 @@ pub(crate) fn published_links(
     }
     let marks = vec!["?"; ids.len()].join(",");
     let mut links = Vec::new();
-    for &audience in audience.sees() {
-        let table = audience.live_table();
-        let rows: Vec<(String, String, String)> = db
+    for table in reader.live_tables() {
+        let rows: Vec<(String, String, String, Option<String>)> = db
             .exec(
                 format!(
-                    "SELECT page_id, slug, JSON_UNQUOTE(JSON_EXTRACT(summary, '$.page.title')) FROM {table} WHERE page_id IN ({marks}) ORDER BY page_id"
+                    "SELECT page_id, slug, JSON_UNQUOTE(JSON_EXTRACT(summary, '$.page.title')), JSON_EXTRACT(summary, '$.page.audience') FROM {table} WHERE page_id IN ({marks}) ORDER BY page_id"
                 ),
                 ids.iter().collect::<Vec<_>>(),
             )
             .map_err(db_error)?;
-        for (id, slug, title) in rows {
+        for (id, slug, title, audience) in rows {
+            let audience = stored_audience(audience)?;
+            if !reader.may_read(&audience) {
+                continue;
+            }
             links.push(PageLink {
                 id: id.parse().map_err(ApiError::bad)?,
                 slug: slug.parse().map_err(ApiError::bad)?,

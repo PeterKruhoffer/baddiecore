@@ -24,6 +24,7 @@ use tempfile::NamedTempFile;
 use crate::{
     ApiError, Audience, Component, ComponentType, ComponentTypeId, Fields, Item, ItemId, ItemType,
     ItemTypeId, Page, PageId, SitePath, Template, TemplateId,
+    audience::ShownTo,
     db::{Locked, TransactionMode, transaction},
     db::{StoredData, json, load_data, parse},
     definitions::{
@@ -125,6 +126,10 @@ struct ComponentDraft {
     fields: Fields,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     hidden: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shown_to: Option<ShownTo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version_of: Option<String>,
 }
 
 impl From<&Page> for PageDraft {
@@ -145,11 +150,13 @@ impl From<&Page> for PageDraft {
                     parent: b.parent.clone(),
                     fields: b.fields.clone(),
                     hidden: b.hidden,
+                    shown_to: b.shown_to.clone(),
+                    version_of: b.version_of.clone(),
                 })
                 .collect(),
             seo: page.seo.clone(),
             fields: page.fields.clone(),
-            audience: Some(page.audience),
+            audience: Some(page.audience.clone()),
         }
     }
 }
@@ -172,6 +179,8 @@ impl PageDraft {
                     parent: b.parent,
                     fields: b.fields,
                     hidden: b.hidden,
+                    shown_to: b.shown_to,
+                    version_of: b.version_of,
                 })
                 .collect(),
             seo: self.seo,
@@ -732,25 +741,25 @@ fn settle_audiences(
 ) -> crate::Result<()> {
     // Parents first, because a page may take its audience from one above it in the package.
     drafts.sort_by(|a, b| a.slug.as_str().cmp(b.slug.as_str()));
-    let trashed_for_members = trash::pages_for_members(tx)?;
+    let trashed = trash::closed_pages(tx)?;
     let known: HashMap<&str, Audience> = stored
         .iter()
-        .map(|page| (page.id.as_str(), page.audience))
+        .map(|page| (page.id.as_str(), page.audience.clone()))
         .collect();
     let imported: HashSet<String> = drafts.iter().map(|draft| draft.id.to_string()).collect();
     let mut by_path: HashMap<String, Audience> = stored
         .iter()
         .filter(|page| !imported.contains(page.id.as_str()))
-        .map(|page| (page.slug.to_string(), page.audience))
+        .map(|page| (page.slug.to_string(), page.audience.clone()))
         .collect();
     for draft in drafts {
         let id = draft.id.as_str();
-        let audience = match (draft.audience, known.get(id)) {
-            (Some(audience), _) | (None, Some(&audience)) => audience,
-            (None, None) if trashed_for_members.contains(id) => Audience::Members,
-            (None, None) => nearest_above(&by_path, draft.slug.as_str()),
-        };
-        draft.audience = Some(audience);
+        let audience = draft
+            .audience
+            .take()
+            .or_else(|| known.get(id).or_else(|| trashed.get(id)).cloned())
+            .unwrap_or_else(|| nearest_above(&by_path, draft.slug.as_str()));
+        draft.audience = Some(audience.clone());
         by_path.insert(draft.slug.to_string(), audience);
     }
     Ok(())
@@ -763,7 +772,7 @@ fn nearest_above(by_path: &HashMap<String, Audience>, mut path: &str) -> Audienc
             Some(end) => &path[..end],
         };
         if let Some(audience) = by_path.get(path) {
-            return *audience;
+            return audience.clone();
         }
     }
     Audience::Public
@@ -853,7 +862,10 @@ impl Items {
             // Without the usual audience, a page still has the hash that a server from before
             // audiences stored for it.
             let page = PageDraft {
-                audience: page.audience.filter(|audience| !audience.is_public()),
+                audience: page
+                    .audience
+                    .clone()
+                    .filter(|audience| !audience.is_public()),
                 ..page.clone()
             };
             entries.push(entry("pages", page.id(), label, &page)?);
@@ -1031,7 +1043,7 @@ fn merge(
             )));
         }
         let old = old_by_id.get(draft.id.as_str());
-        let audience = draft.audience.unwrap_or_default();
+        let audience = draft.audience.clone().unwrap_or_default();
         let page = match old {
             Some(old) if PageDraft::from(*old) == draft => {
                 merged.unchanged.push(draft.slug.to_string());
@@ -1385,6 +1397,8 @@ mod tests {
                 parent: None,
                 fields: BTreeMap::from([("z".into(), "1".into()), ("a".into(), "2".into())]),
                 hidden: false,
+                shown_to: None,
+                version_of: None,
             }],
             seo: Seo::default(),
             fields: BTreeMap::new(),

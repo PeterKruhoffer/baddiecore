@@ -14,7 +14,9 @@ use uuid::Uuid;
 
 use crate::{
     ApiError, AppState, Audience, Fields, Item, ItemId, ItemTypeId, Json, PageId, PageLink, Result,
-    SitePath, auth,
+    SitePath,
+    audience::Reader,
+    auth,
     db::{Locked, db_error, json, load_one, parse, require_page},
     headless::{PreviewLink, PreviewVersion},
     history::{Event, Via},
@@ -500,7 +502,7 @@ pub(crate) async fn live_uses(
         .read_as(editor, move |db, access| {
             let item = require_item(db, &path_id(&id)?)?;
             let ids = uses::live_pages(db, &item.id)?;
-            let mut pages = pages::published_links(db, Audience::Members, &ids)?;
+            let mut pages = pages::published_links(db, &Reader::editor(), &ids)?;
             pages.retain(|page| access.allows(&page.slug));
             pages.sort_by(|a: &PageLink, b| SitePath::cmp(&a.slug, &b.slug));
             let mut waiting = uses::planned_pages(db, &item.id)?;

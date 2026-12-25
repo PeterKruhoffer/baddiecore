@@ -704,9 +704,9 @@ pub(crate) fn load_data(db: &mut impl Queryable, content: bool) -> Result<Stored
 }
 
 /// Selects a page draft. A server from before audiences drops the audience from the JSON when
-/// it saves, so the column decides. Every query that loads a whole `Page` must use this.
-pub(crate) const PAGE_DATA: &str =
-    "IF(audience='public', data, JSON_SET(data, '$.audience', audience))";
+/// it saves, so the column decides whether the page is public. Groups are only in the JSON, and
+/// a page that says `public` there but not in the column is for all members. Every query that loads a whole `Page` must use this.
+pub(crate) const PAGE_DATA: &str = "IF(audience='public' OR JSON_TYPE(JSON_EXTRACT(data, '$.audience'))<=>'OBJECT', data, JSON_SET(data, '$.audience', audience))";
 
 /// What to select for the JSON of the rows of `table`.
 pub(crate) fn data_of(table: &str) -> &'static str {

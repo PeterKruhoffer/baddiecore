@@ -14,13 +14,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ApiError, AppState, Audience, Field, FieldValue, Fields, ItemTypeId, Json, PageId, PageLink,
-    Result, SitePath, TemplateId, audience,
+    Result, SitePath, TemplateId,
+    audience::{self, Reader},
     db::{db_error, in_snapshot, json, live_version, parse},
     definitions::visit_values,
     headless::PublishedPage,
     items::{self, PublishedItem, View},
     media::{Media, in_value},
-    pages::{follow_links, linked_in, published_links},
+    pages::{follow_links, linked_in, published_links, stored_audience},
     uses,
 };
 use narrow::Narrowed;
@@ -31,6 +32,7 @@ const MAX_LIMIT: usize = 100;
 /// What filtering and sorting need of a published page. Reading only that takes a fraction of
 /// the time that reading every page's summary does.
 struct Candidate {
+    audience: Audience,
     id: String,
     slug: SitePath,
     /// Empty unless the query sorts by title.
@@ -93,12 +95,12 @@ pub(crate) struct Reached {
 
 impl Reached {
     /// Also returns whether that took any query. Links in the rich text of `returned` then lead
-    /// to where their pages are live, and those that `audience` may not see are gone, except in
+    /// to where their pages are live, and those that `reader` may not read are gone, except in
     /// an editing preview.
     pub(crate) fn from(
         db: &mut impl Queryable,
         view: &View,
-        audience: Audience,
+        reader: &Reader,
         returned: &mut [PublishedItem],
     ) -> Result<(Self, bool)> {
         let mut ids = BTreeSet::new();
@@ -109,7 +111,7 @@ impl Reached {
         let mut queried = !ids.is_empty() || !pages.is_empty();
         let mut related = items::resolve(db, view, ids)?;
         pages.extend(items::linked_pages(&related));
-        let links = published_links(db, audience, &pages)?;
+        let links = published_links(db, reader, &pages)?;
         for item in returned.iter_mut().chain(&mut related) {
             follow_links(&item.definitions, &mut item.fields, &links, view);
         }
@@ -119,7 +121,7 @@ impl Reached {
                 .chain(&mut related)
                 .map(|item| &mut item.fields)
                 .collect();
-            queried |= audience::hide_links(db, audience, &mut values)?;
+            queried |= audience::hide_links(db, reader, &mut values)?;
         }
         Ok((Self { related, links }, queried))
     }
@@ -247,8 +249,8 @@ struct Query {
     templates: Vec<TemplateId>,
     /// Any of these item types; empty means every type.
     types: Vec<ItemTypeId>,
-    /// Whom the response is for; pages for members are left out unless it is members.
-    audience: Audience,
+    /// Whom the response is for. Pages they may not read are left out.
+    reader: Reader,
     /// An editing-preview token, which lists item drafts.
     token: Option<String>,
     /// Field name to accepted values: a page or item matches any value of each field.
@@ -269,12 +271,21 @@ impl Query {
             limit: DEFAULT_LIMIT,
             ..Self::default()
         };
+        let (mut audience, mut groups) = (None, None);
         let mut seen = BTreeSet::new();
         for (key, value) in url::form_urlencoded::parse(raw.as_bytes()) {
             let bad = |what: &str| ApiError::bad(format!("{key} must be {what}"));
             let single = matches!(
                 key.as_ref(),
-                "parent" | "under" | "audience" | "token" | "sort" | "fields" | "limit" | "offset"
+                "parent"
+                    | "under"
+                    | "audience"
+                    | "groups"
+                    | "token"
+                    | "sort"
+                    | "fields"
+                    | "limit"
+                    | "offset"
             );
             if single && !seen.insert(key.to_string()) {
                 return Err(ApiError::bad(format!("{key} can appear only once")));
@@ -299,13 +310,8 @@ impl Query {
                     .types
                     .push(value.parse().map_err(|_invalid| bad("an item type ID"))?),
                 "token" if !of_pages => query.token = Some(value.into()),
-                "audience" => {
-                    query.audience = match value.as_ref() {
-                        "public" => Audience::Public,
-                        "members" => Audience::Members,
-                        _ => return Err(bad("public or members")),
-                    }
-                }
+                "audience" => audience = Some(value),
+                "groups" => groups = Some(value),
                 "limit" => {
                     query.limit = value
                         .parse()
@@ -386,6 +392,7 @@ impl Query {
                 }
             }
         }
+        query.reader = Reader::parse(audience.as_deref(), groups.as_deref())?;
         if query.ids.len() > MAX_LIMIT {
             return Err(ApiError::bad("id can appear at most 100 times"));
         }
@@ -458,11 +465,11 @@ impl Query {
             .unwrap_or_else(|| a.key.cmp(b.key))
     }
 
-    /// The published pages in the live table of `audience` as filtering and sorting see them.
+    /// The published pages in the live table `table` as filtering and sorting see them.
     fn candidates(
         &self,
         db: &mut impl Queryable,
-        audience: Audience,
+        table: &str,
         narrowed: Option<&Narrowed>,
     ) -> Result<Vec<Candidate>> {
         let sorted_by = |by: &SortBy| self.sort.iter().any(|(key, _)| key == by);
@@ -525,15 +532,28 @@ impl Query {
                 }
             }
         }
-        let table = audience.live_table();
+        // Everything in `snapshots` is public, so only the other table is asked.
+        let audience = if table == "snapshots" {
+            "NULL"
+        } else {
+            "JSON_EXTRACT(summary,'$.page.audience')"
+        };
         db.exec_map(
             format!(
-                "SELECT page_id,slug,{title},{template_id},JSON_OBJECT({pairs}) FROM {table} WHERE TRUE{within}"
+                "SELECT page_id,slug,{title},{template_id},JSON_OBJECT({pairs}),{audience} FROM {table} WHERE TRUE{within}"
             ),
             params,
-            |(id, slug, title, template_id, fields): (String, String, String, String, String)| {
+            |(id, slug, title, template_id, fields, audience): (
+                String,
+                String,
+                String,
+                String,
+                String,
+                Option<String>,
+            )| {
                 let fields: BTreeMap<String, Option<FieldValue>> = parse(&fields)?;
                 Ok(Candidate {
+                    audience: stored_audience(audience)?,
                     id,
                     slug: slug.parse().map_err(ApiError::bad)?,
                     title,
@@ -558,8 +578,7 @@ impl Query {
         }
         let marks = vec!["?"; chosen.len()].join(",");
         let mut found: HashMap<String, String> = HashMap::new();
-        for audience in self.audience.sees() {
-            let table = audience.live_table();
+        for table in self.reader.live_tables() {
             let rows: Vec<(String, String)> = db
                 .exec(
                     format!("SELECT page_id,summary FROM {table} WHERE page_id IN ({marks})"),
@@ -580,10 +599,10 @@ impl Query {
         let mut matching = Vec::new();
         // Matching pages that `narrowed` keeps from being read.
         let mut unread = 0;
-        for &audience in self.audience.sees() {
-            let narrowed = narrowed.as_ref().filter(|_| audience.is_public());
-            let mut found = self.candidates(db, audience, narrowed)?;
-            found.retain(|page| self.matches(page));
+        for table in self.reader.live_tables() {
+            let narrowed = narrowed.as_ref().filter(|_| *table == "snapshots");
+            let mut found = self.candidates(db, table, narrowed)?;
+            found.retain(|page| self.reader.may_read(&page.audience) && self.matches(page));
             if let Some(total) = narrowed.and_then(|narrowed| narrowed.total) {
                 // Content that changed in between makes the caller list again.
                 unread = total.saturating_sub(found.len());
@@ -629,7 +648,7 @@ impl Query {
             .collect();
         let mut items = items::resolve(db, &View::Live, used)?;
         linked.extend(items::linked_pages(&items));
-        let links = published_links(db, self.audience, &linked)?;
+        let links = published_links(db, &self.reader, &linked)?;
         for (page, fields) in &mut pages {
             follow_links(fields, &mut page.fields, &links, &View::Live);
         }
@@ -641,7 +660,7 @@ impl Query {
             .map(|(page, _)| &mut page.fields)
             .chain(items.iter_mut().map(|item| &mut item.fields))
             .collect();
-        audience::hide_links(db, self.audience, &mut values)?;
+        audience::hide_links(db, &self.reader, &mut values)?;
         Ok(Listing {
             pages: pages.into_iter().map(|(page, _)| page).collect(),
             total,
@@ -667,7 +686,7 @@ impl Query {
             self.keep_requested(&mut item.fields);
         }
         Ok(ItemListing {
-            reached: Reached::from(db, view, self.audience, &mut items)?.0,
+            reached: Reached::from(db, view, &self.reader, &mut items)?.0,
             items,
             total,
             offset: self.offset,
@@ -740,6 +759,7 @@ mod tests {
 
     fn page(slug: &str, template: &str, fields: serde_json::Value) -> Candidate {
         Candidate {
+            audience: Audience::Public,
             id: slug.trim_matches('/').replace('/', "."),
             slug: slug.parse().unwrap(),
             title: slug.into(),

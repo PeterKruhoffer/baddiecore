@@ -266,6 +266,13 @@ pub struct Component {
     /// See workflow::current_content.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Who sees the component. Missing means everyone who may read the page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown_to: Option<audience::ShownTo>,
+    /// The component this one is another version of. A visitor gets the first of them, in the
+    /// order of the page, that is shown to them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_of: Option<String>,
 }
 /// A server that only passes a page's components on reads them as `RawValue`, their JSON text.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -784,7 +791,7 @@ async fn redirect_alias(State(state): State<AppState>, request: Request, next: N
     {
         let target = state
             .db
-            .read(move |db| pages::alias_target(db, &path, Audience::Public))
+            .read(move |db| pages::alias_target(db, &path, &audience::Reader::default()))
             .await;
         match target {
             Ok(Some(mut target)) => {

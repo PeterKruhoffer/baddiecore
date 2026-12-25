@@ -629,6 +629,8 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
                 parent: place.parent.map(|parent| ids[parent].clone()),
                 fields,
                 hidden: false,
+                shown_to: None,
+                version_of: None,
             });
         }
         self.arrange(components, page, at)

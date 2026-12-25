@@ -92,13 +92,19 @@ fn load<T: serde::de::DeserializeOwned>(
         .collect()
 }
 
-/// The IDs of the pages for members, which a package may bring back without naming the audience.
-pub(crate) fn pages_for_members(db: &mut impl Queryable) -> Result<HashSet<String>> {
+/// The audiences of the pages in the trash that are not public, by page ID. A package may bring
+/// one back without naming its audience.
+pub(crate) fn closed_pages(db: &mut impl Queryable) -> Result<HashMap<String, Audience>> {
     let [_, members] = Kind::Page.keys();
-    let ids: Vec<String> = db
-        .exec("SELECT id FROM trash WHERE kind=?", (members,))
+    let rows: Vec<(String, String)> = db
+        .exec(
+            "SELECT id,JSON_EXTRACT(data,'$.audience') FROM trash WHERE kind=?",
+            (members,),
+        )
         .map_err(db_error)?;
-    Ok(ids.into_iter().collect())
+    rows.into_iter()
+        .map(|(id, audience)| Ok((id, parse(&audience)?)))
+        .collect()
 }
 
 fn take(db: &mut Locked<'_>, kind: Kind, id: &str) -> Result<()> {

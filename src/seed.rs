@@ -126,6 +126,8 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
                     ),
                 ]),
                 hidden: false,
+                shown_to: None,
+                version_of: None,
             },
             Component {
                 id: "welcome-text".into(),
@@ -140,6 +142,8 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
                     ),
                 ]),
                 hidden: false,
+                shown_to: None,
+                version_of: None,
             },
         ];
         let page = Page {

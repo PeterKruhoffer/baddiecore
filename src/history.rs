@@ -9,7 +9,9 @@ use mysql::prelude::Queryable;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ApiError, AppState, Audience, Content, Json, Page, PageId, Result, SitePath, auth,
+    ApiError, AppState, Content, Json, Page, PageId, Result, SitePath,
+    audience::Reader,
+    auth,
     db::{Locked, db_error, json, parse, require_page},
     headless::{PreviewLink, PreviewVersion},
     items, pages, path_id, schedule,
@@ -178,7 +180,7 @@ pub(super) async fn version(
             pages::resolve(
                 db,
                 &items::View::Live,
-                Audience::Members,
+                &Reader::editor(),
                 &mut version.content,
             )?;
             Ok(Json(version))
