@@ -135,8 +135,13 @@ function colors() {
 /** The product code that the demo on the landing page runs, so the demo cannot drift from it. */
 function productCode() {
   for (const name of ["bridge", "fields", "rich-text"]) cpSync(join(repo, `kit/${name}.js`), join(dist, `kit/${name}.js`));
-  for (const name of ["admin/fieldIssues", "lib/components", "lib/fields", "lib/richtext"]) {
-    const code = stripTypeScriptTypes(read(`web/src/${name}.ts`)).replace(/ from "(\.[^"]+)"/g, ' from "$1.js"');
+  // The files that these import are added while the loop runs.
+  const names = new Set(["admin/fieldIssues", "lib/components", "lib/fields"]);
+  for (const name of names) {
+    const code = stripTypeScriptTypes(read(`web/src/${name}.ts`)).replace(/ from "(\.[^"]+?)(?:\.ts)?"/g, (_, path) => {
+      names.add(join(dirname(name), path));
+      return ` from "${path}.js"`;
+    });
     mkdirSync(dirname(join(dist, "cms", name)), { recursive: true });
     writeFileSync(join(dist, "cms", `${name}.js`), code);
   }
