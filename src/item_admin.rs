@@ -76,6 +76,22 @@ pub(crate) struct LiveUses {
     pages: Vec<PageLink>,
     /// How many more are outside the member's grants.
     hidden: usize,
+    planned: PlannedUses,
+}
+
+/// The pages that are not live with the item yet, but name it in their draft or schedule.
+#[derive(Serialize)]
+struct PlannedUses {
+    pages: Vec<PlannedPage>,
+    /// How many more are outside the member's grants.
+    hidden: usize,
+}
+
+#[derive(Serialize)]
+struct PlannedPage {
+    #[serde(flatten)]
+    page: PageLink,
+    publish_at: Option<i64>,
 }
 
 /// Tells people about a submission, or a decision with its feedback.
@@ -487,9 +503,26 @@ pub(crate) async fn live_uses(
             let mut pages = pages::published_links(db, Audience::Members, &ids)?;
             pages.retain(|page| access.allows(&page.slug));
             pages.sort_by(|a: &PageLink, b| SitePath::cmp(&a.slug, &b.slug));
+            let mut waiting = uses::planned_pages(db, &item.id)?;
+            waiting.retain(|(page, _)| !ids.contains(page.id.as_str()));
+            let all = waiting.len();
+            waiting.retain(|(page, _)| access.allows(&page.slug));
+            // The next to go live comes first, and pages without a time last.
+            waiting.sort_by(|(a, a_at), (b, b_at)| {
+                (a_at.is_none(), a_at)
+                    .cmp(&(b_at.is_none(), b_at))
+                    .then_with(|| SitePath::cmp(&a.slug, &b.slug))
+            });
             Ok(Json(LiveUses {
                 hidden: ids.len() - pages.len(),
                 pages,
+                planned: PlannedUses {
+                    hidden: all - waiting.len(),
+                    pages: waiting
+                        .into_iter()
+                        .map(|(page, publish_at)| PlannedPage { page, publish_at })
+                        .collect(),
+                },
             }))
         })
         .await

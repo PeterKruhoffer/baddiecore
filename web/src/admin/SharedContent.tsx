@@ -6,7 +6,15 @@ import { createRequest } from "../lib/resource";
 import { formatTime } from "../lib/time";
 import { common } from "../common.stylex";
 import { FieldValues } from "../components/Renderer";
-import type { Bootstrap, FieldValue, HistoryEvent, Item, ItemUses, ItemVersion } from "../types";
+import type {
+  Bootstrap,
+  FieldValue,
+  HistoryEvent,
+  Item,
+  ItemUses,
+  ItemVersion,
+  PageLink,
+} from "../types";
 import { ErrorAlert } from "./ErrorAlert";
 import { FieldInput } from "./FieldInput";
 import { itemIssues } from "./fieldIssues";
@@ -44,7 +52,7 @@ const styles = stylex.create({
     borderTopColor: "var(--line)",
   },
   tableRow: { padding: "10px 18px" },
-  sideRow: { padding: "10px 0" },
+  sideRow: { padding: "10px 0", flexWrap: "nowrap" },
   open: {
     font: "inherit",
     color: "inherit",
@@ -57,7 +65,13 @@ const styles = stylex.create({
     minWidth: 0,
     overflowWrap: "anywhere",
   },
-  detail: { display: "block", fontSize: 12, color: "var(--muted)", marginTop: 3 },
+  detail: {
+    display: "block",
+    fontSize: 12,
+    color: "var(--muted)",
+    marginTop: 3,
+    overflowWrap: "anywhere",
+  },
   layout: {
     display: "grid",
     gridTemplateColumns: {
@@ -69,6 +83,7 @@ const styles = stylex.create({
   },
   side: { display: "grid", gap: 20, minWidth: 0 },
   sideHeading: { fontSize: 16, fontWeight: 650, margin: "0 0 8px" },
+  planned: { marginTop: 20 },
   strip: { marginBottom: 20 },
   footer: { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 20 },
   version: { maxHeight: "50vh", overflow: "auto", marginBlock: 16 },
@@ -208,17 +223,28 @@ function ItemList(p: Props) {
   );
 }
 
-/** The live pages that show an item. */
-export function UsesList(p: { uses: ItemUses; onOpenPage?: (id: string) => void }) {
+/** Pages that use an item: the live ones, or those that are planned. */
+export function UsesList(p: {
+  uses: Pick<ItemUses, "hidden"> & { pages: (PageLink & { publish_at?: number | null })[] };
+  label?: string;
+  onOpenPage?: (id: string) => void;
+}) {
   return (
     <>
-      <ul {...stylex.attrs(styles.list)} aria-label="Live pages">
+      <ul {...stylex.attrs(styles.list)} aria-label={p.label ?? "Live pages"}>
         <For each={p.uses.pages}>
           {(page) => (
             <li {...stylex.attrs(styles.row, styles.sideRow)}>
               <span>
                 {page.title}
                 <span {...stylex.attrs(styles.detail)}>{page.slug}</span>
+                <Show when={page.publish_at !== undefined}>
+                  <span {...stylex.attrs(styles.detail)}>
+                    {page.publish_at
+                      ? `Goes live ${formatTime(page.publish_at)}`
+                      : "Draft, no date"}
+                  </span>
+                </Show>
               </span>
               <Show when={p.onOpenPage}>
                 {(open) => (
@@ -246,10 +272,9 @@ export function UsesList(p: { uses: ItemUses; onOpenPage?: (id: string) => void 
   );
 }
 
-export const countPages = (uses: ItemUses) => {
-  const count = uses.pages.length + uses.hidden;
-  return count === 1 ? "1 live page" : `${count} live pages`;
-};
+const total = (uses: { pages: PageLink[]; hidden: number }) => uses.pages.length + uses.hidden;
+export const countPages = (uses: ItemUses) =>
+  total(uses) === 1 ? "1 live page" : `${total(uses)} live pages`;
 
 type Confirming = "publish" | "submit" | "unpublish";
 
@@ -478,6 +503,20 @@ function ItemEditor(p: Props & { item: Item }) {
                 <>
                   <h2 {...stylex.attrs(styles.sideHeading)}>Used on {countPages(found())}</h2>
                   <UsesList uses={found()} onOpenPage={p.onOpenPage} />
+                  <Show when={total(found().planned)}>
+                    {(count) => (
+                      <>
+                        <h2 {...stylex.attrs(styles.sideHeading, styles.planned)}>
+                          Planned for {count()} {count() === 1 ? "page" : "pages"}
+                        </h2>
+                        <UsesList
+                          uses={found().planned}
+                          label="Planned pages"
+                          onOpenPage={p.onOpenPage}
+                        />
+                      </>
+                    )}
+                  </Show>
                   <p {...stylex.attrs(common.muted, styles.detail)}>
                     Your app may also fetch this item by its ID, which is not counted here.
                   </p>

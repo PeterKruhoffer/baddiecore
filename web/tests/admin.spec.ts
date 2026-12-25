@@ -3624,7 +3624,17 @@ async function serveItems(page: BrowserPage, data: Workspace) {
     }
     if (action === "uses")
       return route.fulfill({
-        json: { pages: [{ id: "home", title: "Home", slug: "/" }], hidden: 1 },
+        json: {
+          pages: [{ id: "home", title: "Home", slug: "/" }],
+          hidden: 1,
+          planned: {
+            pages: [
+              { id: "team", title: "Team", slug: "/about/team", publish_at: 1_900_000_000 },
+              { id: "jobs", title: "Jobs", slug: "/about/jobs", publish_at: null },
+            ],
+            hidden: 0,
+          },
+        },
       });
     if (action === "history") return route.fulfill({ json: [] });
     if (action === "publish") return save({ ...item, published_revision: item.revision });
@@ -3648,6 +3658,8 @@ test("publishing a shared item first shows the live pages it changes, and saves 
     1,
   );
   await page.getByRole("button", { name: /Mette Holm/ }).click();
+  const planned = page.getByRole("list", { name: "Planned pages" }).getByRole("listitem");
+  await expect(planned).toHaveText([/^Team.*Goes live .*2030/, /^Jobs.*Draft, no date/]);
   await page.getByLabel("Job title").fill("Head of law");
   await page.getByRole("button", { name: "Publish", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Publish Mette Holm?" });

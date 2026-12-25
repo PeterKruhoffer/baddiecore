@@ -51,6 +51,7 @@ An administrator first creates an item type under System → Item types and give
 - **Drafts.** Every member can edit any item, whatever their page grants, because items have no path. Saving changes nothing on the site.
 - **Publishing.** Administrators publish directly; everyone else submits for review. The dialog first lists the live pages that will change. They all change at once, without being published again. Items are published now, not on a schedule, and have no expiry.
 - **Items that are not live.** A page can use an item before it is live. Readers don't see the item until it is published. The page's Publish dialog names such items.
+- **Where it is used.** Each item lists the live pages that show it, and below them the pages it is planned for: scheduled pages with their time, then drafts without one. Open a magazine issue this way to see what is in it before it is out.
 - **Unpublishing.** Reviewers and administrators can take an item off every page at once. The pages stay live and keep the reference, so publishing the item brings it back.
 - **Deleting.** An item cannot be deleted while a page or another item uses it, in a draft, a pending review, a schedule or live. The message names where.
 - **History.** Each item shows when it was published, reviewed and unpublished, and by whom, and earlier versions can be restored into the draft. A page's history shows shared items as they are today.

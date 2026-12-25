@@ -7,8 +7,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use mysql::prelude::Queryable;
 
 use crate::{
-    ComponentType, ComponentTypeId, Content, Field, FieldKind, FieldValue, Fields, Item, ItemId,
-    ItemType, Page, PageId, Result, Template,
+    ApiError, Audience, ComponentType, ComponentTypeId, Content, Field, FieldKind, FieldValue,
+    Fields, Item, ItemId, ItemType, Page, PageId, PageLink, Result, Template,
     db::{Locked, db_error, load_all},
     definitions::visit_values,
 };
@@ -226,6 +226,33 @@ pub(crate) fn live_pages(db: &mut impl Queryable, item: &ItemId) -> Result<BTree
         }
     }
     Ok(pages)
+}
+
+/// The pages whose draft or schedule references `item` directly, each with the time it goes
+/// live with the item, if it has one. A schedule that failed counts as none.
+pub(crate) fn planned_pages(
+    db: &mut impl Queryable,
+    item: &ItemId,
+) -> Result<Vec<(PageLink, Option<i64>)>> {
+    let rows: Vec<(String, String, String, String, Option<i64>)> = db
+        .exec(
+            "SELECT p.id, p.slug, JSON_UNQUOTE(JSON_EXTRACT(p.data, '$.title')), p.audience, MAX(IF(u.state='schedule', s.publish_at, NULL)) \
+             FROM item_uses u JOIN pages p ON p.id=u.source_id LEFT JOIN scheduled_publications s ON s.page_id=p.id AND s.error IS NULL \
+             WHERE u.item_id=? AND u.source_kind='page' AND u.state IN ('draft','schedule') GROUP BY p.id",
+            (item,),
+        )
+        .map_err(db_error)?;
+    rows.into_iter()
+        .map(|(id, slug, title, audience, publish_at)| {
+            let page = PageLink {
+                id: id.parse().map_err(ApiError::bad)?,
+                slug: slug.parse().map_err(ApiError::bad)?,
+                title,
+                audience: Audience::from_stored(&audience),
+            };
+            Ok((page, publish_at))
+        })
+        .collect()
 }
 
 /// What keeps `item` from being deleted, for errors: each page by path and each

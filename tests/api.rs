@@ -10999,6 +10999,52 @@ async fn publishing_a_shared_item_changes_every_live_page_that_reaches_it() {
     let page_url = format!("/api/admin/pages/{}", page["id"].as_str().unwrap());
     let revision = |n: i64| Some(json!({"revision": n}));
     admin_call(&app, "POST", &format!("{page_url}/publish"), revision(1)).await;
+    // Another page is planned with the same teacher: first as a draft, then with a time.
+    let mut plan = new_page(json!([mette]));
+    plan["slug"] = json!("/plan");
+    plan["title"] = json!("Plan");
+    let mut plan = admin_call(&app, "POST", "/api/admin/pages", Some(plan)).await;
+    plan["audience"] = json!("members");
+    let plan_url = format!("/api/admin/pages/{}", plan["id"].as_str().unwrap());
+    let plan = admin_call(&app, "PUT", &plan_url, Some(plan)).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let planned = || async {
+        let uses = admin_call(&app, "GET", &format!("{items_url}/{mette}/uses"), None).await;
+        assert_eq!(
+            (&uses["pages"][0]["slug"], &uses["pages"][1]),
+            (&json!("/team"), &Value::Null)
+        );
+        uses["planned"].clone()
+    };
+    let row = |publish_at: Value| json!({"pages":[{"id":plan, "title":"Plan", "slug":"/plan", "audience":"members", "publish_at":publish_at}], "hidden":0});
+    assert_eq!(planned().await, row(Value::Null));
+    let tomorrow = unix_now() + 86400;
+    let later = json!({"revision":2, "publish_at":tomorrow});
+    admin_call(&app, "PUT", &format!("{plan_url}/schedule"), Some(later)).await;
+    assert_eq!(planned().await, row(json!(tomorrow)));
+    // An editor sees only the pages in their own section, and how many others there are.
+    members(&app).await;
+    let mut own = new_page(json!([mette]));
+    own["slug"] = json!("/other/own");
+    let own = create_id(&app, "/api/admin/pages", own).await;
+    let uri = format!("{items_url}/{mette}/uses");
+    let scoped = member_app(&app);
+    let seen: Value = read(call(&scoped, "GET", &uri, Some("editor"), None::<&Value>).await).await;
+    assert_eq!((&seen["pages"], &seen["hidden"]), (&json!([]), &json!(1)));
+    assert_eq!(seen["planned"]["pages"].as_array().unwrap().len(), 1);
+    assert_eq!(seen["planned"]["pages"][0]["id"], own.as_str());
+    assert_eq!(seen["planned"]["hidden"], 1);
+    assert_eq!(
+        send(&app, "DELETE", &format!("/api/admin/pages/{own}"), None).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        send(&app, "DELETE", &plan_url, None).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(planned().await, json!({"pages":[], "hidden":0}));
     let live = || async {
         let content = read::<Value>(
             call(

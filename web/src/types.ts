@@ -326,6 +326,8 @@ export interface ItemUses {
   pages: PageLink[];
   /** How many more are outside the member's paths. */
   hidden: number;
+  /** Pages that are not live with the item yet, but name it in their draft or schedule. */
+  planned: { pages: (PageLink & { publish_at: number | null })[]; hidden: number };
 }
 /** One publication or review event of a page or item. */
 export interface HistoryEvent {
