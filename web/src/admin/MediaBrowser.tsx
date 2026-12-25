@@ -132,7 +132,7 @@ const styles = stylex.create({
   folders: {
     display: "grid",
     gridTemplateColumns: {
-      default: "repeat(auto-fill, minmax(190px, 1fr))",
+      default: "repeat(3, minmax(0, 1fr))",
       "@media (max-width: 480px)": "repeat(2, minmax(0, 1fr))",
     },
     gap: 10,
@@ -140,6 +140,7 @@ const styles = stylex.create({
     padding: 0,
     listStyleType: "none",
   },
+  allFolders: { margin: "-8px 0 18px" },
   folder: {
     display: "flex",
     alignItems: "center",
@@ -375,6 +376,8 @@ const choiceOf = (row: string): FolderChoice =>
 
 /** With more folders than this, those inside others start hidden. */
 const FEW = 30;
+/** Two rows of folders above the files, so that many folders do not push the files away. */
+const TILES = 6;
 
 const DRAGGED = "application/x-baddiecore-media";
 
@@ -562,8 +565,10 @@ export function MediaBrowser(p: {
   let grid!: HTMLUListElement;
   let more!: HTMLLIElement;
   let search!: HTMLInputElement;
+  let folderTiles!: HTMLUListElement;
   const view = untrack(() => p.view);
   const [sideOpen, setSideOpen] = createSignal(false);
+  const [allFolders, setAllFolders] = createSignal(false);
   const [limit, setLimit] = createSignal(PAGE);
   const kind = () => p.picker ?? view.type() ?? "all";
   const here = () => view.folder();
@@ -599,6 +604,7 @@ export function MediaBrowser(p: {
     () => `${rowOf(here())}\n${view.query()}`,
     () => {
       setLimit(PAGE);
+      setAllFolders(false);
       setSideOpen(false);
       const file = untrack(view.active);
       requestAnimationFrame(() => {
@@ -856,8 +862,17 @@ export function MediaBrowser(p: {
           </Show>
         </div>
         <Show when={inside().length}>
-          <ul {...stylex.attrs(styles.folders)} aria-label="Folders in this folder">
-            <For each={inside()} keyed={(folder) => folder.path}>
+          <ul
+            ref={(element) => {
+              folderTiles = element;
+            }}
+            {...stylex.attrs(styles.folders)}
+            aria-label="Folders in this folder"
+          >
+            <For
+              each={allFolders() ? inside() : inside().slice(0, TILES)}
+              keyed={(folder) => folder.path}
+            >
               {(folder) => (
                 <li>
                   <button
@@ -882,6 +897,23 @@ export function MediaBrowser(p: {
               )}
             </For>
           </ul>
+          <Show when={inside().length > TILES}>
+            <button
+              type="button"
+              {...stylex.attrs(common.button, styles.small, styles.allFolders)}
+              aria-expanded={allFolders() ? "true" : "false"}
+              onClick={(e) => {
+                const button = e.currentTarget;
+                setAllFolders(!allFolders());
+                flush();
+                // The new folders push this button down, and closing them pulls it far up.
+                if (allFolders()) folderTiles.querySelectorAll("button")[TILES]?.focus();
+                else button.scrollIntoView({ block: "center" });
+              }}
+            >
+              {allFolders() ? "Show fewer folders" : `Show all ${inside().length} folders`}
+            </button>
+          </Show>
         </Show>
         {p.children}
         <ul

@@ -2602,7 +2602,16 @@ test("the library and picker show nested folders, and files move between them by
         size: 1024,
         uploaded_by: "admin",
         created_at: i,
-        folder: i < 3 ? "News / 2026/" : i < 5 ? "News/2025" : i === 5 ? "People" : undefined,
+        folder:
+          i < 3
+            ? "News / 2026/"
+            : i < 5
+              ? "News/2025"
+              : i === 5
+                ? "People"
+                : i >= 10 && i < 18
+                  ? `Topic ${i}`
+                  : undefined,
         alt: i === 4 ? "Design team" : "Office",
       }) as Media,
   );
@@ -2668,6 +2677,11 @@ test("the library and picker show nested folders, and files move between them by
   await expect(here).toHaveText("2025");
   await expect(files.filter({ hasText: "studio-4" })).toHaveAttribute("aria-pressed", "true");
   await folders.getByRole("button", { name: /^All files/ }).click();
+  const tiles = page.getByRole("list", { name: "Folders in this folder" }).getByRole("button");
+  await expect(tiles).toHaveCount(6);
+  await page.getByRole("button", { name: "Show all 10 folders" }).click();
+  await expect(tiles).toHaveCount(10);
+  await expect(tiles.nth(6)).toBeFocused();
   await expect(files).toHaveCount(120);
   await files.first().press("End");
   await expect(files).toHaveCount(150);

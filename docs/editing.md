@@ -63,7 +63,7 @@ The admin follows your device's light or dark setting. To override it, open **Ac
 
 ## Media
 
-Open **Media** in the sidebar to see every uploaded image and PDF. The folders are on the left, each with its number of files, those in the folders below it included. Open one to see its folders and files. The path above the files leads back up, and the address in the browser names the folder, so links and Back work. **All files** lists everything with the newest first, and **Not in a folder** lists what nobody has sorted yet.
+Open **Media** in the sidebar to see every uploaded image and PDF. The folders are on the left, each with its number of files, those in the folders below it included. Open one to see its folders and files. The first six folders are above the files, and **Show all … folders** shows the rest. The path above the files leads back up, and the address in the browser names the folder, so links and Back work. **All files** lists everything with the newest first, and **Not in a folder** lists what nobody has sorted yet.
 
 **Upload to …** puts files in the folder that is open. You can also drop files from your computer on any folder. Baddiecore takes PDFs and PNG, JPEG, GIF, WebP or AVIF images up to 10 MB each. The server checks each file's contents, not its name or type, and rejects other files such as SVG, video or Word documents.
 
