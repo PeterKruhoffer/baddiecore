@@ -1,0 +1,13 @@
+---
+ID: "b6dc37c3-4948-4b96-8e5f-9ba7222e8132"
+Parent: "5e403583-f7f1-423b-81b2-335986b4b927"
+Template: "a87a00b1-e6db-45ab-8b54-636fec3b5523"
+Path: /sitecore/content/Magasin/Forside/Nyheder/Artikel 2 Ny på jobbet/Data
+Languages:
+- Language: da
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z

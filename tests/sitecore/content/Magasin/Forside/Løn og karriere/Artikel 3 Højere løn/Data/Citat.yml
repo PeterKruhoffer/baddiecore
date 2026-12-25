@@ -1,0 +1,19 @@
+---
+ID: "ae149392-50a3-4242-8199-c11c8622637e"
+Parent: "662f4104-7ce5-4f0f-8aba-828f35760d76"
+Template: "8d849651-4eae-42e0-8607-37771c19a4b1"
+Path: /sitecore/content/Magasin/Forside/Løn og karriere/Artikel 3 Højere løn/Data/Citat
+Languages:
+- Language: da
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z
+    - ID: "9d2292d7-74a1-44f8-816b-83f31eba4a44"
+      Hint: Citat
+      Value: Det går godt.
+    - ID: "a10abf44-9322-4523-8924-ff5d0663c836"
+      Hint: Kilde
+      Value: Åse Lund

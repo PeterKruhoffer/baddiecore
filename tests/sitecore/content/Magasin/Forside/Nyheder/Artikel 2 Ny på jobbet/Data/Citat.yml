@@ -1,0 +1,19 @@
+---
+ID: "616da553-34c9-4679-8c3d-425a0f2565d2"
+Parent: "b6dc37c3-4948-4b96-8e5f-9ba7222e8132"
+Template: "8d849651-4eae-42e0-8607-37771c19a4b1"
+Path: /sitecore/content/Magasin/Forside/Nyheder/Artikel 2 Ny på jobbet/Data/Citat
+Languages:
+- Language: da
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z
+    - ID: "9d2292d7-74a1-44f8-816b-83f31eba4a44"
+      Hint: Citat
+      Value: Det går godt.
+    - ID: "a10abf44-9322-4523-8924-ff5d0663c836"
+      Hint: Kilde
+      Value: Søren Ærø

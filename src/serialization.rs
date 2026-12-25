@@ -31,6 +31,7 @@ use crate::{
         validate_component_type, validate_item_type, validate_template,
     },
     items,
+    media::{LibraryItem, MediaDraft},
     seo::Seo,
     uses,
 };
@@ -243,11 +244,7 @@ pub(crate) fn export_files(data: &StoredData) -> Result<Vec<ExportFile<'_>>, Err
         files.push(("item-types", item.id.as_str(), yaml("item_type", item)?));
     }
     for item in &data.items {
-        files.push((
-            "items",
-            item.id.as_str(),
-            yaml("item", ItemDraft::from(item))?,
-        ));
+        files.push(item_file(item)?);
     }
     for item in &data.component_types {
         files.push((
@@ -260,14 +257,28 @@ pub(crate) fn export_files(data: &StoredData) -> Result<Vec<ExportFile<'_>>, Err
         files.push(("templates", item.id.as_str(), yaml("template", item)?));
     }
     for item in &data.pages {
-        files.push((
-            "pages",
-            item.id.as_str(),
-            yaml("page", PageDraft::from(item))?,
-        ));
+        files.push(page_file(item)?);
     }
     files.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
     Ok(files)
+}
+
+/// The metadata of media files, as export files.
+pub(crate) fn media_files(drafts: &[MediaDraft]) -> Result<Vec<ExportFile<'_>>, Error> {
+    drafts
+        .iter()
+        .map(|draft| Ok(("media", draft.id.as_str(), yaml("media", draft)?)))
+        .collect()
+}
+
+pub(crate) fn page_file(page: &Page) -> Result<ExportFile<'_>, Error> {
+    let data = yaml("page", PageDraft::from(page))?;
+    Ok(("pages", page.id.as_str(), data))
+}
+
+pub(crate) fn item_file(item: &Item) -> Result<ExportFile<'_>, Error> {
+    let data = yaml("item", ItemDraft::from(item))?;
+    Ok(("items", item.id.as_str(), data))
 }
 
 /// The path of an exported item relative to the export root.
@@ -276,7 +287,7 @@ pub(crate) fn export_path(group: &str, id: &str) -> String {
 }
 
 /// Hashes keyed by export path, such as `templates/homepage.yaml`.
-type Hashes = BTreeMap<String, String>;
+pub(crate) type Hashes = BTreeMap<String, String>;
 
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -293,7 +304,7 @@ fn database_items(data: &StoredData) -> Result<DatabaseItems, Error> {
 }
 
 /// Classify every path that differs between the database and the files.
-fn compare(db: &Hashes, files: &Hashes, base: &Hashes) -> Vec<Change> {
+pub(crate) fn compare(db: &Hashes, files: &Hashes, base: &Hashes) -> Vec<Change> {
     let paths: BTreeSet<&String> = db.keys().chain(files.keys()).collect();
     paths
         .into_iter()
@@ -578,7 +589,8 @@ pub fn pull(db: &Pool, directory: &Path, force: bool) -> Result<Sync, Error> {
     transaction(db, TransactionMode::Commit, |tx| {
         // A directory without a manifest shares no history with this database.
         if !known {
-            tx.query_drop("DELETE FROM sync_base")
+            // Rows under import/ belong to package imports; see import.
+            tx.query_drop("DELETE FROM sync_base WHERE path NOT LIKE 'import/%'")
                 .map_err(crate::db::db_error)?;
         }
         let items = database_items(&load_data(tx, false)?)?;
@@ -697,8 +709,20 @@ pub(crate) struct Items {
     /// Drafts of shared items.
     shared: Vec<ItemDraft>,
     drafts: Vec<PageDraft>,
+    /// Media metadata, which only file imports take. `merge` leaves it to them.
+    pub(crate) media: Vec<MediaDraft>,
     /// Definitions to delete, by group and id.
     deleted: Vec<(&'static str, String)>,
+    /// Export paths added so far.
+    seen: HashSet<String>,
+}
+
+/// What one export path holds, for comparing a package with the database.
+pub(crate) struct Entry {
+    pub(crate) path: String,
+    /// What people call it, such as `page /news`.
+    pub(crate) label: String,
+    pub(crate) hash: String,
 }
 
 impl Items {
@@ -709,8 +733,85 @@ impl Items {
             templates: Vec::new(),
             shared: Vec::new(),
             drafts: Vec::new(),
+            media: Vec::new(),
             deleted: Vec::new(),
+            seen: HashSet::new(),
         }
+    }
+
+    /// What the database holds.
+    pub(crate) fn stored(data: StoredData, library: Vec<LibraryItem>) -> Self {
+        Self {
+            item_types: data.item_types,
+            component_types: data.component_types,
+            templates: data.templates,
+            shared: data.items.iter().map(ItemDraft::from).collect(),
+            drafts: data.pages.iter().map(PageDraft::from).collect(),
+            media: library.iter().map(MediaDraft::from).collect(),
+            ..Self::new()
+        }
+    }
+
+    pub(crate) fn entries(&self) -> crate::Result<Vec<Entry>> {
+        fn entry(
+            group: &str,
+            id: &str,
+            label: String,
+            data: &impl Serialize,
+        ) -> crate::Result<Entry> {
+            Ok(Entry {
+                path: export_path(group, id),
+                label,
+                hash: digest(json(data)?.as_bytes()),
+            })
+        }
+        let mut entries = Vec::new();
+        for item in &self.item_types {
+            let label = format!("item type {}", item.name);
+            entries.push(entry("item-types", item.id(), label, item)?);
+        }
+        for item in &self.component_types {
+            let label = format!("component type {}", item.name);
+            entries.push(entry("component-types", item.id(), label, item)?);
+        }
+        for item in &self.templates {
+            let label = format!("template {}", item.name);
+            entries.push(entry("templates", item.id(), label, item)?);
+        }
+        for item in &self.media {
+            let label = format!("media {}", item.filename);
+            entries.push(entry("media", item.id(), label, item)?);
+        }
+        for item in &self.shared {
+            let label = format!("item {}", item.name);
+            entries.push(entry("items", item.id(), label, item)?);
+        }
+        for page in &self.drafts {
+            let label = format!("page {}", page.slug);
+            entries.push(entry("pages", page.id(), label, page)?);
+        }
+        Ok(entries)
+    }
+
+    /// Drops everything whose export path `keep` refuses.
+    pub(crate) fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        let keep = |group: &str, id: &str| keep(&export_path(group, id));
+        self.item_types.retain(|x| keep("item-types", x.id()));
+        self.component_types
+            .retain(|x| keep("component-types", x.id()));
+        self.templates.retain(|x| keep("templates", x.id()));
+        self.media.retain(|x| keep("media", x.id()));
+        self.shared.retain(|x| keep("items", x.id()));
+        self.drafts.retain(|x| keep("pages", x.id()));
+    }
+
+    /// Every path and alias, with the ID of its page.
+    pub(crate) fn page_paths(&self) -> impl Iterator<Item = (&str, &SitePath)> {
+        self.drafts.iter().flat_map(|page| {
+            std::iter::once(&page.slug)
+                .chain(&page.aliases)
+                .map(|path| (page.id(), path))
+        })
     }
     /// Parse one file of the export layout, given as `group/filename`.
     pub(crate) fn add(&mut self, path: &str, bytes: &[u8]) -> Result<(), Error> {
@@ -718,42 +819,33 @@ impl Items {
             .split_once('/')
             .filter(|(_, name)| is_canonical_filename(Path::new(name)))
             .ok_or_else(|| Error(format!("unexpected file: {path}")))?;
-        let duplicate = match group {
-            "component-types" => add_unique(
-                &mut self.component_types,
-                parse_item(path, name, bytes, "component_type")?,
-            ),
-            "templates" => add_unique(
-                &mut self.templates,
-                parse_item(path, name, bytes, "template")?,
-            ),
-            "item-types" => add_unique(
-                &mut self.item_types,
-                parse_item(path, name, bytes, "item_type")?,
-            ),
-            "items" => add_unique(&mut self.shared, parse_item(path, name, bytes, "item")?),
-            "pages" => add_unique(&mut self.drafts, parse_item(path, name, bytes, "page")?),
+        if !self.seen.insert(path.to_owned()) {
+            return Err(Error(format!("duplicate file: {path}")));
+        }
+        match group {
+            "component-types" => {
+                self.component_types
+                    .push(parse_item(path, name, bytes, "component_type")?);
+            }
+            "templates" => self
+                .templates
+                .push(parse_item(path, name, bytes, "template")?),
+            "item-types" => self
+                .item_types
+                .push(parse_item(path, name, bytes, "item_type")?),
+            "items" => self.shared.push(parse_item(path, name, bytes, "item")?),
+            "pages" => self.drafts.push(parse_item(path, name, bytes, "page")?),
+            "media" => self.media.push(parse_item(path, name, bytes, "media")?),
             _ => {
                 check_version(path, bytes)?;
                 return Err(Error(format!("unexpected file: {path}")));
             }
-        };
-        match duplicate {
-            Some(id) => Err(Error(format!("duplicate id: {id}"))),
-            None => Ok(()),
         }
+        Ok(())
     }
     pub(crate) fn pages(&self) -> usize {
         self.drafts.len()
     }
-}
-
-fn add_unique<T: HasId>(items: &mut Vec<T>, item: T) -> Option<String> {
-    if items.iter().any(|x| x.id() == item.id()) {
-        return Some(item.id().to_owned());
-    }
-    items.push(item);
-    None
 }
 
 /// How a merge treats definitions that already exist.
@@ -804,6 +896,8 @@ fn merge(
         shared,
         drafts,
         deleted,
+        media: _,
+        seen: _,
     } = items;
     let mut merged = Merged::default();
     // Fields and regions may accept any type written here, so check them once all are stored.
@@ -862,7 +956,10 @@ fn merge(
     let mut slugs = HashSet::new();
     for draft in drafts {
         if !slugs.insert(draft.slug.clone()) {
-            return Err(ApiError::bad("duplicate page paths in import"));
+            return Err(ApiError::bad(format!(
+                "duplicate page paths in import: {}",
+                draft.slug
+            )));
         }
         let page = match old_by_id.get(draft.id.as_str()) {
             Some(old) if PageDraft::from(*old) == draft => {
@@ -901,6 +998,7 @@ fn merge(
             }
         }
     }
+    check_drafts(tx, &changed_items, &changed)?;
     items::save_items(tx, &changed_items, &changed)?;
     crate::store::save_pages(tx, &changed)?;
     // Types deleted together may accept each other, which must not keep either.
@@ -943,6 +1041,41 @@ fn merge(
         paths.sort();
     }
     Ok(merged)
+}
+
+/// Reports everything wrong with drafts about to be saved, so that fixing a large import
+/// does not take one run per page.
+fn check_drafts(tx: &mut Locked<'_>, items: &[Item], pages: &[Page]) -> crate::Result<()> {
+    let mut problems = items::problems(tx, items, pages)?;
+    let mut definitions = Definitions::load(tx, pages)?;
+    definitions.items.extend(
+        items
+            .iter()
+            .map(|item| (item.id.to_string(), item.type_id.to_string())),
+    );
+    problems.extend(pages.iter().filter_map(|page| {
+        let error = definitions.validate(page).err()?;
+        Some(format!("page {}: {}", page.slug, error.1))
+    }));
+    match problems.as_slice() {
+        [] => Ok(()),
+        [one] => Err(ApiError::bad(one.as_str())),
+        many => Err(ApiError::bad(format!(
+            "{} pages and items do not fit their definitions:\n  {}",
+            many.len(),
+            first_lines(many)
+        ))),
+    }
+}
+
+/// Joins the first lines of a long list for an error message.
+pub(crate) fn first_lines(lines: &[String]) -> String {
+    const SHOWN: usize = 50;
+    let mut text = lines[..lines.len().min(SHOWN)].join("\n  ");
+    if lines.len() > SHOWN {
+        text.push_str(&format!("\n  and {} more", lines.len() - SHOWN));
+    }
+    text
 }
 
 /// Rejects a file of another format by its version, before its other keys look wrong.
@@ -1020,6 +1153,11 @@ impl HasId for ItemType {
     }
 }
 impl HasId for ItemDraft {
+    fn id(&self) -> &str {
+        self.id.as_str()
+    }
+}
+impl HasId for MediaDraft {
     fn id(&self) -> &str {
         self.id.as_str()
     }

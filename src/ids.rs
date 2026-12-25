@@ -85,22 +85,43 @@ item_id!(ItemTypeId, "item type ids must contain 1 to 255 characters");
 item_id!(ItemId, "item ids must contain 1 to 255 characters");
 
 /// `name` in lowercase ASCII letters, digits and single hyphens, about 60 bytes at most.
-fn readable(name: &str) -> String {
+pub(crate) fn readable(name: &str) -> String {
     let mut id = String::new();
-    for c in name.chars().flat_map(char::to_lowercase) {
+    for c in name.chars() {
         if id.len() >= 60 {
             break;
         }
-        match c {
-            'a'..='z' | '0'..='9' => id.push(c),
-            'æ' => id.push_str("ae"),
-            'ø' => id.push_str("oe"),
-            'å' => id.push_str("aa"),
-            _ if id.is_empty() || id.ends_with('-') => {}
-            _ => id.push('-'),
-        }
+        push_ascii(&mut id, c, "");
     }
     id.trim_end_matches('-').into()
+}
+
+/// `name` as one segment of a `SitePath`, or empty when nothing of it fits.
+pub(crate) fn path_segment(name: &str) -> String {
+    let mut segment = String::new();
+    for c in name.chars() {
+        push_ascii(&mut segment, c, "_");
+    }
+    segment.trim_end_matches('-').into()
+}
+
+/// Appends `c` in lowercase ASCII, or a hyphen when it has no such form and is not in `kept`.
+fn push_ascii(text: &mut String, c: char, kept: &str) {
+    for c in c.to_lowercase() {
+        match c {
+            'a'..='z' | '0'..='9' => text.push(c),
+            _ if kept.contains(c) => text.push(c),
+            'æ' | 'ä' => text.push_str("ae"),
+            'ø' | 'ö' => text.push_str("oe"),
+            'å' => text.push_str("aa"),
+            'ü' => text.push('u'),
+            'é' | 'è' | 'ê' | 'ë' => text.push('e'),
+            'á' | 'à' | 'â' => text.push('a'),
+            'ß' => text.push_str("ss"),
+            _ if text.is_empty() || text.ends_with('-') => {}
+            _ => text.push('-'),
+        }
+    }
 }
 
 impl ItemTypeId {

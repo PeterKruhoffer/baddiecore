@@ -1,0 +1,22 @@
+---
+ID: "ab94ac17-2ecc-4515-8d23-087f3c269e93"
+Parent: "662f4104-7ce5-4f0f-8aba-828f35760d76"
+Template: "f1450109-9b72-4ab5-8d65-452cb46f4ea2"
+Path: /sitecore/content/Magasin/Forside/Løn og karriere/Artikel 3 Højere løn/Data/Fakta
+Languages:
+- Language: da
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z
+    - ID: "4366cc95-c5f2-43f9-8e96-ea91e2be6e6e"
+      Hint: Overskrift
+      Value: Fakta
+    - ID: "6a4c06e1-4e26-43c8-820f-9e7cc9c8615f"
+      Hint: Tekst
+      Value: "<p>En <em>kort</em> forklaring.</p>"
+    - ID: "45571a88-de58-4905-893d-a743cdf20c13"
+      Hint: Læs mere
+      Value: "<link text=\"Se tallene\" linktype=\"external\" url=\"https://statistik.example/tal?aar=2026\" target=\"_blank\" />"

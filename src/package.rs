@@ -7,7 +7,7 @@
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    io::{Cursor, Read, Write},
+    io::{Cursor, Read, Seek, Write},
 };
 
 use axum::{
@@ -24,6 +24,7 @@ use crate::{
     ApiError, AppState, Field, Json, Result, SitePath, auth,
     db::{StoredData, load_data},
     definitions,
+    media::{self, MediaId},
     serialization::{
         self, DefinitionPolicy, Items, MAX_FILE_SIZE, Merged, export_files, export_path,
     },
@@ -49,35 +50,7 @@ pub(crate) async fn export(
     let data = state
         .read_as(editor, move |db, access| {
             access.admin()?;
-            let mut data = load_data(db, true)?;
-            data.pages
-                .retain(|page| page.slug == path || page.slug.is_descendant_of(&path));
-            if data.pages.is_empty() {
-                return Err(ApiError::bad("no pages at or below this path"));
-            }
-            let templates: HashSet<&str> = data
-                .pages
-                .iter()
-                .map(|page| page.template_id.as_str())
-                .collect();
-            data.templates.retain(|t| templates.contains(t.id.as_str()));
-            let placed = data.pages.iter().flat_map(|p| &p.components);
-            let component_types = definitions::with_nested_types(
-                data.templates
-                    .iter()
-                    .flat_map(|t| &t.regions)
-                    .flat_map(|r| &r.allowed_component_types)
-                    .chain(placed.map(|b| &b.type_id)),
-                &data.component_types,
-            );
-            data.component_types
-                .retain(|c| component_types.contains(&c.id));
-            // Items that no page references, such as a footer, belong to the whole site.
-            if path != SitePath::root() {
-                keep_reached_items(&mut data);
-            }
-            keep_used_types(&mut data);
-            Ok(data)
+            select(load_data(db, true)?, &path)
         })
         .await?;
     // Encode and compress outside the lock so other editors do not wait on it.
@@ -100,6 +73,38 @@ pub(crate) async fn export(
         bytes,
     )
         .into_response())
+}
+
+/// The pages at and below `path`, with the definitions and items they use.
+pub(crate) fn select(mut data: StoredData, path: &SitePath) -> Result<StoredData> {
+    data.pages
+        .retain(|page| page.slug == *path || page.slug.is_descendant_of(path));
+    if data.pages.is_empty() {
+        return Err(ApiError::bad("no pages at or below this path"));
+    }
+    let templates: HashSet<&str> = data
+        .pages
+        .iter()
+        .map(|page| page.template_id.as_str())
+        .collect();
+    data.templates.retain(|t| templates.contains(t.id.as_str()));
+    let placed = data.pages.iter().flat_map(|p| &p.components);
+    let component_types = definitions::with_nested_types(
+        data.templates
+            .iter()
+            .flat_map(|t| &t.regions)
+            .flat_map(|r| &r.allowed_component_types)
+            .chain(placed.map(|b| &b.type_id)),
+        &data.component_types,
+    );
+    data.component_types
+        .retain(|c| component_types.contains(&c.id));
+    // Items that no page references, such as a footer, belong to the whole site.
+    if *path != SitePath::root() {
+        keep_reached_items(&mut data);
+    }
+    keep_used_types(&mut data);
+    Ok(data)
 }
 
 /// Drops items that `data.pages` do not reach, directly or through other items.
@@ -203,29 +208,105 @@ fn package_filename(path: &str) -> String {
     }
 }
 
-fn zip_files(files: &[serialization::ExportFile<'_>]) -> Result<Vec<u8>> {
-    let failed = |error: ZipError| {
-        eprintln!("could not write package: {error}");
-        ApiError(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "could not write package".into(),
-        )
-    };
-    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+/// The media that the pages and items in `data` reference, links included.
+pub(crate) fn used_media(data: &StoredData) -> HashSet<MediaId> {
+    let component_types: HashMap<_, _> = data
+        .component_types
+        .iter()
+        .map(|c| (c.id.clone(), c.clone()))
+        .collect();
+    let mut used = HashSet::new();
+    for page in &data.pages {
+        let template = data.templates.iter().find(|t| t.id == page.template_id);
+        let page_fields = template.map_or(&[][..], |t| &t.fields);
+        used.extend(media::referenced(page, page_fields, &component_types));
+    }
+    for item in &data.items {
+        if let Some(kind) = data.item_types.iter().find(|t| t.id == item.type_id) {
+            used.extend(media::referenced_values(&kind.fields, &item.fields));
+        }
+    }
+    used
+}
+
+fn failed(error: ZipError) -> ApiError {
+    eprintln!("could not write package: {error}");
+    ApiError(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "could not write package".into(),
+    )
+}
+
+pub(crate) fn write<W: Write + Seek>(
+    zip: &mut ZipWriter<W>,
+    files: &[serialization::ExportFile<'_>],
+) -> Result<()> {
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     for (group, id, bytes) in files {
         zip.start_file(export_path(group, id), options)
             .map_err(failed)?;
         zip.write_all(bytes).map_err(|e| failed(e.into()))?;
     }
+    Ok(())
+}
+
+/// Adds a file's bytes, which are compressed already.
+pub(crate) fn write_media<W: Write + Seek>(
+    zip: &mut ZipWriter<W>,
+    id: &MediaId,
+    bytes: &[u8],
+) -> Result<()> {
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    zip.start_file(format!("media/{}", id.as_str()), options)
+        .map_err(failed)?;
+    zip.write_all(bytes).map_err(|e| failed(e.into()))
+}
+
+fn zip_files(files: &[serialization::ExportFile<'_>]) -> Result<Vec<u8>> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    write(&mut zip, files)?;
     Ok(zip.finish().map_err(failed)?.into_inner())
 }
 
+/// What a package from the browser may hold. Operators' own files have no such limits.
+pub(crate) struct Limits {
+    entries: usize,
+    unpacked: u64,
+}
+
 fn unzip(bytes: &[u8]) -> std::result::Result<Items, serialization::Error> {
-    let error = |message: &str| serialization::Error(message.into());
     let mut archive = ZipArchive::new(Cursor::new(bytes))
-        .map_err(|e| error(&format!("not a valid zip file: {e}")))?;
-    if archive.len() > MAX_ENTRIES {
+        .map_err(|e| serialization::Error(format!("not a valid zip file: {e}")))?;
+    let limits = Limits {
+        entries: MAX_ENTRIES,
+        unpacked: MAX_UNPACKED_SIZE,
+    };
+    let refused = || {
+        serialization::Error(
+            "this package holds media; install it with baddiecore import on the server".into(),
+        )
+    };
+    let items = read(&mut archive, Some(limits), |_, _, _, _| Err(refused()))?;
+    if !items.media.is_empty() {
+        return Err(refused());
+    }
+    Ok(items)
+}
+
+/// Parses every YAML file of a package, and hands `media` the index, ID, size and bytes
+/// of each media file.
+pub(crate) fn read<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    limits: Option<Limits>,
+    mut media: impl FnMut(
+        usize,
+        MediaId,
+        u64,
+        &mut dyn Read,
+    ) -> std::result::Result<(), serialization::Error>,
+) -> std::result::Result<Items, serialization::Error> {
+    let error = |message: &str| serialization::Error(message.into());
+    if limits.as_ref().is_some_and(|l| archive.len() > l.entries) {
         return Err(error("package has too many files"));
     }
     let mut items = Items::new();
@@ -245,6 +326,11 @@ fn unzip(bytes: &[u8]) -> std::result::Result<Items, serialization::Error> {
         if file.is_symlink() {
             return Err(serialization::Error(format!("unexpected file: {name}")));
         }
+        if let Some(id) = name.strip_prefix("media/").and_then(MediaId::parse) {
+            let size = file.size();
+            media(index, id, size, &mut file)?;
+            continue;
+        }
         // Never trust declared sizes; read at most one byte past each limit.
         let mut data = Vec::new();
         (&mut file)
@@ -255,7 +341,7 @@ fn unzip(bytes: &[u8]) -> std::result::Result<Items, serialization::Error> {
             return Err(serialization::Error(format!("file too large: {name}")));
         }
         unpacked += data.len() as u64;
-        if unpacked > MAX_UNPACKED_SIZE {
+        if limits.as_ref().is_some_and(|l| unpacked > l.unpacked) {
             return Err(error("package is too large"));
         }
         items.add(&name, &data)?;

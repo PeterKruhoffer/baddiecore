@@ -69,6 +69,59 @@ pub(crate) fn require_type(db: &mut impl Queryable, id: &ItemTypeId) -> Result<I
 /// draft. Items saved together may reference each other, and `pages`, which the
 /// caller saves next in the same transaction. Rejects a changed type.
 pub(crate) fn save_items(db: &mut Locked<'_>, items: &[Item], pages: &[Page]) -> Result<()> {
+    let (types, definitions) = load_definitions(db, items, pages)?;
+    for item in items {
+        definitions.validate_item(item, &types[&item.type_id])?;
+        let stored: Option<String> = db
+            .exec_first("SELECT type_id FROM items WHERE id=?", (&item.id,))
+            .map_err(db_error)?;
+        let statement = match stored {
+            Some(kind) if item.type_id != kind.as_str() => {
+                return Err(ApiError::bad(format!(
+                    "{} is of item type {kind}, and an item cannot change type",
+                    item.name
+                )));
+            }
+            Some(_) => "UPDATE items SET data=?,type_id=? WHERE id=?",
+            None => "INSERT INTO items(data,type_id,id) VALUES(?,?,?)",
+        };
+        db.exec_drop(statement, (json(item)?, &item.type_id, &item.id))
+            .map_err(db_error)?;
+    }
+    // Every row exists now, so references between the items satisfy the foreign key.
+    for item in items {
+        replace_uses(db, State::Draft, item, &types[&item.type_id])?;
+    }
+    Ok(())
+}
+
+/// What is wrong with each of `items`, which are about to be saved with `pages`.
+pub(crate) fn problems(
+    db: &mut impl Queryable,
+    items: &[Item],
+    pages: &[Page],
+) -> Result<Vec<String>> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (types, definitions) = load_definitions(db, items, pages)?;
+    Ok(items
+        .iter()
+        .filter_map(|item| {
+            let error = definitions
+                .validate_item(item, &types[&item.type_id])
+                .err()?;
+            Some(format!("item {}: {}", item.name, error.1))
+        })
+        .collect())
+}
+
+/// The types of `items`, and what validating them needs when `pages` are saved with them.
+fn load_definitions(
+    db: &mut impl Queryable,
+    items: &[Item],
+    pages: &[Page],
+) -> Result<(HashMap<ItemTypeId, ItemType>, Definitions)> {
     let mut types = HashMap::new();
     for item in items {
         if !types.contains_key(&item.type_id) {
@@ -85,26 +138,7 @@ pub(crate) fn save_items(db: &mut Locked<'_>, items: &[Item], pages: &[Page]) ->
     definitions
         .pages
         .extend(pages.iter().map(|page| page.id.to_string()));
-    for item in items {
-        definitions.validate_item(item, &types[&item.type_id])?;
-        let stored: Option<String> = db
-            .exec_first("SELECT type_id FROM items WHERE id=?", (&item.id,))
-            .map_err(db_error)?;
-        let statement = match stored {
-            Some(kind) if item.type_id != kind.as_str() => {
-                return Err(ApiError::bad("an item cannot change type"));
-            }
-            Some(_) => "UPDATE items SET data=?,type_id=? WHERE id=?",
-            None => "INSERT INTO items(data,type_id,id) VALUES(?,?,?)",
-        };
-        db.exec_drop(statement, (json(item)?, &item.type_id, &item.id))
-            .map_err(db_error)?;
-    }
-    // Every row exists now, so references between the items satisfy the foreign key.
-    for item in items {
-        replace_uses(db, State::Draft, item, &types[&item.type_id])?;
-    }
-    Ok(())
+    Ok((types, definitions))
 }
 
 /// Checks every stored draft against its type, after definitions changed.

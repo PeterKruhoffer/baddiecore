@@ -1,0 +1,13 @@
+---
+ID: "a964cccc-772e-48fe-8d60-d179a78e8a84"
+Parent: "3ec87f39-bc99-4177-8820-5ca6b39d1364"
+Template: "a87a00b1-e6db-45ab-8b54-636fec3b5523"
+Path: /sitecore/content/Magasin
+Languages:
+- Language: da
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z

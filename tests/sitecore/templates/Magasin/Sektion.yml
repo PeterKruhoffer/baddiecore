@@ -1,0 +1,20 @@
+---
+ID: "0b986a99-d0c9-4e14-8720-05a19564d89b"
+Parent: "40b91af7-0269-49d8-8c7e-a50022b79da3"
+Template: "ab86861a-6030-46c5-b394-e8f99e8b87db"
+Path: /sitecore/templates/Magasin/Sektion
+SharedFields:
+- ID: "12c33f3f-86c5-43a5-aeb4-5598cec45116"
+  Hint: __Base template
+  Value: "{E0CA230E-8AEF-4253-88EC-497C6C6096D8}"
+- ID: "f7d48a55-2158-4f02-9356-756654404f73"
+  Hint: __Standard values
+  Value: "{B63C60D2-68EE-4524-82FD-CD8111CACB90}"
+Languages:
+- Language: en
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z

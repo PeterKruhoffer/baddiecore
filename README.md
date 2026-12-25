@@ -39,6 +39,7 @@ The first start takes about five minutes. Then open `http://localhost:3000/admin
 - [Headless integration](docs/headless.md) covers content API keys, draft preview, editing components inside your Next.js, TanStack Start or Astro app, publication webhooks and registering your app's component types.
 - [Agents](docs/agents.md) covers connecting Claude, ChatGPT, Codex and other AI agents over MCP, and what they may do.
 - [Content CLI](docs/content-cli.md) covers syncing templates and component types with Git, including deletions. Each database keeps one sync record shared by all checkouts and branches, so read [branches and multiple checkouts](docs/content-cli.md#branches-and-multiple-checkouts) before pushing from more than one.
+- [Move from Sitecore](docs/sitecore.md) covers exporting a site, mapping its templates and renderings, and importing its pages and media.
 - [Development and extensions](docs/development.md) covers local setup, tests, styles, and renderers.
 - [API contract](CONTRACT.md) defines the JSON models and endpoints.
 

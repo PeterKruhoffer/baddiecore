@@ -1,0 +1,16 @@
+---
+ID: "3f009966-2625-4600-8a57-c30e104de55a"
+Parent: "cce9f097-c8f4-4820-879b-88bc03d7c47b"
+Template: "7c9dd095-56db-43d2-8a02-96e76e3cf9bf"
+Path: /sitecore/content/Magasin/Data/Emner/Ledelse
+Languages:
+- Language: da
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z
+    - ID: "c9eea295-e2bd-4209-82b0-b346bd5d84f3"
+      Hint: Navn
+      Value: Ledelse

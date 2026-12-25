@@ -1,0 +1,17 @@
+---
+ID: "5ba5f111-f339-4f9f-83a3-ddff62ccb66c"
+Parent: "0c4d57d7-a1dc-4bff-84d2-2831a6542320"
+Template: "54bcffb7-8f46-4948-ae74-da5b6b5afa86"
+Path: /sitecore/system/Aliases/loen
+SharedFields:
+- ID: "904e501e-a910-47d9-838b-03eb65aaf13f"
+  Hint: Linked item
+  Value: "<link linktype=\"internal\" id=\"{E60F2ADA-F57D-4CA4-8230-E6BAD8FA5961}\" />"
+Languages:
+- Language: en
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z

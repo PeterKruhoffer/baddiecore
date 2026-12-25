@@ -1,0 +1,13 @@
+---
+ID: "45a0f144-2b98-4642-88a3-e396899ba80f"
+Parent: "e34e070e-a92b-4153-881d-16643d6e84d7"
+Template: "99f8905d-4a87-4eb8-9f8b-a9bebfb3add6"
+Path: /sitecore/layout/Renderings/Magasin/Artikelliste
+Languages:
+- Language: en
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z

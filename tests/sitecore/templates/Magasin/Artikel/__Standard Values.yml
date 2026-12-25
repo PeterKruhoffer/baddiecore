@@ -1,0 +1,22 @@
+---
+ID: "4fdab6ac-badf-4882-822e-07bf213248ab"
+Parent: "1fb9d6d0-624f-4f40-8463-779afbf864e8"
+Template: "1fb9d6d0-624f-4f40-8463-779afbf864e8"
+Path: /sitecore/templates/Magasin/Artikel/__Standard Values
+SharedFields:
+- ID: "f1a1fe9e-a60c-4ddb-a3a0-bb5b29fe732e"
+  Hint: __Renderings
+  Value: |
+    <r>
+      <d id="{FE5D7FDF-89C0-4D99-9AA3-B5FBD009C9F3}">
+        <r id="{AC705E85-514C-4506-8538-FE441D936E86}" ph="main" uid="{C9BD9C89-041B-4383-8A81-4BAA0E695E0C}" ds="" />
+      </d>
+    </r>
+Languages:
+- Language: da
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z

@@ -1,0 +1,13 @@
+---
+ID: "02c89c91-2afb-41cb-83a8-34af79ec6057"
+Parent: "c3747ee2-c462-4032-83e2-3e96cba6ec2c"
+Template: "e269fbb5-3750-427a-9149-7aa950b49301"
+Path: /sitecore/templates/Magasin/Nyhedsbrev/Indhold
+Languages:
+- Language: en
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z

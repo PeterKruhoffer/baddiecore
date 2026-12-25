@@ -28,7 +28,7 @@ use uuid::Uuid;
 use crate::{
     ApiError, AppState, ComponentType, ComponentTypeId, Content, FieldKind, Item, ItemType,
     ItemTypeId, Json, Page, Result, SitePath, Template, TemplateId, auth,
-    db::{db_error, json, load_all, load_matching, parse},
+    db::{Locked, db_error, json, load_all, load_matching, parse},
     item_admin::ItemReview,
     items::ItemContent,
     richtext, schedule, workflow,
@@ -125,10 +125,31 @@ fn store_error_message(message: &str) -> ApiError {
 
 /// Deletes bytes no row points at. A failure leaves an unreachable orphan, so it
 /// is logged rather than returned.
-async fn forget(store: &Store, id: &MediaId) {
+pub(crate) async fn forget(store: &Store, id: &MediaId) {
     match answered(store.delete(&key(id))).await {
         Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
         Err(error) => eprintln!("could not delete media bytes {}: {error}", id.as_str()),
+    }
+}
+
+pub(crate) async fn put(store: &Store, id: &MediaId, bytes: Bytes) -> Result<()> {
+    answered(store.put(&key(id), bytes.into()))
+        .await
+        .map(|_stored| ())
+        .map_err(store_error)
+}
+
+pub(crate) async fn read(store: &Store, id: &MediaId) -> Result<Bytes> {
+    let object = answered(store.get(&key(id))).await.map_err(store_error)?;
+    object.bytes().await.map_err(store_error)
+}
+
+/// How many bytes the store holds for `id`, if any.
+pub(crate) async fn stored_size(store: &Store, id: &MediaId) -> Result<Option<u64>> {
+    match answered(store.head(&key(id))).await {
+        Ok(meta) => Ok(Some(meta.size)),
+        Err(object_store::Error::NotFound { .. }) => Ok(None),
+        Err(error) => Err(store_error(error)),
     }
 }
 
@@ -206,12 +227,12 @@ impl Media {
 const PDF: &str = "application/pdf";
 
 /// How many leading bytes `sniff` reads, so serving needs only the start of a file.
-const SNIFF_BYTES: usize = 4096;
+pub(crate) const SNIFF_BYTES: usize = 4096;
 
 /// The content type of a supported file, judged by its first `SNIFF_BYTES` only.
 /// A PDF must open with its header, though readers also accept junk before it:
 /// such a file could be another format too.
-fn sniff(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn sniff(bytes: &[u8]) -> Option<&'static str> {
     let bytes = &bytes[..bytes.len().min(SNIFF_BYTES)];
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
@@ -308,6 +329,39 @@ pub struct LibraryItem {
     pub folder: String,
 }
 
+/// A media file in a content package. Its bytes sit beside it, under its ID.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MediaDraft {
+    pub(crate) id: MediaId,
+    pub(crate) filename: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) alt: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) folder: String,
+}
+
+impl MediaDraft {
+    /// Puts the name and folder in the form the library keeps, so that a later import
+    /// finds them equal to what it stored.
+    pub(crate) fn normalize(&mut self, content_type: &str) -> Result<()> {
+        self.filename = library_name(&self.filename, content_type)?;
+        self.folder = library_folder(&self.folder)?;
+        Ok(())
+    }
+}
+
+impl From<&LibraryItem> for MediaDraft {
+    fn from(item: &LibraryItem) -> Self {
+        Self {
+            id: item.media.id.clone(),
+            filename: item.media.filename.clone(),
+            alt: item.media.alt.clone(),
+            folder: item.folder.clone(),
+        }
+    }
+}
+
 pub(crate) fn find(db: &mut impl Queryable, id: &MediaId) -> Result<Option<Media>> {
     Ok(library_item(db, id)?.map(|item| item.media))
 }
@@ -343,24 +397,15 @@ pub(super) async fn upload(
     Query(input): Query<Upload>,
     bytes: Bytes,
 ) -> Result<(StatusCode, Json<Media>)> {
-    let mut filename = input.filename.trim().to_owned();
     let content_type = sniff(&bytes).ok_or_else(|| {
         ApiError::bad("only PDFs and PNG, JPEG, GIF, WebP and AVIF images are supported")
     })?;
-    // Visitors save a PDF under this name, so it must open as one.
-    if content_type == PDF && !filename.is_empty() && !is_pdf_name(&filename) {
-        filename.push_str(".pdf");
-    }
-    if filename.is_empty() || filename.chars().count() > 255 {
-        return Err(ApiError::bad("filename must have 1 to 255 characters"));
-    }
+    let filename = library_name(&input.filename, content_type)?;
     // Bytes first, then the row: a failure in between leaves an orphan, never a
     // row without bytes.
     let id = MediaId::new();
     let size = bytes.len() as i64;
-    answered(state.media.put(&key(&id), bytes.into()))
-        .await
-        .map_err(store_error)?;
+    put(&state.media, &id, bytes).await?;
     let created = state
         .run_as(editor, {
             let id = id.clone();
@@ -392,6 +437,59 @@ pub(super) async fn upload(
         }
     }
     created
+}
+
+/// The name the library keeps for an uploaded file.
+fn library_name(filename: &str, content_type: &str) -> Result<String> {
+    let mut filename = filename.trim().to_owned();
+    // Visitors save a PDF under this name, so it must open as one.
+    if content_type == PDF && !filename.is_empty() && !is_pdf_name(&filename) {
+        filename.push_str(".pdf");
+    }
+    if filename.is_empty() || filename.chars().count() > 255 {
+        return Err(ApiError::bad("filename must have 1 to 255 characters"));
+    }
+    Ok(filename)
+}
+
+fn library_folder(folder: &str) -> Result<String> {
+    let folder = folder.trim();
+    if folder.chars().count() > 80 || folder.contains(char::is_control) {
+        return Err(ApiError::bad("Use up to 80 characters for a folder name"));
+    }
+    Ok(folder.to_owned())
+}
+
+/// Adds a file whose bytes are stored to the library, or updates what editors can change
+/// about it. `draft` must be normalized.
+pub(crate) fn save(
+    db: &mut Locked<'_>,
+    draft: MediaDraft,
+    content_type: &str,
+    size: i64,
+) -> Result<()> {
+    let old = library_item(db, &draft.id)?;
+    let (uploaded_by, created_at) = match old {
+        Some(old) => (old.media.uploaded_by, old.media.created_at),
+        None => ("import".into(), schedule::now()),
+    };
+    let item = LibraryItem {
+        media: Media {
+            id: draft.id,
+            filename: draft.filename,
+            content_type: content_type.into(),
+            size,
+            alt: draft.alt,
+            uploaded_by,
+            created_at,
+        },
+        folder: draft.folder,
+    };
+    db.exec_drop(
+        "INSERT INTO media(id,data) VALUES(?,?) ON DUPLICATE KEY UPDATE data=VALUES(data)",
+        (item.media.id.as_str(), json(&item)?),
+    )
+    .map_err(db_error)
 }
 
 fn is_pdf_name(filename: &str) -> bool {
@@ -427,13 +525,7 @@ pub(super) async fn update(
             }
             match input {
                 MediaEdit::Description { alt } => media.media.alt = alt,
-                MediaEdit::Move { folder } => {
-                    let folder = folder.trim();
-                    if folder.chars().count() > 80 || folder.contains(char::is_control) {
-                        return Err(ApiError::bad("Use up to 80 characters for a folder name"));
-                    }
-                    media.folder = folder.to_owned();
-                }
+                MediaEdit::Move { folder } => media.folder = library_folder(&folder)?,
             }
             db.exec_drop(
                 "UPDATE media SET data=? WHERE id=?",

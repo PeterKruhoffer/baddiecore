@@ -1,0 +1,13 @@
+---
+ID: "d9d1c522-f4c6-4fa9-896b-4957bb28fb3c"
+Parent: "6c51d96d-be1a-455f-856a-50c7e1775585"
+Template: "a87a00b1-e6db-45ab-8b54-636fec3b5523"
+Path: /sitecore/content/Magasin/Forside/Løn og karriere/Artikel 1 Bedre ledelse/Data
+Languages:
+- Language: da
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z

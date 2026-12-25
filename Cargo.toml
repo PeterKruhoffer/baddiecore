@@ -25,6 +25,7 @@ subtle = "2"
 sha2 = "0.10"
 serde_yaml_ng = "0.10"
 tempfile = "3"
+quick-xml = { version = "0.41", features = ["escape-html"] }
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 argon2 = "0.6.0"
 url = "2"

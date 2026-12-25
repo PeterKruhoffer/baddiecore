@@ -8,7 +8,7 @@ use mysql::{Pool, prelude::Queryable};
 use crate::{
     Component, ComponentType, Field, FieldKind, Page, Region, Renderer, Result, SitePath, Template,
     db::{self, StoredData, TransactionMode, db_error, json},
-    serialization, store,
+    import, serialization, store,
 };
 
 pub(crate) fn seed(db: &Pool) -> Result<()> {
@@ -153,7 +153,8 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
             revision: 1,
             published_revision: None,
         };
-        store::save_pages(tx, &[page])?;
+        store::save_pages(tx, std::slice::from_ref(&page))?;
+        import::record_starter(tx, page)?;
         serialization::record_base(
             tx,
             &StoredData {

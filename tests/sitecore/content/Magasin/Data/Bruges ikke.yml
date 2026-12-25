@@ -1,0 +1,19 @@
+---
+ID: "dfae974f-d61d-493c-8f88-b4365a6c1dac"
+Parent: "7c6aa344-2cd3-44ef-8d8e-be8343801cf2"
+Template: "8d849651-4eae-42e0-8607-37771c19a4b1"
+Path: /sitecore/content/Magasin/Data/Bruges ikke
+Languages:
+- Language: da
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z
+    - ID: "9d2292d7-74a1-44f8-816b-83f31eba4a44"
+      Hint: Citat
+      Value: Ingen side viser dette
+    - ID: "a10abf44-9322-4523-8924-ff5d0663c836"
+      Hint: Kilde
+      Value: Arkivet

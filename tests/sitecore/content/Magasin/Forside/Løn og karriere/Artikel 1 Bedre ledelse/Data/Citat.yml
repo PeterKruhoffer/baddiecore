@@ -1,0 +1,19 @@
+---
+ID: "e19e6ed3-20a3-4804-8021-c659b6ef00d0"
+Parent: "d9d1c522-f4c6-4fa9-896b-4957bb28fb3c"
+Template: "8d849651-4eae-42e0-8607-37771c19a4b1"
+Path: /sitecore/content/Magasin/Forside/Løn og karriere/Artikel 1 Bedre ledelse/Data/Citat
+Languages:
+- Language: da
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z
+    - ID: "9d2292d7-74a1-44f8-816b-83f31eba4a44"
+      Hint: Citat
+      Value: Det går godt.
+    - ID: "a10abf44-9322-4523-8924-ff5d0663c836"
+      Hint: Kilde
+      Value: Åse Lund

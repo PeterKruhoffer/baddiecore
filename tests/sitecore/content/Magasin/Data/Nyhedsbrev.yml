@@ -1,0 +1,19 @@
+---
+ID: "0eca4d91-cc4f-4714-8790-a43e441e59eb"
+Parent: "7c6aa344-2cd3-44ef-8d8e-be8343801cf2"
+Template: "c3747ee2-c462-4032-83e2-3e96cba6ec2c"
+Path: /sitecore/content/Magasin/Data/Nyhedsbrev
+Languages:
+- Language: da
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z
+    - ID: "4366cc95-c5f2-43f9-8e96-ea91e2be6e6e"
+      Hint: Overskrift
+      Value: Få nyheder hver uge
+    - ID: "6a4c06e1-4e26-43c8-820f-9e7cc9c8615f"
+      Hint: Tekst
+      Value: "<p>Skriv dig op til <em>nyhedsbrevet</em>.</p>"

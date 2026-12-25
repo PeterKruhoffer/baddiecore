@@ -28,6 +28,7 @@ const menu = {
     { slug: "headless", label: "Headless integration", file: "docs/headless.md" },
     { slug: "agents", label: "Agents", file: "docs/agents.md" },
     { slug: "content-cli", label: "Definitions in Git", file: "docs/content-cli.md" },
+    { slug: "sitecore", label: "Move from Sitecore", file: "docs/sitecore.md" },
   ],
   "Run it": [
     { slug: "deployment", label: "Host it", file: "docs/deployment.md" },

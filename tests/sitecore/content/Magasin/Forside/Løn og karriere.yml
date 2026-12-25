@@ -1,0 +1,16 @@
+---
+ID: "e60f2ada-f57d-4ca4-8230-e6bad8fa5961"
+Parent: "b94816ce-eb84-4b63-871c-f9773359adff"
+Template: "0b986a99-d0c9-4e14-8720-05a19564d89b"
+Path: /sitecore/content/Magasin/Forside/Løn og karriere
+Languages:
+- Language: da
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z
+    - ID: "4366cc95-c5f2-43f9-8e96-ea91e2be6e6e"
+      Hint: Overskrift
+      Value: Løn og karriere

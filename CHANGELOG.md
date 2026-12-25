@@ -4,6 +4,9 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 
 ## Unreleased
 
+- Move a site from Sitecore: `baddiecore sitecore map` and `convert` turn its exported items into pages, shared items and media, with a report of everything they leave out. See [Move from Sitecore](docs/sitecore.md).
+- Move large branches of pages with their images and PDFs through `baddiecore export` and `baddiecore import`.
+
 ## 0.1.0
 
 The first release. Baddiecore is a CMS that you host yourself: one program and a MySQL 8.4 database.

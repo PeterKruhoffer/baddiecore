@@ -1,0 +1,73 @@
+---
+ID: "6c51d96d-be1a-455f-856a-50c7e1775585"
+Parent: "e60f2ada-f57d-4ca4-8230-e6bad8fa5961"
+Template: "1fb9d6d0-624f-4f40-8463-779afbf864e8"
+Path: /sitecore/content/Magasin/Forside/Løn og karriere/Artikel 1 Bedre ledelse
+Languages:
+- Language: da
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z
+    - ID: "4366cc95-c5f2-43f9-8e96-ea91e2be6e6e"
+      Hint: Overskrift
+      Value: Gammel overskrift
+  - Version: 2
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z
+    - ID: "4366cc95-c5f2-43f9-8e96-ea91e2be6e6e"
+      Hint: Overskrift
+      Value: "Artikel 1: Højere løn & bedre ledelse"
+    - ID: "0f39c2f4-3f12-4071-8377-902e15b541de"
+      Hint: Manchet
+      Value: |
+        Først en linje.
+        Så en til.
+    - ID: "46a3ea8f-2d41-46e9-8500-a69e8d4eb6c8"
+      Hint: Brødtekst
+      Value: |
+        <h2>Hvad sker der?</h2>
+        <p>Læs <a href="~/link.aspx?_id=5E403583F7F1423B81B2335986B4B927&amp;_z=z">den næste artikel</a> og <strong>del&nbsp;den</strong>.</p>
+        <ul>
+          <li>Løn</li>
+          <li>Pension</li>
+        </ul>
+        <p><img src="-/media/C91CBB98DE8748648752D21FD9937505.ashx" alt="Kontoret" /></p>
+        <table><tr><th>År</th><th>Løn</th></tr><tr><td>2026</td><td>42.000</td></tr></table>
+        <iframe src="https://video.example/42"></iframe>
+    - ID: "b9423d8d-0c9d-4935-8351-1ce145082269"
+      Hint: Billede
+      Value: "<image mediaid=\"{C91CBB98-DE87-4864-8752-D21FD9937505}\" alt=\"Kontoret\" />"
+    - ID: "7223094c-7173-412e-8e7d-542cd5d4698d"
+      Hint: Udgivet
+      Value: 20260102T230000Z
+    - ID: "4ce696de-b81a-41f6-8b0b-9221dabf2795"
+      Hint: Skribent
+      Value: "{FBD7548E-506D-46A4-8CA2-0BCDA38B1967}"
+    - ID: "dd82e471-5359-4204-8125-50472e111ae7"
+      Hint: Emner
+      Value: |
+        {3F009966-2625-4600-8A57-C30E104DE55A}
+        {F93773D1-BBA5-4DC2-8B8E-3E062CCCC219}
+    - ID: "cbf1c155-8a0b-4b54-8f8f-75117ca321df"
+      Hint: Relaterede
+      Value: "{5E403583-F7F1-423B-81B2-335986B4B927}"
+    - ID: "a93dc5b7-68f6-4144-802f-4df121601a53"
+      Hint: Læsetid
+      Value: 2
+    - ID: "3df942da-ebb5-4ac4-84ce-654d196d8947"
+      Hint: Låst
+      Value: 1
+    - ID: "04bf00db-f5fb-41f7-8ab7-22408372a981"
+      Hint: __Final Renderings
+      Value: |
+        <r xmlns:p="p" xmlns:s="s" p:p="1">
+          <d id="{FE5D7FDF-89C0-4D99-9AA3-B5FBD009C9F3}">
+            <r uid="{FF7731DF-214A-437E-8243-03C72CE47234}" p:after="*[1=2]" s:id="{A0F41D8B-9FE4-417D-8938-52F560FB5F9F}" s:ph="/main/hoejre-{C9BD9C89-041B-4383-8A81-4BAA0E695E0C}-0" s:ds="{E19E6ED3-20A3-4804-8021-C659B6EF00D0}" s:par="Farve=bl%C3%A5" />
+            <r uid="{B8FEA2AA-EE5D-4BF2-8185-38D3AC1ACC85}" p:after="*[1=2]" s:id="{933AA225-984D-4947-8963-18C67F1F9666}" s:ph="/main/venstre-{C9BD9C89-041B-4383-8A81-4BAA0E695E0C}-0" s:ds="local:/Data/Fakta" s:par="" />
+          </d>
+        </r>

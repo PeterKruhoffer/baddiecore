@@ -1,0 +1,13 @@
+---
+ID: "8d849651-4eae-42e0-8607-37771c19a4b1"
+Parent: "40b91af7-0269-49d8-8c7e-a50022b79da3"
+Template: "ab86861a-6030-46c5-b394-e8f99e8b87db"
+Path: /sitecore/templates/Magasin/Citat
+Languages:
+- Language: en
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z

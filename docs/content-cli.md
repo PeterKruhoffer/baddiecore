@@ -41,6 +41,26 @@ Each item has a versioned YAML file under `component-types/` or `templates/`. Fi
 
 The same rules let a deployment pipeline run `push` against dev, test and production from the repository. If someone changed a definition directly on that installation, the push stops instead of silently overwriting it. `push --force` resets it to the repository.
 
+## Move content with its media
+
+`export` and `import` move pages between installations through a file, without the browser's size limit and with the images and PDFs that the pages and shared items use. Run them where the server's `DATABASE_URL` and `BADDIE_MEDIA_STORE` are set, because they read and write the media store directly.
+
+```sh
+baddiecore export /news news.zip          # /news, every page below it, and all they use
+baddiecore import news.zip                # show what would change, and change nothing
+baddiecore import news.zip --apply        # install it as drafts, all or nothing
+```
+
+Nothing goes live: publish the drafts as usual. When pages don't fit their templates, or other pages already use their paths, the import names each problem and changes nothing. Editors can read and visitors see the site during an import, but saving waits until it is done.
+
+You can import the same package, or a newer one, again. Each page, shared item, file and definition falls into one of these groups:
+
+- **Unchanged** entries are left alone.
+- **Changed in the package** since the last import: updated, with a new draft revision.
+- **Changed or deleted in the CMS** since the last import: kept as they are and listed, also when the package changed too. `--force` replaces them with the package's version.
+
+An import never deletes. A page that has gone from a newer package stays until you delete it. Unlike a package installed in the browser, an import also updates templates, component types and item types it installed earlier, so you can correct them and import again.
+
 ## Use the CLI with Compose
 
 For a container-based instance, first [install it](install.md). You don't need Rust installed: `scripts/content` runs the CLI inside the CMS image against `baddiecore-content/` in the repository:

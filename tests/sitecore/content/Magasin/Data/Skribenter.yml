@@ -1,0 +1,13 @@
+---
+ID: "45e759ac-90e2-4cdc-8ade-7931960e7738"
+Parent: "7c6aa344-2cd3-44ef-8d8e-be8343801cf2"
+Template: "a87a00b1-e6db-45ab-8b54-636fec3b5523"
+Path: /sitecore/content/Magasin/Data/Skribenter
+Languages:
+- Language: da
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z

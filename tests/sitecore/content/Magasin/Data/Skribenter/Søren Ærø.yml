@@ -1,0 +1,22 @@
+---
+ID: "501969d0-7604-4b51-87d0-992871e151f2"
+Parent: "45e759ac-90e2-4cdc-8ade-7931960e7738"
+Template: "de8298e6-ad6f-4933-839c-31b40e17b284"
+Path: /sitecore/content/Magasin/Data/Skribenter/Søren Ærø
+Languages:
+- Language: da
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z
+    - ID: "c9eea295-e2bd-4209-82b0-b346bd5d84f3"
+      Hint: Navn
+      Value: Søren Ærø
+    - ID: "c09db199-0b70-41b1-8890-c733b4e0f98e"
+      Hint: Titel
+      Value: Redaktør
+    - ID: "0e69de18-f718-4f61-89a9-5166f6fac752"
+      Hint: Portræt
+      Value: "<image mediaid=\"{EFE90BF1-FD59-4E8B-8C8D-69F7D7C5D158}\" alt=\"Søren Ærø\" />"

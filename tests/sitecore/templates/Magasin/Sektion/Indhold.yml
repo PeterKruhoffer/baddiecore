@@ -1,0 +1,13 @@
+---
+ID: "d76ae861-9800-42b7-8e00-4d410be33047"
+Parent: "0b986a99-d0c9-4e14-8720-05a19564d89b"
+Template: "e269fbb5-3750-427a-9149-7aa950b49301"
+Path: /sitecore/templates/Magasin/Sektion/Indhold
+Languages:
+- Language: en
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z

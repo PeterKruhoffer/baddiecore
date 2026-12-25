@@ -1,0 +1,22 @@
+---
+ID: "b94816ce-eb84-4b63-871c-f9773359adff"
+Parent: "a964cccc-772e-48fe-8d60-d179a78e8a84"
+Template: "0471906c-6d32-41ed-80b8-5af66f3219e8"
+Path: /sitecore/content/Magasin/Forside
+Languages:
+- Language: da
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z
+    - ID: "4366cc95-c5f2-43f9-8e96-ea91e2be6e6e"
+      Hint: Overskrift
+      Value: Magasinet
+    - ID: "e649881b-c073-4f9e-83a5-d8f8f185a19a"
+      Hint: Tophistorie
+      Value: "{6C51D96D-BE1A-455F-856A-50C7E1775585}"
+    - ID: "884bbb19-ed02-440a-8b82-0a72a4ebd623"
+      Hint: MetaDescription
+      Value: Nyt om løn & ledelse

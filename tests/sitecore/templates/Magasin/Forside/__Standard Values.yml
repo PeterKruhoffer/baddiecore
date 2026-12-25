@@ -1,0 +1,22 @@
+---
+ID: "af5ee512-1c5e-4e75-82a8-27635c46f915"
+Parent: "0471906c-6d32-41ed-80b8-5af66f3219e8"
+Template: "0471906c-6d32-41ed-80b8-5af66f3219e8"
+Path: /sitecore/templates/Magasin/Forside/__Standard Values
+SharedFields:
+- ID: "f1a1fe9e-a60c-4ddb-a3a0-bb5b29fe732e"
+  Hint: __Renderings
+  Value: |
+    <r>
+      <d id="{FE5D7FDF-89C0-4D99-9AA3-B5FBD009C9F3}">
+        <r id="{584F73CE-060A-4664-8B57-9CB0F6C3C474}" ph="main" uid="{FF5814EA-A0A6-4CD8-842E-45EDAD3BE13F}" ds="{0ECA4D91-CC4F-4714-8790-A43E441E59EB}" />
+      </d>
+    </r>
+Languages:
+- Language: da
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z

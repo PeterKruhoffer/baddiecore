@@ -574,7 +574,7 @@ pub(crate) fn validate_schema_change(
 
 /// How deep components nest, counting one placed directly on the page as level 1.
 /// `web/src/lib/components.ts` holds the same limit for the editor.
-const MAX_LEVELS: usize = 5;
+pub(crate) const MAX_LEVELS: usize = 5;
 
 // One operation's definitions, shared by validation and snapshot construction.
 // Never retained across transactions, so schema changes need no cache invalidation.

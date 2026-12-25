@@ -1,0 +1,22 @@
+---
+ID: "0612a330-d5a0-4732-84c3-2885c7e022f1"
+Parent: "d9d1c522-f4c6-4fa9-896b-4957bb28fb3c"
+Template: "f1450109-9b72-4ab5-8d65-452cb46f4ea2"
+Path: /sitecore/content/Magasin/Forside/Løn og karriere/Artikel 1 Bedre ledelse/Data/Fakta
+Languages:
+- Language: da
+  Versions:
+  - Version: 1
+    Fields:
+    - ID: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522"
+      Hint: __Updated
+      Value: 20261201T080000Z
+    - ID: "4366cc95-c5f2-43f9-8e96-ea91e2be6e6e"
+      Hint: Overskrift
+      Value: Fakta
+    - ID: "6a4c06e1-4e26-43c8-820f-9e7cc9c8615f"
+      Hint: Tekst
+      Value: "<p>En <em>kort</em> forklaring.</p>"
+    - ID: "45571a88-de58-4905-893d-a743cdf20c13"
+      Hint: Læs mere
+      Value: "<link text=\"Se tallene\" linktype=\"external\" url=\"https://statistik.example/tal?aar=2026\" target=\"_blank\" />"
