@@ -3238,6 +3238,7 @@ test("editors change the app's own page by working on it, and each change saves 
   await page.keyboard.press("Escape");
   await expect(component("intro")).toBeFocused();
   await page.keyboard.press("+");
+  await expect(addList.getByRole("combobox")).toBeFocused();
   await page.keyboard.press("Enter");
   await expect.poll(() => saved().length).toBe(4);
   await expect(component(saved()[2].id)).toBeFocused();
