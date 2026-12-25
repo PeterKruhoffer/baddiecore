@@ -80,7 +80,7 @@ const styles = stylex.create({
     alignItems: "center",
     gap: 16,
     minWidth: 0,
-    flexWrap: { default: null, "@media (max-width: 1050px)": "wrap" },
+    flexWrap: "wrap",
   },
   bareInput: {
     borderWidth: 0,
@@ -93,11 +93,18 @@ const styles = stylex.create({
   // A headline that is still too long to fit is read in the title's tooltip.
   longTitle: { fontSize: 18 },
   longerTitle: { fontSize: 15 },
-  where: { display: "flex", gap: 12, alignItems: "baseline", flex: "1 1 0", minWidth: 0 },
+  // Two lines of this are as high as the buttons beside it, so news about the site moves nothing.
+  where: {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: "0 12px",
+    alignItems: "baseline",
+    flex: "1 1 320px",
+    minWidth: 0,
+  },
   slug: {
     fontSize: 12,
     color: "var(--muted)",
-    flex: "0 0.2 auto",
     minWidth: 0,
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -1489,7 +1496,6 @@ export function PageEditor(p: Props) {
               Template
               <select
                 {...stylex.attrs(common.control)}
-                value={draft().template_id}
                 onChange={(e) => changeTemplate(e.currentTarget.value)}
               >
                 {/* Chosen on the option, because a reload of the templates replaces the options. */}

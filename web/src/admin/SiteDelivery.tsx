@@ -9,11 +9,6 @@ const styles = stylex.create({
   line: {
     fontSize: 12,
     color: "var(--muted)",
-    flex: "0 1 auto",
-    minWidth: 0,
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
   },
 });
 
