@@ -1,3 +1,5 @@
+//! The data types that the API and the stored JSON share, `AppState`, and the router with its
+//! middleware. Each feature's handlers are in the module named after it.
 use std::{
     collections::{BTreeMap, HashSet},
     path::Path,

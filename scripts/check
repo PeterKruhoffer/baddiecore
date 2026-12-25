@@ -49,6 +49,8 @@ lint() {
     { fail "use a variable from web/src/theme.css, such as var(--paper), and add one there if none fits; a fixed color stays the same in dark mode"; status=1; }
   [ "$(wc -l < web/src/admin/desk.css)" -le 708 ] ||
     { fail "web/src/admin/desk.css grew past 708 lines; write new styles with stylex.create in the component that uses them, as web/src/admin/Trash.tsx does"; status=1; }
+  find src -name '*.rs' ! -name tests.rs -exec awk 'FNR == 1 && !/^\/\/!/ { print FILENAME; found = 1 } { nextfile } END { exit !found }' {} + &&
+    { fail "start the file with a //! line that names its one subject, as src/store.rs does"; status=1; }
   [ -e web/vite.config.js ] &&
     { fail "delete web/vite.config.js; Vite loads it before vite.config.ts, so the dev server and UI tests run a stale config"; status=1; }
   local node rust

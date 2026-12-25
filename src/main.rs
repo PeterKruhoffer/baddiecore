@@ -1,3 +1,5 @@
+//! The `baddiecore` program: reads the settings from the environment, starts the server, and
+//! runs the commands, such as `pull`, `push` and `status`.
 use std::{
     env,
     io::{BufRead, IsTerminal},

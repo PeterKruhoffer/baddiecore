@@ -1,3 +1,5 @@
+//! Who may do what, and page reviews: the organization with its members and groups, the
+//! `Access` that `run_as` and `read_as` give each handler, and submitting and deciding.
 use std::collections::HashSet;
 
 use axum::{
