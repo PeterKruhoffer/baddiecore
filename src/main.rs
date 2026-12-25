@@ -70,6 +70,7 @@ async fn main() {
     let webhooks = Webhooks::new(
         setting("BADDIE_WEBHOOK_URL"),
         setting("BADDIE_WEBHOOK_SECRET"),
+        setting("BADDIE_REVIEW_WEBHOOK_URL"),
     )
     .unwrap_or_else(|e| {
         eprintln!("webhook configuration failed: {e}");

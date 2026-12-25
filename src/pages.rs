@@ -122,16 +122,40 @@ pub(crate) async fn read_page(
         })
         .await
 }
+/// The version that readers see, with links and items as they are now.
+pub(crate) async fn read_live(
+    State(state): State<AppState>,
+    Extension(editor): Extension<auth::Editor>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<Content>> {
+    state
+        .read_as(editor, move |db, access| {
+            let page = require_page(db, &path_id(&id)?)?;
+            access.page(&page.slug)?;
+            let mut live = live_content(db, &page.id)?.ok_or_else(ApiError::not_found)?;
+            access.page(&live.page.slug)?;
+            resolve(db, &items::View::Live, &mut live)?;
+            Ok(Json(live))
+        })
+        .await
+}
 pub(crate) async fn update_page(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
     AxumPath(id): AxumPath<String>,
-    Json(page): Json<Page>,
+    Json(mut page): Json<Page>,
 ) -> Result<Json<Page>> {
     state
         .run_as(editor, move |db, access| {
             if page.id != id.as_str() {
                 return Err(ApiError::bad("page id does not match path"));
+            }
+            let old = require_page(db, &page.id)?;
+            access.page(&old.slug)?;
+            page.published_revision = old.published_revision;
+            if page == old {
+                // A new revision would cancel a waiting review for nothing.
+                return Ok(Json(old));
             }
             Ok(Json(relocate(db, &access, vec![page])?.swap_remove(0)))
         })
@@ -814,7 +838,7 @@ fn content_at(db: &mut impl Queryable, slug: &SitePath) -> Result<Option<(Conten
     };
     let mut content = parse(&raw)?;
     // One statement sees one moment, so a page that references nothing needs no check.
-    let queried = resolve(db, items::View::Live, &mut content)?;
+    let queried = resolve(db, &items::View::Live, &mut content)?;
     let one_moment = !queried || live_version(db)? == version;
     Ok(Some((content, one_moment)))
 }
@@ -854,7 +878,7 @@ impl References {
 /// items link to. Returns whether that took any query.
 pub(crate) fn resolve(
     db: &mut impl Queryable,
-    view: items::View,
+    view: &items::View,
     content: &mut Content,
 ) -> Result<bool> {
     let References { items, mut pages } = References::of(content);

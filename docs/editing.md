@@ -156,7 +156,28 @@ Administrators manage membership and groups, edit schemas, delete pages, and pub
 
 A grant for `/news` covers `/news` and `/news/story`, not `/newspaper`. Grants are case-sensitive and remain tied to paths when pages move. `/` covers everything. Editors with no grants see no drafts. A move requires access to the old and new paths of the page and every descendant; a denied move changes nothing. Membership changes take effect on the next operation without signing in again. Removing a member also deletes their password and ends their sessions. Local authorization and data changes share a database transaction. Once a local administrator exists, the API prevents removing the last one. See [authentication](authentication.md) for initial access and administrator recovery.
 
-Use Submit for review in the page editor, then Reviews to inspect the submitted preview and exact data. Feedback appears in Reviews and the page editor. Each submission replaces the previous review for that page and gets a unique submission ID. Approval checks that ID, pending status, revision, full draft content, template, and used component types under the database lock. Any mismatch returns 409 and requires resubmission. This also catches package installs, CLI imports, subtree moves, schema edits, and replacement submissions at the same revision. Request changes requires nonempty feedback. Approval publishes immediately, unless the submission requested a later time; then approval schedules it. Administrators and reviewers may approve their own submissions; this skeleton does not enforce separation of duties. Every submission and decision stays in the page's [history](#history-and-restore), so earlier reviews remain visible after a resubmission replaces them.
+Use **Submit for review** in the page editor or on a shared item, and write a message to the reviewer if there is something to know or check. **Reviews** then shows the page exactly as it was submitted, in your site's own design when your app has a [preview route](headless.md#edit-on-the-page). A submitted shared item shows on a live page that uses it. The panel beside the page lists the fields that the page may not show, such as a summary or a picture for listings, and **All fields** lists every field of every component.
+
+A component added on the page starts with the names of its required fields as text, so that you can see it. The submit and publish dialogs, and the review, name any of that text that nobody has replaced. It is a warning and stops nothing.
+
+**Changes** lists what differs from the version that is live: the page's own fields, its components, and the words in each. New words are marked, and words that are gone are struck through. On the page, components that changed have a pink outline. **Live now** shows the page as readers see it today, at the same change. A submitted shared item is compared with its own live version.
+
+An open admin tells reviewers about new submissions, and editors about decisions on theirs, within 15 seconds. The browser tab shows how many. A submission that you are reading stays as it is when someone submits a newer version; the panel then offers to open that one. To hear about reviews in Microsoft Teams or another chat, ask whoever runs the server to [connect one](headless.md#tell-a-chat-about-reviews).
+
+You can review without a mouse. After a decision, the screen says what happened and stays there until you open the next submission, so a second click never approves a page you have not seen:
+
+| Key | What it does |
+| --- | --- |
+| J, K | Next and previous submission. After a decision, Enter also opens the next one |
+| Page Down, Page Up | Scroll the page |
+| N, P | Next and previous change |
+| L | The live version, and back to the submission |
+| F | All fields, and back to the page |
+| A, then Enter | Approve |
+| R | Write feedback. Ctrl+Enter or ⌘+Enter then asks for changes |
+| E | Open the current draft |
+
+Feedback appears in Reviews and the page editor. Each submission replaces the previous review for that page and gets a unique submission ID. Approval checks that ID, pending status, revision, full draft content, template, and used component types under the database lock. Any mismatch returns 409 and requires resubmission. This also catches package installs, CLI imports, subtree moves, schema edits, and replacement submissions at the same revision. Request changes requires nonempty feedback. Approval publishes immediately, unless the submission requested a later time; then approval schedules it. Administrators and reviewers may approve their own submissions; this skeleton does not enforce separation of duties. Every submission and decision stays in the page's [history](#history-and-restore), so earlier reviews remain visible after a resubmission replaces them.
 
 ## Scheduled publishing
 

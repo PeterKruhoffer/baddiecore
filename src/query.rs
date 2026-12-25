@@ -92,7 +92,7 @@ impl Reached {
     /// Also returns whether that took any query.
     pub(crate) fn from(
         db: &mut impl Queryable,
-        view: View,
+        view: &View,
         returned: &[PublishedItem],
     ) -> Result<(Self, bool)> {
         let mut ids = BTreeSet::new();
@@ -138,12 +138,12 @@ pub(crate) async fn items(
             // `live_version` does not follow drafts.
             if view == View::Live {
                 let version = live_version(db)?;
-                let listing = query.list_items(db, view)?;
+                let listing = query.list_items(db, &view)?;
                 if live_version(db)? == version {
                     return Ok(Json(listing));
                 }
             }
-            in_snapshot(db, |db| Ok(Json(query.list_items(db, view)?)))
+            in_snapshot(db, |db| Ok(Json(query.list_items(db, &view)?)))
         })
         .await
 }
@@ -542,7 +542,7 @@ impl Query {
                 page
             })
             .collect();
-        let items = items::resolve(db, View::Live, used)?;
+        let items = items::resolve(db, &View::Live, used)?;
         linked.extend(items::linked_pages(&items));
         Ok(Listing {
             pages,
@@ -555,7 +555,7 @@ impl Query {
         })
     }
 
-    fn list_items(&self, db: &mut impl Queryable, view: View) -> Result<ItemListing> {
+    fn list_items(&self, db: &mut impl Queryable, view: &View) -> Result<ItemListing> {
         let mut found = items::of_types(db, view, &self.types)?;
         found.retain(|item| self.matches_fields(&item.fields));
         found.sort_by(|a, b| self.order(&Row::from(a), &Row::from(b)));

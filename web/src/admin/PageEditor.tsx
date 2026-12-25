@@ -26,6 +26,8 @@ import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import { MovePage } from "./MovePage";
 import { FieldInput } from "./FieldInput";
+import { MessageField } from "./MessageField";
+import { PlaceholderNotice } from "./PlaceholderNotice";
 import { NotLiveNotice, type SharedContent } from "./ItemField";
 import { fieldIssues, itemIssues, type FieldIssue } from "./fieldIssues";
 import { ApiError } from "../lib/api";
@@ -225,7 +227,7 @@ type Props = {
   onUnpublishComponent: (p: Page, componentId: string) => Promise<Page>;
   onSchedule: (p: Page, publishAt: number, unpublishAt?: number) => Promise<Page>;
   onCancelSchedule: (p: Page) => Promise<void>;
-  onSubmit: (p: Page, publishAt?: number, unpublishAt?: number) => Promise<Page>;
+  onSubmit: (p: Page, message: string, publishAt?: number, unpublishAt?: number) => Promise<Page>;
   /** With `edit`, the link shows drafts of shared items too, for the canvas only. */
   onPreview: (p: Page, edit?: boolean) => Promise<PreviewLink>;
   /** Edit on the app's own page in a frame instead of the built-in renderer's preview. */
@@ -252,6 +254,7 @@ export function PageEditor(p: Props) {
   const [dirty, setDirty] = createSignal(false);
   const [preview, setPreview] = createSignal<PreviewLink>();
   const [mode, setMode] = createSignal<"publish" | "submit">("publish");
+  const [toReviewer, setToReviewer] = createSignal("");
   /** Times chosen in the publish and unpublish dialogs; undefined while none is. */
   const [publishAt, setPublishAt] = createSignal<string>();
   const [unpublishAt, setUnpublishAt] = createSignal<string>();
@@ -660,13 +663,14 @@ export function PageEditor(p: Props) {
       setDraft(
         structuredClone(
           await (submit
-            ? p.onSubmit(saved, at, expiry)
+            ? p.onSubmit(saved, toReviewer(), at, expiry)
             : at !== undefined
               ? p.onSchedule(saved, at, expiry)
               : p.onPublish(saved, expiry)),
         ),
       );
       publishDialog.close();
+      setToReviewer("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Request failed");
     } finally {
@@ -1619,6 +1623,9 @@ export function PageEditor(p: Props) {
             ? `Submit ${draft().title} for review?`
             : `Publish ${draft().title}?`}
         </h2>
+        <Show when={mode() === "submit"}>
+          <MessageField value={toReviewer()} disabled={!!busy()} onChange={setToReviewer} />
+        </Show>
         <WhenField
           name="publish-at"
           legend="When should it go live?"
@@ -1663,6 +1670,7 @@ export function PageEditor(p: Props) {
             {draft().published_revision ?? "Not published"}
           </dd>
         </dl>
+        <PlaceholderNotice components={draft().components} componentTypes={p.componentTypes} />
         <NotLiveNotice ids={pageItems(draft(), p.templates, p.componentTypes)} items={items()} />
         <Show when={dirty()}>
           <p {...stylex.attrs(common.muted)}>

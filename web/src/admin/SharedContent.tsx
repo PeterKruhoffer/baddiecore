@@ -11,6 +11,7 @@ import { ErrorAlert } from "./ErrorAlert";
 import { FieldInput } from "./FieldInput";
 import { itemIssues } from "./fieldIssues";
 import { NewItemDialog, type SharedContent } from "./ItemField";
+import { MessageField } from "./MessageField";
 import { eventLabel } from "./PageHistory";
 
 const styles = stylex.create({
@@ -260,6 +261,7 @@ function ItemEditor(p: Props & { item: Item }) {
   const [error, setError] = createSignal("");
   const [rejected, setRejected] = createSignal(false);
   const [confirming, setConfirming] = createSignal<Confirming>("publish");
+  const [message, setMessage] = createSignal("");
   const id = untrack(() => p.item.id);
   const uses = createRequest(() => api.itemUses(id));
   let dialog!: HTMLDialogElement;
@@ -321,10 +323,11 @@ function ItemEditor(p: Props & { item: Item }) {
         setDraft({ ...draft(), published_revision: result.published_revision });
       } else {
         const saved = dirty() ? await save() : draft();
-        if (confirming() === "submit") await api.submitItem(saved);
+        if (confirming() === "submit") await api.submitItem(saved, message());
         else setDraft(structuredClone(await api.publishItem(saved)));
       }
       dialog.close();
+      setMessage("");
     });
   async function remove() {
     if (busy() || !confirm(`Move ${draft().name} to the trash? Administrators can restore it.`))
@@ -510,6 +513,9 @@ function ItemEditor(p: Props & { item: Item }) {
           {verb()} {draft().name}
           {confirming() === "submit" ? " for review?" : "?"}
         </h2>
+        <Show when={confirming() === "submit"}>
+          <MessageField value={message()} disabled={busy()} onChange={setMessage} />
+        </Show>
         <Show
           when={!uses.loading() && uses.value()}
           fallback={
@@ -610,8 +616,8 @@ function ItemHistory(p: {
                 <span {...stylex.attrs(styles.detail)}>
                   Revision {entry.revision} · {entry.by} · {formatTime(entry.at)}
                 </span>
-                <Show when={entry.feedback}>
-                  <span {...stylex.attrs(styles.detail)}>{entry.feedback}</span>
+                <Show when={entry.message || entry.feedback}>
+                  <span {...stylex.attrs(styles.detail)}>{entry.message || entry.feedback}</span>
                 </Show>
               </span>
               <Show when={entry.event === "published"}>

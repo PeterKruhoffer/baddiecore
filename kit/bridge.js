@@ -25,10 +25,12 @@
 //
 // The bridge never saves. It reports what the editor did, and the CMS answers
 // with a fresh render of your page. Messages are {source: "baddiecore", type, …}:
-//   to the CMS    ready {items} | select {component?, item?} | edit {component | item, field, value}
+//   to the CMS    ready {items, reviews} | select {component?, item?} | edit {component | item, field, value}
 //                 move {component, target, after} | move {component, region} | editing {on} | scroll {y}
-//                 act {action, component? | item? | region?, field?}
+//                 act {action, component? | item? | region?, field?} | key {key}
 //   from the CMS  page {components, regions, items, selected?, item?, scroll, reveal} | select {component?}
+//                 review {changed, items} | show {component | item} | turn {pages}
+// The CMS answers "ready" with "page" to edit, or with "review" for a reviewer, who only reads.
 // In them, a region is a key that the CMS makes, since two components can each have a region
 // of the same name.
 // The bridge talks only to the editor at cmsOrigin.
@@ -56,6 +58,11 @@ ${levelColors.map((color, i) => `[data-baddie-level="${i + 1}"] { --baddie-color
 [data-baddie-empty]:hover { background: color-mix(in srgb, var(--baddie-color) 8%, transparent); }
 [data-baddie-empty]::before { content: attr(data-baddie-empty); padding: 8px; font: 600 13px/1.4 system-ui, sans-serif; color: var(--baddie-color); text-align: center; }
 [data-baddie-dragging] { opacity: .35; }
+`;
+/** For a reviewer: marks the components that differ from the live page, and nothing else. */
+const reviewStyle = `
+[data-baddie-changed] { outline: 2px solid ${levelColors[0]}; outline-offset: 2px; }
+[data-baddie-shown] { outline-width: 4px; }
 `;
 const toolStyle = `
 .bar { position: fixed; display: flex; align-items: center; z-index: 2147483647; max-width: 100vw;
@@ -132,6 +139,7 @@ export function startBridge({ cmsOrigin }) {
   let itemElement;
   /** The image or file the editor clicked last; the toolbar's button changes it. */
   let chosen;
+  let reviewing = false;
   /** The text being typed: {element, stop, rich?}. */
   let editing;
   /** Stops the drag that is going on. */
@@ -144,6 +152,10 @@ export function startBridge({ cmsOrigin }) {
   const componentElements = (id) =>
     [...document.querySelectorAll("[data-baddie-component]")].filter(
       (element) => element.dataset.baddieComponent === id,
+    );
+  const itemElements = (id) =>
+    [...document.querySelectorAll("[data-baddie-item]")].filter(
+      (element) => element.dataset.baddieItem === id,
     );
   const componentElement = (id) => {
     const elements = componentElements(id);
@@ -619,6 +631,14 @@ export function startBridge({ cmsOrigin }) {
     "click",
     (event) => {
       if (event.composedPath().includes(host) || !(event.target instanceof Element)) return;
+      if (reviewing) {
+        // Menus, tabs and accordions work, but a link would leave the page under review.
+        const link = event.target.closest("a[href]");
+        if (!link || link.getAttribute("href").startsWith("#")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       // The app's own controls, such as a theme switch, keep working while editing.
       if (event.target.closest("[data-baddie-interactive]")) return;
       event.preventDefault();
@@ -643,6 +663,13 @@ export function startBridge({ cmsOrigin }) {
     "keydown",
     (event) => {
       if (event.composedPath().includes(host)) return;
+      if (reviewing) {
+        // The CMS's shortcuts keep working after a click on the page.
+        const typing = event.target.closest?.("input, textarea, select, [contenteditable]");
+        if (!typing && !event.metaKey && !event.ctrlKey && !event.altKey)
+          send({ type: "key", key: event.key });
+        return;
+      }
       if (editing) {
         if (
           event.key !== "Escape" &&
@@ -710,13 +737,33 @@ export function startBridge({ cmsOrigin }) {
       )
         import("./rich-text-editor.js").catch(() => {}); // startText reports a failure
     }
+    if (data.type === "review") {
+      reviewing = true;
+      sheet.textContent = reviewStyle;
+      const changed = [...data.changed.flatMap(componentElements), ...data.items.flatMap(itemElements)];
+      for (const element of changed) element.setAttribute("data-baddie-changed", "");
+    }
+    if (data.type === "show") {
+      for (const element of document.querySelectorAll("[data-baddie-shown]"))
+        element.removeAttribute("data-baddie-shown");
+      const [item] = data.item ? itemElements(data.item) : [];
+      reveal(item ? componentAt(item) : data.component);
+      const element = item ?? componentElement(data.component);
+      element?.setAttribute("data-baddie-shown", "");
+      element?.scrollIntoView({ block: "center", behavior: "instant" });
+    }
+    if (data.type === "turn") scrollBy({ top: innerHeight * data.pages });
     if (data.type === "select" && data.component !== selected) {
       select(data.component);
       componentElement(data.component)?.scrollIntoView({ block: "nearest" });
     }
   });
   const shown = [...document.querySelectorAll("[data-baddie-item]")];
-  send({ type: "ready", items: [...new Set(shown.map((element) => element.dataset.baddieItem))] });
+  send({
+    type: "ready",
+    items: [...new Set(shown.map((element) => element.dataset.baddieItem))],
+    reviews: true, // a kit from before the CMS's review view says nothing
+  });
   return () => {
     stopDrag?.();
     stopText();

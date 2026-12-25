@@ -560,6 +560,11 @@ impl OriginPolicy {
         }
     }
 
+    /// `BADDIE_ORIGIN`, for links in messages that no request asked for.
+    pub(crate) fn configured(&self) -> Option<String> {
+        Some(self.external.as_ref()?.origin().ascii_serialization())
+    }
+
     /// The site's browser-facing origin, such as `https://example.com`, for
     /// absolute links. `BADDIE_ORIGIN` when set; otherwise the request's Host,
     /// which a client controls.

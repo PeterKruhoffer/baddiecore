@@ -1,4 +1,5 @@
 import type {
+  Component,
   ComponentType,
   Field,
   FieldKind,
@@ -13,7 +14,7 @@ import type {
   RichTextIcon,
   Template,
 } from "../types";
-import { defaultRichTextFeatures } from "./richtext";
+import { defaultRichTextFeatures, richTextPlainText } from "./richtext.ts";
 
 /** The string of a text-like field, or "" for a missing or differently shaped value. */
 export const text = (value: FieldValue | undefined) => (typeof value === "string" ? value : "");
@@ -28,6 +29,14 @@ export function itemIds(value: FieldValue | undefined): string[] {
   return typeof value === "string" && value ? [value] : [];
 }
 
+/** Whether readers see nothing of a value. A switch that is off counts as unset. */
+export const isUnset = (field: Field, value: FieldValue | undefined) =>
+  value === undefined ||
+  value === false ||
+  (Array.isArray(value) && !value.length) ||
+  (typeof value === "string" &&
+    !(field.kind === "richtext" ? richTextPlainText(value, field.richtext) : value).trim());
+
 /** Starting values for a new component, shared item or group entry: empty strings, false and empty lists. */
 export function emptyFields(fields: Field[]): Fields {
   const values: Fields = {};
@@ -39,16 +48,38 @@ export function emptyFields(fields: Field[]): Fields {
   return values;
 }
 
+/** Whether a new component shows the field's label as its text, so that it is visible at once. */
+const startsWithLabel = (field: Field) =>
+  field.required && ["text", "textarea", "richtext"].includes(field.kind);
+
 /** Values that make a new component visible at once: required text shows its label until edited. */
 export function starterFields(fields: Field[]): Fields {
   const values = emptyFields(fields);
   for (const field of fields) {
     if (!field.required) continue;
-    if (["text", "textarea", "richtext"].includes(field.kind)) values[field.name] = field.label;
+    if (startsWithLabel(field)) values[field.name] = field.label;
     if (field.kind === "select") values[field.name] = field.options?.[0]?.value ?? "";
   }
   return values;
 }
+
+/** Text from `starterFields` that readers would see, because nobody has replaced it. */
+export const placeholders = (components: Component[], types: ComponentType[]) => {
+  const isHidden = (component?: Component): boolean =>
+    !!component &&
+    (!!component.hidden || isHidden(components.find((c) => c.id === component.parent)));
+  return components.flatMap((component) => {
+    const type = types.find((t) => t.id === component.type_id);
+    if (!type || isHidden(component)) return [];
+    return type.fields
+      .filter((field) => {
+        const value = text(component.fields[field.name]);
+        const shown = field.kind === "richtext" ? richTextPlainText(value, field.richtext) : value;
+        return startsWithLabel(field) && shown.trim() === field.label.trim();
+      })
+      .map((field) => ({ component: type.name, text: field.label }));
+  });
+};
 
 export interface PageField {
   kind: FieldKind;

@@ -8,6 +8,7 @@ import type {
   HistoryEntry,
   HistoryEvent,
   Item,
+  ItemContent,
   ItemReview,
   ItemType,
   ItemUses,
@@ -107,6 +108,15 @@ export type BatchAction =
   | { action: "publish" | "unpublish" | "submit" | "delete" }
   | { action: "move"; parent: string };
 export const api = {
+  /**
+   * A mark that changes when someone submits, decides on or publishes something, or nothing
+   * when the server does not answer. Reading it often leaves no trace in diagnostics.
+   */
+  activity: () =>
+    fetch("/api/admin/activity", { credentials: "same-origin" }).then(
+      (response) => (response.ok ? response.text() : undefined),
+      () => undefined,
+    ),
   authConfig: () =>
     request<{ method: "password" | "redirect"; label?: string }>("/api/auth/config"),
   login: (username: string, password: string) =>
@@ -135,10 +145,10 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(value),
     }),
-  submit: (page: Page, publish_at?: number, unpublish_at?: number) =>
+  submit: (page: Page, message: string, publish_at?: number, unpublish_at?: number) =>
     request<Review>(`/api/admin/pages/${encodeURIComponent(page.id)}/submit`, {
       method: "POST",
-      body: JSON.stringify({ revision: page.revision, publish_at, unpublish_at }),
+      body: JSON.stringify({ revision: page.revision, message, publish_at, unpublish_at }),
     }),
   review: (review: Review, approve: boolean, feedback: string) =>
     request<Review>(`/api/admin/reviews/${encodeURIComponent(review.id)}`, {
@@ -212,6 +222,26 @@ export const api = {
         pages: pages.map(({ id, revision }) => ({ id, revision })),
       }),
     }),
+  /** What readers see now. */
+  livePage: (id: string) => request<Content>(`/api/admin/pages/${encodeURIComponent(id)}/live`),
+  liveItem: (id: string) => request<ItemContent>(`${itemUrl(id)}/live`),
+  /** What readers see now, in the connected app. */
+  previewLive: (id: string) =>
+    request<PreviewLink>(`/api/admin/pages/${encodeURIComponent(id)}/preview?live=true`, {
+      method: "POST",
+    }),
+  /** Exactly the submitted version, in the connected app. */
+  previewReview: (review: Review) =>
+    request<PreviewLink>(`/api/admin/reviews/${encodeURIComponent(review.id)}/preview`, {
+      method: "POST",
+      body: JSON.stringify({ submission_id: review.submission_id }),
+    }),
+  /** A live page with the submitted version of a shared item on it, in the connected app. */
+  previewItemReview: (review: ItemReview, page_id: string) =>
+    request<PreviewLink>(`${itemUrl(review.id)}/review/preview`, {
+      method: "POST",
+      body: JSON.stringify({ submission_id: review.submission_id, page_id }),
+    }),
   createItem: (value: NewItem) =>
     request<Item>("/api/admin/items", { method: "POST", body: JSON.stringify(value) }),
   saveItem: (item: Item) =>
@@ -223,10 +253,10 @@ export const api = {
       body: JSON.stringify({ revision: item.revision }),
     }),
   unpublishItem: (id: string) => request<Item>(`${itemUrl(id)}/unpublish`, { method: "POST" }),
-  submitItem: (item: Item) =>
+  submitItem: (item: Item, message: string) =>
     request<ItemReview>(`${itemUrl(item.id)}/submit`, {
       method: "POST",
-      body: JSON.stringify({ revision: item.revision }),
+      body: JSON.stringify({ revision: item.revision, message }),
     }),
   reviewItem: (review: ItemReview, approve: boolean, feedback: string) =>
     request<ItemReview>(`${itemUrl(review.id)}/review`, {

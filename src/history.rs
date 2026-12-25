@@ -58,6 +58,9 @@ pub struct Entry {
     pub at: i64,
     /// Set on publications, and to `Schedule` when a page unpublished at its expiry.
     pub via: Option<Via>,
+    /// What the submitter told the reviewer. Set on submissions.
+    #[serde(default)]
+    pub message: String,
     pub feedback: String,
     /// The requested publication time of a submission, or the scheduled time of an approval.
     pub publish_at: Option<i64>,
@@ -89,6 +92,7 @@ impl Entry {
             by: by.into(),
             at: schedule::now(),
             via: None,
+            message: String::new(),
             feedback: String::new(),
             publish_at: None,
             unpublish_at: None,
@@ -163,8 +167,36 @@ pub(super) async fn version(
             access.page(&entry.slug)?;
             // Like public reads, items and page links resolve to today's publications.
             let mut content: Content = parse(&content)?;
-            pages::resolve(db, items::View::Live, &mut content)?;
+            pages::resolve(db, &items::View::Live, &mut content)?;
             Ok(Json(Version { entry, content }))
+        })
+        .await
+}
+
+/// The newest entry of each history, so that an open admin can tell cheaply whether
+/// anyone submitted, decided on or published anything.
+#[derive(Debug, Serialize)]
+pub(super) struct Activity {
+    page_history: Option<i64>,
+    item_history: Option<i64>,
+}
+
+pub(super) async fn activity(
+    State(state): State<AppState>,
+    Extension(editor): Extension<auth::Editor>,
+) -> Result<Json<Activity>> {
+    state
+        .read_as(editor, |db, _| {
+            let newest: Option<(Option<i64>, Option<i64>)> = db
+                .query_first(
+                    "SELECT (SELECT MAX(id) FROM page_history),(SELECT MAX(id) FROM item_history)",
+                )
+                .map_err(db_error)?;
+            let (page_history, item_history) = newest.unwrap_or_default();
+            Ok(Json(Activity {
+                page_history,
+                item_history,
+            }))
         })
         .await
 }

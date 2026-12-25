@@ -124,6 +124,8 @@ When `BADDIE_PREVIEW_URL` is set, the page editor opens on your app's own render
 - They change an image or a PDF, move a component up or down, add or remove one, and open its settings from the same toolbar. Settings hold the fields that are not text on the page, such as a color choice stored in a select field.
 - Every edit saves to the draft by itself, about half a second after the last change. Visitors see nothing until someone publishes. While a required field is empty the draft is not saved, and the editor says which field is missing.
 
+Reviewers see submissions the same way: **Reviews** opens your preview route with a token for the version that was submitted, or for a live page with a submitted shared item on it. They only read, so links do nothing, while tabs and menus work. Your app needs nothing more for this than the marks below and the kit of the same version as the CMS.
+
 After each save the CMS loads your page again in a hidden frame and swaps it in when it is ready, so your app always does the rendering. It waits while someone types or drags. **Form** shows the same draft as fields.
 
 Your app needs two things, whatever framework it uses:
@@ -353,6 +355,34 @@ export async function POST(request) {
 ```
 
 Answer with any 2xx status within 10 seconds; do slow work such as a full rebuild after responding. Redirects count as failures. Failed deliveries retry for three days, at most ten minutes apart, keeping the same `id`. Deliveries can repeat, arrive late, or arrive out of order after a retry, so treat each one as a signal to refetch the listed paths from the API, and use `id` to skip duplicates. Administrators see the latest 50 deliveries, with failures and the next retry, under **Webhooks** in `/admin`; the server log also records each failed attempt. Sending never holds up editors: the CMS records each event with its change and sends it afterwards, from whichever server instance claims it first.
+
+### Tell a chat about reviews
+
+Set `BADDIE_REVIEW_WEBHOOK_URL` to have the CMS post each submission and decision, so that reviewers and editors hear about them without looking in the admin. It is a separate address, so your site never rebuilds for a review.
+
+For Microsoft Teams, open the channel's **Workflows**, choose the template that posts to a channel when a webhook request is received, and use the address it gives you. The CMS sends a card that says who did what, with the message or feedback and a button to the admin. Set `BADDIE_ORIGIN` too, or the button is left out. Anyone with the address can post to the channel, so treat it as a password.
+
+For another receiver, read the event as JSON:
+
+```json
+{
+  "id": "7d0f3c52-8a7e-4b1c-9d55-0c2f1e6a9b34",
+  "occurred_at": 1765450000,
+  "event": "review.submitted",
+  "page_id": "about",
+  "revision": 8,
+  "slug": "/about",
+  "paths": [],
+  "title": "About us",
+  "by": "anna",
+  "submitted_by": "anna",
+  "message": "New opening hours",
+  "publish_at": null,
+  "text": "Anna submitted “About us” for review.\nNew opening hours\nhttps://cms.example.com/admin"
+}
+```
+
+`event` is `review.submitted`, `review.approved` or `review.changes_requested`. Shared items have `item_id` instead of `page_id`, and no `slug`. The body also holds `type` and `attachments`, the card for Teams. Retries and the log under **Webhooks** work as for your site, and requests are signed when `BADDIE_WEBHOOK_SECRET` is set.
 
 ### Rebuild a site that reads content when it builds
 

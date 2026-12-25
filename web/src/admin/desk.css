@@ -413,16 +413,6 @@
   border-color: var(--accent);
   color: var(--accent-strong);
 }
-#canvas article:has([aria-label="Review decision"]) {
-  border-radius: var(--radius-lg);
-  overflow-wrap: anywhere;
-}
-#canvas :is([aria-label="Submitted preview"], [aria-label="Review decision"]) {
-  min-width: 0;
-}
-#canvas [aria-label="Submitted preview"] h1 {
-  font-size: clamp(30px, 3.6vw, 52px);
-}
 .work-head,
 .work-grid :is(button, summary, h2),
 .task-tabs,
@@ -449,8 +439,7 @@
   font-size: 40px;
   letter-spacing: -1.9px;
 }
-.work :is(.work-head, .work-grid) button,
-.inspect .close {
+.work :is(.work-head, .work-grid) button {
   font: inherit;
   border: none;
   background: transparent;
@@ -459,8 +448,7 @@
   color: inherit;
   text-align: left;
 }
-#canvas .work-head button,
-.inspect .close {
+#canvas .work-head button {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -674,33 +662,6 @@
   white-space: nowrap;
   font-size: 11px;
 }
-.inspect {
-  width: min(1060px, 95vw);
-  min-height: 80px;
-  border-radius: var(--radius-xl);
-  border: 0;
-  padding: 0;
-  color: inherit;
-}
-.inspect::backdrop {
-  background: var(--scrim);
-}
-.inspect .close {
-  position: absolute;
-  right: 20px;
-  top: 16px;
-  z-index: 1;
-}
-.inspect > section {
-  padding: 24px;
-}
-#canvas .inspect article {
-  padding: 0;
-  border: 0;
-}
-.inspect article > h2 {
-  padding-right: 94px;
-}
 @media (max-width: 1050px) {
   .work-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -724,9 +685,6 @@
   }
   #desk > header button {
     font-size: 12px;
-  }
-  .inspect > section {
-    padding: 16px;
   }
   #canvas > section > header h1 {
     font-size: 28px;

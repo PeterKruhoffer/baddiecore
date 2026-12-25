@@ -11,6 +11,7 @@ use crate::{
     ApiError, Field, FieldKind, Fields, Item, ItemId, ItemType, ItemTypeId, Page, Result, cache,
     db::{Locked, db_error, json, load_all, load_one, parse},
     definitions::{Definitions, visit_values},
+    item_admin::ItemReview,
     media,
     uses::{self, Source, State},
 };
@@ -28,7 +29,7 @@ pub struct ItemContent {
 /// An item in a content response: its live version, or its draft in the editing preview.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PublishedItem {
-    /// Set only in the editing preview, when this version is not live yet.
+    /// Set only in previews, when this version is not live yet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unpublished: bool,
     pub id: ItemId,
@@ -229,17 +230,22 @@ pub(crate) fn delete(db: &mut Locked<'_>, id: &ItemId) -> Result<Item> {
 }
 
 /// Which version of each item a reader sees.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum View {
     Live,
     /// Current drafts, for the editing preview only.
     Draft,
+    /// Live versions, except one item as it was submitted, for the preview of its review.
+    Submission {
+        item: ItemId,
+        submission: String,
+    },
 }
 
 /// The items `view` shows whose `column` of the `items` table is one of `values`.
 fn load_contents(
     db: &mut impl Queryable,
-    view: View,
+    view: &View,
     column: &str,
     values: Vec<String>,
 ) -> Result<Vec<ItemContent>> {
@@ -286,13 +292,40 @@ fn load_contents(
             }
             Ok(contents)
         }
+        View::Submission { item, submission } => {
+            let row: Option<String> = db
+                .exec_first(
+                    format!(
+                        "SELECT r.data FROM item_reviews r JOIN items i ON i.id=r.id WHERE i.{column} IN ({marks}) AND r.id=?"
+                    ),
+                    values
+                        .iter()
+                        .cloned()
+                        .chain([item.to_string()])
+                        .collect::<Vec<_>>(),
+                )
+                .map_err(db_error)?;
+            let mut contents = load_contents(db, &View::Live, column, values)?;
+            if let Some(row) = row {
+                let review: ItemReview = parse(&row)?;
+                if review.submission_id != *submission {
+                    return Err(ApiError(
+                        axum::http::StatusCode::FORBIDDEN,
+                        "another submission replaced this one".into(),
+                    ));
+                }
+                contents.retain(|content| content.item.id != *item);
+                contents.push(review.content);
+            }
+            Ok(contents)
+        }
     }
 }
 
 /// The items of `types` that `view` shows, or of every type when it is empty.
 pub(crate) fn of_types(
     db: &mut impl Queryable,
-    view: View,
+    view: &View,
     types: &[ItemTypeId],
 ) -> Result<Vec<PublishedItem>> {
     let types = if types.is_empty() {
@@ -305,7 +338,11 @@ pub(crate) fn of_types(
 }
 
 /// One item as `view` shows it.
-pub(crate) fn find(db: &mut impl Queryable, view: View, id: &str) -> Result<Option<PublishedItem>> {
+pub(crate) fn find(
+    db: &mut impl Queryable,
+    view: &View,
+    id: &str,
+) -> Result<Option<PublishedItem>> {
     let contents = load_contents(db, view, "id", vec![id.to_owned()])?;
     Ok(contents.into_iter().next().map(PublishedItem::from))
 }
@@ -316,7 +353,7 @@ pub(crate) fn find(db: &mut impl Queryable, view: View, id: &str) -> Result<Opti
 /// from one moment.
 pub(crate) fn resolve(
     db: &mut impl Queryable,
-    view: View,
+    view: &View,
     ids: BTreeSet<String>,
 ) -> Result<Vec<PublishedItem>> {
     let mut found = BTreeMap::new();

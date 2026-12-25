@@ -1,8 +1,9 @@
-//! Publication webhooks. A change to a page's live content records a delivery
-//! row in the same locked transaction, so an event exists exactly when its
-//! change commits. `AppState::deliver_webhooks` then signs and POSTs each row
-//! with no transaction open, retrying failures with backoff. Rows stay in
-//! `webhook_deliveries` for 30 days as the admin's delivery log.
+//! Webhooks: changes to live content for the site, and news of reviews for people,
+//! each to its own address. A change records a delivery row in the same locked
+//! transaction, so an event exists exactly when its change commits.
+//! `AppState::deliver_webhooks` then signs and POSTs each row with no transaction
+//! open, retrying failures with backoff. Rows stay in `webhook_deliveries` for
+//! 30 days as the admin's delivery log.
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use axum::{Extension, extract::State, http::header};
@@ -15,7 +16,9 @@ use tokio::sync::Notify;
 use crate::{
     AppState, ItemId, Json, PageId, Result, auth, cache,
     db::{Locked, db_error, json, parse},
+    history,
     schedule::now,
+    workflow::member_name,
 };
 
 /// How long a failing delivery is retried: an app that is down over a weekend still hears
@@ -28,39 +31,69 @@ const KEEP_SECONDS: i64 = 30 * 24 * 60 * 60;
 
 #[derive(Clone, Default)]
 pub struct Webhooks {
-    target: Option<Arc<Target>>,
+    /// Hears about changes to live content, so that a site can refresh itself.
+    site: Option<Arc<Target>>,
+    /// Hears about submissions and decisions, so that a chat can show them.
+    reviews: Option<Arc<Target>>,
     wake: Arc<Notify>,
 }
 
 struct Target {
     url: url::Url,
-    secret: Vec<u8>,
+    /// A review address may do without, because chats give each channel a secret address.
+    secret: Option<Vec<u8>>,
     client: reqwest::Client,
 }
 
+impl Target {
+    /// The address without credentials or query, which may hold secrets.
+    fn shown(&self) -> String {
+        format!(
+            "{}{}",
+            self.url.origin().ascii_serialization(),
+            self.url.path()
+        )
+    }
+}
+
+fn web_url(name: &str, value: &str) -> std::result::Result<url::Url, String> {
+    url::Url::parse(value)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+        .ok_or(format!("{name} must be an http or https URL"))
+}
+
 impl Webhooks {
-    /// Both values or neither: an http(s) URL, and a secret of at least 32
-    /// non-whitespace ASCII bytes. Missing or empty values disable webhooks.
+    /// `url` hears about live content and needs `secret`: at least 32 non-whitespace
+    /// ASCII bytes. `review_url` hears about reviews, signed when there is a secret.
+    /// Both are http(s) URLs. Missing or empty values disable them.
     /// When enabled, installs ring as the process's rustls provider unless one
     /// is already installed, so any host that delivers has TLS.
-    pub fn new(url: Option<String>, secret: Option<String>) -> std::result::Result<Self, String> {
-        let (url, secret) = match (
-            url.filter(|v| !v.is_empty()),
-            secret.filter(|v| !v.is_empty()),
-        ) {
-            (None, None) => return Ok(Self::default()),
-            (Some(url), Some(secret)) => (url, secret),
-            _ => {
+    pub fn new(
+        url: Option<String>,
+        secret: Option<String>,
+        review_url: Option<String>,
+    ) -> std::result::Result<Self, String> {
+        let [url, secret, review_url] =
+            [url, secret, review_url].map(|value| value.filter(|v| !v.is_empty()));
+        match (&url, &secret, &review_url) {
+            (None, None, None) => return Ok(Self::default()),
+            (Some(_), None, _) | (None, Some(_), None) => {
                 return Err(
                     "set both BADDIE_WEBHOOK_URL and BADDIE_WEBHOOK_SECRET, or neither".into(),
                 );
             }
-        };
-        let url = url::Url::parse(&url)
-            .ok()
-            .filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
-            .ok_or("BADDIE_WEBHOOK_URL must be an http or https URL")?;
-        if secret.len() < 32 || !secret.bytes().all(|b| b.is_ascii_graphic()) {
+            _ => {}
+        }
+        let url = url
+            .map(|url| web_url("BADDIE_WEBHOOK_URL", &url))
+            .transpose()?;
+        let review_url = review_url
+            .map(|url| web_url("BADDIE_REVIEW_WEBHOOK_URL", &url))
+            .transpose()?;
+        if secret.as_ref().is_some_and(|secret| {
+            secret.len() < 32 || !secret.bytes().all(|b| b.is_ascii_graphic())
+        }) {
             return Err(
                 "BADDIE_WEBHOOK_SECRET must contain at least 32 non-whitespace ASCII bytes".into(),
             );
@@ -74,20 +107,25 @@ impl Webhooks {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| format!("could not create the webhook client: {e}"))?;
-        Ok(Self {
-            target: Some(Arc::new(Target {
+        let target = |url| {
+            Arc::new(Target {
                 url,
-                secret: secret.into_bytes(),
-                client,
-            })),
+                secret: secret.clone().map(String::into_bytes),
+                client: client.clone(),
+            })
+        };
+        Ok(Self {
+            site: url.map(target),
+            reviews: review_url.map(target),
             wake: Arc::default(),
         })
     }
 
-    /// Records `event` for delivery when webhooks are configured. Call it in the
-    /// transaction that changes the live content.
+    /// Records `event` for delivery when its address is configured. Call it in the
+    /// transaction that changes the live content or the review.
     pub(crate) fn enqueue(&self, db: &mut Locked<'_>, event: Event) -> Result<()> {
-        if self.target.is_none() {
+        let review = event.review.is_some();
+        if (if review { &self.reviews } else { &self.site }).is_none() {
             return Ok(());
         }
         let id = uuid::Uuid::new_v4().to_string();
@@ -98,26 +136,31 @@ impl Webhooks {
             event,
         })?;
         db.exec_drop(
-            "INSERT INTO webhook_deliveries(id,created_at,body,attempts,next_attempt_at) VALUES(?,?,?,0,?)",
-            (id, occurred_at, body, occurred_at),
+            "INSERT INTO webhook_deliveries(id,created_at,body,attempts,next_attempt_at,review) VALUES(?,?,?,0,?,?)",
+            (id, occurred_at, body, occurred_at, review),
         )
         .map_err(db_error)
     }
 
     /// Starts a delivery run now instead of at the next 15-second check.
     pub(crate) fn wake(&self) {
-        if self.target.is_some() {
+        if self.is_on() {
             self.wake.notify_one();
         }
     }
+
+    fn is_on(&self) -> bool {
+        self.site.is_some() || self.reviews.is_some()
+    }
 }
 
-/// What changed on the live site. `paths` holds every path whose response
-/// changed: the published slug and aliases before and after, sorted.
+/// What changed on the live site, or in a review. `paths` holds every path whose
+/// response changed: the published slug and aliases before and after, sorted.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Event {
     /// `page.published`, `page.unpublished`, `component.unpublished`,
-    /// `item.published` or `item.unpublished`.
+    /// `item.published`, `item.unpublished`, `review.submitted`, `review.approved`
+    /// or `review.changes_requested`.
     pub event: String,
     /// Set on page and component events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -125,13 +168,16 @@ pub struct Event {
     /// Set on item events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item_id: Option<ItemId>,
-    /// The live revision, or null once unpublished.
+    /// The live revision, or null once unpublished. The submitted one of a review.
     pub revision: Option<i64>,
-    /// The live slug, or null once unpublished.
+    /// The live slug, or null once unpublished. The submitted one of a page's review.
     pub slug: Option<String>,
     pub paths: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component_id: Option<String>,
+    /// Set on review events.
+    #[serde(flatten)]
+    pub review: Option<ReviewNews>,
 }
 
 impl Event {
@@ -147,6 +193,7 @@ impl Event {
             slug: None,
             paths,
             component_id: None,
+            review: None,
         }
     }
 
@@ -163,7 +210,134 @@ impl Event {
             slug: None,
             paths,
             component_id: None,
+            review: None,
         }
+    }
+}
+
+/// A submission or a decision, for people to read. The body is also a message that
+/// Microsoft Teams posts as it is, and `text` is what Slack and Mattermost show.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReviewNews {
+    /// The page's title or the item's name.
+    pub title: String,
+    /// The member who submitted or decided.
+    pub by: String,
+    pub submitted_by: String,
+    /// The message of a submission or the feedback of a decision.
+    pub message: String,
+    /// When an approved or submitted page goes live, in Unix seconds, if not at once.
+    pub publish_at: Option<i64>,
+    pub text: String,
+    /// Always `message`, which Teams requires.
+    pub r#type: String,
+    pub attachments: serde_json::Value,
+}
+
+/// The most characters of a message to pass on. Teams refuses bodies above 28 KB.
+const MESSAGE_CHARS: usize = 2000;
+
+/// A submission or decision to tell people about.
+pub(crate) struct News<'a> {
+    pub event: &'a history::Event,
+    pub title: &'a str,
+    pub revision: i64,
+    /// IDs of the member who submitted or decided, and of the one who submitted.
+    pub by: &'a str,
+    pub submitted_by: &'a str,
+    /// The message or the feedback.
+    pub message: &'a str,
+    pub publish_at: Option<i64>,
+    /// The CMS's public address, when it is known.
+    pub origin: Option<&'a str>,
+}
+
+impl Webhooks {
+    /// Records news of a review. `about` names the page or item it is on.
+    pub(crate) fn tell(&self, db: &mut Locked<'_>, about: Event, news: News<'_>) -> Result<()> {
+        if self.reviews.is_none() {
+            return Ok(());
+        }
+        let by = member_name(db, news.by)?;
+        let title = news.title;
+        let from = if news.by == news.submitted_by {
+            String::new()
+        } else {
+            format!(" from {}", member_name(db, news.submitted_by)?)
+        };
+        let (event, sentence) = match news.event {
+            history::Event::Submitted => (
+                "review.submitted",
+                format!("{by} submitted “{title}” for review."),
+            ),
+            history::Event::Approved if news.publish_at.is_some() => (
+                "review.approved",
+                format!(
+                    "{by} approved “{title}”{from}. It goes live at the time that was asked for."
+                ),
+            ),
+            history::Event::Approved => (
+                "review.approved",
+                format!("{by} approved “{title}”{from}. It is live now."),
+            ),
+            _ => (
+                "review.changes_requested",
+                format!("{by} asked for changes to “{title}”{from}."),
+            ),
+        };
+        let mut message = news.message.trim().to_owned();
+        if let Some((end, _)) = message.char_indices().nth(MESSAGE_CHARS) {
+            message.truncate(end);
+            message.push('…');
+        }
+        let admin = news.origin.map(|origin| format!("{origin}/admin"));
+        let block = |text: &str, weight: &str| serde_json::json!({"type": "TextBlock", "text": text, "weight": weight, "wrap": true});
+        let mut body = vec![block(&sentence, "Bolder")];
+        if !message.is_empty() {
+            body.push(block(&message, "Default"));
+        }
+        let actions: Vec<_> = admin
+            .iter()
+            .map(|url| serde_json::json!({"type": "Action.OpenUrl", "title": "Open Baddiecore", "url": url}))
+            .collect();
+        let text = [
+            Some(sentence),
+            (!message.is_empty()).then(|| message.clone()),
+            admin,
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n");
+        let review = ReviewNews {
+            title: title.into(),
+            by: news.by.into(),
+            submitted_by: news.submitted_by.into(),
+            message,
+            publish_at: news.publish_at,
+            text,
+            r#type: "message".into(),
+            attachments: serde_json::json!([{
+                "contentType": "application/vnd.microsoft.card.adaptive",
+                "contentUrl": null,
+                "content": {
+                    "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                    "type": "AdaptiveCard",
+                    "version": "1.2",
+                    "body": body,
+                    "actions": actions,
+                },
+            }]),
+        };
+        self.enqueue(
+            db,
+            Event {
+                event: event.into(),
+                revision: Some(news.revision),
+                review: Some(review),
+                ..about
+            },
+        )
     }
 }
 
@@ -217,6 +391,9 @@ pub struct Delivery {
 pub struct DeliveryLog {
     /// The configured URL without credentials or query, or null when webhooks are off.
     pub url: Option<String>,
+    /// The server that hears about reviews, without the rest of its address.
+    #[serde(default)]
+    pub review_url: Option<String>,
     /// The latest 50, newest first.
     pub deliveries: Vec<Delivery>,
 }
@@ -225,10 +402,10 @@ pub(crate) async fn log(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
 ) -> Result<Json<DeliveryLog>> {
-    let url = state.webhooks.target.as_ref().map(|target| {
-        let url = &target.url;
-        format!("{}{}", url.origin().ascii_serialization(), url.path())
-    });
+    let url = state.webhooks.site.as_ref().map(|site| site.shown());
+    // The path of a chat address is often all it takes to post there.
+    let review_url =
+        (state.webhooks.reviews.as_ref()).map(|chat| chat.url.origin().ascii_serialization());
     state
         .read_as(editor, move |db, access| {
             access.admin()?;
@@ -248,32 +425,39 @@ pub(crate) async fn log(
                     })
                 })
                 .collect::<Result<_>>()?;
-            Ok(Json(DeliveryLog { url, deliveries }))
+            Ok(Json(DeliveryLog {
+                url,
+                review_url,
+                deliveries,
+            }))
         })
         .await
 }
 
 impl Target {
-    /// Signs `{timestamp}.{body}` with HMAC-SHA256 and POSTs the body.
+    /// POSTs the body, with an HMAC-SHA256 signature of `{timestamp}.{body}`.
     async fn send(&self, id: &str, body: String) -> std::result::Result<(), String> {
         let timestamp = now().to_string();
-        let mut mac = Hmac::<Sha256>::new_from_slice(&self.secret).expect("HMAC takes any key");
-        mac.update(timestamp.as_bytes());
-        mac.update(b".");
-        mac.update(body.as_bytes());
-        let signature: String = mac
-            .finalize()
-            .into_bytes()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        let response = self
+        let mut request = self
             .client
             .post(self.url.clone())
             .header(header::CONTENT_TYPE, "application/json")
             .header("x-baddiecore-delivery", id)
-            .header("x-baddiecore-timestamp", timestamp)
-            .header("x-baddiecore-signature", format!("sha256={signature}"))
+            .header("x-baddiecore-timestamp", &timestamp);
+        if let Some(secret) = &self.secret {
+            let mut mac = Hmac::<Sha256>::new_from_slice(secret).expect("HMAC takes any key");
+            mac.update(timestamp.as_bytes());
+            mac.update(b".");
+            mac.update(body.as_bytes());
+            let signature: String = mac
+                .finalize()
+                .into_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            request = request.header("x-baddiecore-signature", format!("sha256={signature}"));
+        }
+        let response = request
             .body(body)
             .send()
             .await
@@ -308,12 +492,25 @@ impl AppState {
         self
     }
 
-    /// Sends due deliveries in the order their changes committed, stopping at
-    /// the first failure, and returns how many succeeded. Each instance claims
+    /// Sends each address its due deliveries in the order their changes committed,
+    /// stopping at the first failure, and returns how many succeeded. Each instance claims
     /// a row before sending it, so several may share a database.
     /// Database jobs here are short and lock-free; requests run between them.
     pub async fn deliver_due_webhooks(&self) -> std::result::Result<usize, String> {
-        let Some(target) = self.webhooks.target.clone() else {
+        // One address being down or slow never holds back the other.
+        let (site, reviews) = tokio::join!(
+            self.deliver_due_to(&self.webhooks.site, false),
+            self.deliver_due_to(&self.webhooks.reviews, true)
+        );
+        Ok(site? + reviews?)
+    }
+
+    async fn deliver_due_to(
+        &self,
+        target: &Option<Arc<Target>>,
+        review: bool,
+    ) -> std::result::Result<usize, String> {
+        let Some(target) = target else {
             return Ok(0);
         };
         let started = now();
@@ -321,8 +518,8 @@ impl AppState {
             .db
             .unlocked(move |db| {
                 db.exec(
-                    "SELECT id FROM webhook_deliveries WHERE next_attempt_at<=? ORDER BY seq LIMIT 50",
-                    (started,),
+                    "SELECT id FROM webhook_deliveries WHERE next_attempt_at<=? AND review=? ORDER BY seq LIMIT 50",
+                    (started, review),
                 )
                 .map_err(db_error)
             })
@@ -406,7 +603,7 @@ impl AppState {
     /// every 15 seconds. Returns at once when webhooks are off. Servers spawn
     /// this once alongside the router.
     pub async fn deliver_webhooks(self) {
-        if self.webhooks.target.is_none() {
+        if !self.webhooks.is_on() {
             return;
         }
         loop {
@@ -433,18 +630,18 @@ mod tests {
         // Building the client also proves `new` installs a TLS provider: without
         // one, reqwest's rustls-no-provider build panics.
         let secret = || Some("s".repeat(32));
-        assert!(Webhooks::new(None, Some(String::new())).is_ok());
-        assert!(Webhooks::new(Some("https://app.example/hook".into()), None).is_err());
-        assert!(Webhooks::new(None, secret()).is_err());
-        assert!(Webhooks::new(Some("ftp://app.example/hook".into()), secret()).is_err());
-        assert!(
-            Webhooks::new(
-                Some("https://app.example/hook".into()),
-                Some("s".repeat(31))
-            )
-            .is_err()
-        );
-        assert!(Webhooks::new(Some("http://app:3000/hook".into()), secret()).is_ok());
+        let hook = || Some("https://app.example/hook".to_owned());
+        assert!(Webhooks::new(None, Some(String::new()), None).is_ok());
+        assert!(Webhooks::new(hook(), None, None).is_err());
+        assert!(Webhooks::new(hook(), None, hook()).is_err());
+        assert!(Webhooks::new(None, secret(), None).is_err());
+        assert!(Webhooks::new(Some("ftp://app.example/hook".into()), secret(), None).is_err());
+        // Reviews may go to a chat alone, whose address is its own secret.
+        assert!(Webhooks::new(None, None, hook()).is_ok());
+        assert!(Webhooks::new(None, secret(), hook()).is_ok());
+        assert!(Webhooks::new(None, None, Some("teams".into())).is_err());
+        assert!(Webhooks::new(hook(), Some("s".repeat(31)), None).is_err());
+        assert!(Webhooks::new(Some("http://app:3000/hook".into()), secret(), None).is_ok());
     }
 
     #[test]

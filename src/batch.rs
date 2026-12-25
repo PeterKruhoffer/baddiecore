@@ -51,6 +51,7 @@ pub(crate) async fn run(
     Json(input): Json<Batch>,
 ) -> Result<Json<Vec<PageId>>> {
     let hooks = state.webhooks.clone();
+    let origin = state.origin.configured();
     let mut listed = HashSet::new();
     if input.pages.is_empty() || input.pages.len() > MAX_PAGES {
         return Err(ApiError::bad(format!("choose 1 to {MAX_PAGES} pages")));
@@ -76,7 +77,14 @@ pub(crate) async fn run(
                 }
                 Action::Submit => each(drafts, |page| {
                     let request = workflow::Request::default();
-                    workflow::submit_draft(db, &access, page.clone(), request)?;
+                    workflow::submit_draft(
+                        db,
+                        &hooks,
+                        origin.as_deref(),
+                        &access,
+                        page.clone(),
+                        request,
+                    )?;
                     Ok(page)
                 })?,
             };

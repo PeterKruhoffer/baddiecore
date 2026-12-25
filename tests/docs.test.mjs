@@ -75,8 +75,8 @@ test("CONTRACT.md lists the routes and methods that the server has", () => {
 });
 
 test("the docs list the webhook events that the server sends", () => {
-  const events = all(rust, /"((?:page|component|item)\.(?:un)?published)"/g);
-  const named = (file) => all(read(file), /\b((?:page|component|item)\.(?:un)?published)\b/g);
+  const events = all(rust, /"((?:page|component|item)\.(?:un)?published|review\.[a-z_]+)"/g);
+  const named = (file) => all(read(file), /\b((?:page|component|item)\.(?:un)?published|review\.[a-z_]+)\b/g);
   assertSame(events, named("CONTRACT.md"), "src/", "CONTRACT.md");
   assertSame(events, named("docs/headless.md"), "src/", "docs/headless.md");
 });

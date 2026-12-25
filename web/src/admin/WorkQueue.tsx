@@ -3,7 +3,7 @@ import type { Bootstrap, PageSummary } from "../types";
 import { api, mediaUrl } from "../lib/api";
 import { createRequest } from "../lib/resource";
 import { formatTime, timeZone } from "../lib/time";
-import { type AnyReview, ReviewOverview, submitted } from "./ReviewOverview";
+import { type AnyReview, reviewKey, submitted } from "../lib/reviews";
 import { Icon } from "./Icon";
 
 /** The page's social image. A shared item has none and shows its icon. */
@@ -29,6 +29,8 @@ export function WorkQueue(p: {
   data: Bootstrap;
   onChoose: (id: string) => void;
   onChooseItem: (id: string) => void;
+  /** Opens the submission with this `reviewKey`. */
+  onReview: (key: string) => void;
   onWebhooks: () => void;
   onRefresh: () => Promise<void>;
   onCreate: () => void;
@@ -78,9 +80,7 @@ export function WorkQueue(p: {
   });
   const draftCount = () => drafts().length + itemDrafts().length;
   const [filter, setFilter] = createSignal("All tasks");
-  const [review, setReview] = createSignal<AnyReview>();
   const [error, setError] = createSignal("");
-  let dialog!: HTMLDialogElement;
   const total = () => draftCount() + waiting().length + failures().length;
   const tabs = [
     { name: "All tasks", count: total },
@@ -198,13 +198,7 @@ export function WorkQueue(p: {
             <div class="task-list">
               <For each={waiting()}>
                 {(r) => (
-                  <button
-                    class="task"
-                    onClick={() => {
-                      setReview(r);
-                      dialog.showModal();
-                    }}
-                  >
+                  <button class="task" onClick={() => p.onReview(reviewKey(r))}>
                     <Cover page={"page" in r.content ? r.content.page : undefined} />
                     <span>
                       <strong>{submitted(r).title}</strong>
@@ -335,36 +329,6 @@ export function WorkQueue(p: {
           </section>
         </aside>
       </div>
-      <dialog
-        ref={(element) => {
-          dialog = element;
-        }}
-        class="inspect"
-        aria-label="Review submission"
-        onClose={() => setReview(undefined)}
-      >
-        <button class="close" onClick={() => dialog.close()}>
-          Close ×
-        </button>
-        <Show when={review()}>
-          {(r) => (
-            <ReviewOverview
-              single
-              reviews={[r()]}
-              pages={p.data.pages}
-              items={p.data.items}
-              expiries={p.data.expiries}
-              role={p.data.access.role}
-              onOpen={p.onChoose}
-              onOpenItem={p.onChooseItem}
-              onRefresh={async () => {
-                dialog.close();
-                await p.onRefresh();
-              }}
-            />
-          )}
-        </Show>
-      </dialog>
     </div>
   );
 }

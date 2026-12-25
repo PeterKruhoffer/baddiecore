@@ -10,12 +10,17 @@ const organization = {
 
 async function openWorkspace(page: BrowserPage, data: Workspace = bootstrap()) {
   const writes: { url: string; body: Record<string, any> }[] = [];
-  const failures = { save: false, publish: false, review: false };
+  const failures = { save: false, publish: false, review: false, overview: false };
+  /** Raise it to say that someone submitted, decided on or published something. */
+  const activity = { page_history: 1 };
   await page.route("**/api/**", async (route) => {
     const req = route.request();
     const url = new URL(req.url()).pathname;
     const body = req.method() === "GET" ? undefined : req.postDataJSON();
     if (body) writes.push({ url, body });
+    if (url === "/api/admin/activity") return route.fulfill({ json: activity });
+    if (url === "/api/admin/overview" && failures.overview)
+      return route.fulfill({ status: 502, json: { error: "Bad gateway" } });
     if (url === "/api/admin/overview")
       return route.fulfill({
         json: { ...data, pages: data.pages.map((p) => ({ ...p, components: null })) },
@@ -84,6 +89,18 @@ async function openWorkspace(page: BrowserPage, data: Workspace = bootstrap()) {
         ? route.fulfill({ status: 204 })
         : route.fulfill({ json: data.expiries[0] });
     }
+    if (url === "/api/admin/pages/home/live") {
+      // What readers see: the page before its hero was reworded, with one more component.
+      const live = structuredClone(data.reviews[0].content);
+      live.page.title = "Welcome";
+      live.page.components[0].fields.title = "A home for your first idea.";
+      live.page.components.push({
+        ...live.page.components[1],
+        id: "old-text",
+        fields: { title: "Closed in May" },
+      });
+      return route.fulfill({ json: live });
+    }
     if (url === "/api/admin/pages/home/preview")
       return route.fulfill({
         json: {
@@ -134,6 +151,7 @@ async function openWorkspace(page: BrowserPage, data: Workspace = bootstrap()) {
       data.reviews[0] = {
         ...data.reviews[0],
         status: "submitted",
+        message: body.message,
         content: { ...data.reviews[0].content, page: structuredClone(data.pages[0]) },
       };
       return route.fulfill({ json: data.reviews[0] });
@@ -194,7 +212,14 @@ async function openWorkspace(page: BrowserPage, data: Workspace = bootstrap()) {
   }
   await page.getByRole("button", { name: /^All pages/ }).click();
   await expect(page.getByRole("heading", { name: "Pages", exact: true })).toBeVisible();
-  return { data, writes, failures };
+  return { data, writes, failures, activity };
+}
+
+/** Lets the admin ask at once whether anything happened, as it does when its tab is shown. */
+async function lookAgain(page: BrowserPage) {
+  const answer = page.waitForResponse("**/api/admin/activity");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await answer;
 }
 
 test("queue decisions return the submitted page to drafts without hiding newer edits", async ({
@@ -208,10 +233,13 @@ test("queue decisions return the submitted page to drafts without hiding newer e
   await expect(queue.getByRole("button", { name: /Drafts 1/ })).toBeVisible();
   await expect(queue.getByRole("button", { name: /Team .*Edit$/ })).toBeVisible();
   await queue.getByRole("button", { name: /Home .*Review$/ }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("textbox", { name: /Feedback/ }).fill("Please shorten the title");
-  await dialog.getByRole("button", { name: "Request changes" }).click();
-  await expect(dialog).toBeHidden();
+  // The row opens that submission in Reviews.
+  const reviews = page.getByRole("region", { name: "Reviews" });
+  await expect(reviews.getByRole("heading", { name: "Home", level: 2 })).toBeVisible();
+  await reviews.getByRole("textbox", { name: /Feedback/ }).fill("Please shorten the title");
+  await reviews.getByRole("button", { name: "Request changes" }).click();
+  await expect(reviews.getByRole("status")).toContainText("Asked for changes to “Home”");
+  await page.getByRole("button", { name: "Work queue" }).click();
   await expect(queue.getByRole("button", { name: /Drafts 2/ })).toBeVisible();
   await queue.getByRole("button", { name: /Home .*Changes requested/ }).click();
   await expect(page.getByLabel("Page title")).toHaveValue("Home");
@@ -649,7 +677,11 @@ test("approval publishes with empty optional feedback and moves out of the pendi
 }) => {
   const state = await openWorkspace(page, bootstrap("reviewer"));
   await page.getByRole("button", { name: /Reviews .*pending/ }).click();
-  await page.getByRole("button", { name: "Approve and publish", exact: true }).click();
+  // A second click in the same place must not publish the next page, which nobody has read.
+  await page
+    .getByRole("button", { name: "Approve and publish", exact: true })
+    .click({ clickCount: 2, delay: 50 });
+  await expect(page.getByRole("button", { name: "Next: Team" })).toBeVisible();
   await expect(
     page.getByRole("navigation", { name: "Submissions" }).getByRole("button", { name: /Home/ }),
   ).toHaveCount(0);
@@ -659,8 +691,251 @@ test("approval publishes with empty optional feedback and moves out of the pendi
     approve: true,
     feedback: "",
   });
+  expect(state.writes).toHaveLength(1);
   await page.getByRole("button", { name: /Approved \(1\)/ }).click();
   await expect(page.getByText("Approved and published", { exact: true })).toBeVisible();
+});
+
+test("a reviewer reads submissions on the app's own pages and decides from the keyboard", async ({
+  page,
+}) => {
+  const state = await openWorkspace(page, { ...bootstrap("reviewer"), app_preview: true });
+  await page.route("**/api/admin/reviews/*/preview", (route) => {
+    const id = route.request().url().split("/").at(-2);
+    const { submission_id } = route.request().postDataJSON();
+    return route.fulfill({
+      json: {
+        token: submission_id,
+        expires_at: 1_900_000_000,
+        url: `https://app.example/api/preview?token=${submission_id}&page=${id}`,
+      },
+    });
+  });
+  await page.route("**/api/admin/pages/home/preview?live=true", (route) =>
+    route.fulfill({
+      json: { token: "live", expires_at: 1, url: "https://app.example/api/preview?token=live" },
+    }),
+  );
+  await page.route("https://app.example/**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.startsWith("/kit/"))
+      return route.fulfill({ path: `..${url.pathname}`, contentType: "text/javascript" });
+    const review = state.data.reviews.find(
+      (r) => r.submission_id === url.searchParams.get("token"),
+    );
+    const shown = review?.content.page.components ?? [
+      { id: "old-text", fields: { title: "Closed in May" } },
+    ];
+    const components = shown.map(
+      ({ id, fields }) =>
+        `<section data-baddie-component="${id}"><h2><a href="/away" data-baddie-field="title">${fields.title}</a></h2></section>`,
+    );
+    return route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><title>App</title>${components.join("")}
+        <button onclick="this.textContent = 'Opened'">Menu</button>
+        <script type="module">
+          import { startBridge } from "/kit/bridge.js";
+          startBridge({ cmsOrigin: "http://127.0.0.1:5173/admin" });
+        </script>`,
+    });
+  });
+  await page.getByRole("button", { name: /Reviews .*pending/ }).click();
+  const heading = page
+    .getByRole("complementary", { name: "Review decision" })
+    .getByRole("heading", { level: 2 });
+  const home = page.frameLocator('iframe[title="Home as submitted"]');
+  const team = page.frameLocator('iframe[title="Team as submitted"]');
+
+  // The page only reads: links stay, text is not edited, and the site's own buttons work.
+  await home.getByRole("link", { name: "A home for your next idea." }).click();
+  await expect(home.locator("[contenteditable]")).toHaveCount(0);
+  await home.getByRole("button", { name: "Menu" }).click();
+  await expect(home.getByRole("button", { name: "Opened" })).toBeVisible();
+
+  // The changes since the live version, in words and marked on the page.
+  const changes = page.getByRole("region", { name: "Changes" });
+  await expect(changes.getByRole("listitem")).toHaveText([
+    "Page fieldsChangedPage titleWelcomeHome",
+    /^HeroChanged.*A home for your firstnext idea\.$/,
+    /^TextRemoved.*Closed in May$/,
+  ]);
+  await expect(changes.locator("del").nth(1)).toHaveText("first");
+  await expect(changes.locator("ins").nth(1)).toHaveText("next");
+  await expect(home.locator("[data-baddie-changed]")).toHaveCount(1);
+  // The live page shows what the submission removes.
+  await page.keyboard.press("p");
+  const live = page.frameLocator('iframe[title="What readers see now"]');
+  await expect(live.locator("[data-baddie-shown]")).toContainText("Closed in May");
+  await page.keyboard.press("l");
+  await expect(home.getByRole("button", { name: "Opened" })).toBeVisible();
+
+  // Keys work from inside the page too.
+  await page.keyboard.press("j");
+  await expect(changes).toContainText("All of it is new.");
+  await expect(heading).toHaveText("Team");
+  await expect(team.getByRole("link", { name: "Meet the team" })).toBeVisible();
+  await page.keyboard.press("k");
+  await expect(heading).toHaveText("Home");
+  await page.keyboard.press("f");
+  await expect(page.getByRole("region", { name: "Submitted preview" })).toContainText("Title");
+  await page.keyboard.press("f");
+
+  // Letters typed as feedback are only text.
+  await page.keyboard.press("r");
+  await page.keyboard.type("Jeg fik en fejl");
+  await expect(heading).toHaveText("Home");
+  await page.keyboard.press("Escape");
+
+  // Approving says what happened and stays there until the reviewer opens the next one.
+  const panel = page.getByRole("complementary", { name: "Review decision" });
+  await page.keyboard.press("a");
+  await page.keyboard.press("Enter");
+  await expect(panel.getByRole("status")).toHaveText("Published “Home”.");
+  await expect(heading).toHaveText("Home");
+  await expect(panel.getByRole("button", { name: "Next: Team" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(heading).toHaveText("Team");
+  await expect(heading).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("r");
+  await page.keyboard.type("Name the roles");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(panel.getByRole("status")).toHaveText("Asked for changes to “Team”.");
+  await expect(panel.getByText("Nothing else is waiting")).toBeFocused();
+  const decisions = state.writes.filter((w) => !w.url.endsWith("/preview"));
+  expect(decisions.map(({ url, body }) => [url, body.approve, body.feedback])).toEqual([
+    ["/api/admin/reviews/home", true, "Jeg fik en fejl"],
+    ["/api/admin/reviews/team", false, "Name the roles"],
+  ]);
+});
+
+test("a site with a kit from before reviews still scrolls to a change, and says what is missing", async ({
+  page,
+}) => {
+  await openWorkspace(page, { ...bootstrap("reviewer"), app_preview: true });
+  const url = "https://app.example/api/preview?token=old";
+  await page.route("**/api/admin/reviews/*/preview", (route) =>
+    route.fulfill({ json: { token: "old", expires_at: 1_900_000_000, url } }),
+  );
+  await page.route("https://app.example/**", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><p></p><script>
+        addEventListener("message", ({ data }) => {
+          if (data.type === "select") document.querySelector("p").textContent = data.component;
+        });
+        parent.postMessage({ source: "baddiecore", type: "ready", items: [] }, "*");
+      </script>`,
+    }),
+  );
+  await page.getByRole("button", { name: /Reviews .*pending/ }).click();
+  await expect(page.getByText("the site runs an older Baddiecore kit").first()).toBeVisible();
+  await page.keyboard.press("n");
+  await page.keyboard.press("n");
+  await expect(page.frameLocator('iframe[title="Home as submitted"]').locator("p")).toHaveText(
+    "intro",
+  );
+});
+
+test("news of reviews arrives while an editor writes, and loses nothing that is unsaved", async ({
+  page,
+}) => {
+  const data = bootstrap("editor");
+  data.reviews[0].submitted_by = "test-user";
+  const state = await openWorkspace(page, data);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.getByRole("textbox", { name: "Title *", exact: true }).fill("Half a senten");
+  const news = page.getByRole("status", { name: "News about reviews" });
+  await expect(news).toBeEmpty();
+
+  // A load that fails in the background leaves the work alone, and is tried again.
+  Object.assign(data.reviews[0], { status: "changes_requested", reviewed_by: "carla" });
+  data.reviews[0].feedback = "Shorter, please";
+  state.activity.page_history++;
+  state.failures.overview = true;
+  await lookAgain(page);
+  await expect(page.getByRole("textbox", { name: "Title *", exact: true })).toHaveValue(
+    "Half a senten",
+  );
+  state.failures.overview = false;
+  await expect(async () => {
+    await lookAgain(page);
+    await expect(news).toContainText("carla asked for changes to “Home”.", { timeout: 500 });
+  }).toPass();
+  await expect(page).toHaveTitle("(1) Baddiecore");
+  await expect(page.getByText("Shorter, please")).toBeVisible();
+  const title = page.getByRole("textbox", { name: "Title *", exact: true });
+  await expect(title).toHaveValue("Half a senten");
+  await title.press("End");
+  await title.pressSequentially("ce");
+  await expect(title).toHaveValue("Half a sentence");
+
+  // Opening it asks before it drops the edits, and stays when the answer is no.
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await news.getByRole("button", { name: "Open" }).click();
+  await expect(title).toHaveValue("Half a sentence");
+  await news.getByRole("button", { name: "Dismiss" }).click();
+  await expect(news).toBeEmpty();
+  await expect(page).toHaveTitle("Baddiecore");
+});
+
+test("the submission that a reviewer reads stays while others submit and decide", async ({
+  page,
+}) => {
+  const data = bootstrap("reviewer");
+  const [home, team] = data.reviews;
+  data.reviews = [team];
+  const state = await openWorkspace(page, data);
+  await page.getByRole("button", { name: /Reviews .*pending/ }).click();
+  const panel = page.getByRole("complementary", { name: "Review decision" });
+  const heading = panel.getByRole("heading", { level: 2 });
+  await expect(heading).toHaveText("Team");
+  const news = page.getByRole("status", { name: "News about reviews" });
+
+  // One that sorts before it.
+  data.reviews = [home, team];
+  state.activity.page_history++;
+  await lookAgain(page);
+  await expect(news).toContainText("Editor 1 submitted “Home” for review.");
+  await expect(page.getByRole("navigation", { name: "Submissions" })).toContainText("Home");
+  await expect(heading).toHaveText("Team");
+
+  // A newer version of the open one waits until the reviewer opens it.
+  const newer = structuredClone(team);
+  newer.submission_id = "submission-team-2";
+  newer.content.page.title = "Our team";
+  data.reviews = [home, newer];
+  state.activity.page_history++;
+  await lookAgain(page);
+  await expect(panel).toContainText("Editor 1 submitted a newer version of this.");
+  await expect(heading).toHaveText("Team");
+  await expect(panel.getByRole("button", { name: "Approve and publish" })).toHaveCount(0);
+  await panel.getByRole("button", { name: "Open the newer version" }).click();
+  await expect(heading).toHaveText("Our team");
+  await expect(panel.getByRole("button", { name: "Approve and publish" })).toBeVisible();
+
+  // Another reviewer was faster.
+  Object.assign(newer, { status: "approved", reviewed_by: "bo" });
+  state.activity.page_history++;
+  await lookAgain(page);
+  await expect(panel).toContainText("Reviewed by bo");
+  await expect(panel.getByRole("button", { name: "Approve and publish" })).toHaveCount(0);
+
+  // A notice opens the submission it is about, and is gone with it.
+  await news.getByRole("button", { name: "Review" }).first().click();
+  await expect(heading).toHaveText("Home");
+  await expect(news).toBeEmpty();
+
+  // Coming to Reviews another way shows the submissions too, so no notice covers them.
+  await page.getByRole("button", { name: /All pages/ }).click();
+  data.reviews = [{ ...home, submission_id: "submission-home-2" }, newer];
+  state.activity.page_history++;
+  await lookAgain(page);
+  await expect(news).toContainText("Editor 1 submitted “Home” for review.");
+  await page.getByRole("button", { name: /Reviews .*pending/ }).click();
+  await expect(heading).toHaveText("Home");
+  await expect(news).toBeEmpty();
 });
 
 test("templates preview each region's own allowlist and limits, then remain open for updates after creation", async ({
@@ -1049,7 +1324,9 @@ test("the trash restores to a free path and never deletes on a double Enter", as
   await dialog.getByLabel("Also restore the deleted page below it").check();
   await dialog.getByLabel("Path").fill("/about-us");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("status")).toContainText("Restored About as an unpublished draft.");
+  await expect(
+    page.getByRole("status").filter({ hasText: "Restored About as an unpublished draft." }),
+  ).toBeVisible();
   await expect(list.getByRole("listitem")).toHaveCount(1);
 
   await page.getByRole("button", { name: "Empty trash" }).click();
@@ -1178,12 +1455,28 @@ test("editors cannot publish, decide reviews or edit schemas; submission saves t
   await expect(page.getByRole("button", { name: "Webhooks", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Home", exact: true }).click();
   await expect(page.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
-  await page.getByRole("textbox", { name: "Title *", exact: true }).fill("Ready for review");
+  const title = page.getByRole("textbox", { name: "Title *", exact: true });
+  await title.fill("Title");
   await page.getByRole("button", { name: "Submit for review", exact: true }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Save and submit" }).click();
+  const dialog = page.getByRole("dialog");
+  const placeholder = dialog.getByText("Placeholder text is still on the page");
+  await expect(placeholder).toBeVisible();
+  await expect(dialog.getByText("“Title” in Hero")).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await title.fill("Ready for review");
+  await page.getByRole("button", { name: "Submit for review", exact: true }).click();
+  await expect(placeholder).toHaveCount(0);
+  await dialog.getByLabel(/^Message to the reviewer/).fill("Check the new title");
+  await dialog.getByRole("button", { name: "Save and submit" }).click();
   await expect(page.getByText("Saved draft · Revision 13", { exact: true })).toBeVisible();
-  expect(state.writes[1]).toEqual({ url: "/api/admin/pages/home/submit", body: { revision: 13 } });
+  expect(state.writes[1]).toEqual({
+    url: "/api/admin/pages/home/submit",
+    body: { revision: 13, message: "Check the new title" },
+  });
   await page.getByRole("button", { name: /Reviews .*pending/ }).click();
+  await expect(page.getByRole("complementary", { name: "Review decision" })).toContainText(
+    "Check the new title",
+  );
   await expect(page.getByRole("button", { name: "Approve and publish", exact: true })).toHaveCount(
     0,
   );
@@ -1254,7 +1547,7 @@ test("members change their own password and admins add members with passwords", 
   await expect(page.getByRole("alert")).toHaveText("current password is incorrect");
   await page.getByLabel("Current password").fill("old-password");
   await page.getByRole("button", { name: "Change password" }).click();
-  await expect(page.getByRole("status")).toHaveText("Password changed.");
+  await expect(page.getByRole("status").filter({ hasText: "Password changed." })).toBeVisible();
   expect(writes.at(-1)).toEqual({
     url: "/api/account/password",
     body: { current_password: "old-password", password: "new-password" },
@@ -1690,7 +1983,11 @@ test("editors request a publish time when submitting for review", async ({ page 
   await expect(dialog).not.toBeVisible();
   expect(state.writes.at(-1)).toEqual({
     url: "/api/admin/pages/home/submit",
-    body: { revision: 12, publish_at: Math.floor(new Date("2099-03-10T09:30").getTime() / 1000) },
+    body: {
+      revision: 12,
+      message: "",
+      publish_at: Math.floor(new Date("2099-03-10T09:30").getTime() / 1000),
+    },
   });
   await expect(page.getByRole("button", { name: "Cancel schedule" })).toHaveCount(0);
 });
@@ -2803,7 +3100,7 @@ test("members see how to connect an agent, create a token once and disconnect", 
   await page.getByLabel("Token name").fill("CI");
   await page.getByRole("combobox", { name: "Access" }).selectOption("write");
   await page.getByRole("button", { name: "Create token" }).click();
-  await expect(page.getByRole("status")).toContainText("secret");
+  await expect(page.getByRole("status").filter({ hasText: "secret" })).toBeVisible();
   expect(writes.at(-1)?.body).toEqual({ name: "CI", write: true, days: 30 });
 
   page.on("dialog", (dialog) => dialog.accept());

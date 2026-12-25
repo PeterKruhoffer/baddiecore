@@ -1714,7 +1714,8 @@ async fn a_read_that_follows_an_answer_or_a_webhook_gets_the_new_content() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/hook", listener.local_addr().unwrap());
     let hooks = || {
-        baddiecore::webhooks::Webhooks::new(Some(url.clone()), Some(WEBHOOK_SECRET.into())).unwrap()
+        baddiecore::webhooks::Webhooks::new(Some(url.clone()), Some(WEBHOOK_SECRET.into()), None)
+            .unwrap()
     };
     let editor = open().with_webhooks(hooks());
     let editing = router(editor.clone(), dir.path());
@@ -2356,6 +2357,8 @@ async fn opening_an_older_database_indexes_existing_draft_aliases() {
     conn.query_drop("ALTER TABLE snapshots DROP COLUMN summary, DROP COLUMN unpublish_at, DROP COLUMN expiry_set_by")
         .unwrap();
     conn.query_drop("ALTER TABLE draft_edits DROP COLUMN edited_by")
+        .unwrap();
+    conn.query_drop("ALTER TABLE webhook_deliveries DROP COLUMN review")
         .unwrap();
     conn.query_drop("RENAME TABLE component_types TO components")
         .unwrap();
@@ -3931,6 +3934,11 @@ async fn cms_origin_policy_uses_the_builtin_providers_transport_configuration() 
 
 // Test-only provider: cookies contain stable IDs, never enabled by the server.
 fn member_app(app: &TestApp) -> Router {
+    member_app_with(app, |state| state)
+}
+
+/// The app on another instance, where the cookie is the ID of the member who asks.
+fn member_app_with(app: &TestApp, configure: impl FnOnce(AppState) -> AppState) -> Router {
     struct Identity;
     impl baddiecore::auth::AuthProvider for Identity {
         fn routes(&self) -> Router {
@@ -3947,15 +3955,13 @@ fn member_app(app: &TestApp) -> Router {
             })
         }
     }
-    router(
-        AppState::open_with_auth(
-            &app.db.url,
-            std::sync::Arc::new(Identity),
-            app.media.clone(),
-        )
-        .unwrap(),
-        app._dir.path(),
+    let state = AppState::open_with_auth(
+        &app.db.url,
+        std::sync::Arc::new(Identity),
+        app.media.clone(),
     )
+    .unwrap();
+    router(configure(state), app._dir.path())
 }
 
 async fn members(app: &TestApp) -> Value {
@@ -6827,7 +6833,7 @@ async fn media_fields_reference_uploads_and_block_deleting_used_media() {
 }
 
 #[tokio::test]
-async fn editing_alt_text_does_not_invalidate_a_pending_review() {
+async fn alt_text_and_saves_without_a_change_do_not_invalidate_a_pending_review() {
     let app = setup().await;
     let media: baddiecore::media::Media =
         read(upload(&app.app, &app.cookie, "hero.png", PNG.to_vec()).await).await;
@@ -6862,6 +6868,12 @@ async fn editing_alt_text_does_not_invalidate_a_pending_review() {
         .await,
     )
     .await;
+    let unchanged = serde_json::to_value(&home).unwrap();
+    let url = "/api/admin/pages/home";
+    assert_eq!(
+        admin_call(&app, "PUT", url, Some(unchanged.clone())).await,
+        unchanged
+    );
     let uri = format!("/api/admin/media/{}", media.id.as_str());
     assert_eq!(
         send(
@@ -7006,7 +7018,8 @@ async fn expiries(app: &TestApp) -> Vec<(i64, String)> {
 async fn a_page_unpublishes_at_its_expiry_which_editors_cannot_extend() {
     let (receiver, url) = Receiver::start().await;
     let hooks = || {
-        baddiecore::webhooks::Webhooks::new(Some(url.clone()), Some(WEBHOOK_SECRET.into())).unwrap()
+        baddiecore::webhooks::Webhooks::new(Some(url.clone()), Some(WEBHOOK_SECRET.into()), None)
+            .unwrap()
     };
     let app = setup_with(|state| state.with_webhooks(hooks())).await;
     members(&app).await;
@@ -7941,7 +7954,7 @@ async fn history_records_every_publication_and_review_and_restores_through_the_d
                     "POST",
                     &url,
                     Some("editor"),
-                    Some(&json!({"revision": revision})),
+                    Some(&json!({"revision": revision, "message": " New figures\n"})),
                 )
                 .await,
             )
@@ -7951,6 +7964,7 @@ async fn history_records_every_publication_and_review_and_restores_through_the_d
     let decide = |review: Value, approve: bool, feedback: &'static str| {
         let (scoped, url) = (&scoped, format!("/api/admin/reviews/{}", page.id));
         async move {
+            assert_eq!(review["message"], "New figures");
             let response = call(scoped, "POST", &url, Some("reviewer"), Some(&json!({"revision": review["content"]["page"]["revision"], "submission_id": review["submission_id"], "approve": approve, "feedback": feedback}))).await;
             assert_eq!(response.status(), StatusCode::OK);
         }
@@ -7982,7 +7996,10 @@ async fn history_records_every_publication_and_review_and_restores_through_the_d
                 e["revision"].as_i64().unwrap(),
                 e["by"].as_str().unwrap(),
                 e["via"].as_str().unwrap_or(""),
-                e["feedback"].as_str().unwrap(),
+                match e["event"].as_str().unwrap() {
+                    "submitted" => e["message"].as_str().unwrap(),
+                    _ => e["feedback"].as_str().unwrap(),
+                },
             )
         })
         .collect();
@@ -7992,9 +8009,9 @@ async fn history_records_every_publication_and_review_and_restores_through_the_d
             ("published", 3, "admin", "schedule", ""),
             ("published", 3, "reviewer", "review", ""),
             ("approved", 3, "reviewer", "", ""),
-            ("submitted", 3, "editor", "", ""),
+            ("submitted", 3, "editor", "", "New figures"),
             ("changes_requested", 3, "reviewer", "", "Tighten the intro"),
-            ("submitted", 3, "editor", "", ""),
+            ("submitted", 3, "editor", "", "New figures"),
             ("published", 2, "admin", "publish", ""),
             ("published", 1, "admin", "publish", ""),
         ]
@@ -8357,7 +8374,8 @@ async fn find_page(app: &TestApp, id: &str) -> Page {
 async fn webhooks_sign_each_live_change_and_deliver_without_blocking_editors() {
     let (receiver, url) = Receiver::start().await;
     let hooks = || {
-        baddiecore::webhooks::Webhooks::new(Some(url.clone()), Some(WEBHOOK_SECRET.into())).unwrap()
+        baddiecore::webhooks::Webhooks::new(Some(url.clone()), Some(WEBHOOK_SECRET.into()), None)
+            .unwrap()
     };
     let app = setup_with(|state| state.with_webhooks(hooks())).await;
     // Another instance on the same database delivers and runs scheduled publishing.
@@ -8586,7 +8604,176 @@ async fn webhooks_are_off_without_configuration() {
     )
     .await;
     let log: Value = admin_call(&app, "GET", "/api/admin/webhooks", None).await;
-    assert_eq!(log, json!({"url": null, "deliveries": []}));
+    assert_eq!(
+        log,
+        json!({"url": null, "review_url": null, "deliveries": []})
+    );
+}
+
+#[tokio::test]
+async fn people_hear_about_reviews_at_their_own_address_while_the_site_is_down() {
+    let (site, site_url) = Receiver::start().await;
+    let (chat, chat_url) = Receiver::start().await;
+    let hooks = || {
+        baddiecore::webhooks::Webhooks::new(
+            Some(site_url.clone()),
+            Some(WEBHOOK_SECRET.into()),
+            Some(chat_url.clone()),
+        )
+        .unwrap()
+    };
+    let app = setup().await;
+    members(&app).await;
+    let scoped = member_app_with(&app, |state| state.with_webhooks(hooks()));
+    let worker = AppState::open(&app.db.url, None, false, memory())
+        .unwrap()
+        .with_webhooks(hooks());
+    let page = create_test_page(&app, "/news/hours").await;
+    let post = |member: &'static str, uri: String, body: Value| {
+        let scoped = &scoped;
+        async move {
+            let response = call(scoped, "POST", &uri, Some(member), Some(&body)).await;
+            assert_eq!(response.status(), StatusCode::OK, "{uri}");
+            read::<Value>(response).await
+        }
+    };
+    let submit = format!("/api/admin/pages/{}/submit", page.id);
+    let decide = format!("/api/admin/reviews/{}", page.id);
+    let decision = |review: &Value, approve: bool, feedback: &str| json!({"revision": 1, "submission_id": review["submission_id"], "approve": approve, "feedback": feedback});
+    site.status.store(500, std::sync::atomic::Ordering::SeqCst);
+
+    let long = "å".repeat(30_000);
+    let first = post(
+        "editor",
+        submit.clone(),
+        json!({"revision": 1, "message": long}),
+    )
+    .await;
+    post(
+        "reviewer",
+        decide.clone(),
+        decision(&first, false, "Add Sunday"),
+    )
+    .await;
+    let second = post("editor", submit.clone(), json!({"revision": 1})).await;
+    post("reviewer", decide.clone(), decision(&second, true, "")).await;
+    let later = unix_now() + 5000;
+    let third = post(
+        "reviewer",
+        submit,
+        json!({"revision": 1, "publish_at": later}),
+    )
+    .await;
+    post("reviewer", decide, decision(&third, true, "")).await;
+
+    // Whoever knows a chat's whole address can post there.
+    let log: Value = read(
+        call(
+            &scoped,
+            "GET",
+            "/api/admin/webhooks",
+            Some("admin"),
+            None::<&Value>,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(log["review_url"], chat_url.split("/hook").next().unwrap());
+
+    // The site hears only that the page went live, and its failure holds nothing else back.
+    assert_eq!(worker.deliver_due_webhooks().await, Ok(6));
+    let events: Vec<Value> = site
+        .take()
+        .into_iter()
+        .map(|e| e["event"].clone())
+        .collect();
+    assert_eq!(events, ["page.published"]);
+    let told = chat.take();
+    let title = page.title.as_str();
+    let summary: Vec<(&str, &str)> = told
+        .iter()
+        .map(|e| (e["event"].as_str().unwrap(), e["text"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        summary[1..],
+        [
+            (
+                "review.changes_requested",
+                format!("Reviewer asked for changes to “{title}” from Editor.\nAdd Sunday")
+                    .as_str()
+            ),
+            (
+                "review.submitted",
+                &format!("Editor submitted “{title}” for review.")
+            ),
+            (
+                "review.approved",
+                &format!("Reviewer approved “{title}” from Editor. It is live now.")
+            ),
+            (
+                "review.submitted",
+                &format!("Reviewer submitted “{title}” for review.")
+            ),
+            (
+                "review.approved",
+                &format!(
+                    "Reviewer approved “{title}”. It goes live at the time that was asked for."
+                )
+            ),
+        ]
+    );
+    assert_eq!(
+        (
+            &told[1]["page_id"],
+            &told[1]["slug"],
+            &told[1]["by"],
+            &told[1]["submitted_by"],
+            &told[1]["message"],
+            &told[1]["paths"],
+            &told[5]["publish_at"]
+        ),
+        (
+            &json!(page.id),
+            &json!("/news/hours"),
+            &json!("reviewer"),
+            &json!("editor"),
+            &json!("Add Sunday"),
+            &json!([]),
+            &json!(later)
+        )
+    );
+    // Teams takes the body as it is, up to 28 KB.
+    assert_eq!(told[0]["type"], "message");
+    let card = &told[0]["attachments"][0]["content"];
+    assert_eq!(
+        card["body"][0]["text"],
+        format!("Editor submitted “{title}” for review.")
+    );
+    assert!(told[0].to_string().len() < 20_000);
+
+    let log: baddiecore::webhooks::DeliveryLog =
+        serde_json::from_value(admin_call(&app, "GET", "/api/admin/webhooks", None).await).unwrap();
+    assert_eq!(log.deliveries.len(), 7);
+}
+
+#[tokio::test]
+async fn activity_changes_with_reviews_and_publications_but_not_with_drafts() {
+    let app = setup().await;
+    let activity = || admin_call(&app, "GET", "/api/admin/activity", None);
+    let start = activity().await;
+    let mut home = find_page(&app, "home").await;
+    home.title = "Welcome".into();
+    admin_call(&app, "PUT", "/api/admin/pages/home", Some(json!(home))).await;
+    assert_eq!(activity().await, start);
+    let submission = json!({"revision": home.revision + 1});
+    admin_call(
+        &app,
+        "POST",
+        "/api/admin/pages/home/submit",
+        Some(submission),
+    )
+    .await;
+    assert_ne!(activity().await, start);
 }
 
 #[tokio::test]
@@ -9352,7 +9539,9 @@ async fn agents_draft_and_submit_only_within_their_grants_and_never_publish() {
     assert!(error.contains("time with a zone"), "{error}");
     submission["publish_at"] = json!("2030-01-01T09:00:00+01:00");
     submission["unpublish_at"] = json!("2030-07-01T09:00:00+02:00");
+    submission["message"] = json!("Check the hours");
     let review = run("submit_for_review", submission).await.unwrap();
+    assert_eq!(review["message"], "Check the hours");
     assert_eq!(
         (
             &review["status"],
@@ -9740,7 +9929,8 @@ async fn mcp_tool_definitions_match_the_snapshot() {
 async fn publishing_a_shared_item_changes_every_live_page_that_reaches_it() {
     let (receiver, url) = Receiver::start().await;
     let hooks = || {
-        baddiecore::webhooks::Webhooks::new(Some(url.clone()), Some(WEBHOOK_SECRET.into())).unwrap()
+        baddiecore::webhooks::Webhooks::new(Some(url.clone()), Some(WEBHOOK_SECRET.into()), None)
+            .unwrap()
     };
     let app = setup_with(|state| state.with_webhooks(hooks())).await;
     let worker = AppState::open(&app.db.url, None, false, memory())
@@ -10246,6 +10436,9 @@ async fn shared_items_go_live_through_review_and_protect_what_they_use() {
         decide("reviewer", &first).await.status(),
         StatusCode::CONFLICT
     );
+    // Saving it again without a change does not.
+    let same = admin_call(&app, "PUT", &url, Some(item.clone())).await;
+    assert_eq!(same, item);
     assert_eq!(decide("reviewer", &second).await.status(), StatusCode::OK);
     assert_eq!(
         decide("reviewer", &second).await.status(),
@@ -10552,10 +10745,12 @@ async fn agents_draft_shared_items_and_never_publish_them() {
         0
     );
 
-    let review = run("submit_item_for_review", json!({"id":id, "revision":2}))
-        .await
-        .unwrap();
-    assert_eq!(review["status"], "submitted");
+    let submission = json!({"id":id, "revision":2, "message":"New room"});
+    let review = run("submit_item_for_review", submission).await.unwrap();
+    assert_eq!(
+        (&review["status"], &review["message"]),
+        (&json!("submitted"), &json!("New room"))
+    );
     let read = run("get_item", json!({"id":id})).await.unwrap();
     assert_eq!(
         (
@@ -11226,4 +11421,127 @@ async fn a_sitecore_export_becomes_pages_items_and_media_and_can_come_again() {
     let title = async |page: &Value| find_page(&app, page["id"].as_str().unwrap()).await.title;
     assert_eq!(title(&article).await, "Artikel 1: Endnu bedre ledelse");
     assert_eq!(title(&next).await, "Rettet her");
+}
+
+#[tokio::test]
+async fn reviewers_preview_the_exact_submission_and_the_live_version_it_replaces() {
+    let app = headless_setup().await;
+    let (types, items) = ("/api/admin/item-types", "/api/admin/items");
+    let fact = create_id(
+        &app,
+        types,
+        json!({"name":"Fact", "description":"", "fields":[]}),
+    )
+    .await;
+    let template = create_id(&app, "/api/admin/templates", json!({"name":"Story", "description":"", "regions":[],
+        "fields":[{"name":"fact", "label":"Fact", "kind":"item", "required":false, "item_types":[fact]}]})).await;
+    let item = create_id(&app, items, json!({"type_id":fact, "name":"Live fact"})).await;
+    let page = create_id(
+        &app,
+        "/api/admin/pages",
+        json!({"title":"Live", "slug":"/story", "template_id":template, "fields":{"fact":item}}),
+    )
+    .await;
+    let (page_url, item_url) = (
+        format!("/api/admin/pages/{page}"),
+        format!("{items}/{item}"),
+    );
+    let post = |uri: String, body: Value| {
+        let app = &app;
+        async move { admin_call(app, "POST", &uri, Some(body)).await }
+    };
+    // Nothing is live yet, so there is no live version to show.
+    for uri in [
+        format!("{page_url}/preview?live=true"),
+        format!("/api/admin/reviews/{page}/preview"),
+    ] {
+        let body = json!({"submission_id":"s"});
+        assert_eq!(
+            send(&app, "POST", &uri, Some(&body)).await,
+            StatusCode::NOT_FOUND
+        );
+    }
+    for url in [&page_url, &item_url] {
+        assert_eq!(
+            send(&app, "GET", &format!("{url}/live"), None).await,
+            StatusCode::NOT_FOUND
+        );
+        post(format!("{url}/publish"), json!({"revision":1})).await;
+    }
+    let edit = |url: String, key: &'static str, value: &'static str| {
+        let app = &app;
+        async move {
+            let mut draft = if key == "title" {
+                admin_call(app, "GET", &url, None).await
+            } else {
+                admin_call(app, "GET", &format!("{url}/live"), None).await["item"].clone()
+            };
+            draft[key] = json!(value);
+            admin_call(app, "PUT", &url, Some(draft)).await
+        }
+    };
+    edit(page_url.clone(), "title", "Submitted").await;
+    let review = post(format!("{page_url}/submit"), json!({"revision":2})).await;
+    edit(page_url.clone(), "title", "Later edit").await;
+    edit(item_url.clone(), "name", "Submitted fact").await;
+    let item_review = post(format!("{item_url}/submit"), json!({"revision":2})).await;
+
+    let token = |link: Value| link["token"].as_str().unwrap().to_owned();
+    let submitted = |id: &Value| json!({"submission_id":id});
+    let review_url = format!("/api/admin/reviews/{page}/preview");
+    let review_token = token(post(review_url.clone(), submitted(&review["submission_id"])).await);
+    let live_token = token(post(format!("{page_url}/preview?live=true"), json!({})).await);
+    let item_token = token(
+        post(
+            format!("{item_url}/review/preview"),
+            json!({"submission_id":item_review["submission_id"], "page_id":page}),
+        )
+        .await,
+    );
+    let shown = |token: String| {
+        let app = app.app.clone();
+        async move {
+            let uri = format!("/api/headless/preview?token={token}");
+            let response = key_call(&app, "GET", &uri, CONTENT_KEY, None).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let content: Value = read(response).await;
+            let text = |value: &Value| value.as_str().unwrap().to_owned();
+            (
+                text(&content["page"]["title"]),
+                text(&content["items"][0]["name"]),
+            )
+        }
+    };
+    let pair = |title: &str, fact: &str| (title.to_owned(), fact.to_owned());
+    // Approving the page puts it live with the items that are live, not their drafts.
+    assert_eq!(
+        shown(review_token.clone()).await,
+        pair("Submitted", "Live fact")
+    );
+    assert_eq!(shown(live_token).await, pair("Live", "Live fact"));
+    assert_eq!(
+        shown(item_token.clone()).await,
+        pair("Live", "Submitted fact")
+    );
+    // An app that loads the item itself, such as a footer, gets the same version.
+    for uri in [format!("items/{item}?"), format!("items?type={fact}&")] {
+        let uri = format!("/api/headless/{uri}token={item_token}");
+        let found: Value = read(key_call(&app.app, "GET", &uri, CONTENT_KEY, None).await).await;
+        let found = found.get("item").unwrap_or(&found["items"][0]);
+        assert_eq!(found["name"], "Submitted fact");
+    }
+
+    // A submission that another replaced never shows as if it were the pending one.
+    post(format!("{page_url}/submit"), json!({"revision":3})).await;
+    post(format!("{item_url}/submit"), json!({"revision":2})).await;
+    for old in [review_token, item_token] {
+        let uri = format!("/api/headless/preview?token={old}");
+        let response = key_call(&app.app, "GET", &uri, CONTENT_KEY, None).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+    let old = submitted(&review["submission_id"]);
+    assert_eq!(
+        send(&app, "POST", &review_url, Some(&old)).await,
+        StatusCode::CONFLICT
+    );
 }

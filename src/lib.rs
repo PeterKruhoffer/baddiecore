@@ -506,7 +506,9 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         .route("/pages/{id}/history/{entry_id}", get(history::version))
         .route("/pages/{id}/preview", post(headless::issue_preview))
         .route("/pages/{id}/submit", post(workflow::submit))
+        .route("/pages/{id}/live", get(pages::read_live))
         .route("/reviews/{id}", post(workflow::decide))
+        .route("/reviews/{id}/preview", post(workflow::preview))
         .route("/items", post(item_admin::create))
         .route(
             "/items/{id}",
@@ -515,7 +517,9 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         .route("/items/{id}/publish", post(item_admin::publish_item))
         .route("/items/{id}/unpublish", post(item_admin::unpublish))
         .route("/items/{id}/submit", post(item_admin::submit))
+        .route("/items/{id}/live", get(item_admin::read_live))
         .route("/items/{id}/review", post(item_admin::decide))
+        .route("/items/{id}/review/preview", post(item_admin::preview))
         .route("/items/{id}/uses", get(item_admin::live_uses))
         .route("/items/{id}/history", get(item_admin::history))
         .route("/items/{id}/history/{entry_id}", get(item_admin::version))
@@ -552,6 +556,7 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         .route("/trash/items/{id}/restore", post(trash::restore_item))
         .route("/package", get(package::export).post(package::install))
         .route("/webhooks", get(webhooks::log))
+        .route("/activity", get(history::activity))
         .route("/agents", get(agents::list).post(agents::create))
         .route("/agents/{id}", delete(agents::remove))
         .route("/agents/client", get(agents::client))

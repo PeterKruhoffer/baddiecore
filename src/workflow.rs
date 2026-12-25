@@ -14,10 +14,12 @@ use crate::{
     db::Locked,
     db::{db_error, json, load_one, require_page},
     definitions::Definitions,
+    headless::{PreviewLink, PreviewVersion},
     history::{self, Event, Via},
     media,
     pages::{Release, publish},
     path_id, schedule, uses,
+    webhooks::{self, News, Webhooks},
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -87,6 +89,15 @@ impl Access {
 
 fn organization(db: &mut impl Queryable) -> Result<Organization> {
     load_one(db, "organization", "installation")
+}
+
+/// What people call a member, or the ID of one who has left.
+pub(crate) fn member_name(db: &mut impl Queryable, id: &str) -> Result<String> {
+    let member = organization(db)?.members.into_iter().find(|m| m.id == id);
+    Ok(member
+        .map(|m| m.name)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| id.into()))
 }
 
 fn resolve(org: Organization, id: String) -> Result<Access> {
@@ -310,6 +321,9 @@ pub struct Review {
     pub submission_id: String,
     pub content: Content,
     pub submitted_by: String,
+    /// What the submitter tells the reviewer.
+    #[serde(default)]
+    pub message: String,
     pub status: ReviewStatus,
     pub feedback: String,
     pub reviewed_by: Option<String>,
@@ -336,6 +350,8 @@ pub(crate) struct Request {
     publish_at: Option<i64>,
     #[serde(default)]
     unpublish_at: Option<i64>,
+    #[serde(default)]
+    message: String,
 }
 
 pub(super) fn current_content(db: &mut impl Queryable, mut page: Page) -> Result<Content> {
@@ -367,6 +383,8 @@ pub(super) async fn submit(
     AxumPath(id): AxumPath<String>,
     Json(input): Json<Submission>,
 ) -> Result<Json<Review>> {
+    let hooks = state.webhooks.clone();
+    let origin = state.origin.configured();
     state
         .run_as(editor, move |db, access| {
             let page = require_page(db, &path_id(&id)?)?;
@@ -374,7 +392,15 @@ pub(super) async fn submit(
             if page.revision != input.revision {
                 return Err(ApiError::conflict("stale revision"));
             }
-            Ok(Json(submit_draft(db, &access, page, input.request)?))
+            let origin = origin.as_deref();
+            Ok(Json(submit_draft(
+                db,
+                &hooks,
+                origin,
+                &access,
+                page,
+                input.request,
+            )?))
         })
         .await
 }
@@ -383,6 +409,8 @@ pub(super) async fn submit(
 /// the member's grants and the revision.
 pub(crate) fn submit_draft(
     db: &mut Locked<'_>,
+    hooks: &Webhooks,
+    origin: Option<&str>,
     access: &Access,
     page: Page,
     request: Request,
@@ -390,6 +418,7 @@ pub(crate) fn submit_draft(
     let Request {
         publish_at,
         unpublish_at,
+        message,
     } = request;
     if let Some(publish_at) = publish_at {
         schedule::validate_time("publish time", publish_at)?;
@@ -400,6 +429,7 @@ pub(crate) fn submit_draft(
         submission_id: Uuid::new_v4().to_string(),
         content: current_content(db, page)?,
         submitted_by: access.id.clone(),
+        message: message.trim().into(),
         status: ReviewStatus::Submitted,
         feedback: String::new(),
         reviewed_by: None,
@@ -413,10 +443,69 @@ pub(crate) fn submit_draft(
     .map_err(db_error)?;
     uses::replace_content(db, uses::State::Review, &review.content)?;
     let mut entry = history::Entry::new(&review.content, Event::Submitted, &review.submitted_by);
+    entry.message = review.message.clone();
     entry.publish_at = review.publish_at;
     entry.unpublish_at = review.unpublish_at;
     history::record(db, &entry, None)?;
+    tell(db, hooks, origin, &review, &entry)?;
     Ok(review)
+}
+
+/// Tells people about the submission or decision that `entry` records.
+fn tell(
+    db: &mut Locked<'_>,
+    hooks: &Webhooks,
+    origin: Option<&str>,
+    review: &Review,
+    entry: &history::Entry,
+) -> Result<()> {
+    let mut about = webhooks::Event::new("", &review.id, vec![]);
+    about.slug = Some(entry.slug.to_string());
+    hooks.tell(
+        db,
+        about,
+        News {
+            event: &entry.event,
+            title: &entry.title,
+            revision: entry.revision,
+            by: &entry.by,
+            submitted_by: &review.submitted_by,
+            message: match entry.event {
+                Event::Submitted => &entry.message,
+                _ => &entry.feedback,
+            },
+            publish_at: entry.publish_at,
+            origin,
+        },
+    )
+}
+
+#[derive(Deserialize)]
+pub(super) struct SubmissionPreview {
+    submission_id: String,
+}
+
+/// Issues a preview token for exactly this submission, which later saves never change.
+pub(super) async fn preview(
+    State(state): State<AppState>,
+    Extension(editor): Extension<auth::Editor>,
+    AxumPath(id): AxumPath<String>,
+    Json(input): Json<SubmissionPreview>,
+) -> Result<Json<PreviewLink>> {
+    let keys = state.headless.clone();
+    state
+        .read_as(editor, move |db, access| {
+            let review: Review = load_one(db, "reviews", &id)?;
+            access.page(&require_page(db, &review.id)?.slug)?;
+            let page = &review.content.page;
+            access.page(&page.slug)?;
+            if review.submission_id != input.submission_id {
+                return Err(ApiError::conflict("another submission replaced this one"));
+            }
+            let version = PreviewVersion::Submission(input.submission_id);
+            keys.preview_link(&page.id, &page.slug, version).map(Json)
+        })
+        .await
 }
 
 #[derive(Deserialize)]
@@ -434,6 +523,7 @@ pub(super) async fn decide(
     Json(input): Json<Decision>,
 ) -> Result<Json<Review>> {
     let hooks = state.webhooks.clone();
+    let origin = state.origin.configured();
     state
         .run_as(editor, move |db, access| {
             access.reviewer()?;
@@ -498,6 +588,7 @@ pub(super) async fn decide(
             entry.publish_at = scheduled_at.filter(|_| input.approve);
             entry.unpublish_at = review.unpublish_at.filter(|_| input.approve);
             history::record(db, &entry, None)?;
+            tell(db, &hooks, origin.as_deref(), &review, &entry)?;
             if input.approve {
                 match scheduled_at {
                     Some(at) => {

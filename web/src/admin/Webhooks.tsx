@@ -84,8 +84,8 @@ export function Webhooks() {
           <p {...stylex.attrs(common.eyebrow)}>System</p>
           <h1 {...stylex.attrs(common.heading)}>Webhooks</h1>
           <p {...stylex.attrs(common.muted)}>
-            Publishing, unpublishing and scheduled publication notify your app so it can refresh the
-            changed pages.
+            Your site hears what goes live and offline, so it can refresh those pages. A chat such
+            as Microsoft Teams can hear about submissions and decisions.
           </p>
         </div>
         <button
@@ -107,82 +107,91 @@ export function Webhooks() {
       <Show when={log.value()}>
         {(value) => (
           <Show
-            when={value().url}
+            when={value().url || value().review_url}
             fallback={
               <p {...stylex.attrs(common.notice)}>
-                Webhooks are off. Set BADDIE_WEBHOOK_URL and BADDIE_WEBHOOK_SECRET on the server to
-                turn them on.
+                Webhooks are off. To turn them on, set BADDIE_WEBHOOK_URL and BADDIE_WEBHOOK_SECRET
+                on the server for your site, and BADDIE_REVIEW_WEBHOOK_URL for reviews.
               </p>
             }
           >
-            {(url) => (
-              <>
-                <p {...stylex.attrs(common.notice)}>
-                  Sending to <code {...stylex.attrs(styles.url)}>{url()}</code>
-                </p>
-                <h2>Recent deliveries</h2>
-                <Show
-                  when={value().deliveries.length}
-                  fallback={<p {...stylex.attrs(common.muted)}>Nothing has been sent yet.</p>}
-                >
-                  <div class="collection-tools">
-                    <select
-                      aria-label="Outcome"
-                      {...stylex.attrs(common.control)}
-                      onChange={(e) => setResult(e.currentTarget.value)}
-                    >
-                      <option value="">All outcomes</option>
-                      <For each={["Delivered", "Waiting", "Retrying", "Failed"]}>
-                        {(s) => <option>{s}</option>}
-                      </For>
-                    </select>
-                    <select
-                      aria-label="Event type"
-                      {...stylex.attrs(common.control)}
-                      onChange={(e) => setEvent(e.currentTarget.value)}
-                    >
-                      <option value="">All events</option>
-                      <For
-                        each={[
-                          ...new Set([...value().deliveries.map((d) => d.payload.event), event()]),
-                        ]
-                          .filter(Boolean)
-                          .sort()}
-                      >
-                        {(s) => <option>{s}</option>}
-                      </For>
-                    </select>
-                  </div>
-                  <ul {...stylex.attrs(styles.list)} aria-label="Recent deliveries">
-                    <For
-                      each={value().deliveries.filter(
-                        (d) =>
-                          (!result() || outcome(d) === result()) &&
-                          (!event() || d.payload.event === event()),
-                      )}
-                      fallback={<li {...stylex.attrs(styles.row)}>No matching deliveries.</li>}
-                    >
-                      {(d) => (
-                        <li {...stylex.attrs(styles.row)}>
-                          <span {...stylex.attrs(common.muted)}>
-                            {formatTime(d.payload.occurred_at)}
-                          </span>
-                          <span>
-                            <span {...stylex.attrs(styles.event)}>{d.payload.event}</span>{" "}
-                            <span {...stylex.attrs(styles.paths)}>
-                              {d.payload.paths.join(", ") || d.payload.item_id}
-                            </span>
-                          </span>
-                          <span {...stylex.attrs(d.error !== null && styles.failed)}>
-                            {status(d)}
-                          </span>
-                        </li>
-                      )}
+            <>
+              <Show when={value().url}>
+                {(url) => (
+                  <p {...stylex.attrs(common.notice)}>
+                    Sending what goes live to <code {...stylex.attrs(styles.url)}>{url()}</code>
+                  </p>
+                )}
+              </Show>
+              <Show when={value().review_url}>
+                {(url) => (
+                  <p {...stylex.attrs(common.notice)}>
+                    Sending reviews to <code {...stylex.attrs(styles.url)}>{url()}</code>
+                  </p>
+                )}
+              </Show>
+              <h2>Recent deliveries</h2>
+              <Show
+                when={value().deliveries.length}
+                fallback={<p {...stylex.attrs(common.muted)}>Nothing has been sent yet.</p>}
+              >
+                <div class="collection-tools">
+                  <select
+                    aria-label="Outcome"
+                    {...stylex.attrs(common.control)}
+                    onChange={(e) => setResult(e.currentTarget.value)}
+                  >
+                    <option value="">All outcomes</option>
+                    <For each={["Delivered", "Waiting", "Retrying", "Failed"]}>
+                      {(s) => <option>{s}</option>}
                     </For>
-                  </ul>
-                </Show>
-              </>
-            )}
+                  </select>
+                  <select
+                    aria-label="Event type"
+                    {...stylex.attrs(common.control)}
+                    onChange={(e) => setEvent(e.currentTarget.value)}
+                  >
+                    <option value="">All events</option>
+                    <For
+                      each={[
+                        ...new Set([...value().deliveries.map((d) => d.payload.event), event()]),
+                      ]
+                        .filter(Boolean)
+                        .sort()}
+                    >
+                      {(s) => <option>{s}</option>}
+                    </For>
+                  </select>
+                </div>
+                <ul {...stylex.attrs(styles.list)} aria-label="Recent deliveries">
+                  <For
+                    each={value().deliveries.filter(
+                      (d) =>
+                        (!result() || outcome(d) === result()) &&
+                        (!event() || d.payload.event === event()),
+                    )}
+                    fallback={<li {...stylex.attrs(styles.row)}>No matching deliveries.</li>}
+                  >
+                    {(d) => (
+                      <li {...stylex.attrs(styles.row)}>
+                        <span {...stylex.attrs(common.muted)}>
+                          {formatTime(d.payload.occurred_at)}
+                        </span>
+                        <span>
+                          <span {...stylex.attrs(styles.event)}>{d.payload.event}</span>{" "}
+                          <span {...stylex.attrs(styles.paths)}>
+                            {(d.payload.text ?? d.payload.paths.join(", ")) || d.payload.item_id}
+                          </span>
+                        </span>
+                        <span {...stylex.attrs(d.error !== null && styles.failed)}>
+                          {status(d)}
+                        </span>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </Show>
+            </>
           </Show>
         )}
       </Show>

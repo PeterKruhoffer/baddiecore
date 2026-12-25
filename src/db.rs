@@ -522,6 +522,8 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE item_history DROP FOREIGN KEY item_history_ibfk_1",
     // 37: the member who last saved the draft. NULL for a push from Git, and for older saves.
     "ALTER TABLE draft_edits ADD COLUMN edited_by VARCHAR(255) COLLATE utf8mb4_bin NULL",
+    // 38: news of a review goes to its own address, apart from changes to live content. See webhooks.
+    "ALTER TABLE webhook_deliveries ADD COLUMN review BOOLEAN NOT NULL DEFAULT FALSE",
 ];
 
 /// Migration 28. Renames the keys by their place in the document, because editors may

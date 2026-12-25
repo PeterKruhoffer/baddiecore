@@ -27,7 +27,9 @@ import { DefinitionEditor } from "./DefinitionEditor";
 import { ContentSidebar } from "./ContentSidebar";
 import { OrganizationEditor } from "./OrganizationEditor";
 import { AccountEditor } from "./AccountEditor";
-import { ReviewOverview } from "./ReviewOverview";
+import { Notices } from "./Notices";
+import { Reviews } from "./Reviews";
+import { type AnyReview, isItemReview, reviewKey } from "../lib/reviews";
 import { PackageExport, PackageInstall } from "./Packages";
 import { MediaLibrary } from "./MediaLibrary";
 import { Webhooks } from "./Webhooks";
@@ -296,26 +298,30 @@ export function AdminApp() {
   const [componentId, setComponentId] = createSignal<string>();
   const [definitionId, setDefinitionId] = createSignal<string>();
   const [itemId, setItemId] = createSignal<string>();
+  const [reviewId, setReviewId] = createSignal<string>();
+  /** The submission on screen in Reviews. */
+  const [reading, setReading] = createSignal<string>();
   const [navigation, setNavigation] = createSignal(0);
   const [dirty, setDirty] = createSignal(false);
   const [loggedOut, setLoggedOut] = createSignal(false);
   const [navigationOpen, setNavigationOpen] = createSignal(false);
   const filterChoice = createFilterChoice();
   const guard = () => !dirty() || confirm("Discard your unsaved changes?");
+  /** Opens a page, or the list of them. Returns false when the member chose to stay. */
   function choose(id?: string, selectedComponent?: string) {
-    if (guard()) {
-      setSection("pages");
-      setPageId(id);
-      setComponentId(selectedComponent);
-      setDefinitionId();
-      setItemId();
-      setNavigation(navigation() + 1);
-      setDirty(false);
-      setNavigationOpen(false);
-    }
+    if (!guard()) return false;
+    setSection("pages");
+    setPageId(id);
+    setComponentId(selectedComponent);
+    setDefinitionId();
+    setItemId();
+    setNavigation(navigation() + 1);
+    setDirty(false);
+    setNavigationOpen(false);
+    return true;
   }
   function changeSection(next: Section, selectedDefinition?: string, selectedItem?: string) {
-    if (!guard()) return;
+    if (!guard()) return false;
     setSection(next);
     setPageId();
     setComponentId();
@@ -324,9 +330,40 @@ export function AdminApp() {
     setNavigation(navigation() + 1);
     setDirty(false);
     setNavigationOpen(false);
+    return true;
   }
+  /** Counts loads of the workspace, so that a slow one never replaces a newer one. */
+  let loads = 0;
   async function refresh() {
+    loads++;
     await refetch();
+  }
+  /**
+   * Loads what others may have changed while this member works. A failure changes nothing,
+   * and definitions and media stay as they were, since a form may be open on them.
+   */
+  async function refreshReviews() {
+    const load = ++loads;
+    const next = await api.overview();
+    if (load !== loads) return;
+    request.update((current) => ({
+      ...next,
+      templates: current.templates,
+      component_types: current.component_types,
+      item_types: current.item_types,
+      definition_revisions: current.definition_revisions,
+      media: current.media,
+    }));
+  }
+  function openReview(key?: string) {
+    if (!changeSection("reviews")) return false;
+    setReviewId(key);
+    return true;
+  }
+  /** Where a notice about a review leads: a decision to make, or the draft that was decided on. */
+  function openNews(review: AnyReview) {
+    if (review.status === "submitted") return openReview(reviewKey(review));
+    return isItemReview(review) ? openItem(review.id) : choose(review.id);
   }
   const openItem = (id?: string) => changeSection("items", undefined, id);
   const shared: SharedContent = {
@@ -428,7 +465,7 @@ export function AdminApp() {
             </button>
             <button
               aria-current={section() === "reviews" ? "page" : undefined}
-              onClick={() => changeSection("reviews")}
+              onClick={() => openReview()}
             >
               <Icon name="review" />
               Reviews <span>{pendingReviews()} pending</span>
@@ -524,6 +561,16 @@ export function AdminApp() {
             </div>
           </Show>
           <Show when={!request.error() && data()}>
+            {(loaded) => (
+              <Notices
+                data={loaded()}
+                reading={reading()}
+                onChange={refreshReviews}
+                onOpen={openNews}
+              />
+            )}
+          </Show>
+          <Show when={!request.error() && data()}>
             {(dataAccessor) => {
               const d = () => dataAccessor();
               return (
@@ -610,16 +657,18 @@ export function AdminApp() {
                     <Show
                       when={section() !== "reviews"}
                       fallback={
-                        <ReviewOverview
-                          reviews={[...d().reviews, ...d().item_reviews]}
-                          pages={d().pages}
-                          items={d().items}
-                          expiries={d().expiries}
-                          role={d().access.role}
-                          onRefresh={refresh}
-                          onOpen={choose}
-                          onOpenItem={openItem}
-                        />
+                        <For each={[navigation()]}>
+                          {() => (
+                            <Reviews
+                              data={d()}
+                              initial={reviewId()}
+                              onRefresh={refresh}
+                              onRead={setReading}
+                              onOpen={choose}
+                              onOpenItem={openItem}
+                            />
+                          )}
+                        </For>
                       }
                     >
                       <Show
@@ -677,6 +726,7 @@ export function AdminApp() {
                               onInstalled={refresh}
                               onChoose={choose}
                               onChooseItem={openItem}
+                              onReview={openReview}
                               onCreate={async (value) => {
                                 const created = await api.createPage(value);
                                 await refresh();
@@ -728,8 +778,8 @@ export function AdminApp() {
                                         await api.cancelSchedule(value.id);
                                         await refresh();
                                       }}
-                                      onSubmit={async (value, publishAt, unpublishAt) => {
-                                        await api.submit(value, publishAt, unpublishAt);
+                                      onSubmit={async (value, message, publishAt, unpublishAt) => {
+                                        await api.submit(value, message, publishAt, unpublishAt);
                                         await refresh();
                                         return value;
                                       }}
@@ -833,6 +883,7 @@ function PageHome(p: {
   onInstalled: () => Promise<void>;
   onChoose: (id: string) => void;
   onChooseItem: (id: string) => void;
+  onReview: (key: string) => void;
   onCreate: (v: Pick<Page, "title" | "slug" | "template_id" | "fields">) => Promise<void>;
   onDuplicate: (
     id: string,
@@ -1029,6 +1080,7 @@ function PageHome(p: {
             data={data()}
             onChoose={p.onChoose}
             onChooseItem={p.onChooseItem}
+            onReview={p.onReview}
             onWebhooks={p.onWebhooks}
             onRefresh={p.onInstalled}
             onCreate={() => openCreate()}

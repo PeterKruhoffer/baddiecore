@@ -65,6 +65,8 @@ struct Tool {
     required: &'static [&'static str],
 }
 
+const MESSAGE_ARGUMENT: &str =
+    "What the reviewer should know, such as what changed and why. Shown beside the submission.";
 const PAGE_ARGUMENT: &str = "The page's path, such as /about, or its ID.";
 const REVISION_ARGUMENT: &str =
     "The page revision you read. The call fails if someone saved since.";
@@ -307,7 +309,8 @@ const TOOLS: [Tool; 18] = [
         properties: || {
             json!({
                 "id": {"type": "string", "description": "From list_items."},
-                "revision": {"type": "integer", "description": "The item revision you read. The call fails if someone saved since."}
+                "revision": {"type": "integer", "description": "The item revision you read. The call fails if someone saved since."},
+                "message": {"type": "string", "description": MESSAGE_ARGUMENT}
             })
         },
         required: &["id", "revision"],
@@ -332,7 +335,8 @@ const TOOLS: [Tool; 18] = [
                 "page": {"type": "string", "description": PAGE_ARGUMENT},
                 "revision": {"type": "integer", "description": REVISION_ARGUMENT},
                 "publish_at": {"type": "string", "description": "When approval should put it live, with a time zone, such as 2026-12-31T09:00:00+01:00. Omit to go live on approval."},
-                "unpublish_at": {"type": "string", "description": "When the live page should go offline by itself, its expiry, with a time zone. It applies once a reviewer approves. Omit to keep the expiry the page has, if any."}
+                "unpublish_at": {"type": "string", "description": "When the live page should go offline by itself, its expiry, with a time zone. It applies once a reviewer approves. Omit to keep the expiry the page has, if any."},
+                "message": {"type": "string", "description": MESSAGE_ARGUMENT}
             })
         },
         required: &["page", "revision"],
@@ -883,6 +887,7 @@ async fn run(state: &AppState, caller: &Caller, tool: &Tool, arguments: Value) -
                 "revision": submission.revision,
                 "publish_at": publish_at,
                 "unpublish_at": unpublish_at,
+                "message": submission.message,
             }))?;
             let review = workflow::submit(cms, member, Path(id.into()), Json(body))
                 .await?
@@ -974,6 +979,8 @@ struct Submission {
     publish_at: Option<String>,
     #[serde(default)]
     unpublish_at: Option<String>,
+    #[serde(default)]
+    message: String,
 }
 
 /// Resolves a path or ID. The caller checks access to the page itself.
@@ -1002,6 +1009,7 @@ fn review_summary(review: &workflow::Review) -> Value {
         "revision": review.content.page.revision,
         "status": review.status,
         "submitted_by": review.submitted_by,
+        "message": review.message,
         "feedback": review.feedback,
         "reviewed_by": review.reviewed_by,
         "publish_at": review.publish_at,
@@ -1015,6 +1023,7 @@ fn item_review_summary(review: &item_admin::ItemReview) -> Value {
         "revision": review.content.item.revision,
         "status": review.status,
         "submitted_by": review.submitted_by,
+        "message": review.message,
         "feedback": review.feedback,
         "reviewed_by": review.reviewed_by,
     })

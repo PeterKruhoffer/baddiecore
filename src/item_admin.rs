@@ -13,15 +13,18 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    ApiError, AppState, Fields, Item, ItemId, ItemTypeId, Json, PageLink, Result, SitePath, auth,
-    db::{Locked, db_error, json, load_one, parse},
+    ApiError, AppState, Fields, Item, ItemId, ItemTypeId, Json, PageId, PageLink, Result, SitePath,
+    auth,
+    db::{Locked, db_error, json, load_one, parse, require_page},
+    headless::{PreviewLink, PreviewVersion},
     history::{Event, Via},
     items::{self, ItemContent, require_item},
-    pages, path_id,
+    pages::{self, live_content},
+    path_id,
     schedule::now,
     trash,
     uses::{self, Source},
-    webhooks::{self, Webhooks},
+    webhooks::{self, News, Webhooks},
     workflow::ReviewStatus,
 };
 
@@ -32,6 +35,9 @@ pub struct ItemReview {
     pub submission_id: String,
     pub content: ItemContent,
     pub submitted_by: String,
+    /// What the submitter tells the reviewer.
+    #[serde(default)]
+    pub message: String,
     pub status: ReviewStatus,
     pub feedback: String,
     pub reviewed_by: Option<String>,
@@ -52,6 +58,9 @@ pub struct ItemEntry {
     pub at: i64,
     /// Set on publications only.
     pub via: Option<Via>,
+    /// What the submitter told the reviewer. Set on submissions.
+    #[serde(default)]
+    pub message: String,
     pub feedback: String,
 }
 
@@ -69,18 +78,45 @@ pub(crate) struct LiveUses {
     hidden: usize,
 }
 
+/// Tells people about a submission, or a decision with its feedback.
+fn tell(
+    db: &mut Locked<'_>,
+    hooks: &Webhooks,
+    origin: Option<&str>,
+    review: &ItemReview,
+    event: &Event,
+    by: &str,
+    text: &str,
+) -> Result<()> {
+    hooks.tell(
+        db,
+        webhooks::Event::item("", &review.id, vec![]),
+        News {
+            event,
+            title: &review.content.item.name,
+            revision: review.content.item.revision,
+            by,
+            submitted_by: &review.submitted_by,
+            message: text,
+            publish_at: None,
+            origin,
+        },
+    )
+}
+
+/// Appends an entry. `text` is the message of a submission or the feedback of a decision.
 fn record(
     db: &mut Locked<'_>,
     content: &ItemContent,
     event: Event,
     by: &str,
     via: Option<Via>,
-    feedback: &str,
+    text: &str,
 ) -> Result<()> {
     let snapshot = matches!(event, Event::Published)
         .then(|| json(content))
         .transpose()?;
-    write_entry(db, &content.item, snapshot, event, by, via, feedback)
+    write_entry(db, &content.item, snapshot, event, by, via, text)
 }
 
 /// Records an event that has no version of its own.
@@ -95,8 +131,12 @@ fn write_entry(
     event: Event,
     by: &str,
     via: Option<Via>,
-    feedback: &str,
+    text: &str,
 ) -> Result<()> {
+    let (message, feedback) = match event {
+        Event::Submitted => (text, ""),
+        _ => ("", text),
+    };
     let entry = ItemEntry {
         id: 0,
         item_id: item.id.clone(),
@@ -106,6 +146,7 @@ fn write_entry(
         by: by.into(),
         at: now(),
         via,
+        message: message.into(),
         feedback: feedback.into(),
     };
     db.exec_drop(
@@ -183,6 +224,10 @@ pub(crate) async fn update(
             }
             let old = at_revision(db, &id, item.revision)?;
             item.published_revision = old.published_revision;
+            if item == old {
+                // As for a page: a new revision would cancel a waiting review.
+                return Ok(Json(old));
+            }
             item.revision += 1;
             items::save_items(db, std::slice::from_ref(&item), &[])?;
             Ok(Json(item))
@@ -264,12 +309,21 @@ pub(crate) async fn unpublish(
         .await
 }
 
+#[derive(Deserialize)]
+pub(crate) struct Submission {
+    revision: i64,
+    #[serde(default)]
+    message: String,
+}
+
 pub(crate) async fn submit(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
     AxumPath(id): AxumPath<String>,
-    Json(input): Json<Revision>,
+    Json(input): Json<Submission>,
 ) -> Result<Json<ItemReview>> {
+    let hooks = state.webhooks.clone();
+    let origin = state.origin.configured();
     state
         .run_as(editor, move |db, access| {
             let item = at_revision(db, &id, input.revision)?;
@@ -278,6 +332,7 @@ pub(crate) async fn submit(
                 submission_id: Uuid::new_v4().to_string(),
                 content: items::current_content(db, item)?,
                 submitted_by: access.id,
+                message: input.message.trim().into(),
                 status: ReviewStatus::Submitted,
                 feedback: String::new(),
                 reviewed_by: None,
@@ -294,8 +349,60 @@ pub(crate) async fn submit(
                 &mut found,
             );
             uses::replace(db, Source::Item(&review.id), uses::State::Review, &found)?;
-            record(db, &review.content, Event::Submitted, &review.submitted_by, None, "")?;
+            let (event, by) = (Event::Submitted, &review.submitted_by);
+            tell(db, &hooks, origin.as_deref(), &review, &event, by, &review.message)?;
+            record(db, &review.content, event, by, None, &review.message)?;
             Ok(Json(review))
+        })
+        .await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SubmissionPreview {
+    submission_id: String,
+    page_id: PageId,
+}
+
+/// Issues a preview token for a live page that shows the submitted version of the item.
+pub(crate) async fn preview(
+    State(state): State<AppState>,
+    Extension(editor): Extension<auth::Editor>,
+    AxumPath(id): AxumPath<String>,
+    Json(input): Json<SubmissionPreview>,
+) -> Result<Json<PreviewLink>> {
+    let keys = state.headless.clone();
+    state
+        .read_as(editor, move |db, access| {
+            let review: ItemReview = load_one(db, "item_reviews", &id)?;
+            if review.submission_id != input.submission_id {
+                return Err(ApiError::conflict("another submission replaced this one"));
+            }
+            access.page(&require_page(db, &input.page_id)?.slug)?;
+            let page = live_content(db, &input.page_id)?
+                .ok_or_else(ApiError::not_found)?
+                .page;
+            access.page(&page.slug)?;
+            let version = PreviewVersion::ItemSubmission {
+                item: review.id,
+                submission: review.submission_id,
+            };
+            keys.preview_link(&page.id, &page.slug, version).map(Json)
+        })
+        .await
+}
+
+/// The version that readers see.
+pub(crate) async fn read_live(
+    State(state): State<AppState>,
+    Extension(editor): Extension<auth::Editor>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<ItemContent>> {
+    state
+        .read_as(editor, move |db, _| {
+            let row: Option<String> = db
+                .exec_first("SELECT data FROM item_snapshots WHERE item_id=?", (id,))
+                .map_err(db_error)?;
+            parse(&row.ok_or_else(ApiError::not_found)?).map(Json)
         })
         .await
 }
@@ -315,6 +422,7 @@ pub(crate) async fn decide(
     Json(input): Json<Decision>,
 ) -> Result<Json<ItemReview>> {
     let hooks = state.webhooks.clone();
+    let origin = state.origin.configured();
     state
         .run_as(editor, move |db, access| {
             access.reviewer()?;
@@ -346,14 +454,9 @@ pub(crate) async fn decide(
             } else {
                 (Event::ChangesRequested, ReviewStatus::ChangesRequested)
             };
-            record(
-                db,
-                &review.content,
-                event,
-                &access.id,
-                None,
-                &input.feedback,
-            )?;
+            let (by, feedback) = (&access.id, &input.feedback);
+            tell(db, &hooks, origin.as_deref(), &review, &event, by, feedback)?;
+            record(db, &review.content, event, by, None, feedback)?;
             if input.approve {
                 publish(db, &hooks, current, &access.id, Via::Review)?;
             }

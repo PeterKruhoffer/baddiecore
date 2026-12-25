@@ -280,6 +280,8 @@ export interface Review {
   submission_id: string;
   content: Content;
   submitted_by: string;
+  /** What the submitter tells the reviewer. */
+  message: string;
   status: "submitted" | "changes_requested" | "approved";
   feedback: string;
   reviewed_by: string | null;
@@ -315,6 +317,8 @@ export interface HistoryEvent {
   at: number;
   /** How a publication went live, or "schedule" when a page unpublished at its expiry. */
   via: "publish" | "schedule" | "review" | "move" | null;
+  /** What a submitter told the reviewer. */
+  message: string;
   feedback: string;
   publish_at?: number | null;
   /** The expiry requested, approved, published with or changed to. */
@@ -387,13 +391,18 @@ export interface WebhookDelivery {
       | "page.unpublished"
       | "component.unpublished"
       | "item.published"
-      | "item.unpublished";
+      | "item.unpublished"
+      | "review.submitted"
+      | "review.approved"
+      | "review.changes_requested";
     page_id?: string;
     item_id?: string;
     revision: number | null;
     slug: string | null;
     paths: string[];
     component_id?: string;
+    /** What a review event says to people. */
+    text?: string;
   };
   attempts: number;
   /** Unix seconds; null once delivered or failed for good. */
@@ -430,8 +439,10 @@ export interface AgentClient {
   member: string;
 }
 export interface WebhookLog {
-  /** Null when webhooks are off. */
+  /** Hears about live content. Null when it is off, like the next one. */
   url: string | null;
+  /** Hears about reviews. */
+  review_url: string | null;
   /** The latest 50, newest first. */
   deliveries: WebhookDelivery[];
 }

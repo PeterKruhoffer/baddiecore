@@ -82,7 +82,7 @@ const styles = stylex.create({
  * resolves page fields to current paths; a page missing from `links` shows as text.
  * `items` resolves shared items to their names; an item missing from it is left out.
  */
-type Resolved = { media: Media[]; links?: PageLink[]; items?: Pick<Item, "id" | "name">[] };
+export type Resolved = { media: Media[]; links?: PageLink[]; items?: Pick<Item, "id" | "name">[] };
 type Props = Resolved & { component: Component; definition: ComponentType };
 function Image(p: Props & { name: string; thumbnail?: boolean }) {
   const item = () =>
@@ -113,7 +113,7 @@ function File(p: Props & { callout?: boolean }) {
   );
 }
 /** One value of any field kind as reader-facing content. */
-function Value(
+export function Value(
   p: Resolved & {
     field?: Field;
     value: Fields[string] | undefined;

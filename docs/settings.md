@@ -24,6 +24,7 @@ Baddiecore reads its settings from environment variables when it starts. With Do
 | `BADDIE_PREVIEW_URL` | The [preview route](headless.md#preview-drafts-in-your-app) of your frontend. Needs `BADDIE_CONTENT_API_KEY`. **It also turns off the built-in site**, because your frontend is then the site. | Editors work on the built-in rendering, and the built-in site is on |
 | `BADDIE_WEBHOOK_URL` | The address that hears about every change to published content. See [webhooks](headless.md#refresh-your-app-when-content-changes). | No webhooks |
 | `BADDIE_WEBHOOK_SECRET` | Signs the webhooks. At least 32 characters. Set it together with `BADDIE_WEBHOOK_URL`. | No webhooks |
+| `BADDIE_REVIEW_WEBHOOK_URL` | The address that hears about submissions and decisions, such as a Microsoft Teams channel. See [tell a chat about reviews](headless.md#tell-a-chat-about-reviews). | Only an open admin tells people |
 
 ## AI agents
 

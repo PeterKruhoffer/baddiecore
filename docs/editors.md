@@ -53,7 +53,13 @@ If you see **Publish**, you can put the page on the site yourself. If you see **
 - **When should it go live?** At once, or at a date and time you choose, such as early on a holiday.
 - **When should it expire?** Choose a time if the page should disappear by itself, such as after an event.
 
-You can follow a page that you submitted under **Reviews**. If your colleague asks for changes, the page editor shows what they wrote. Change the page and submit it again.
+When you submit, you can also write a message to the reviewer, such as what is new or what to check.
+
+A new component starts with example text, such as “Quote”. If some of it is still on the page, the window names it. You can go live anyway, but readers will see it.
+
+You can follow a page that you submitted under **Reviews**. While the CMS is open in your browser, it tells you when your colleague has decided. If your colleague asks for changes, the page editor shows what they wrote. Change the page and submit it again.
+
+If you review for others, **Reviews** shows each page as it was submitted. See [the keys for reviewing](editing.md#membership-and-review).
 
 ## Create a page
 

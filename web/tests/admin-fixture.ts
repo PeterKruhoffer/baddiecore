@@ -156,6 +156,7 @@ export function bootstrap(role: Role = "admin"): Workspace {
       submission_id: `submission-${page.id}`,
       submitted_by: "Editor 1",
       status: "submitted",
+      message: "",
       feedback: "",
       reviewed_by: null,
       content: {

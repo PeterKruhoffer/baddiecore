@@ -128,8 +128,8 @@ export function PageHistory(p: Props) {
                           : "Expiry removed"}
                       </span>
                     </Show>
-                    <Show when={entry.feedback}>
-                      <p {...stylex.attrs(styles.feedback)}>{entry.feedback}</p>
+                    <Show when={entry.message || entry.feedback}>
+                      <p {...stylex.attrs(styles.feedback)}>{entry.message || entry.feedback}</p>
                     </Show>
                   </li>
                 )}

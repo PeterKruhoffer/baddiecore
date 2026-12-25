@@ -436,6 +436,10 @@
             "description": "From list_items.",
             "type": "string"
           },
+          "message": {
+            "description": "What the reviewer should know, such as what changed and why. Shown beside the submission.",
+            "type": "string"
+          },
           "revision": {
             "description": "The item revision you read. The call fails if someone saved since.",
             "type": "integer"
@@ -483,6 +487,10 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "message": {
+            "description": "What the reviewer should know, such as what changed and why. Shown beside the submission.",
+            "type": "string"
+          },
           "page": {
             "description": "The page's path, such as /about, or its ID.",
             "type": "string"
