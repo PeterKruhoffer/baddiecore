@@ -423,11 +423,11 @@ pub(crate) fn library_item(db: &mut impl Queryable, id: &MediaId) -> Result<Opti
 /// Every media item, newest first, without bytes.
 pub(crate) fn list(db: &mut impl Queryable) -> Result<Vec<LibraryItem>> {
     let mut media: Vec<LibraryItem> = load_all(db, "media")?;
-    media.sort_by_key(|item| {
-        (
-            std::cmp::Reverse(item.media.created_at),
-            item.media.id.clone(),
-        )
+    media.sort_unstable_by(|a, b| {
+        let (a, b) = (&a.media, &b.media);
+        b.created_at
+            .cmp(&a.created_at)
+            .then_with(|| a.id.cmp(&b.id))
     });
     Ok(media)
 }
