@@ -765,10 +765,11 @@ async fn bootstrap<Components: de::DeserializeOwned + Send + 'static>(
                 .filter(|(id, _)| visible.contains(id.as_str()))
                 .take(5)
                 .collect();
-            // Not `content IS NOT NULL`, which makes MySQL read every version ever published.
+            // Stops at each page's first publication, because the whole history of a busy site
+            // takes seconds to read.
             let previously_published = db
                 .query::<String, _>(
-                    "SELECT DISTINCT page_id FROM page_history WHERE JSON_VALUE(data,'$.event')='published'",
+                    "SELECT id FROM pages WHERE (SELECT 1 FROM page_history WHERE page_id=pages.id AND JSON_VALUE(data,'$.event')='published' LIMIT 1)",
                 )
                 .map_err(db_error)?
                 .into_iter()
