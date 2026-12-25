@@ -1,7 +1,10 @@
-import type { Bootstrap, ItemReview, Review } from "../types";
+import type { Bootstrap, ItemReview, Review, ReviewSummary } from "../types";
 
-export type AnyReview = Review | ItemReview;
-export const isItemReview = (review: AnyReview): review is ItemReview => "item" in review.content;
+export type AnyReview = ReviewSummary | ItemReview;
+/** A review with all that was submitted, which lists leave out. */
+export type FullReview = Review | ItemReview;
+export const isItemReview = (review: AnyReview | FullReview): review is ItemReview =>
+  "item" in review.content;
 /** Names the reviewed page or shared item, whichever submission is the latest. */
 export const reviewKey = (review: AnyReview) =>
   `${isItemReview(review) ? "items" : "pages"}/${review.id}`;

@@ -11,7 +11,7 @@ import type {
   MediaId,
   Page,
   PageSummary,
-  Review,
+  ReviewSummary,
   PreviewLink,
   Schedule,
   Expiry,
@@ -211,7 +211,7 @@ type Props = {
   onMediaUploaded: () => Promise<void>;
   isAdmin: boolean;
   paths: string[];
-  review?: Review;
+  review?: ReviewSummary;
   schedule?: Schedule;
   canCancelSchedule: boolean;
   expiry?: Expiry;

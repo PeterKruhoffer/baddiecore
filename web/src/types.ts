@@ -178,7 +178,7 @@ export interface Bootstrap {
   /** Revisions by `templates/<id>`, `component-types/<id>` and `item-types/<id>`. */
   definition_revisions: Record<string, string>;
   access: Access;
-  reviews: Review[];
+  reviews: ReviewSummary[];
   schedules: Schedule[];
   /** When live pages unpublish by themselves, soonest first. */
   expiries: Expiry[];
@@ -290,6 +290,10 @@ export interface Review {
   /** Requested expiry in Unix seconds; none keeps the expiry the page has. */
   unpublish_at?: number | null;
 }
+/** A review in the admin's overview, which leaves out what was submitted. */
+export type ReviewSummary = Omit<Review, "content"> & {
+  content: { page: Pick<Page, "title" | "slug" | "seo" | "revision"> };
+};
 export interface ItemReview extends Omit<Review, "content" | "publish_at" | "unpublish_at"> {
   content: ItemContent;
 }

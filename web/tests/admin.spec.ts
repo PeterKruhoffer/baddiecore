@@ -156,6 +156,8 @@ async function openWorkspace(page: BrowserPage, data: Workspace = bootstrap()) {
       };
       return route.fulfill({ json: data.reviews[0] });
     }
+    if (url.startsWith("/api/admin/reviews/") && req.method() === "GET")
+      return route.fulfill({ json: data.reviews.find((r) => r.id === url.split("/").at(-1)) });
     if (url.startsWith("/api/admin/reviews/")) {
       if (failures.review)
         return route.fulfill({ status: 409, json: { error: "Submission changed. Submit again." } });
@@ -808,6 +810,30 @@ test("a reviewer reads submissions on the app's own pages and decides from the k
     ["/api/admin/reviews/home", true, "Jeg fik en fejl"],
     ["/api/admin/reviews/team", false, "Name the roles"],
   ]);
+});
+
+test("nobody can decide about a submission before it is on screen", async ({ page }) => {
+  await openWorkspace(page, bootstrap("reviewer"));
+  let answer = () => {};
+  const asked = new Promise<void>((resolve) => (answer = resolve));
+  let broken = true;
+  await page.route("**/api/admin/reviews/home", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    if (broken) return route.fulfill({ status: 400, json: { error: "No connection" } });
+    await asked;
+    return route.fallback();
+  });
+  await page.getByRole("button", { name: /Reviews .*pending/ }).click();
+  const approve = page.getByRole("button", { name: "Approve and publish" });
+  await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
+  await expect(page.getByText("Could not open this submission: No connection")).toBeVisible();
+  await expect(approve).toHaveCount(0);
+  broken = false;
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByText("Opening submission…")).toBeVisible();
+  await expect(approve).toHaveCount(0);
+  answer();
+  await expect(approve).toBeVisible();
 });
 
 test("a site with a kit from before reviews still scrolls to a change, and says what is missing", async ({

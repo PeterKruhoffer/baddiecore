@@ -23,6 +23,7 @@ import type {
   PageRestore,
   PreviewLink,
   Review,
+  ReviewSummary,
   Schedule,
   Expiry,
   Template,
@@ -150,7 +151,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ revision: page.revision, message, publish_at, unpublish_at }),
     }),
-  review: (review: Review, approve: boolean, feedback: string) =>
+  submission: (id: string) => request<Review>(`/api/admin/reviews/${encodeURIComponent(id)}`),
+  review: (review: ReviewSummary, approve: boolean, feedback: string) =>
     request<Review>(`/api/admin/reviews/${encodeURIComponent(review.id)}`, {
       method: "POST",
       body: JSON.stringify({

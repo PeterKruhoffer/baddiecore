@@ -4236,6 +4236,23 @@ async fn reviews_bind_submission_content_schema_and_transitions() {
     )
     .await;
     assert_eq!(review["status"], "submitted");
+    // Lists get a submission's heading; opening it reads the rest.
+    let get = async |uri: &str, member: &str| {
+        let response = call(&scoped, "GET", uri, Some(member), None::<&Value>).await;
+        (response.status(), read::<Value>(response).await)
+    };
+    let (_, overview) = get("/api/admin/overview", "reviewer").await;
+    let mut listed = review.clone();
+    listed["content"] = json!({"page": {"title": page.title, "slug": page.slug, "seo": page.seo, "revision": page.revision}});
+    assert_eq!(overview["reviews"], json!([listed]));
+    assert_eq!(
+        get(&review_url, "editor").await,
+        (StatusCode::OK, review.clone())
+    );
+    let (status, _) = get("/api/admin/reviews/home", "reviewer").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = get("/api/admin/reviews/home", "editor").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(
         call(
             &scoped,

@@ -14,6 +14,7 @@ import { draftLinks, pageItems, usedItems } from "../lib/fields";
 import {
   allReviews,
   type AnyReview,
+  type FullReview,
   isItemReview,
   publishAt,
   reviewKey,
@@ -239,6 +240,8 @@ export function Reviews(p: {
 }) {
   const [filter, setFilter] = createSignal<Review["status"] | "all">("submitted");
   const [view, setView] = createSignal<View>("page");
+  /** All that each opened submission holds, by submission. Lists have only its heading. */
+  const [contents, setContents] = createSignal<Record<string, Opened>>({});
   /** What each opened submission changes, by submission. */
   const [compared, setCompared] = createSignal<Record<string, Comparison>>({});
   /** The change that the reviewer is at, from the top. */
@@ -308,22 +311,41 @@ export function Reviews(p: {
       ? all().find((r) => reviewKey(r) === reviewKey(open))
       : undefined;
   };
+  async function load(review: AnyReview) {
+    const id = review.submission_id;
+    const open = (opened: Opened) => setContents((others) => ({ ...others, [id]: opened }));
+    const settle = (comparison: Comparison) =>
+      setCompared((others) => ({ ...others, [id]: comparison }));
+    const reason = (e: unknown) => (e instanceof Error ? e.message : "Request failed");
+    open({ state: "loading" });
+    settle({ state: "loading" });
+    let full: FullReview;
+    try {
+      full = isItemReview(review) ? review : await api.submission(review.id);
+      if (full.submission_id !== id) throw new Error("someone submitted a newer version of this");
+    } catch (e) {
+      return open({ state: "failed", message: reason(e) });
+    }
+    open({ state: "open", review: full });
+    try {
+      settle(await compare(full, p.data));
+    } catch (e) {
+      settle({ state: "failed", message: reason(e) });
+    }
+  }
   createEffect(loaded, (ids) => {
     for (const id of ids) {
       const review = untrack(all).find((r) => r.submission_id === id);
-      const known = untrack(compared)[id];
-      if (!review || (known && known.state !== "failed")) continue;
-      const settle = (comparison: Comparison) =>
-        setCompared((others) => ({ ...others, [id]: comparison }));
-      settle({ state: "loading" });
-      compare(
-        review,
-        untrack(() => p.data),
-      ).then(settle, (e) =>
-        settle({ state: "failed", message: e instanceof Error ? e.message : "Request failed" }),
+      const failed = [untrack(contents)[id], untrack(compared)[id]].some(
+        (known) => !known || known.state === "failed",
       );
+      if (review && failed) void untrack(() => load(review));
     }
   });
+  const content = (id: string) => {
+    const opened = contents()[id];
+    return opened?.state === "open" ? opened.review : undefined;
+  };
   const comparison = () => compared()[current()?.submission_id ?? ""];
   const changes = () => {
     const found = comparison();
@@ -344,8 +366,12 @@ export function Reviews(p: {
     const component = changes()[at() ?? -1]?.component;
     if (component) setCommand({ show: { component } });
   }
+  /** Nobody decides about a submission that is not on screen yet. */
   const canDecide = () =>
-    p.data.access.role !== "editor" && !newer() && current()?.status === "submitted";
+    p.data.access.role !== "editor" &&
+    !newer() &&
+    current()?.status === "submitted" &&
+    !!content(current()!.submission_id);
 
   function open(review: AnyReview | undefined) {
     if (!review || busy()) return;
@@ -547,15 +573,26 @@ export function Reviews(p: {
             >
               <For each={loaded()}>
                 {(id) => (
-                  <Submission
-                    data={p.data}
-                    review={[current(), ...all()].find((r) => r?.submission_id === id)!}
-                    shown={current()?.submission_id === id}
-                    view={view()}
-                    comparison={compared()[id]}
-                    command={command()}
-                    onKey={press}
-                  />
+                  <Show
+                    when={content(id)}
+                    fallback={
+                      <Show when={current()?.submission_id === id}>
+                        <Unopened opened={contents()[id]} onRetry={() => void load(current()!)} />
+                      </Show>
+                    }
+                  >
+                    {(review) => (
+                      <Submission
+                        data={p.data}
+                        review={review()}
+                        shown={current()?.submission_id === id}
+                        view={view()}
+                        comparison={compared()[id]}
+                        command={command()}
+                        onKey={press}
+                      />
+                    )}
+                  </Show>
                 )}
               </For>
             </div>
@@ -616,6 +653,7 @@ export function Reviews(p: {
                   </div>
                   <About
                     review={review()}
+                    submission={content(id)}
                     data={p.data}
                     comparison={compared()[id]}
                     at={at()}
@@ -707,7 +745,13 @@ type Comparison =
   | { state: "failed"; message: string }
   | { state: "compared"; entries: ChangeEntry[]; names: Names; live: Content | ItemContent };
 
-async function compare(review: AnyReview, data: Bootstrap): Promise<Comparison> {
+/** What is known of a submission once someone opens it. */
+type Opened =
+  | { state: "loading" }
+  | { state: "failed"; message: string }
+  | { state: "open"; review: FullReview };
+
+async function compare(review: FullReview, data: Bootstrap): Promise<Comparison> {
   const drafts = isItemReview(review) ? data.items : data.pages;
   if (drafts.find((draft) => draft.id === review.id)?.published_revision === null)
     return { state: "new" };
@@ -743,6 +787,32 @@ async function compare(review: AnyReview, data: Bootstrap): Promise<Comparison> 
   };
 }
 
+/** Stands where the submission will be. */
+function Unopened(p: { opened?: Opened; onRetry: () => void }) {
+  return (
+    <Show
+      when={p.opened?.state === "failed" && p.opened}
+      fallback={
+        <p {...stylex.attrs(styles.empty)} role="status">
+          Opening submission…
+        </p>
+      }
+    >
+      {(failed) => (
+        <div {...stylex.attrs(styles.empty)}>
+          <ErrorAlert
+            message={`Could not open this submission: ${failed().message}`}
+            screen="Reviews"
+          />
+          <button {...stylex.attrs(common.button)} onClick={() => p.onRetry()}>
+            Retry
+          </button>
+        </div>
+      )}
+    </Show>
+  );
+}
+
 type ShownProps = {
   data: Bootstrap;
   shown: boolean;
@@ -753,7 +823,7 @@ type ShownProps = {
 };
 
 /** One submission as its page looks, as that page is now, or as all its fields. */
-function Submission(p: ShownProps & { review: AnyReview }) {
+function Submission(p: ShownProps & { review: FullReview }) {
   const review = untrack(() => p.review);
   const links = () => draftLinks(p.data.pages);
   const live = () => {
@@ -997,6 +1067,8 @@ function PageChoice(p: {
 /** What was submitted, by whom, and the fields that the page itself may not show. */
 function About(p: {
   review: AnyReview;
+  /** The same with its content, once that has loaded. */
+  submission?: FullReview;
   data: Bootstrap;
   comparison?: Comparison;
   /** The change that the reviewer is at. */
@@ -1005,23 +1077,6 @@ function About(p: {
   headingRef: (element: HTMLHeadingElement) => void;
   children: JSX.Element;
 }) {
-  const used = () =>
-    isItemReview(p.review)
-      ? usedItems(p.review.content.item_type.fields, p.review.content.item.fields)
-      : pageItems(
-          p.review.content.page,
-          [p.review.content.template],
-          p.review.content.component_types,
-        );
-  const seo = () => (isItemReview(p.review) ? undefined : p.review.content.page.seo);
-  const hasFields = () => {
-    if (isItemReview(p.review)) return true;
-    const { page, template } = p.review.content;
-    return (
-      !!template.fields?.length ||
-      !!(page.seo.title || page.seo.description || page.seo.image || page.aliases.length)
-    );
-  };
   return (
     <div {...stylex.attrs(styles.about)}>
       <h2 ref={(element) => p.headingRef(element)} tabindex="-1" {...stylex.attrs(styles.title)}>
@@ -1061,6 +1116,48 @@ function About(p: {
           {p.review.feedback}
         </p>
       </Show>
+      <Show when={p.submission}>
+        {(submission) => (
+          <AboutContent
+            review={submission()}
+            data={p.data}
+            comparison={p.comparison}
+            at={p.at}
+            onShow={p.onShow}
+          />
+        )}
+      </Show>
+    </div>
+  );
+}
+
+/** What the submission holds beside the page itself: warnings, changes and page fields. */
+function AboutContent(p: {
+  review: FullReview;
+  data: Bootstrap;
+  comparison?: Comparison;
+  at?: number;
+  onShow: (index: number) => void;
+}) {
+  const used = () =>
+    isItemReview(p.review)
+      ? usedItems(p.review.content.item_type.fields, p.review.content.item.fields)
+      : pageItems(
+          p.review.content.page,
+          [p.review.content.template],
+          p.review.content.component_types,
+        );
+  const seo = () => (isItemReview(p.review) ? undefined : p.review.content.page.seo);
+  const hasFields = () => {
+    if (isItemReview(p.review)) return true;
+    const { page, template } = p.review.content;
+    return (
+      !!template.fields?.length ||
+      !!(page.seo.title || page.seo.description || page.seo.image || page.aliases.length)
+    );
+  };
+  return (
+    <>
       <div {...stylex.attrs(styles.notice)}>
         <Show when={!isItemReview(p.review) && p.review}>
           {(review) => (
@@ -1115,7 +1212,7 @@ function About(p: {
           </FieldList>
         </section>
       </Show>
-    </div>
+    </>
   );
 }
 const imageField: Field = { name: "image", label: "Image", kind: "media", required: false };

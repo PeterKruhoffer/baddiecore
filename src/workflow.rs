@@ -316,10 +316,10 @@ pub enum ReviewStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Review {
+pub struct Review<Submitted = Content> {
     pub id: PageId,
     pub submission_id: String,
-    pub content: Content,
+    pub content: Submitted,
     pub submitted_by: String,
     /// What the submitter tells the reviewer.
     #[serde(default)]
@@ -335,6 +335,49 @@ pub struct Review {
     /// when the submission goes live.
     #[serde(default)]
     pub unpublish_at: Option<i64>,
+}
+
+/// What lists show of a submission. Reading one skips the rest of its content, which
+/// is nearly all of it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubmittedPage {
+    pub page: PageHeading,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PageHeading {
+    pub title: String,
+    pub slug: SitePath,
+    pub seo: crate::seo::Seo,
+    pub revision: i64,
+}
+
+impl AsRef<SitePath> for Content {
+    fn as_ref(&self) -> &SitePath {
+        &self.page.slug
+    }
+}
+
+impl AsRef<SitePath> for SubmittedPage {
+    fn as_ref(&self) -> &SitePath {
+        &self.page.slug
+    }
+}
+
+/// The page's latest review with the whole submission.
+pub(super) async fn read_review(
+    State(state): State<AppState>,
+    Extension(editor): Extension<auth::Editor>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<Review>> {
+    state
+        .read_as(editor, move |db, access| {
+            access.page(&require_page(db, &path_id(&id)?)?.slug)?;
+            let review: Review = load_one(db, "reviews", &id)?;
+            access.page(&review.content.page.slug)?;
+            Ok(Json(review))
+        })
+        .await
 }
 
 #[derive(Deserialize)]

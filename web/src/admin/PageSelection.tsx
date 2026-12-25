@@ -1,6 +1,6 @@
 import { createMemo, createSignal, flush, For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
-import type { PageSummary, Review } from "../types";
+import type { PageSummary, ReviewSummary } from "../types";
 import { api, type BatchAction } from "../lib/api";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
@@ -175,7 +175,7 @@ export function SelectionBar(p: {
   pages: PageSummary[];
   /** The paths that a page can move below. */
   parents: string[];
-  reviews: Review[];
+  reviews: ReviewSummary[];
   isAdmin: boolean;
   onRefresh: () => Promise<void>;
 }) {

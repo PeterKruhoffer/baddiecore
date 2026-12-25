@@ -1073,7 +1073,7 @@ fn list_items(
     Ok(json!({"total": total, "items": items}))
 }
 
-fn get_site(data: Bootstrap<Omitted>) -> Result<Value> {
+fn get_site(data: Bootstrap<Omitted, workflow::SubmittedPage>) -> Result<Value> {
     let pages: Vec<Value> = data
         .pages
         .iter()

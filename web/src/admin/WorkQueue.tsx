@@ -7,7 +7,7 @@ import { type AnyReview, reviewKey, submitted } from "../lib/reviews";
 import { Icon } from "./Icon";
 
 /** The page's social image. A shared item has none and shows its icon. */
-function Cover(p: { page?: PageSummary }) {
+function Cover(p: { page?: Pick<PageSummary, "seo"> }) {
   return (
     <Show
       when={p.page?.seo.image}

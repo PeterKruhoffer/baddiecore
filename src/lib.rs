@@ -262,7 +262,7 @@ impl<'de> Deserialize<'de> for Omitted {
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Bootstrap<Components = Vec<Component>> {
+pub struct Bootstrap<Components = Vec<Component>, Submitted = Content> {
     pub pages: Vec<Page<Components>>,
     pub previously_published: Vec<String>,
     /// The latest save of each draft, latest first.
@@ -275,7 +275,7 @@ pub struct Bootstrap<Components = Vec<Component>> {
     /// Revisions by `templates/<id>`, `component-types/<id>` and `item-types/<id>`; see `definitions::revision`.
     pub definition_revisions: BTreeMap<String, String>,
     pub access: workflow::Access,
-    pub reviews: Vec<workflow::Review>,
+    pub reviews: Vec<workflow::Review<Submitted>>,
     pub schedules: Vec<schedule::Schedule>,
     pub expiries: Vec<schedule::Expiry>,
     pub media: Vec<media::LibraryItem>,
@@ -477,8 +477,11 @@ pub fn reset_admin(
 
 pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
     let admin = Router::new()
-        .route("/bootstrap", get(bootstrap::<Box<RawValue>>))
-        .route("/overview", get(bootstrap::<Omitted>))
+        .route("/bootstrap", get(bootstrap::<Box<RawValue>, Content>))
+        .route(
+            "/overview",
+            get(bootstrap::<Omitted, workflow::SubmittedPage>),
+        )
         .route("/search", get(search::components))
         .route("/pages", post(create_page))
         .route("/batch", post(batch::run))
@@ -507,7 +510,10 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         .route("/pages/{id}/preview", post(headless::issue_preview))
         .route("/pages/{id}/submit", post(workflow::submit))
         .route("/pages/{id}/live", get(pages::read_live))
-        .route("/reviews/{id}", post(workflow::decide))
+        .route(
+            "/reviews/{id}",
+            get(workflow::read_review).post(workflow::decide),
+        )
         .route("/reviews/{id}/preview", post(workflow::preview))
         .route("/items", post(item_admin::create))
         .route(
@@ -763,11 +769,16 @@ async fn require_auth(
     }
 }
 
-/// `/bootstrap` passes on the components of every page unparsed, and `/overview` leaves them out.
-async fn bootstrap<Components: de::DeserializeOwned + Send + 'static>(
+/// `/bootstrap` passes on the components of every page unparsed, and `/overview` leaves out
+/// what pages and submissions hold.
+async fn bootstrap<Components, Submitted>(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
-) -> Result<Json<Bootstrap<Components>>> {
+) -> Result<Json<Bootstrap<Components, Submitted>>>
+where
+    Components: de::DeserializeOwned + Send + 'static,
+    Submitted: de::DeserializeOwned + AsRef<SitePath> + Send + 'static,
+{
     let app_preview = state.headless.has_preview_url();
     let site_url = state.headless.app_origin().unwrap_or_else(|| "/".into());
     state
@@ -776,11 +787,11 @@ async fn bootstrap<Components: de::DeserializeOwned + Send + 'static>(
             let mut pages: Vec<Page<Components>> = load_all(db, "pages")?;
             pages.retain(|page| access.allows(&page.slug));
             let visible: HashSet<&str> = pages.iter().map(|page| page.id.as_str()).collect();
-            let reviews: Vec<workflow::Review> = load_all(db, "reviews")?;
+            let reviews: Vec<workflow::Review<Submitted>> = load_all(db, "reviews")?;
             let reviews = reviews
                 .into_iter()
                 .filter(|review| {
-                    access.allows(&review.content.page.slug) && visible.contains(review.id.as_str())
+                    access.allows(review.content.as_ref()) && visible.contains(review.id.as_str())
                 })
                 .collect();
             let schedules = schedule::load(db)?
