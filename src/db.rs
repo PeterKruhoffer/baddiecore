@@ -272,13 +272,16 @@ impl Database {
         F: FnOnce(&Pool) -> Result<T> + Send + 'static,
     {
         let db = self.pool.clone();
-        tokio::task::spawn_blocking(move || {
+        let (answer, result) = tokio::sync::oneshot::channel();
+        // Boxed, because Tokio compiles its task code again for every type of closure it runs.
+        let job: Box<dyn FnOnce() + Send> = Box::new(move || {
+            let result = f(&db);
             // Keep the permit until the job ends, even if its HTTP request is cancelled.
-            let _permit = permit;
-            f(&db)
-        })
-        .await
-        .map_err(|_panicked| {
+            drop(permit);
+            let _ = answer.send(result);
+        });
+        tokio::task::spawn_blocking(job);
+        result.await.map_err(|_panicked| {
             ApiError(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "database task failed".into(),
