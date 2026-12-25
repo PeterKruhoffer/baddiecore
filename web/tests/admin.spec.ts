@@ -2827,6 +2827,46 @@ test("a PDF is offered only where one fits, and rich text links to it by filenam
     });
 });
 
+test("a typed path that no page has gets a notice, and can still be saved", async ({ page }) => {
+  const data = bootstrap("admin");
+  data.templates[0].fields = [{ name: "more", label: "Read more", kind: "url", required: false }];
+  data.component_types[0].fields[2].kind = "richtext";
+  data.pages.find((page) => page.slug === "/about/team")!.aliases = ["/crew"];
+  const state = await openWorkspace(page, data);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  const field = page.getByLabel("Read more");
+  const words = "No page you can see has this address";
+  const notice = page.locator("[data-field-path='page/more']").getByText(words);
+  for (const [typed, notices] of [
+    ["/about/taem", 1],
+    ["/about/team", 0],
+    ["/about/t%65am", 1],
+    ["/about/team/?from=home#top", 0],
+    ["/crew", 0],
+    ["/", 0],
+    ["/media/8f0c2b7e-1d1a-4c55-9a3e-2f8b9c0d1e2f", 0],
+    ["https://example.com/nowhere", 0],
+    ["/log-in", 1],
+  ] as const) {
+    await field.fill(typed);
+    await expect(notice, typed).toHaveCount(notices);
+  }
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect.poll(() => state.writes.at(-1)?.body).toMatchObject({ fields: { more: "/log-in" } });
+
+  await page.getByRole("textbox", { name: "Body", exact: true }).press("Control+a");
+  await page.getByRole("button", { name: "Link", exact: true }).click();
+  await page.getByRole("button", { name: "Type a path", exact: true }).click();
+  const address = page.getByRole("textbox", { name: "Link URL", exact: true });
+  const inForm = page.locator("[data-field-path$='/body']").getByText(words);
+  await address.fill("/about/team");
+  await expect(inForm).toHaveCount(0);
+  await address.fill("/about/t%65am");
+  await expect(inForm).toBeVisible();
+  await page.getByRole("button", { name: "Apply link", exact: true }).click();
+  await expect(address).toHaveCount(0);
+});
+
 test("a PDF can be closed to all but some members, and an image cannot", async ({ page }) => {
   const data = bootstrap("editor");
   data.member_groups = {

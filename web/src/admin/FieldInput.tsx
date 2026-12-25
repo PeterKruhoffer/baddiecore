@@ -3,6 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import type { Field, FieldValue, Fields, Media, PageSummary } from "../types";
 import { common } from "../common.stylex";
 import { emptyFields, items, referencedIds, text } from "../lib/fields";
+import { pathNotice } from "../lib/richtext";
 import { MediaField } from "./MediaPicker";
 import { ItemField, ItemPicker, type SharedContent } from "./ItemField";
 import { PageField, PagesPicker } from "./PagePicker";
@@ -10,6 +11,7 @@ import type { FieldIssue } from "./fieldIssues";
 const RichTextEditor = lazy(() => import("./RichTextEditor"), { export: "RichTextEditor" });
 const styles = stylex.create({
   check: { display: "flex", alignItems: "center", gap: 8 },
+  notice: { margin: "6px 0 0", fontSize: 12, fontWeight: 600 },
   autoWidth: { width: "auto" },
   group: {
     borderWidth: 1,
@@ -186,6 +188,15 @@ function FieldControl(p: Props) {
       );
     case "group":
       return <GroupInput {...p} />;
+    case "url":
+      return (
+        <>
+          {input("text")}
+          <Show when={pathNotice(text(p.value), p.pages)}>
+            {(notice) => <p {...stylex.attrs(styles.notice)}>{notice()}</p>}
+          </Show>
+        </>
+      );
     default:
       return input("text");
   }

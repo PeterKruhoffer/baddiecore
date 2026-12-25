@@ -1,5 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
-import type { PageLink, RichTextConfig, RichTextFeature } from "../types";
+import type { PageLink, PageSummary, RichTextConfig, RichTextFeature } from "../types";
 
 export const richTextFeatures: { id: RichTextFeature; label: string }[] = [
   { id: "bold", label: "Bold" },
@@ -28,6 +28,15 @@ export const typedHref = (typed: string) =>
 /** The page that a site path leads to, also with a query or fragment such as `#team` after it. */
 export const pageAt = (href: string, pages: Pick<PageLink, "id" | "slug">[]) =>
   pages.find((page) => page.slug === href.replace(/[?#].*/, ""));
+
+/** What to tell someone who typed a site path that no page in `pages` has, now or before a move. */
+export function pathNotice(typed: string, pages: Pick<PageSummary, "slug" | "aliases">[]) {
+  const href = typed.trim();
+  if (!href.startsWith("/") || href.startsWith("//") || href.startsWith("/media/")) return;
+  const path = href.replace(/[?#].*/, "").replace(/\/+$/, "") || "/";
+  if (pages.some((page) => page.slug === path || page.aliases.includes(path))) return;
+  return "No page you can see has this address, so the link may not work. Check the spelling.";
+}
 
 /** Where a stored link leads now: a link that names a page follows it when the page moves. */
 export function linkAddress(

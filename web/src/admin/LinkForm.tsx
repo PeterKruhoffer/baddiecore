@@ -4,7 +4,7 @@ import * as stylex from "@stylexjs/stylex";
 import type { Media, PageSummary } from "../types";
 import { common } from "../common.stylex";
 import { fileUrl } from "../lib/api";
-import { linkAddress, pageAt, safeHref, typedHref } from "../lib/richtext";
+import { linkAddress, pageAt, pathNotice, safeHref, typedHref } from "../lib/richtext";
 import { ErrorAlert } from "./ErrorAlert";
 import { MediaPicker } from "./MediaPicker";
 import { PagePicker } from "./PagePicker";
@@ -15,6 +15,7 @@ const styles = stylex.create({
   choice: { display: "flex", alignItems: "center", gap: 6 },
   pageChoices: { display: "flex", flexWrap: "wrap", gap: 6 },
   hint: { color: "var(--muted)", fontSize: 12, overflowWrap: "anywhere" },
+  notice: { fontSize: 12, fontWeight: 600 },
   newTab: { marginTop: 14 },
   actions: { display: "flex", flexWrap: "wrap", gap: 6, marginTop: 14 },
   action: { padding: "7px 10px", fontSize: 12 },
@@ -180,6 +181,9 @@ export function LinkForm(p: {
             }
           />
         </label>
+        <Show when={linkKind() === "internal" && pathNotice(href(), p.pages)}>
+          {(notice) => <p {...stylex.attrs(styles.notice)}>{notice()}</p>}
+        </Show>
       </Show>
       <label {...stylex.attrs(styles.choice, styles.newTab)}>
         <input
