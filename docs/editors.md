@@ -89,7 +89,7 @@ If your site has members who sign in, choose **Members only** under **Who can re
 
 ## Go back to an earlier version
 
-Open **History** at the bottom of the page editor. It shows who published the page and when.
+Open **History** at the top of the page editor. It shows who published the page and when.
 
 ![The history of a page, with one entry for the review and one for the publication](images/editors-history.png)
 

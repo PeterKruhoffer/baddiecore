@@ -551,6 +551,10 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         )
         .route("/pages/{id}/history", get(history::list))
         .route("/pages/{id}/history/{entry_id}", get(history::version))
+        .route(
+            "/pages/{id}/history/{entry_id}/preview",
+            post(history::preview),
+        )
         .route("/pages/{id}/preview", post(headless::issue_preview))
         .route("/pages/{id}/preview/check", post(preview_check::check))
         .route("/pages/{id}/delivery", get(webhooks::of_page))

@@ -236,6 +236,11 @@ export const api = {
     request<PreviewLink>(`/api/admin/pages/${encodeURIComponent(id)}/preview?live=true`, {
       method: "POST",
     }),
+  /** One publication from the page's history, in the connected app. */
+  previewVersion: (id: string, entry: number) =>
+    request<PreviewLink>(`/api/admin/pages/${encodeURIComponent(id)}/history/${entry}/preview`, {
+      method: "POST",
+    }),
   /** Exactly the submitted version, in the connected app. */
   previewReview: (review: Review) =>
     request<PreviewLink>(`/api/admin/reviews/${encodeURIComponent(review.id)}/preview`, {

@@ -508,18 +508,18 @@ test("history lists publications and review decisions, previews a version and re
 }) => {
   const state = await openWorkspace(page);
   await page.getByRole("button", { name: "Home", exact: true }).click();
-  await page.getByText("History", { exact: true }).click();
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "History" });
   const list = page.getByRole("list", { name: "Page history" });
   await expect(list).toContainText("Changes requested");
   await expect(list).toContainText("Shorten the intro");
   await expect(list).toContainText("Published on schedule");
   await expect(list.getByRole("button", { name: "View" })).toHaveCount(1);
   if (process.env.UI_SCREENSHOTS_DIR)
-    await page.locator("details", { has: list }).screenshot({
+    await dialog.screenshot({
       path: `${process.env.UI_SCREENSHOTS_DIR}/history-list.png`,
     });
   await list.getByRole("button", { name: /View revision 9/ }).click();
-  const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "Old home" })).toBeVisible();
   await expect(dialog).toContainText("Last spring's headline");
   await capture(page, "history-version");
@@ -534,6 +534,54 @@ test("history lists publications and review decisions, previews a version and re
   expect(state.writes.map((w) => w.url)).toEqual(["/api/admin/pages/home"]);
   expect(state.writes[0].body).toMatchObject({ title: "Old home", slug: "/", revision: 12 });
   expect(state.writes[0].body.components.map((b: { id: string }) => b.id)).toEqual(["intro"]);
+});
+
+test("history opens beside the page, and shows a version on the site itself", async ({ page }) => {
+  const state = await openWorkspace(page, { ...bootstrap(), app_preview: true });
+  const asked: string[] = [];
+  await page.route("**/api/admin/pages/home/**/preview**", (route) => {
+    const { pathname } = new URL(route.request().url());
+    asked.push(pathname);
+    const token = pathname.includes("/history/") ? "old" : "draft";
+    return route.fulfill({
+      json: { token, expires_at: 1, url: `https://app.example/api/preview?token=${token}` },
+    });
+  });
+  await page.route("https://app.example/**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.startsWith("/kit/"))
+      return route.fulfill({ path: `..${url.pathname}`, contentType: "text/javascript" });
+    return route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><title>App</title><h1>The ${url.searchParams.get("token")} page</h1>
+        <script type="module">
+          import { startBridge } from "/kit/bridge.js";
+          startBridge({ cmsOrigin: "http://127.0.0.1:5173/admin" });
+        </script>`,
+    });
+  });
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  const history = page.getByRole("button", { name: "History", exact: true });
+  await history.click();
+  const dialog = page.getByRole("dialog", { name: "History" });
+  await dialog.getByRole("button", { name: /View revision 9/ }).click();
+  const version = page.frameLocator('iframe[title="Revision 9 as it was published"]');
+  await expect(version.getByRole("heading", { name: "The old page" })).toBeVisible();
+  expect(asked).toContain("/api/admin/pages/home/history/7/preview");
+  await capture(page, "history-on-site");
+  // Escape closes it from inside the site too.
+  await version.getByRole("heading").click();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(history).toBeFocused();
+  expect(state.writes.filter((w) => !w.url.includes("/preview"))).toEqual([]);
+
+  await history.click();
+  await dialog.getByRole("button", { name: /View revision 9/ }).click();
+  await dialog.getByRole("button", { name: "Restore into draft" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByLabel("Page title")).toHaveValue("Old home");
+  await expect.poll(() => state.writes.at(-1)?.body?.title).toBe("Old home");
 });
 
 test("editors hide a component from the live site and unpublish a page without losing unsaved edits", async ({

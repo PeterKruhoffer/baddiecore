@@ -8812,14 +8812,41 @@ async fn history_records_every_publication_and_review_and_restores_through_the_d
     assert_eq!(live.page.title, original_title);
 
     // History follows page access, and deleting the page permanently deletes it.
-    let private = create_test_page(&app, "/private").await;
+    let mut private = create_test_page(&app, "/private").await;
+    go_live(&app, &private).await;
     let private_url = format!("/api/admin/pages/{}/history", private.id);
-    assert_eq!(
-        call(&scoped, "GET", &private_url, Some("editor"), None::<&Value>)
-            .await
-            .status(),
-        StatusCode::FORBIDDEN
-    );
+    let entries = admin_call(&app, "GET", &private_url, None).await;
+    let version_url = format!("{private_url}/{}", entries[0]["id"]);
+    let preview_url = format!("{version_url}/preview");
+    let as_editor = |method: &'static str, uri: &str| {
+        let (scoped, uri) = (&scoped, uri.to_owned());
+        async move { call(scoped, method, &uri, Some("editor"), None::<&Value>).await }
+    };
+    for (method, uri) in [
+        ("GET", &private_url),
+        ("GET", &version_url),
+        ("POST", &preview_url),
+    ] {
+        let status = as_editor(method, uri).await.status();
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+    }
+    // Once the page has moved to their section, what was published outside it stays hidden.
+    private = draft(&app, &private).await;
+    private.slug = "/news/private".parse().unwrap();
+    let (status, _) = ask(
+        &app,
+        "PUT",
+        &format!("/api/admin/pages/{}", private.id),
+        serde_json::to_value(&private).unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let listed: Value = read(as_editor("GET", &private_url).await).await;
+    assert_eq!(listed, json!([]));
+    for (method, uri) in [("GET", &version_url), ("POST", &preview_url)] {
+        let status = as_editor(method, uri).await.status();
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+    }
     let response = call(
         &app.app,
         "DELETE",
@@ -8836,7 +8863,10 @@ async fn history_records_every_publication_and_review_and_restores_through_the_d
         .unwrap()
         .get_conn()
         .unwrap()
-        .query_first("SELECT COUNT(*) FROM page_history")
+        .query_first(format!(
+            "SELECT COUNT(*) FROM page_history WHERE page_id='{}'",
+            page.id
+        ))
         .unwrap();
     assert_eq!(rows, Some(0));
 }
@@ -12596,6 +12626,21 @@ async fn reviewers_preview_the_exact_submission_and_the_live_version_it_replaces
     assert_eq!(
         send(&app, "POST", &review_url, Some(&old)).await,
         StatusCode::CONFLICT
+    );
+
+    // A publication from the history still shows as it was, after another replaced it.
+    post(format!("{page_url}/publish"), json!({"revision":3})).await;
+    let history = admin_call(&app, "GET", &format!("{page_url}/history"), None).await;
+    let entry = |event: &str| {
+        let entries = history.as_array().unwrap();
+        let entry = entries.iter().rfind(|e| e["event"] == event).unwrap();
+        format!("{page_url}/history/{}/preview", entry["id"])
+    };
+    let first = token(post(entry("published"), json!({})).await);
+    assert_eq!(shown(first).await, pair("Live", "Live fact"));
+    assert_eq!(
+        send(&app, "POST", &entry("submitted"), None).await,
+        StatusCode::NOT_FOUND
     );
 }
 

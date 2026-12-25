@@ -49,6 +49,8 @@ export function SiteFrame(p: {
   /** Each new object is carried out once, if this frame is shown. */
   command?: FrameCommand;
   onKey: (key: string) => void;
+  /** Where else to read the content, for when the site does not connect. */
+  hint?: string;
 }) {
   const [url, setUrl] = createSignal<string>();
   const [error, setError] = createSignal("");
@@ -119,15 +121,14 @@ export function SiteFrame(p: {
   return (
     <div {...stylex.attrs(styles.wrap, !p.shown && styles.behind)} inert={!p.shown}>
       <Show when={error()}>
-        <ErrorAlert message={error()} screen="Reviews: site preview" />
+        <ErrorAlert message={error()} screen="Site preview" />
       </Show>
       <Show when={state() === "unconnected"}>
         <p {...stylex.attrs(common.notice, styles.note)} role="status">
-          Your site did not connect to the CMS, so it may be missing below. All fields shows the
-          same content without it.
+          Your site did not connect to the CMS, so it may be missing below. {p.hint}
         </p>
       </Show>
-      <Show when={oldKit()}>
+      <Show when={oldKit() && p.changed.length}>
         <p {...stylex.attrs(common.notice, styles.note)} role="status">
           Changes are listed beside the page but not marked on it, because the site runs an older
           Baddiecore kit.

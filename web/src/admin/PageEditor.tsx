@@ -101,7 +101,7 @@ const styles = stylex.create({
     flexWrap: "wrap",
     gap: "0 12px",
     alignItems: "baseline",
-    flex: "1 1 320px",
+    flex: "1 1 240px",
     minWidth: 0,
   },
   slug: {
@@ -1266,6 +1266,24 @@ export function PageEditor(p: Props) {
                 {busy() === "save" ? "Saving…" : "Save draft"}
               </button>
             </Show>
+            <PageHistory
+              page={draft()}
+              expiry={p.expiry}
+              appPreview={p.appPreview}
+              onRestore={({ content }) => {
+                // Keep the current path and aliases; saving checks the components against today's definitions.
+                update({
+                  ...draft(),
+                  title: content.page.title,
+                  template_id: content.page.template_id,
+                  components: structuredClone(content.page.components),
+                  seo: structuredClone(content.page.seo),
+                  fields: structuredClone(content.page.fields ?? {}),
+                });
+                setSelected(content.page.components[0]?.id);
+                setError("");
+              }}
+            />
             <button
               {...stylex.attrs(common.button)}
               disabled={!!busy()}
@@ -1637,23 +1655,6 @@ export function PageEditor(p: Props) {
           </details>
           <h3 {...stylex.attrs(styles.sideHeading)}>Page structure</h3>
           {structure()}
-          <PageHistory
-            page={draft()}
-            expiry={p.expiry}
-            onRestore={({ content }) => {
-              // Keep the current path and aliases; saving checks the components against today's definitions.
-              update({
-                ...draft(),
-                title: content.page.title,
-                template_id: content.page.template_id,
-                components: structuredClone(content.page.components),
-                seo: structuredClone(content.page.seo),
-                fields: structuredClone(content.page.fields ?? {}),
-              });
-              setSelected(content.page.components[0]?.id);
-              setError("");
-            }}
-          />
         </aside>
         <Show
           when={p.appPreview}

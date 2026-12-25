@@ -101,10 +101,14 @@ await shot("submit", dialog);
 await dialog.getByRole("button", { name: /submit/i }).click();
 await dialog.waitFor({ state: "hidden" });
 
-const history = page.locator("details", { has: page.locator("summary", { hasText: "History" }) });
-await history.locator("summary").click();
-await history.getByRole("button", { name: "View" }).first().waitFor();
-await shot("history", history);
+// A shorter window, because most of the version would be a photo.
+await page.setViewportSize({ width: 1200, height: 440 });
+await press("History");
+await dialog.getByRole("button", { name: "View" }).first().click();
+await dialog.getByRole("button", { name: "Restore into draft" }).waitFor();
+await shot("history", dialog);
+await dialog.getByRole("button", { name: "Close" }).click();
+await page.setViewportSize({ width: 1200, height: 760 });
 
 await page.getByRole("button", { name: "Work queue" }).click();
 await press("New page");

@@ -25,6 +25,7 @@ use crate::{
     definitions::{
         SchemaChange, check_accepted_types, validate_component_type, validate_schema_change,
     },
+    history,
     items::{self, PublishedItem, View},
     pages::{follow_all_links, headless_content, live_content, published_links, resolve},
     path_id,
@@ -57,6 +58,8 @@ pub(crate) enum PreviewVersion {
     Edit,
     /// What readers see now, to compare a submission with.
     Live,
+    /// One entry of the page's history, as it went live then.
+    Publication(i64),
     /// One submission of the page. Its token ends when another replaces it.
     Submission(String),
     /// The live page with one submission of a shared item in place of the live item.
@@ -66,7 +69,7 @@ pub(crate) enum PreviewVersion {
 impl PreviewVersion {
     fn items(self) -> View {
         match self {
-            Self::Draft | Self::Live | Self::Submission(_) => View::Live,
+            Self::Draft | Self::Live | Self::Publication(_) | Self::Submission(_) => View::Live,
             Self::Edit => View::Draft,
             Self::ItemSubmission { item, submission } => View::Submission { item, submission },
         }
@@ -424,6 +427,7 @@ async fn preview(
                     let page = require_page(db, &id)?;
                     current_content(db, page)?
                 }
+                PreviewVersion::Publication(entry) => history::find(db, &id, *entry)?.content,
                 PreviewVersion::Submission(submission) => {
                     let review: Review = load_one(db, "reviews", id.as_str())?;
                     if review.submission_id != *submission {
@@ -582,6 +586,7 @@ mod tests {
             PreviewVersion::Draft,
             PreviewVersion::Edit,
             PreviewVersion::Live,
+            PreviewVersion::Publication(7),
             PreviewVersion::Submission("s".into()),
             PreviewVersion::ItemSubmission {
                 item: "footer.x".parse().unwrap(),

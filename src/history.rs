@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     ApiError, AppState, Audience, Content, Json, Page, PageId, Result, SitePath, auth,
     db::{Locked, db_error, json, parse, require_page},
+    headless::{PreviewLink, PreviewVersion},
     items, pages, path_id, schedule,
 };
 
@@ -143,6 +144,24 @@ pub(super) async fn list(
         .await
 }
 
+/// One publication of `page`, with its snapshot as it was stored.
+pub(crate) fn find(db: &mut impl Queryable, page: &PageId, id: i64) -> Result<Version> {
+    let row: Option<(String, Option<String>)> = db
+        .exec_first(
+            "SELECT data,content FROM page_history WHERE id=? AND page_id=?",
+            (id, page),
+        )
+        .map_err(db_error)?;
+    let (data, content) = row.ok_or_else(ApiError::not_found)?;
+    let content = content.ok_or_else(ApiError::not_found)?;
+    let mut entry: Entry = parse(&data)?;
+    entry.id = id;
+    Ok(Version {
+        entry,
+        content: parse(&content)?,
+    })
+}
+
 /// One publication with its snapshot. Requires access to both the current and the published path.
 pub(super) async fn version(
     State(state): State<AppState>,
@@ -153,22 +172,35 @@ pub(super) async fn version(
         .read_as(editor, move |db, access| {
             let page = require_page(db, &path_id(&id)?)?;
             access.page(&page.slug)?;
-            let entry_id: i64 = path_id(&entry_id)?;
-            let row: Option<(String, Option<String>)> = db
-                .exec_first(
-                    "SELECT data,content FROM page_history WHERE id=? AND page_id=?",
-                    (entry_id, &page.id),
-                )
-                .map_err(db_error)?;
-            let (data, content) = row.ok_or_else(ApiError::not_found)?;
-            let content = content.ok_or_else(ApiError::not_found)?;
-            let mut entry: Entry = parse(&data)?;
-            entry.id = entry_id;
-            access.page(&entry.slug)?;
+            let mut version = find(db, &page.id, path_id(&entry_id)?)?;
+            access.page(&version.entry.slug)?;
             // Like public reads, items and page links resolve to today's publications.
-            let mut content: Content = parse(&content)?;
-            pages::resolve(db, &items::View::Live, Audience::Members, &mut content)?;
-            Ok(Json(Version { entry, content }))
+            pages::resolve(
+                db,
+                &items::View::Live,
+                Audience::Members,
+                &mut version.content,
+            )?;
+            Ok(Json(version))
+        })
+        .await
+}
+
+/// Issues a preview token for one publication, with the same access as `version`.
+pub(super) async fn preview(
+    State(state): State<AppState>,
+    Extension(editor): Extension<auth::Editor>,
+    AxumPath((id, entry_id)): AxumPath<(String, String)>,
+) -> Result<Json<PreviewLink>> {
+    let keys = state.headless.clone();
+    state
+        .read_as(editor, move |db, access| {
+            let page = require_page(db, &path_id(&id)?)?;
+            access.page(&page.slug)?;
+            let entry = find(db, &page.id, path_id(&entry_id)?)?.entry;
+            access.page(&entry.slug)?;
+            let version = PreviewVersion::Publication(entry.id);
+            keys.preview_link(&page.id, &entry.slug, version).map(Json)
         })
         .await
 }

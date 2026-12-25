@@ -871,6 +871,7 @@ function Submission(p: ShownProps & { review: FullReview }) {
           changed={marked(p.comparison)}
           command={p.command}
           onKey={p.onKey}
+          hint={hint}
         />
         <LiveFrame {...p} page={review.id} changed={marked(p.comparison)} />
       </Show>
@@ -904,6 +905,8 @@ const marked = (comparison: Comparison | undefined): Marked[] =>
     ? comparison.entries.flatMap(({ component }) => (component ? [{ component }] : []))
     : [];
 
+const hint = "All fields shows the same content without it.";
+
 /** The live version of a page, which loads when the reviewer first looks at it. */
 function LiveFrame(p: ShownProps & { page: string; changed: Marked[]; start?: Marked }) {
   const opened = createMemo((before?: boolean) => before || (p.shown && p.view === "live"));
@@ -917,6 +920,7 @@ function LiveFrame(p: ShownProps & { page: string; changed: Marked[]; start?: Ma
         start={p.start}
         command={p.command}
         onKey={p.onKey}
+        hint={hint}
       />
     </Show>
   );
@@ -1019,6 +1023,7 @@ function ItemSubmission(p: ShownProps & { review: ItemReview }) {
                 start={item}
                 command={p.command}
                 onKey={p.onKey}
+                hint={hint}
               />
               <LiveFrame {...p} page={id} changed={[item]} start={item} />
             </>
