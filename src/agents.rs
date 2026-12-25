@@ -490,7 +490,7 @@ fn insert(db: &mut impl Queryable, token: &NewToken<'_>) -> Result<(String, i64)
     let (id, created_at) = (Uuid::new_v4().to_string(), now());
     let expires_at = created_at + token.days * DAY;
     db.exec_drop(
-        "DELETE FROM agent_tokens WHERE expires_at<=?",
+        "DELETE FROM agent_tokens WHERE ABS(expires_at)<=?",
         (created_at,),
     )
     .map_err(db_error)?;
@@ -556,6 +556,26 @@ pub(crate) fn remove_all(db: &mut Locked<'_>, member: &str) -> Result<()> {
     Ok(())
 }
 
+/// Pauses the agents of every member single sign-on no longer vouches for, by making
+/// `expires_at` negative. Versions without single sign-on see an expired token, so going
+/// back to one does not let these agents in again.
+pub(crate) fn pause_unconfirmed(db: &mut impl Queryable) -> Result<()> {
+    db.exec_drop(
+        "UPDATE agent_tokens t JOIN accounts a ON a.id=t.member_id SET t.expires_at=-t.expires_at WHERE t.expires_at>0 AND a.verified_at<=?",
+        (auth::sso::confirmed_since(),),
+    )
+    .map_err(db_error)
+}
+
+/// Lets a member's paused agents work again, until their original expiry.
+pub(crate) fn resume(db: &mut impl Queryable, member: &str) -> Result<()> {
+    db.exec_drop(
+        "UPDATE agent_tokens SET expires_at=-expires_at WHERE member_id=? AND expires_at<0",
+        (member,),
+    )
+    .map_err(db_error)
+}
+
 #[derive(Serialize)]
 pub(crate) struct Agent {
     id: String,
@@ -589,7 +609,7 @@ pub(crate) async fn list(
     let agents = state
         .read_as(editor, |db, access| {
             db.exec_map(
-                "SELECT id,member_id,name,personal,can_write,created_at,expires_at,last_used_at FROM agent_tokens WHERE expires_at>? AND (? OR member_id=?) ORDER BY created_at DESC,id",
+                "SELECT id,member_id,name,personal,can_write,created_at,ABS(expires_at),last_used_at FROM agent_tokens WHERE ABS(expires_at)>? AND (? OR member_id=?) ORDER BY created_at DESC,id",
                 (now(), access.role == Role::Admin, access.id),
                 |(id, member_id, name, personal, write, created_at, expires_at, last_used_at)| {
                     Agent {

@@ -338,6 +338,16 @@ impl Cms {
         conn.query_drop(statement).unwrap();
     }
 
+    /// How many agents a version from before single sign-on would let in: it checks only
+    /// that the token has not expired.
+    fn agents_open_to_older_versions(&self) -> i64 {
+        let mut conn = self.db.admin.get_conn().unwrap();
+        conn.query_drop(format!("USE `{}`", self.db.name)).unwrap();
+        conn.query_first("SELECT COUNT(*) FROM agent_tokens WHERE expires_at>UNIX_TIMESTAMP()")
+            .unwrap()
+            .unwrap()
+    }
+
     /// Lets an hour pass, and the server ask the provider about its members.
     async fn an_hour_later(&self) -> usize {
         self.sql("UPDATE accounts SET check_at=1 WHERE check_at IS NOT NULL");
@@ -673,6 +683,10 @@ async fn leaving_ends_sessions_and_agents_within_the_hour() {
         assert_eq!(cms.an_hour_later().await, 0);
         assert_eq!(cms.access(&session).await, Err(StatusCode::UNAUTHORIZED));
         assert!(!cms.agent_works(&agent).await);
+        assert_eq!(cms.agents_open_to_older_versions(), 0);
+        // Connecting another agent clears expired ones away, but not paused ones.
+        cms.connect_agent(&admin).await;
+        cms.sql("DELETE FROM agent_tokens WHERE member_id='admin'");
         let org = cms.organization(&admin).await;
         assert_eq!(
             org["single_sign_on"],
@@ -722,6 +736,13 @@ async fn an_outage_interrupts_nobody_for_twelve_hours() {
     cms.sql("UPDATE accounts SET verified_at=UNIX_TIMESTAMP()-12*3600-60 WHERE issuer IS NOT NULL");
     assert_eq!(cms.access(&session).await, Err(StatusCode::UNAUTHORIZED));
     assert!(!cms.agent_works(&agent).await);
+    assert_eq!(cms.state.confirm_due_members().await, Ok(0));
+    assert_eq!(cms.agents_open_to_older_versions(), 0);
+
+    // Once the provider answers again, the agent goes on without a new sign-in.
+    cms.provider.lock().forger = None;
+    assert_eq!(cms.an_hour_later().await, 1);
+    assert!(cms.agent_works(&agent).await);
 }
 
 /// The provider refuses a refresh token that was used before, so asking twice ends access.
@@ -819,6 +840,7 @@ async fn turning_single_sign_on_off_ends_its_sessions() {
     open(&cms.db, None);
     assert_eq!(cms.access(&session).await, Err(StatusCode::UNAUTHORIZED));
     assert!(!cms.agent_works(&agent).await);
+    assert_eq!(cms.agents_open_to_older_versions(), 0);
     let off = router(open(&cms.db, None), cms._dir.path());
     let request = Request::get("/api/login").body(Body::empty()).unwrap();
     let response = off.oneshot(request).await.unwrap();

@@ -70,6 +70,12 @@ scripts/restore backups/2026-12-24-030000
 
 Everything edited after that backup is lost. To upgrade later, run `git checkout main` first.
 
+If you used [single sign-on](authentication.md#single-sign-on) and run a version from before it on the newer database anyway, that version does not know the provider:
+
+- People who use single sign-on cannot sign in. Local accounts can.
+- It no longer asks the provider who has left. Sessions last up to 12 hours and [agents](agents.md) until they expire, up to 90 days, so remove people who leave under **Organization**. Agents that were already paused stay out, and may have to be connected again later.
+- Saving **Organization** there clears **Group at the sign-in provider** on every group. After you upgrade again, fill it in again, or people stay in those groups after they leave them at the provider.
+
 ## Azure, AWS and other managed databases
 
 Azure Database for MySQL and Amazon RDS make a backup every day and keep it for a week, unless you choose otherwise, and restore it to a new server. Railway's own backups need its Pro plan.

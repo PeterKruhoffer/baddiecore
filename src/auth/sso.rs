@@ -30,7 +30,7 @@ use super::{
     is_account, parse_origin, random_token, unix_now,
 };
 use crate::{
-    ApiError, AppState, Result,
+    ApiError, AppState, Result, agents,
     db::{Locked, db_error},
     workflow::{self, Role},
 };
@@ -724,6 +724,7 @@ fn admit(
         ),
     )
     .map_err(db_error)?;
+    agents::resume(db, &id)?;
     sync(db, &id, identity)?;
     Ok(id)
 }
@@ -741,8 +742,19 @@ fn suspend(db: &mut impl Queryable, id: &str) -> Result<()> {
         (id,),
     )
     .map_err(db_error)?;
-    db.exec_drop("DELETE FROM sessions WHERE account_id=?", (id,))
-        .map_err(db_error)
+    end_unconfirmed(db)
+}
+
+/// Ends the sessions and pauses the agents of everyone the provider no longer vouches for.
+/// `authorize` and `agents::authenticate` refuse them anyway; this makes an older version,
+/// which does not know `verified_at`, refuse them too.
+fn end_unconfirmed(db: &mut impl Queryable) -> Result<()> {
+    db.exec_drop(
+        "DELETE s FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE a.verified_at<=?",
+        (confirmed_since(),),
+    )
+    .map_err(db_error)?;
+    agents::pause_unconfirmed(db)
 }
 
 /// The oldest `accounts.verified_at` that still counts. Local accounts have none.
@@ -756,7 +768,8 @@ pub(crate) fn retire_others(db: &mut Locked<'_>, sso: Option<&Sso>) -> Result<()
         "UPDATE accounts SET verified_at=0, refresh_token=NULL, check_at=NULL WHERE issuer IS NOT NULL AND NOT (issuer <=> ?)",
         (sso.map(|sso| &sso.0.issuer),),
     )
-    .map_err(db_error)
+    .map_err(db_error)?;
+    end_unconfirmed(db)
 }
 
 /// A member who signs in through the provider, for the Organization screen.
@@ -822,6 +835,7 @@ impl AppState {
                 .map_err(|e| e.1)?;
             confirmed += usize::from(kept);
         }
+        self.db.unlocked(end_unconfirmed).await.map_err(|e| e.1)?;
         Ok(confirmed)
     }
 
@@ -856,7 +870,7 @@ fn claim(db: &mut PooledConn, id: String) -> Result<Option<Due>> {
     }
     let row: Option<(String, String, bool)> = db
         .exec_first(
-            "SELECT a.subject,a.refresh_token,EXISTS(SELECT 1 FROM sessions s WHERE s.account_id=a.id AND s.expires_at>?) OR EXISTS(SELECT 1 FROM agent_tokens t WHERE t.member_id=a.id AND t.expires_at>?) FROM accounts a WHERE a.id=? AND a.refresh_token IS NOT NULL",
+            "SELECT a.subject,a.refresh_token,EXISTS(SELECT 1 FROM sessions s WHERE s.account_id=a.id AND s.expires_at>?) OR EXISTS(SELECT 1 FROM agent_tokens t WHERE t.member_id=a.id AND ABS(t.expires_at)>?) FROM accounts a WHERE a.id=? AND a.refresh_token IS NOT NULL",
             (now, now, &id),
         )
         .map_err(db_error)?;
@@ -909,7 +923,11 @@ fn record(db: &mut Locked<'_>, due: &Due, answer: Option<Confirmation>) -> Resul
         ),
     )
     .map_err(db_error)?;
-    identity.map_or(Ok(()), |identity| sync(db, &due.id, &identity))
+    let Some(identity) = identity else {
+        return Ok(());
+    };
+    agents::resume(db, &due.id)?;
+    sync(db, &due.id, &identity)
 }
 
 /// `wanted`, or `wanted-2` and so on when someone has it. A new person never takes over
