@@ -23,7 +23,7 @@ use mysql::prelude::Queryable;
 
 use crate::{
     ApiError, AppState, Result,
-    db::{Database, Locked, PUBLIC_WAIT, busy, db_error},
+    db::{Database, Locked, PUBLIC_WAIT, busy, db_error, live_version},
 };
 
 /// Limit on stored paths and bodies per server. A full cache starts over.
@@ -134,9 +134,7 @@ impl Cache {
         let checked = db
             .read(|db| {
                 let at = Instant::now();
-                let version = db
-                    .query_first("SELECT version FROM live_version WHERE id=1")
-                    .map_err(db_error)?;
+                let version = live_version(db)?;
                 Ok(Checked { at, version })
             })
             .await?;
