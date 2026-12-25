@@ -2,6 +2,7 @@ use std::{
     env,
     io::{BufRead, IsTerminal},
     net::SocketAddr,
+    time::Duration,
 };
 
 use axum::serve::ListenerExt;
@@ -9,6 +10,9 @@ use baddiecore::{
     AppState, auth, headless::ApiKeys, media, router, serialization, webhooks::Webhooks,
 };
 use mysql::{Opts, Pool};
+
+/// How long requests may take to finish once the server is told to stop.
+const STOP_LIMIT: Duration = Duration::from_secs(3);
 
 #[tokio::main]
 async fn main() {
@@ -105,10 +109,17 @@ async fn main() {
     tokio::spawn(state.clone().publish_scheduled_pages());
     tokio::spawn(state.clone().deliver_webhooks());
     println!("listening on {address}");
-    axum::serve(listener, router(state, static_dir))
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .unwrap();
+    let server =
+        axum::serve(listener, router(state, static_dir)).with_graceful_shutdown(shutdown_signal());
+    tokio::select! {
+        served = server => served.unwrap(),
+        // One visitor who stopped reading would otherwise keep this server, which no longer
+        // accepts connections, from making room for the next. Database jobs still finish.
+        () = async {
+            shutdown_signal().await;
+            tokio::time::sleep(STOP_LIMIT).await;
+        } => {}
+    }
 }
 
 fn serialization_cli(args: &[String]) {

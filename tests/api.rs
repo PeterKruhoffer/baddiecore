@@ -1270,6 +1270,54 @@ fn a_server_that_starts_before_mysql_waits_for_it() {
     assert!(line.starts_with("listening"), "{line}");
 }
 
+/// Until the old server stops, a deploy on one machine cannot start the new one.
+#[cfg(unix)]
+#[test]
+fn a_stalled_visitor_does_not_keep_the_server_from_stopping() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        time::{Duration, Instant},
+    };
+    let db = TestDatabase::new();
+    let media = tempfile::tempdir().unwrap();
+    // Dropping the listener frees a port that nothing else uses.
+    let address = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let mut server = std::process::Command::new(env!("CARGO_BIN_EXE_baddiecore"))
+        .env("DATABASE_URL", &db.url)
+        .env("BADDIE_BIND", address.to_string())
+        .env("BADDIE_ADMIN_PASSWORD", PASSWORD)
+        .env(
+            "BADDIE_MEDIA_STORE",
+            format!("file://{}", media.path().display()),
+        )
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(server.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert!(line.starts_with("listening"), "{line}");
+    let mut visitor = std::net::TcpStream::connect(address).unwrap();
+    visitor.write_all(b"GET / HTTP/1.1\r\nHo").unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    let pid = server.id().to_string();
+    let told = std::process::Command::new("kill").arg(pid).status();
+    assert!(told.unwrap().success());
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let stopped = loop {
+        match server.try_wait().unwrap() {
+            None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            stopped => break stopped,
+        }
+    };
+    let _ = server.kill();
+    assert!(stopped.expect("still running after 8 seconds").success());
+}
+
 /// Without probes, a job whose MySQL machine vanished would hold its slot for good.
 #[cfg(target_os = "linux")]
 #[tokio::test]
