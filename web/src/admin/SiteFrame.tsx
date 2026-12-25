@@ -20,7 +20,7 @@ const styles = stylex.create({
     maxWidth: "100%",
     height: "100%",
     borderWidth: 0,
-    backgroundColor: "#fff",
+    backgroundColor: "var(--site-paper)",
   },
   loading: { gridArea: "2 / 1", placeSelf: "center", color: "var(--muted)" },
   note: { gridArea: "1 / 1", margin: 12 },

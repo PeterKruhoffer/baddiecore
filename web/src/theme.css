@@ -63,6 +63,9 @@ html {
   --level-4: light-dark(#8a7000, #ffe45c);
   --level-5: light-dark(#c2500a, #ffa366);
   --shadow-card: none;
+  --shadow-page: 0 2px 10px #0f172a0d;
+  --shadow-menu: 0 8px 24px #0f172a26;
+  --site-paper: #fff;
   --shadow-dialog: 0 0 0 1px light-dark(#171313, #544a4a), 0 30px 90px light-dark(#17131359, #000);
   --fill-shadow: none;
   --scrim: light-dark(#17131399, #000000b8);
@@ -107,7 +110,7 @@ html #desk .work-grid h2 i {
   transform: skew(-14deg);
 }
 html #workspace-navigation button[aria-current="page"]:where(:not([data-tree] *)),
-html #canvas [aria-label="Submissions"] button[aria-pressed="true"],
+html #canvas [data-submissions] button[aria-pressed="true"],
 html #canvas [data-component-id] button[aria-expanded="true"]:where(:not([data-tree] *)) {
   box-shadow: inset 4px 0 0 var(--cut);
 }
@@ -205,7 +208,7 @@ html #canvas span[data-status="failed"] {
 /* The page being edited keeps the site's own paper and ink, whatever the admin looks like. */
 html #canvas [data-site] {
   color-scheme: light;
-  background: #fff;
+  background: var(--site-paper);
   color: #182235;
   --accent: var(--site-accent);
   --fill: var(--site-accent);

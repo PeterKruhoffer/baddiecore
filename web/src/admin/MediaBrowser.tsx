@@ -922,6 +922,7 @@ export function MediaBrowser(p: {
           }}
           {...stylex.attrs(styles.grid)}
           aria-label="Media library"
+          data-media-files
         >
           <For
             each={drawn()}

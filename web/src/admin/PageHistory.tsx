@@ -142,7 +142,7 @@ export function PageHistory(p: Props) {
                     when={list().length}
                     fallback={<p {...stylex.attrs(styles.meta)}>Not published or reviewed yet.</p>}
                   >
-                    <ul {...stylex.attrs(styles.list)} aria-label="Page history">
+                    <ul {...stylex.attrs(styles.list)} aria-label="Page history" data-page-history>
                       <For each={list()}>
                         {(entry) => (
                           <li {...stylex.attrs(styles.entry)}>

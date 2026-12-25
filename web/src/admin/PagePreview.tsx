@@ -14,8 +14,8 @@ const styles = stylex.create({
   canvas: {
     minHeight: "100%",
     margin: "auto",
-    backgroundColor: "#fff",
-    boxShadow: "0 2px 10px #0f172a0d",
+    backgroundColor: "var(--site-paper)",
+    boxShadow: "var(--shadow-page)",
   },
   preview: {
     outlineWidth: 2,

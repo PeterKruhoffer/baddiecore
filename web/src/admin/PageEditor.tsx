@@ -1325,7 +1325,7 @@ export function PageEditor(p: Props) {
           </div>
         </div>
       </header>
-      <div {...stylex.attrs(styles.tabs)} role="group" aria-label="Editing mode">
+      <div {...stylex.attrs(styles.tabs)} role="group" aria-label="Editing mode" data-editing-mode>
         <button
           {...stylex.attrs(common.button, !experience() && common.selected)}
           aria-pressed={!experience() ? "true" : "false"}

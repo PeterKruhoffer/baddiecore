@@ -508,7 +508,7 @@ export function Reviews(p: {
         }
       >
         <div {...stylex.attrs(styles.workspace)}>
-          <nav {...stylex.attrs(styles.queue)} aria-label="Submissions">
+          <nav {...stylex.attrs(styles.queue)} aria-label="Submissions" data-submissions>
             <For each={visible()}>
               {(review) => (
                 <button

@@ -1211,7 +1211,7 @@ function PageHome(p: {
                 <span>Last edited</span>
                 <span>Actions</span>
               </div>
-              <ul {...stylex.attrs(styles.treeList)} aria-label="Page tree">
+              <ul {...stylex.attrs(styles.treeList)} aria-label="Page tree" data-page-list>
                 <For
                   each={rows.shown({ path: "", children: listed() })}
                   fallback={

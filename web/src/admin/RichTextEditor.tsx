@@ -137,7 +137,7 @@ const styles = stylex.create({
     borderStyle: "solid",
     borderColor: "var(--line)",
     borderRadius: 6,
-    boxShadow: "0 8px 24px #0f172a26",
+    boxShadow: "var(--shadow-menu)",
     fontSize: 13,
     fontWeight: 400,
   },

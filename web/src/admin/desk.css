@@ -310,20 +310,20 @@
   margin-right: 10px;
   cursor: pointer;
 }
-#canvas [aria-label="Page history"] > li {
+#canvas [data-page-history] > li {
   padding: 12px 0;
   border-top: 1px solid var(--line);
 }
-#canvas [aria-label="Page tree"] code {
+#canvas [data-page-list] code {
   display: block;
   color: var(--muted);
   font: 12px system-ui;
   margin-top: 4px;
 }
-#canvas [aria-label="Page tree"] li > div {
+#canvas [data-page-list] li > div {
   font-size: 13px;
 }
-#canvas [aria-label="Page tree"] button:hover {
+#canvas [data-page-list] button:hover {
   color: var(--accent);
 }
 #canvas > section > header h1,
@@ -353,28 +353,28 @@
   font-weight: 550;
   font-size: 13px;
 }
-#canvas [aria-label="Media library"] li:focus-within {
+#canvas [data-media-files] li:focus-within {
   border-color: var(--accent);
 }
-#canvas [aria-label="Media library"] img {
+#canvas [data-media-files] img {
   margin-bottom: 7px;
 }
-#canvas [aria-label="Media library"] label {
+#canvas [data-media-files] label {
   margin: 6px 0;
 }
-#canvas [aria-label="Media library"] button {
+#canvas [data-media-files] button {
   justify-self: start;
   font-size: 12px;
   padding: 6px 0;
 }
-#canvas [aria-label="Page tree"] li > div:hover {
+#canvas [data-page-list] li > div:hover {
   background: var(--row-hover);
 }
 #desk[data-screen="pages"] #canvas > section > div:has(> ul) {
   border-radius: var(--radius-lg);
   border-color: var(--line);
 }
-#canvas [aria-label="Editing mode"] button {
+#canvas [data-editing-mode] button {
   font-size: 13px;
   padding: 7px 12px;
 }
@@ -385,7 +385,7 @@
 #canvas aside details {
   border: 1px solid var(--line);
 }
-#canvas nav[aria-label="Submissions"] button[aria-pressed="true"] {
+#canvas nav[data-submissions] button[aria-pressed="true"] {
   background: var(--wash);
   border-color: var(--accent);
   color: var(--accent-strong);
