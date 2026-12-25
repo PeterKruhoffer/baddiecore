@@ -3,14 +3,14 @@
 //! they record. A page in the trash keeps its history until it is deleted permanently.
 use axum::{
     Extension,
-    extract::{Path as AxumPath, State},
+    extract::{Path as AxumPath, Query, State},
 };
 use mysql::prelude::Queryable;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     ApiError, AppState, Content, Json, Page, PageId, Result, SitePath,
-    audience::Reader,
+    audience::{Asked, Reader},
     auth,
     db::{Locked, db_error, json, parse, require_page},
     headless::{PreviewLink, PreviewVersion},
@@ -193,6 +193,7 @@ pub(super) async fn preview(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
     AxumPath((id, entry_id)): AxumPath<(String, String)>,
+    Query(visitor): Query<Asked>,
 ) -> Result<Json<PreviewLink>> {
     let keys = state.headless.clone();
     state
@@ -202,7 +203,8 @@ pub(super) async fn preview(
             let entry = find(db, &page.id, path_id(&entry_id)?)?.entry;
             access.page(&entry.slug)?;
             let version = PreviewVersion::Publication(entry.id);
-            keys.preview_link(&page.id, &entry.slug, version).map(Json)
+            keys.preview_link(&page.id, &entry.slug, version, visitor)
+                .map(Json)
         })
         .await
 }

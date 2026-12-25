@@ -15,10 +15,10 @@ use serde::{Deserialize, Serialize};
 use crate::{
     ApiError, AppState, Audience, Field, FieldValue, Fields, ItemTypeId, Json, PageId, PageLink,
     Result, SitePath, TemplateId,
-    audience::{self, Reader},
+    audience::{self, Asked, Reader},
     db::{db_error, in_snapshot, json, live_version, parse},
     definitions::visit_values,
-    headless::PublishedPage,
+    headless::{ItemView, PublishedPage},
     items::{self, PublishedItem, View},
     media::{Media, in_value},
     pages::{follow_links, linked_in, published_links, stored_audience},
@@ -95,12 +95,11 @@ pub(crate) struct Reached {
 
 impl Reached {
     /// Also returns whether that took any query. Links in the rich text of `returned` then lead
-    /// to where their pages are live, and those that `reader` may not read are gone, except in
-    /// an editing preview.
+    /// to where their pages are live, and those that the reader may not read are gone if `view`
+    /// hides them.
     pub(crate) fn from(
         db: &mut impl Queryable,
-        view: &View,
-        reader: &Reader,
+        view: &ItemView,
         returned: &mut [PublishedItem],
     ) -> Result<(Self, bool)> {
         let mut ids = BTreeSet::new();
@@ -109,19 +108,19 @@ impl Reached {
         }
         let mut pages = items::linked_pages(returned);
         let mut queried = !ids.is_empty() || !pages.is_empty();
-        let mut related = items::resolve(db, view, ids)?;
+        let mut related = items::resolve(db, &view.items, ids)?;
         pages.extend(items::linked_pages(&related));
-        let links = published_links(db, reader, &pages)?;
+        let links = published_links(db, &view.reader, &pages)?;
         for item in returned.iter_mut().chain(&mut related) {
-            follow_links(&item.definitions, &mut item.fields, &links, view);
+            follow_links(&item.definitions, &mut item.fields, &links, &view.items);
         }
-        if *view == View::Live {
+        if view.hides_links {
             let mut values: Vec<_> = returned
                 .iter_mut()
                 .chain(&mut related)
                 .map(|item| &mut item.fields)
                 .collect();
-            queried |= audience::hide_links(db, reader, &mut values)?;
+            queried |= audience::hide_links(db, &view.reader, &mut values)?;
         }
         let items = returned.iter_mut().chain(&mut related);
         queried |= protected::refresh(db, items.flat_map(|item| &mut item.media))?;
@@ -152,12 +151,14 @@ pub(crate) async fn items(
     RawQuery(raw): RawQuery,
 ) -> Result<Json<ItemListing>> {
     let query = Query::parse(Subject::Items, raw.as_deref().unwrap_or(""))?;
-    let view = state.headless.item_view(query.token.as_deref())?;
+    let view = state
+        .headless
+        .item_view(query.token.as_deref(), &query.asked)?;
     state
         .db
         .read(move |db| {
             // `live_version` does not follow drafts.
-            if view == View::Live {
+            if view.items == View::Live {
                 let version = live_version(db)?;
                 let listing = query.list_items(db, &view)?;
                 if live_version(db)? == version {
@@ -241,7 +242,10 @@ struct Query {
     templates: Vec<TemplateId>,
     /// Any of these item types; empty means every type.
     types: Vec<ItemTypeId>,
-    /// Whom the response is for. Pages they may not read are left out.
+    /// The visitor that the request names.
+    asked: Asked,
+    /// Whom a list of pages is for. Pages they may not read are left out. Items have an
+    /// `ItemView`, because a preview token can name the visitor.
     reader: Reader,
     /// An editing-preview token, which lists item drafts.
     token: Option<String>,
@@ -263,7 +267,6 @@ impl Query {
             limit: DEFAULT_LIMIT,
             ..Self::default()
         };
-        let (mut audience, mut groups) = (None, None);
         let mut seen = BTreeSet::new();
         for (key, value) in url::form_urlencoded::parse(raw.as_bytes()) {
             let bad = |what: &str| ApiError::bad(format!("{key} must be {what}"));
@@ -302,8 +305,8 @@ impl Query {
                     .types
                     .push(value.parse().map_err(|_invalid| bad("an item type ID"))?),
                 "token" if !of_pages => query.token = Some(value.into()),
-                "audience" => audience = Some(value),
-                "groups" => groups = Some(value),
+                "audience" => query.asked.audience = Some(value.into()),
+                "groups" => query.asked.groups = Some(value.into()),
                 "limit" => {
                     query.limit = value
                         .parse()
@@ -384,7 +387,9 @@ impl Query {
                 }
             }
         }
-        query.reader = Reader::parse(audience.as_deref(), groups.as_deref())?;
+        if of_pages {
+            query.reader = query.asked.reader()?;
+        }
         if query.ids.len() > MAX_LIMIT {
             return Err(ApiError::bad("id can appear at most 100 times"));
         }
@@ -677,22 +682,22 @@ impl Query {
         })
     }
 
-    fn list_items(&self, db: &mut impl Queryable, view: &View) -> Result<ItemListing> {
+    fn list_items(&self, db: &mut impl Queryable, view: &ItemView) -> Result<ItemListing> {
         let names = self.compared();
-        let mut found: Vec<(Fields, PublishedItem)> = items::of_types(db, view, &self.types)?
-            .into_iter()
-            .map(|item| {
-                let compared = names.iter().filter_map(|name| {
-                    let value = item.fields.get(*name)?;
-                    Some(((*name).clone(), value.clone()))
-                });
-                (compared.collect(), item)
-            })
-            .collect();
-        // An editing preview hides nothing.
-        if *view == View::Live {
+        let mut found: Vec<(Fields, PublishedItem)> =
+            items::of_types(db, &view.items, &self.types)?
+                .into_iter()
+                .map(|item| {
+                    let compared = names.iter().filter_map(|name| {
+                        let value = item.fields.get(*name)?;
+                        Some(((*name).clone(), value.clone()))
+                    });
+                    (compared.collect(), item)
+                })
+                .collect();
+        if view.hides_links {
             let mut values: Vec<_> = found.iter_mut().map(|(fields, _)| fields).collect();
-            audience::hide_from_comparison(db, &self.reader, &mut values)?;
+            audience::hide_from_comparison(db, &view.reader, &mut values)?;
         }
         found.retain(|(fields, _)| self.matches_fields(fields));
         fn row((fields, item): &(Fields, PublishedItem)) -> Row<'_> {
@@ -714,7 +719,7 @@ impl Query {
             self.keep_requested(&mut item.fields);
         }
         Ok(ItemListing {
-            reached: Reached::from(db, view, &self.reader, &mut items)?.0,
+            reached: Reached::from(db, view, &mut items)?.0,
             items,
             total,
             offset: self.offset,

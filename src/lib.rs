@@ -20,8 +20,9 @@ use serde_json::value::RawValue;
 use tower_http::{limit::RequestBodyLimitLayer, services::ServeDir};
 
 pub use audience::Audience;
+use audience::GroupId;
 pub use db::wait_for_mysql;
-use db::{Database, TransactionMode, db_error, load_all, load_data, migrate};
+use db::{Database, TransactionMode, db_error, load_all, load_data, migrate, parse};
 use definitions::{
     create_component_type, create_item_type, create_template, delete_component_type,
     delete_item_type, delete_template, update_component_type, update_item_type, update_template,
@@ -314,6 +315,10 @@ pub struct Bootstrap<Components = Vec<Component>, Submitted = Content> {
     pub edits: Vec<Edit>,
     /// The pages whose live version is for members, whatever their drafts say.
     pub live_for_members: Vec<String>,
+    /// The groups of those that are live for certain groups only.
+    pub live_groups: BTreeMap<String, Vec<GroupId>>,
+    /// The pages for everyone with components in the draft that only some visitors see.
+    pub personalized: Vec<String>,
     /// The groups that pages and components can be for.
     pub member_groups: member_groups::MemberGroups,
     pub templates: Vec<Template>,
@@ -904,8 +909,22 @@ where
                 .into_iter()
                 .filter(|id| visible.contains(id.as_str()))
                 .collect();
-            let live_for_members = db
-                .query::<String, _>("SELECT page_id FROM member_snapshots")
+            let mut live_for_members = Vec::new();
+            let mut live_groups = BTreeMap::new();
+            let live: Vec<(String, String)> = db
+                .query("SELECT page_id,JSON_EXTRACT(summary,'$.page.audience') FROM member_snapshots")
+                .map_err(db_error)?;
+            for (id, audience) in live {
+                if !visible.contains(id.as_str()) {
+                    continue;
+                }
+                if let Audience::Groups(groups) = parse(&audience)? {
+                    live_groups.insert(id.clone(), groups);
+                }
+                live_for_members.push(id);
+            }
+            let personalized = db
+                .query::<String, _>("SELECT id FROM pages WHERE audience='parts'")
                 .map_err(db_error)?
                 .into_iter()
                 .filter(|id| visible.contains(id.as_str()))
@@ -931,6 +950,8 @@ where
                 previously_published,
                 edits,
                 live_for_members,
+                live_groups,
+                personalized,
                 member_groups: member_groups::load(db)?,
                 templates: data.templates,
                 component_types: data.component_types,

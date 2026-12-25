@@ -1051,14 +1051,23 @@ fn content_at(
     // One statement sees one moment, so a page that references nothing needs no check.
     let mut queried = resolve(db, &View::Live, reader, &mut content)?;
     follow_all_links(&mut content, &View::Live);
+    queried |= hide_links(db, reader, &mut content)?;
+    let one_moment = !queried || live_version(db)? == version;
+    Ok(Some((content, one_moment)))
+}
+
+/// `audience::hide_links` in everything that `content` holds.
+pub(crate) fn hide_links(
+    db: &mut impl Queryable,
+    reader: &Reader,
+    content: &mut Content,
+) -> Result<bool> {
     let page = &mut content.page;
     let mut values: Vec<&mut Fields> = std::iter::once(&mut page.fields)
         .chain(page.components.iter_mut().map(|c| &mut c.fields))
         .chain(content.items.iter_mut().map(|item| &mut item.fields))
         .collect();
-    queried |= audience::hide_links(db, reader, &mut values)?;
-    let one_moment = !queried || live_version(db)? == version;
-    Ok(Some((content, one_moment)))
+    audience::hide_links(db, reader, &mut values)
 }
 
 /// The IDs of the items and pages that a page's own fields and components reference.

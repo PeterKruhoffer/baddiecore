@@ -27,7 +27,10 @@ use crate::{
     },
     history,
     items::{self, PublishedItem, View},
-    pages::{follow_all_links, headless_content, keep_for, live_content, published_links, resolve},
+    pages::{
+        follow_all_links, headless_content, hide_links, keep_for, live_content, published_links,
+        resolve,
+    },
     path_id, protected,
     query::Reached,
     richtext,
@@ -46,6 +49,26 @@ struct Preview {
     expires_at: i64,
     page: PageId,
     version: PreviewVersion,
+    /// The visitor that an editor chose to see the page as. Signed, so a link for one visitor
+    /// cannot be changed to show what another gets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    visitor: Option<Asked>,
+}
+
+impl Preview {
+    /// Whom the answer is for: the visitor in the token, or else the one that the app names.
+    fn reader(&self, asked: &Asked) -> Result<Reader> {
+        self.visitor.as_ref().unwrap_or(asked).reader()
+    }
+}
+
+/// Which items an answer shows, and to whom.
+pub(crate) struct ItemView {
+    pub(crate) items: View,
+    pub(crate) reader: Reader,
+    /// Whether typed links to pages that `reader` may not read are gone. A preview for no
+    /// visitor in particular keeps them.
+    pub(crate) hides_links: bool,
 }
 
 /// The version of the page, and of the shared items on it, that a preview shows.
@@ -182,20 +205,29 @@ impl ApiKeys {
             .ok_or_else(|| forbidden("preview token is invalid or expired"))
     }
 
-    /// A link that shows `version` of a page in the app. Callers check that the
-    /// member may read it.
+    /// A link that shows `version` of a page in the app, as `visitor` gets it if that names
+    /// one. Callers check that the member may read it.
     pub(crate) fn preview_link(
         &self,
         page: &PageId,
         slug: &SitePath,
         version: PreviewVersion,
+        visitor: Asked,
     ) -> Result<PreviewLink> {
+        visitor.reader()?;
+        let visitor = Some(visitor).filter(|visitor| *visitor != Asked::default());
+        if visitor.is_some() && version == PreviewVersion::Edit {
+            return Err(ApiError::bad(
+                "an editing preview shows what every visitor gets, so it takes no audience",
+            ));
+        }
         let expires_at = now() + PREVIEW_SECONDS;
         let token = self
             .preview_token(&Preview {
                 expires_at,
                 page: page.clone(),
                 version,
+                visitor,
             })?
             .ok_or_else(|| ApiError::conflict("preview requires BADDIE_CONTENT_API_KEY"))?;
         let url = self.preview_url.clone().map(|mut url| {
@@ -211,11 +243,23 @@ impl ApiKeys {
         })
     }
 
-    /// Which items an item request shows: live ones, unless it carries the
-    /// token of an editing preview.
-    pub(crate) fn item_view(&self, token: Option<&str>) -> Result<View> {
-        token.map_or(Ok(View::Live), |token| {
-            Ok(self.check_preview(token)?.version.items())
+    /// Which items an item request shows, and to whom: live ones to the visitor it names,
+    /// unless it carries a preview token that says otherwise.
+    pub(crate) fn item_view(&self, token: Option<&str>, asked: &Asked) -> Result<ItemView> {
+        let Some(token) = token else {
+            return Ok(ItemView {
+                items: View::Live,
+                reader: asked.reader()?,
+                hides_links: true,
+            });
+        };
+        let preview = self.check_preview(token)?;
+        let reader = preview.reader(asked)?;
+        let items = preview.version.items();
+        Ok(ItemView {
+            hides_links: items == View::Live || preview.visitor.is_some(),
+            items,
+            reader,
         })
     }
 }
@@ -376,6 +420,7 @@ pub(crate) async fn issue_preview(
     Extension(editor): Extension<auth::Editor>,
     Path(id): Path<String>,
     Query(options): Query<PreviewOptions>,
+    Query(visitor): Query<Asked>,
 ) -> Result<Json<PreviewLink>> {
     let version = match (options.edit, options.live) {
         (true, true) => return Err(ApiError::bad("choose either edit or live")),
@@ -394,7 +439,8 @@ pub(crate) async fn issue_preview(
                     .page;
                 access.page(&page.slug)?;
             }
-            keys.preview_link(&page.id, &page.slug, version).map(Json)
+            keys.preview_link(&page.id, &page.slug, version, visitor)
+                .map(Json)
         })
         .await
 }
@@ -402,7 +448,7 @@ pub(crate) async fn issue_preview(
 #[derive(Deserialize)]
 struct PreviewQuery {
     token: String,
-    /// Decides only which links the draft has; the token itself grants the page.
+    /// The visitor that the app names. One in the token comes first.
     #[serde(flatten)]
     asked: Asked,
 }
@@ -412,10 +458,14 @@ async fn preview(
     State(state): State<AppState>,
     Query(query): Query<PreviewQuery>,
 ) -> Result<Json<Content>> {
+    let preview = state.headless.check_preview(&query.token)?;
+    let reader = preview.reader(&query.asked)?;
     let Preview {
-        page: id, version, ..
-    } = state.headless.check_preview(&query.token)?;
-    let reader = query.asked.reader()?;
+        page: id,
+        version,
+        visitor,
+        ..
+    } = preview;
     state
         .db
         .read_snapshot(move |db| {
@@ -436,6 +486,12 @@ async fn preview(
                     live_content(db, &id)?.ok_or_else(ApiError::not_found)?
                 }
             };
+            // A page can be closed to the chosen visitor after the link was made.
+            if visitor.is_some() && !reader.may_read(&content.page.audience) {
+                return Err(forbidden(
+                    "the visitor of this preview cannot read the page",
+                ));
+            }
             // The admin's canvas gets every version of a component, because editors work on them all.
             if version != PreviewVersion::Edit {
                 keep_for(&mut content, &reader);
@@ -444,6 +500,9 @@ async fn preview(
             let view = version.items();
             resolve(db, &view, &reader, &mut content)?;
             follow_all_links(&mut content, &view);
+            if visitor.is_some() {
+                hide_links(db, &reader, &mut content)?;
+            }
             Ok(Json(content))
         })
         .await
@@ -472,29 +531,29 @@ async fn item(
 ) -> Result<Json<ItemResponse>> {
     fn read(
         db: &mut impl Queryable,
-        view: &View,
-        reader: &Reader,
+        view: &ItemView,
         id: &str,
     ) -> Result<(Json<ItemResponse>, bool)> {
-        let mut item = items::find(db, view, id)?.ok_or_else(ApiError::not_found)?;
-        let (reached, queried) = Reached::from(db, view, reader, std::slice::from_mut(&mut item))?;
+        let mut item = items::find(db, &view.items, id)?.ok_or_else(ApiError::not_found)?;
+        let (reached, queried) = Reached::from(db, view, std::slice::from_mut(&mut item))?;
         Ok((Json(ItemResponse { item, reached }), queried))
     }
-    let view = state.headless.item_view(query.token.as_deref())?;
-    let reader = query.asked.reader()?;
+    let view = state
+        .headless
+        .item_view(query.token.as_deref(), &query.asked)?;
     state
         .db
         .read(move |db| {
             // `live_version` does not follow drafts.
-            if view == View::Live {
+            if view.items == View::Live {
                 let version = live_version(db)?;
-                let (found, queried) = read(db, &view, &reader, &id)?;
+                let (found, queried) = read(db, &view, &id)?;
                 // One statement sees one moment, so an item that references nothing is done.
                 if !queried || live_version(db)? == version {
                     return Ok(found);
                 }
             }
-            in_snapshot(db, |db| Ok(read(db, &view, &reader, &id)?.0))
+            in_snapshot(db, |db| Ok(read(db, &view, &id)?.0))
         })
         .await
 }
@@ -581,6 +640,7 @@ mod tests {
             expires_at: 1000,
             page: "about.us".parse().unwrap(),
             version,
+            visitor: None,
         };
         let token = |keys: &ApiKeys, version| keys.preview_token(&preview(version)).unwrap();
         let versions = [

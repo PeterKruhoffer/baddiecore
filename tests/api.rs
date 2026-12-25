@@ -8775,6 +8775,225 @@ async fn a_visitor_gets_only_their_version_of_a_component() {
     assert_eq!(status, StatusCode::OK);
 }
 
+/// An editor's choice of visitor is signed into the preview, so whoever has the link gets that
+/// visitor's version and cannot ask for another one.
+#[tokio::test]
+async fn a_preview_shows_the_page_as_the_chosen_visitor_and_nobody_else() {
+    let app = headless_setup().await;
+    let named = json!([{"id":"students", "name":"Students"}, {"id":"retired", "name":"Retired"}]);
+    let groups = json!({"revision":0, "groups":named});
+    admin_call(&app, "PUT", "/api/admin/member-groups", Some(groups)).await;
+    let mut template = serde_json::to_value(&bootstrap(&app).await.templates[0]).unwrap();
+    template["fields"] = json!([{"name":"link", "label":"Link", "kind":"url", "required":false},
+        {"name":"report", "label":"Report", "kind":"file", "required":false}]);
+    admin_call(&app, "PUT", "/api/admin/templates/homepage", Some(template)).await;
+    let page = |slug: &str| json!({"title":"Pay", "slug":slug, "template_id":"homepage"});
+    let offers = create_id(&app, "/api/admin/pages", page("/offers")).await;
+    let only_students = json!({"groups":["students"]});
+    publish_changed(&app, &offers, |page| {
+        page["audience"] = only_students.clone()
+    })
+    .await;
+    let file: Value = read(upload(&app.app, &app.cookie, "pay.pdf", PDF.to_vec()).await).await;
+    let closed = format!("/api/admin/media/{}", file["id"].as_str().unwrap());
+    let audience = json!({ "audience": only_students });
+    admin_call(&app, "PUT", &closed, Some(audience)).await;
+    let pay = create_id(&app, "/api/admin/pages", page("/pay")).await;
+    publish_changed(&app, &pay, |page| {
+        let component = |id: &str| {
+            json!({"id":id, "type_id":"text", "region":"main", "version_of":"base",
+                "fields":{"title":format!("Word-{id}"), "body":""}})
+        };
+        let mut components = [component("student"), component("member"), component("base")];
+        components[0]["shown_to"] = only_students.clone();
+        components[1]["shown_to"] = json!("members");
+        components[2]["version_of"] = Value::Null;
+        page["components"] = json!(components);
+        page["fields"]["link"] = json!("/offers");
+        page["fields"]["report"] = file["id"].clone();
+    })
+    .await;
+    let data = bootstrap(&app).await;
+    assert_eq!(data.personalized, std::slice::from_ref(&pay));
+    let live_groups = serde_json::to_value(&data.live_groups).unwrap();
+    assert_eq!(live_groups, json!({ offers.as_str(): ["students"] }));
+
+    let url = format!("/api/admin/pages/{pay}");
+    let submission = json!({"revision":2});
+    let review = admin_call(&app, "POST", &format!("{url}/submit"), Some(submission)).await;
+    let submission = json!({"submission_id":review["submission_id"]});
+    let previews = [
+        (format!("{url}/preview?"), None),
+        (format!("{url}/preview?live=true&"), None),
+        (
+            format!("/api/admin/reviews/{pay}/preview?"),
+            Some(submission),
+        ),
+    ];
+    let content = "/api/headless/content?slug=/pay";
+    let (_, before) = app_reads(&app, content).await;
+    // What the visitor gets, and whether the link typed to a page for students stays.
+    let visitors = [
+        ("audience=public", "Word-base", ""),
+        ("audience=members", "Word-member", ""),
+        ("audience=members&groups=retired", "Word-member", ""),
+        (
+            "audience=members&groups=students",
+            "Word-student",
+            "/offers",
+        ),
+    ];
+    let mut links = Vec::new();
+    for (uri, body) in &previews {
+        for (visitor, word, link) in visitors {
+            let made = admin_call(&app, "POST", &format!("{uri}{visitor}"), body.clone()).await;
+            let read = format!(
+                "/api/headless/preview?token={}",
+                made["token"].as_str().unwrap()
+            );
+            // The site's own words for the visitor, or a changed link, open nothing more.
+            for asked in [
+                "",
+                "&audience=public",
+                "&audience=members&groups=students,retired",
+            ] {
+                let (status, shown) = app_reads(&app, &format!("{read}{asked}")).await;
+                assert_eq!(status, StatusCode::OK, "{uri}{visitor}{asked}");
+                let words: Vec<&Value> = shown["page"]["components"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|component| &component["fields"]["title"])
+                    .collect();
+                assert_eq!(words, [word], "{uri}{visitor}{asked}");
+                assert_eq!(shown["page"]["fields"]["link"], link, "{uri}{visitor}");
+                assert!(!shown.to_string().contains("shown_to"));
+            }
+            links.push((visitor, read));
+        }
+    }
+    // A preview of the live page is exactly what the visitor gets, closed PDF included. So it is
+    // when all versions are for everyone, and the first one is for every visitor.
+    let live = |visitor: &'static str| {
+        let (app, url) = (&app, &url);
+        async move {
+            let made = format!("{url}/preview?live=true&{visitor}");
+            let made = admin_call(app, "POST", &made, None).await;
+            let token = made["token"].as_str().unwrap();
+            let shown = app_reads(app, &format!("/api/headless/preview?token={token}")).await;
+            let real = app_reads(app, &format!("{content}&{visitor}")).await;
+            assert_eq!(shown, real, "{visitor}");
+            real.1
+        }
+    };
+    for (visitor, word, _) in visitors {
+        let real = live(visitor).await;
+        assert_eq!(real["page"]["components"][0]["fields"]["title"], word);
+        assert_eq!(real["media"][0]["audience"], only_students);
+    }
+    // Without a choice the site still names the visitor, as before.
+    let made = admin_call(&app, "POST", &format!("{url}/preview"), None).await;
+    let read = format!(
+        "/api/headless/preview?token={}&audience=members&groups=students",
+        made["token"].as_str().unwrap()
+    );
+    let (_, shown) = app_reads(&app, &read).await;
+    assert_eq!(
+        shown["page"]["components"][0]["fields"]["title"],
+        "Word-student"
+    );
+    assert_eq!(app_reads(&app, content).await.1, before);
+
+    // Shared items that a site loads itself hide the same links, also beside a submitted item,
+    // and cannot be found by them. What the request says does not count, not even when wrong.
+    let (types, items) = ("/api/admin/item-types", "/api/admin/items");
+    let link = json!([{"name":"link", "label":"Link", "kind":"url", "required":false}]);
+    let kind = json!({"name":"Fact", "description":"", "fields":link});
+    let fact = create_id(&app, types, kind).await;
+    let mut ids = Vec::new();
+    for name in ["Submitted", "Other"] {
+        let item = json!({"type_id":fact, "name":name, "fields":{"link":"/offers"}});
+        let id = create_id(&app, items, item).await;
+        let publish = format!("{items}/{id}/publish");
+        admin_call(&app, "POST", &publish, Some(json!({"revision":1}))).await;
+        ids.push(id);
+    }
+    let item_url = format!("{items}/{}", ids[0]);
+    let submission = Some(json!({"revision":1}));
+    let review = admin_call(&app, "POST", &format!("{item_url}/submit"), submission).await;
+    let submission = json!({"submission_id":review["submission_id"], "page_id":pay});
+    for (visitor, _, link) in visitors.into_iter().chain([("", "", "/offers")]) {
+        let made = format!("{item_url}/review/preview?{visitor}");
+        let made = admin_call(&app, "POST", &made, Some(submission.clone())).await;
+        let token = format!("token={}", made["token"].as_str().unwrap());
+        let asked = if visitor.is_empty() {
+            ""
+        } else {
+            "&groups=stud"
+        };
+        for id in &ids {
+            let uri = format!("/api/headless/items/{id}?{token}{asked}");
+            let (status, shown) = app_reads(&app, &uri).await;
+            assert_eq!(status, StatusCode::OK, "{visitor}");
+            assert_eq!(shown["item"]["fields"]["link"], link, "{visitor}");
+        }
+        let uri = format!("/api/headless/items?type={fact}&{token}{asked}");
+        let (_, listed) = app_reads(&app, &uri).await;
+        assert_eq!(listed["total"], 2);
+        for item in listed["items"].as_array().unwrap() {
+            assert_eq!(item["fields"]["link"], link, "{visitor}");
+        }
+        let (_, found) = app_reads(&app, &format!("{uri}&field.link=/offers")).await;
+        assert_eq!(found["total"], if link.is_empty() { 0 } else { 2 });
+        let uri = format!("/api/headless/preview?{token}{asked}");
+        assert_eq!(app_reads(&app, &uri).await.0, StatusCode::OK, "{visitor}");
+    }
+    let (status, _) = app_reads(&app, "/api/headless/items?groups=stud").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    for wrong in [
+        "?edit=true&audience=members",
+        "?groups=students",
+        "?audience=students",
+        "?audience=members&groups=Not%20one",
+    ] {
+        let status = send(&app, "POST", &format!("{url}/preview{wrong}"), None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{wrong}");
+    }
+
+    publish_changed(&app, &pay, |page| {
+        for component in page["components"].as_array_mut().unwrap() {
+            component["shown_to"] = Value::Null;
+        }
+    })
+    .await;
+    assert_eq!(
+        bootstrap(&app).await.personalized,
+        std::slice::from_ref(&pay)
+    );
+    for (visitor, ..) in visitors {
+        let components = live(visitor).await["page"]["components"].clone();
+        assert_eq!(components.as_array().unwrap().len(), 1, "{visitor}");
+        assert_eq!(
+            components[0]["fields"]["title"], "Word-student",
+            "{visitor}"
+        );
+    }
+
+    // Once the page is for students only, links made for others stop showing its draft.
+    let mut page = admin_call(&app, "GET", &url, None).await;
+    page["audience"] = only_students;
+    admin_call(&app, "PUT", &url, Some(page)).await;
+    for (visitor, read) in &links[..visitors.len()] {
+        let expected = if visitor.contains("students") {
+            StatusCode::OK
+        } else {
+            StatusCode::FORBIDDEN
+        };
+        assert_eq!(app_reads(&app, read).await.0, expected, "{visitor}");
+    }
+}
+
 /// A PDF for members has no public address, whatever the page that names it says.
 #[tokio::test]
 async fn a_pdf_for_members_leaves_its_public_address_and_opens_for_whom_it_is() {

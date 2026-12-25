@@ -868,6 +868,7 @@ async fn run(state: &AppState, caller: &Caller, tool: &Tool, arguments: Value) -
                     member,
                     Path(id.into()),
                     axum::extract::Query(Default::default()),
+                    axum::extract::Query(Default::default()),
                 )
                 .await?
                 .0,

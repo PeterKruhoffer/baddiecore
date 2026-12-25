@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use axum::{
     Extension,
-    extract::{Path as AxumPath, State},
+    extract::{Path as AxumPath, Query, State},
     http::StatusCode,
 };
 use mysql::prelude::Queryable;
@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::{
     ApiError, AppState, Fields, Item, ItemId, ItemTypeId, Json, PageId, PageLink, Result, SitePath,
-    audience::Reader,
+    audience::{Asked, Reader},
     auth,
     db::{Locked, db_error, json, load_one, parse, require_page},
     headless::{PreviewLink, PreviewVersion},
@@ -385,6 +385,7 @@ pub(crate) async fn preview(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
     AxumPath(id): AxumPath<String>,
+    Query(visitor): Query<Asked>,
     Json(input): Json<SubmissionPreview>,
 ) -> Result<Json<PreviewLink>> {
     let keys = state.headless.clone();
@@ -403,7 +404,8 @@ pub(crate) async fn preview(
                 item: review.id,
                 submission: review.submission_id,
             };
-            keys.preview_link(&page.id, &page.slug, version).map(Json)
+            keys.preview_link(&page.id, &page.slug, version, visitor)
+                .map(Json)
         })
         .await
 }

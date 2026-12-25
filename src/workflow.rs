@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use axum::{
     Extension,
-    extract::{Path as AxumPath, State},
+    extract::{Path as AxumPath, Query, State},
     http::StatusCode,
 };
 use mysql::prelude::Queryable;
@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    ApiError, AppState, ComponentType, Content, Json, Page, PageId, Result, SitePath, auth,
+    ApiError, AppState, ComponentType, Content, Json, Page, PageId, Result, SitePath,
+    audience::Asked,
+    auth,
     db::Locked,
     db::{db_error, json, load_one, require_page},
     definitions::Definitions,
@@ -615,6 +617,7 @@ pub(super) async fn preview(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
     AxumPath(id): AxumPath<String>,
+    Query(visitor): Query<Asked>,
     Json(input): Json<SubmissionPreview>,
 ) -> Result<Json<PreviewLink>> {
     let keys = state.headless.clone();
@@ -628,7 +631,8 @@ pub(super) async fn preview(
                 return Err(ApiError::conflict("another submission replaced this one"));
             }
             let version = PreviewVersion::Submission(input.submission_id);
-            keys.preview_link(&page.id, &page.slug, version).map(Json)
+            keys.preview_link(&page.id, &page.slug, version, visitor)
+                .map(Json)
         })
         .await
 }

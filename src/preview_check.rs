@@ -9,7 +9,9 @@ use reqwest::redirect::Policy;
 use serde::Serialize;
 
 use crate::{
-    ApiError, AppState, Json, Result, auth,
+    ApiError, AppState, Json, Result,
+    audience::Asked,
+    auth,
     headless::{PreviewOptions, issue_preview},
     webhooks::{http_client, no_answer},
 };
@@ -41,6 +43,7 @@ pub(crate) async fn check(
             edit: true,
             live: false,
         }),
+        Query(Asked::default()),
     )
     .await?;
     let url = link

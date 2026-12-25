@@ -73,14 +73,16 @@ pub(crate) struct Reader {
 
 /// How a request names its visitor: `audience=members`, and `groups=students,retired` for the
 /// groups they are in. Naming no groups shows only what is for all members.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Asked {
-    audience: Option<String>,
-    groups: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) audience: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) groups: Option<String>,
 }
 
 impl Asked {
-    pub(crate) fn reader(self) -> Result<Reader> {
+    pub(crate) fn reader(&self) -> Result<Reader> {
         Reader::parse(self.audience.as_deref(), self.groups.as_deref())
     }
 }
