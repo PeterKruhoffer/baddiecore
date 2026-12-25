@@ -1228,6 +1228,14 @@ test("filtered pages are selected and published together with the keyboard", asy
     { action: "publish", pages },
     { action: "publish", pages },
   ]);
+
+  await page.reload();
+  await expect(page.getByText("3 of 7 pages")).toBeVisible();
+  await expect(page.getByLabel("Section")).toHaveValue("/news");
+  await expect(page.getByLabel("Last edited by")).toHaveValue("ann");
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await page.reload();
+  await expect(page.getByRole("checkbox", { name: /^Select \/news\// })).toHaveCount(5);
 });
 
 test("thousands of pages publish in steps that can be stopped or tried again", async ({ page }) => {

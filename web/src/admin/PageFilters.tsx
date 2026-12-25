@@ -42,8 +42,30 @@ export type PageListData = Pick<
   "pages" | "previously_published" | "edits" | "reviews" | "schedules" | "expiries"
 >;
 
-/** The chosen filters. Kept outside All pages, so they are still set after opening a page. */
-export const createFilterChoice = () => createSignal(unset);
+const storageKey = "baddie-page-filters";
+function saved(): typeof unset {
+  try {
+    return { ...unset, ...JSON.parse(sessionStorage.getItem(storageKey) ?? "{}") };
+  } catch {
+    return unset;
+  }
+}
+
+/** The chosen filters. Kept outside All pages and in this tab, so they last until someone clears them. */
+export function createFilterChoice() {
+  const [filters, setFilters] = createSignal(saved());
+  return [
+    filters,
+    (next: typeof unset) => {
+      setFilters(next);
+      try {
+        sessionStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        // Without storage, the filters last until the next reload.
+      }
+    },
+  ] as const;
+}
 
 /** What All pages shows. Without a filter that is the whole tree. */
 export function createPageFilters(
@@ -108,7 +130,7 @@ export function PageFilters(p: {
   const places = createMemo(() => sections(p.pages));
   const people = createMemo(() => authors(p.edits));
   const set = (name: keyof typeof unset, value: string) =>
-    p.filters.setFilters((current) => ({ ...current, [name]: value }));
+    p.filters.setFilters({ ...p.filters.filters(), [name]: value });
   let first!: HTMLSelectElement;
   return (
     <>
