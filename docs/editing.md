@@ -96,7 +96,11 @@ The shared renderer displays rich text in draft previews, reviews, and public pa
 
 Choose a parent and a URL segment when creating or moving a page. `/about/team` belongs under `/about`; paths are the hierarchy, with no separate parent IDs. Missing intermediate pages appear as folders, so existing nested URLs still work. Renaming or moving a page moves every descendant draft URL in one transaction and increments their revisions. A stale editor must reload before saving. The root page `/` cannot move, and a page with descendants cannot be deleted until those descendants are moved or deleted.
 
-Moving a draft does not change published URLs. Publish each affected page when ready; there are no automatic redirects or link rewrites.
+To move or rename a page, open **Page details** and choose **Move or rename…**. Pick the new place, and the dialog lists every page that moves, which of them are live, and the lists, links and shared items that point at them. Nothing changes until you confirm. If someone adds, moves or deletes a page there meanwhile, the move stops and you check it again. Colleagues can keep editing.
+
+Administrators choose whether **the live pages move now**. Then every live page in the section changes address at the same moment, and nothing else about it changes: other unpublished edits stay in the draft, and schedules and expiries stay as they were. Without it, or when an editor moves the section, only the drafts move and visitors see no difference. An administrator can put that move live later from the same dialog.
+
+**Old addresses keep working.** Each live page gets its old address as a [route alias](#route-aliases) when it moves, so visitors are redirected. Lists and page links that pick a page follow it. Typed addresses stay as they are and redirect. To undo a move, move the section back; the addresses it had in between then redirect to the old ones. Another page can use an old address once you remove the alias and publish. Pages waiting for review must be submitted again after a move.
 
 Paths use ASCII letters, numbers, hyphens, underscores, and slash-separated segments, up to 2048 bytes. Paths are case-sensitive. `/admin`, `/api`, `/health`, `/assets`, and `/media` are reserved. Rules in this version govern placement, counts, required fields, and field types, not audience targeting or personalization.
 
@@ -104,7 +108,7 @@ Paths use ASCII letters, numbers, hyphens, underscores, and slash-separated segm
 
 To give a page a shorter or friendlier entry URL, open Page details → Route aliases and enter one absolute path per line, such as `/summer-sale`. Save and publish, or submit for review. Each alias then sends a server-side `301 Moved Permanently` redirect to the page's published path, preserving query parameters. The original page path remains canonical and appears in the browser after the redirect. Aliases are exact paths and do not redirect descendants. Paths already used by other pages or aliases are rejected; editors need grants for alias paths they add or remove.
 
-Alias edits stay private until publication. Moving and republishing a page updates its alias targets without redirect chains. To keep the old page URL working after a move, explicitly add it as an alias. Clear an alias and publish to remove its live redirect; deleting the page removes all its aliases. Browsers and search engines may cache permanent redirects. Aliases also travel in [content packages](#move-content-pages-between-installations). Headless consumers receive aliases in published Page JSON and must implement redirects on their own frontend host.
+Alias edits stay private until publication. Moving and republishing a page updates its alias targets without redirect chains. A move adds the old address as an alias by itself. Clear an alias and publish to remove its live redirect; deleting the page removes all its aliases. Search engines may remember a redirect for a while. Aliases also travel in [content packages](#move-content-pages-between-installations). Headless consumers receive aliases in published Page JSON and must implement redirects on their own frontend host.
 
 ## Search and sharing
 

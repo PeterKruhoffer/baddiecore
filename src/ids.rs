@@ -206,6 +206,14 @@ impl SitePath {
             .then(|| format!("{}{rest}", to.0.trim_end_matches('/')))
             .and_then(|path| Self::parse(&path))
     }
+
+    /// This path's last segment, directly below `parent`. `None` for `/`, and when the
+    /// result is not a valid path.
+    pub(crate) fn directly_below(&self, parent: &SitePath) -> Option<Self> {
+        let segment = self.0.rsplit('/').next()?;
+        Self::parse(&format!("{}/{segment}", parent.0.trim_end_matches('/')))
+            .filter(|_| *self != Self::root())
+    }
 }
 
 const PATH_ERROR: &str = "slug must be a safe canonical path of at most 2048 bytes";

@@ -112,6 +112,26 @@ pub(crate) fn store(
     Ok(schedule)
 }
 
+/// The version waiting to go live, if the page has a schedule.
+pub(crate) fn content(db: &mut impl Queryable, id: &PageId) -> Result<Option<Content>> {
+    let raw: Option<String> = db
+        .exec_first(
+            "SELECT data FROM scheduled_publications WHERE page_id=?",
+            (id,),
+        )
+        .map_err(db_error)?;
+    raw.map(|raw| parse(&raw)).transpose()
+}
+
+/// Gives the waiting version another address. Its time, expiry and any error stay.
+pub(crate) fn replace_address(db: &mut Locked<'_>, content: &Content) -> Result<()> {
+    db.exec_drop(
+        "UPDATE scheduled_publications SET data=?,revision=? WHERE page_id=?",
+        (json(content)?, content.page.revision, &content.page.id),
+    )
+    .map_err(db_error)
+}
+
 fn stored_page_id(raw: &str) -> Result<PageId> {
     PageId::parse(raw).ok_or_else(|| {
         ApiError(

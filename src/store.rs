@@ -8,9 +8,9 @@ use mysql::prelude::Queryable;
 
 use crate::{
     ApiError, ComponentType, ComponentTypeId, FieldKind, Item, ItemType, ItemTypeId, Page, PageId,
-    Result, Template, TemplateId, cache,
+    Result, SitePath, Template, TemplateId, cache,
     db::Locked,
-    db::{constraint_error, db_error, json, load_all, load_naming, require_page},
+    db::{constraint_error, db_error, json, load_all, load_naming, parse, require_page},
     definitions::{Definitions, values_of_kind, visit_values},
     uses::{self, Source, State},
 };
@@ -60,6 +60,18 @@ pub(crate) fn save_pages(db: &mut Locked<'_>, pages: &[Page]) -> Result<()> {
         uses::replace(db, Source::Page(&page.id), State::Draft, &items)?;
     }
     claim_paths(db, pages)
+}
+
+/// The drafts whose path is below `path`, sorted by path.
+pub(crate) fn pages_below(db: &mut impl Queryable, path: &SitePath) -> Result<Vec<Page>> {
+    db.exec_map(
+        "SELECT data FROM pages WHERE slug>? AND slug<? ORDER BY slug",
+        path.below(),
+        |raw: String| parse(&raw),
+    )
+    .map_err(db_error)?
+    .into_iter()
+    .collect()
 }
 
 /// Records which draft revision is live, or `None` once unpublished. Leaves its content and paths alone.

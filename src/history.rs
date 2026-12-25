@@ -34,6 +34,8 @@ pub enum Via {
     Publish,
     Schedule,
     Review,
+    /// The live version got another address, and nothing else changed.
+    Move,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

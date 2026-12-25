@@ -501,6 +501,59 @@ test("route aliases preserve multiline editing, save with the draft, and can be 
   expect(state.writes[1].body.aliases).toEqual([]);
 });
 
+test("a move shows what it changes, sends exactly those pages, and can be undone", async ({
+  page,
+}) => {
+  await openWorkspace(page);
+  const sent: Record<string, any>[] = [];
+  const row = { title: "Team", revision: 4, other_edits: true, scheduled: false, in_review: false };
+  await page.route("**/api/admin/pages/team/move**", async (route) => {
+    const request = route.request();
+    if (request.method() === "POST") {
+      sent.push(request.postDataJSON());
+      return route.fulfill({
+        json: { ...bootstrap().pages[1], slug: "/team", aliases: ["/about/team"], revision: 5 },
+      });
+    }
+    const to = new URL(request.url()).searchParams.get("to")!;
+    if (to === "/taken") return route.fulfill({ status: 409, json: { error: "/taken is used" } });
+    const from = sent.length ? "/team" : "/about/team";
+    const pages = [{ ...row, id: "team", from, to, live_path: from, live_to: to }];
+    const home = { kind: "page", id: "home", name: "Home", path: "/" };
+    return route.fulfill({
+      json: {
+        from,
+        to,
+        pages: to === from ? [{ ...pages[0], live_to: null }] : pages,
+        dependents: [{ ...home, picks_page: true, names_path: false }],
+        hidden_dependents: 2,
+      },
+    });
+  });
+  await page.getByRole("button", { name: "Team", exact: true }).click();
+  await page.getByText("Page details · Landing page", { exact: true }).click();
+  await page.getByRole("button", { name: "Move or rename…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Move Team" });
+  await expect(dialog.getByRole("button", { name: "Move 1 page" })).toBeDisabled();
+  await dialog.getByLabel("Parent").selectOption("/");
+  await dialog.getByLabel("URL segment").fill("taken");
+  await expect(dialog.getByRole("alert")).toContainText("/taken is used");
+  await dialog.getByLabel("URL segment").fill("team");
+  await expect(dialog.getByRole("heading", { name: "1 page moves, 1 of them live" })).toBeVisible();
+  await expect(
+    dialog.getByRole("heading", { name: "3 places point at these pages" }),
+  ).toBeVisible();
+  await expect(dialog.getByText("1 page keeps its other unpublished changes")).toBeVisible();
+  await capture(page, "move-plan");
+  await dialog.getByRole("button", { name: "Move 1 page" }).click();
+  await expect(dialog).toBeHidden();
+  expect(sent).toEqual([{ to: "/team", pages: [{ id: "team", from: "/about/team" }], live: true }]);
+  await expect(page.getByRole("textbox", { name: "Route aliases" })).toHaveValue("/about/team");
+  await page.getByRole("button", { name: "Move back…" }).click();
+  await expect(dialog.getByLabel("Parent")).toHaveValue("/about");
+  await expect(dialog.getByRole("button", { name: "Move 1 page" })).toBeEnabled();
+});
+
 test("search and sharing fields save with the draft", async ({ page }) => {
   const state = await openWorkspace(page);
   await page.getByRole("button", { name: "Team", exact: true }).click();

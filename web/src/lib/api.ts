@@ -15,6 +15,7 @@ import type {
   Media,
   MediaId,
   NewItem,
+  MovePlan,
   Organization,
   PackageResult,
   Page,
@@ -156,6 +157,20 @@ export const api = {
     request<Page>(`/api/admin/pages/${page.id}`, {
       method: "PUT",
       body: JSON.stringify(page),
+    }),
+  planMove: (id: string, to: string) =>
+    request<MovePlan>(
+      `/api/admin/pages/${encodeURIComponent(id)}/move?to=${encodeURIComponent(to)}`,
+    ),
+  /** Carries out `plan`, unless a page was added, moved or deleted there since. With `live`, visitors see it at once. */
+  movePage: (id: string, plan: MovePlan, live: boolean) =>
+    request<Page>(`/api/admin/pages/${encodeURIComponent(id)}/move`, {
+      method: "POST",
+      body: JSON.stringify({
+        to: plan.to,
+        pages: plan.pages.map(({ id, from }) => ({ id, from })),
+        live,
+      }),
     }),
   publish: (page: Page, unpublish_at?: number) =>
     request<Page>(`/api/admin/pages/${page.id}/publish`, {

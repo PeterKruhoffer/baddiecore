@@ -842,6 +842,11 @@ async fn publish_conflict_rolls_back_and_delete_cascades() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
+    // The move kept the live address as an alias. Another page can have it once this one gives it up.
+    let mut home: Page = read(response).await;
+    assert_eq!(home.aliases, vec![path("/original")]);
+    home.aliases.clear();
+    let home = save(&app, json!(home)).await;
     let response = call(
         &app.app,
         "POST",
@@ -921,7 +926,7 @@ async fn publish_conflict_rolls_back_and_delete_cascades() {
             "POST",
             &format!("/api/admin/pages/{}/publish", home.id),
             Some(&app.cookie),
-            Some(&json!({"revision":2}))
+            Some(&json!({"revision":home.revision}))
         )
         .await
         .status(),
@@ -2029,6 +2034,8 @@ async fn aliases_redirect_only_after_publication_and_follow_the_published_path()
             response.headers()[header::LOCATION],
             "/shop/campaign-2026?utm_source=email&x=%2F"
         );
+        // A page can move back, and a browser that kept the redirect would then loop.
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
         assert!(
             response
                 .into_body()
@@ -2038,6 +2045,18 @@ async fn aliases_redirect_only_after_publication_and_follow_the_published_path()
                 .to_bytes()
                 .is_empty()
         );
+    }
+    // The content API names the page's address, and answers every other miss without one.
+    for (slug, moved_to) in [
+        ("/summer-sale", json!("/shop/campaign-2026")),
+        ("/summer-sale/child", Value::Null),
+    ] {
+        let uri = format!("/api/content?slug={slug}");
+        let response = call(&app.app, "GET", &uri, None, None::<&Value>).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["moved_to"], moved_to, "{slug}");
     }
     for path in [
         "/sale",
@@ -2470,6 +2489,151 @@ async fn create_test_page(app: &TestApp, slug: &str) -> Page {
     read(response).await
 }
 
+/// Sends a request as the administrator, and reads the JSON answer, null when there is none.
+async fn ask(app: &TestApp, method: &str, uri: &str, body: Value) -> (StatusCode, Value) {
+    let body = (!body.is_null()).then_some(&body);
+    let response = call(&app.app, method, uri, Some(&app.cookie), body).await;
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
+}
+
+/// A batch on `pages` at the revisions given, with the other keys of `action`.
+async fn batch(app: &TestApp, mut action: Value, pages: &[&Page]) -> (StatusCode, Value) {
+    action["pages"] = pages
+        .iter()
+        .map(|page| json!({"id": page.id, "revision": page.revision}))
+        .collect();
+    ask(app, "POST", "/api/admin/batch", action).await
+}
+async fn live_title(app: &TestApp, slug: &str) -> Value {
+    let url = format!("/api/content?slug={slug}");
+    ask(app, "GET", &url, Value::Null).await.1["page"]["title"].take()
+}
+
+#[tokio::test]
+async fn a_batch_publishes_all_pages_or_none_even_when_they_swap_paths() {
+    let app = setup().await;
+    let a = create_test_page(&app, "/a").await;
+    let b = create_test_page(&app, "/b").await;
+    let c = create_test_page(&app, "/c").await;
+    let (status, changed) = batch(&app, json!({"action":"publish"}), &[&a, &b]).await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed, json!([a.id, b.id]));
+
+    // The drafts trade places, which one publication at a time could never put live.
+    let save = async |page: &Page, slug: &str, title: &str| {
+        let mut page = json!(page);
+        page["slug"] = json!(slug);
+        page["title"] = json!(title);
+        let url = format!("/api/admin/pages/{}", page["id"].as_str().unwrap());
+        let (status, saved) = ask(&app, "PUT", &url, page).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        serde_json::from_value::<Page>(saved).unwrap()
+    };
+    let mut moved = save(&a, "/temporary", "Was A").await;
+    // The move kept /a for the page that is live there, which gives it up here.
+    assert_eq!(moved.aliases, vec![path("/a")]);
+    moved.aliases.clear();
+    let moved = save(&moved, "/temporary", "Was A").await;
+    let mut new_b = save(&b, "/a", "Was B").await;
+    new_b.aliases.clear();
+    let new_b = save(&new_b, "/a", "Was B").await;
+    let new_a = save(&moved, "/b", "Was A").await;
+    let publish = json!({"action":"publish"});
+    let (status, _) = batch(&app, publish.clone(), &[&new_a]).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // Both stale pages are named, and the page that could go live stays offline.
+    let (status, error) = batch(&app, publish.clone(), &[&a, &c, &b]).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error["error"], "/b: stale revision; /a: stale revision");
+    assert_eq!(live_title(&app, "/c").await, Value::Null);
+
+    let (status, error) = batch(&app, publish, &[&new_a, &new_b]).await;
+    assert_eq!(status, StatusCode::OK, "{error}");
+    assert_eq!(live_title(&app, "/a").await, "Was B");
+    assert_eq!(live_title(&app, "/b").await, "Was A");
+
+    let pages = bootstrap(&app).await.pages;
+    let current: Vec<_> = pages
+        .iter()
+        .filter(|page| page.id == a.id || page.id == b.id)
+        .collect();
+    let (status, _) = batch(&app, json!({"action":"unpublish"}), &current).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(live_title(&app, "/a").await, Value::Null);
+    assert_eq!(live_title(&app, "/b").await, Value::Null);
+}
+
+#[tokio::test]
+async fn a_batch_moves_pages_with_what_is_below_them_or_moves_nothing() {
+    let app = setup().await;
+    let mut pages = Vec::new();
+    for slug in ["/x", "/x/y", "/x/y/z", "/q/y", "/xy", "/to"] {
+        pages.push(create_test_page(&app, slug).await);
+    }
+    let [x, xy_page, z, other_y, beside, _] = &pages[..] else {
+        panic!()
+    };
+    let to = json!({"action":"move", "parent":"/to"});
+    // Two pages that end alike cannot share a place.
+    let (status, error) = batch(&app, to.clone(), &[xy_page, other_y]).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let error = error["error"].as_str().unwrap();
+    assert!(error.starts_with("/to/y: "), "{error}");
+    let (status, _) = batch(&app, json!({"action":"move", "parent":"/x/y"}), &[x]).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // A listed page below another listed page keeps its place under it.
+    let (status, changed) = batch(&app, to, &[z, x]).await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    let now = bootstrap(&app).await.pages;
+    let slug = |page: &Page| now.iter().find(|p| p.id == page.id).unwrap().slug.clone();
+    assert_eq!(slug(x), path("/to/x"));
+    assert_eq!(slug(xy_page), path("/to/x/y"));
+    assert_eq!(slug(z), path("/to/x/y/z"));
+    assert_eq!(slug(beside), path("/xy"));
+    assert_eq!(changed.as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn a_batch_respects_roles_and_paths() {
+    let app = setup().await;
+    members(&app).await;
+    let scoped = member_app(&app);
+    let news = create_test_page(&app, "/news").await;
+    let private = create_test_page(&app, "/private").await;
+    let refused = StatusCode::FORBIDDEN;
+    for (action, pages, status) in [
+        (json!({"action":"submit"}), vec![&news], StatusCode::OK),
+        (json!({"action":"submit"}), vec![&news, &private], refused),
+        (json!({"action":"publish"}), vec![&news], refused),
+        (
+            json!({"action":"move", "parent":"/private"}),
+            vec![&news],
+            refused,
+        ),
+        (
+            json!({"action":"move", "parent":"/news"}),
+            vec![&private],
+            refused,
+        ),
+    ] {
+        let mut body = action.clone();
+        body["pages"] = pages
+            .iter()
+            .map(|page| json!({"id": page.id, "revision": page.revision}))
+            .collect();
+        let url = "/api/admin/batch";
+        let response = call(&scoped, "POST", url, Some("editor"), Some(&body)).await;
+        assert_eq!(response.status(), status, "{action}");
+    }
+    let reviews = bootstrap(&app).await.reviews;
+    assert_eq!(reviews.len(), 1);
+    assert_eq!(reviews[0].id, news.id);
+}
+
 #[tokio::test]
 async fn moving_a_branch_updates_only_descendant_drafts_and_invalidates_stale_saves() {
     let app = setup().await;
@@ -2574,6 +2738,377 @@ async fn moving_a_branch_updates_only_descendant_drafts_and_invalidates_stale_sa
         .await
         .status(),
         StatusCode::NO_CONTENT
+    );
+}
+
+#[tokio::test]
+async fn a_move_plan_names_the_pages_that_move_and_what_points_at_them() {
+    let app = setup().await;
+    let section = create_test_page(&app, "/career").await;
+    let clean = create_test_page(&app, "/career/pay").await;
+    let mut edited = create_test_page(&app, "/career/stress").await;
+    create_test_page(&app, "/career/unpublished").await;
+    create_test_page(&app, "/careers").await;
+    for page in [&section, &clean, &edited] {
+        let uri = format!("/api/admin/pages/{}/publish", page.id);
+        assert_eq!(
+            send(&app, "POST", &uri, Some(&json!({"revision": 1}))).await,
+            StatusCode::OK
+        );
+    }
+    edited.title = "Not ready".into();
+    let uri = format!("/api/admin/pages/{}", edited.id);
+    let body = serde_json::to_value(&edited).unwrap();
+    assert_eq!(send(&app, "PUT", &uri, Some(&body)).await, StatusCode::OK);
+    // Home picks the section in a page field, and names an article's address in a link.
+    let home = bootstrap(&app)
+        .await
+        .pages
+        .into_iter()
+        .find(|p| p.id == "home")
+        .unwrap();
+    let mut home = serde_json::to_value(&home).unwrap();
+    home["components"].as_array_mut().unwrap().extend([
+        json!({"id":"list", "type_id":"cards", "region":"main", "fields":{
+            "title":"Career", "cards":[{"title":"All", "link":section.id}]}}),
+        json!({"id":"more", "type_id":"callout", "region":"main", "fields":{
+            "title":"Pay", "button_label":"Read", "button_url":"/career/pay?from=home"}}),
+    ]);
+    assert_eq!(
+        send(&app, "PUT", "/api/admin/pages/home", Some(&home)).await,
+        StatusCode::OK
+    );
+
+    let uri = format!("/api/admin/pages/{}/move", section.id);
+    let plan = |to: &str| {
+        let uri = format!("{uri}?to={to}");
+        {
+            let app = &app;
+            async move { call(&app.app, "GET", &uri, Some(&app.cookie), None::<&Value>).await }
+        }
+    };
+    let found: Value = read(plan("/work/career").await).await;
+    let pages: Vec<_> = found["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["from"].as_str().unwrap(),
+                p["to"].as_str().unwrap(),
+                p["live_path"].as_str(),
+                p["other_edits"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        pages,
+        [
+            ("/career", "/work/career", Some("/career"), false),
+            (
+                "/career/pay",
+                "/work/career/pay",
+                Some("/career/pay"),
+                false
+            ),
+            (
+                "/career/stress",
+                "/work/career/stress",
+                Some("/career/stress"),
+                true
+            ),
+            (
+                "/career/unpublished",
+                "/work/career/unpublished",
+                None,
+                false
+            ),
+        ]
+    );
+    assert_eq!(
+        found["dependents"],
+        json!([{"kind":"page", "id":"home", "name":home["title"], "path":"/",
+            "picks_page":true, "names_path":true}])
+    );
+    for (to, status) in [
+        ("/careers", StatusCode::CONFLICT),
+        ("/career/deeper", StatusCode::BAD_REQUEST),
+        ("/admin/career", StatusCode::BAD_REQUEST),
+    ] {
+        assert_eq!(plan(to).await.status(), status, "{to}");
+    }
+    let after = bootstrap(&app).await.pages;
+    assert_eq!(
+        after.iter().find(|p| p.id == section.id).unwrap().slug,
+        "/career"
+    );
+}
+
+/// Moves `page` with everything below it, as the admin does after showing the plan.
+async fn move_section(app: &TestApp, page: &Page, to: &str, live: bool) -> (StatusCode, Value) {
+    let url = format!("/api/admin/pages/{}/move", page.id);
+    let (status, plan) = ask(app, "GET", &format!("{url}?to={to}"), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    let body = json!({"to": to, "pages": plan["pages"], "live": live});
+    ask(app, "POST", &url, body).await
+}
+/// The title and path that visitors get at `slug`, or the address they are sent to.
+async fn visit(app: &TestApp, slug: &str) -> String {
+    let url = format!("/api/content?slug={slug}");
+    let (_, body) = ask(app, "GET", &url, Value::Null).await;
+    match body["page"]["title"].as_str() {
+        Some(title) => format!("{title} at {}", body["page"]["slug"].as_str().unwrap()),
+        None => body["moved_to"].as_str().unwrap_or("404").into(),
+    }
+}
+async fn save(app: &TestApp, page: Value) -> Page {
+    let url = format!("/api/admin/pages/{}", page["id"].as_str().unwrap());
+    let (status, saved) = ask(app, "PUT", &url, page).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    serde_json::from_value(saved).unwrap()
+}
+async fn draft(app: &TestApp, page: &Page) -> Page {
+    let url = format!("/api/admin/pages/{}", page.id);
+    serde_json::from_value(ask(app, "GET", &url, Value::Null).await.1).unwrap()
+}
+async fn go_live(app: &TestApp, page: &Page) {
+    let url = format!("/api/admin/pages/{}/publish", page.id);
+    let (status, body) = ask(app, "POST", &url, json!({"revision": page.revision})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn a_live_move_changes_every_address_at_once_and_nothing_else() {
+    let app = setup().await;
+    let section = create_test_page(&app, "/career").await;
+    let clean = create_test_page(&app, "/career/pay").await;
+    let edited = create_test_page(&app, "/career/stress").await;
+    let renamed = create_test_page(&app, "/career/old-name").await;
+    let waiting = create_test_page(&app, "/career/waiting").await;
+    let never = create_test_page(&app, "/career/draft").await;
+    for page in [&section, &clean, &edited, &renamed] {
+        go_live(&app, page).await;
+    }
+    // Unpublished work that the move must not put live: new text, and a new address.
+    let mut change = json!(edited);
+    change["title"] = json!("Not ready");
+    let edited = save(&app, change).await;
+    let mut change = json!(renamed);
+    change["slug"] = json!("/career/new-name");
+    let renamed = save(&app, change).await;
+    // A schedule and an expiry, which the move must keep.
+    let soon = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+        + 3600;
+    let url = format!("/api/admin/pages/{}/schedule", waiting.id);
+    let body = json!({"revision": waiting.revision, "publish_at": soon});
+    assert_eq!(ask(&app, "PUT", &url, body).await.0, StatusCode::OK);
+    let url = format!("/api/admin/pages/{}/expiry", clean.id);
+    let body = json!({"unpublish_at": soon});
+    assert_eq!(ask(&app, "PUT", &url, body).await.0, StatusCode::OK);
+
+    let (status, moved) = move_section(&app, &section, "/work/career", true).await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    for (slug, seen) in [
+        ("/work/career", "/career at /work/career"),
+        ("/work/career/pay", "/career/pay at /work/career/pay"),
+        (
+            "/work/career/stress",
+            "/career/stress at /work/career/stress",
+        ),
+        (
+            "/work/career/old-name",
+            "/career/old-name at /work/career/old-name",
+        ),
+        ("/career", "/work/career"),
+        ("/career/pay", "/work/career/pay"),
+        ("/career/stress", "/work/career/stress"),
+        ("/career/old-name", "/work/career/old-name"),
+        ("/work/career/new-name", "404"),
+        ("/work/career/draft", "404"),
+        ("/career/draft", "404"),
+    ] {
+        assert_eq!(visit(&app, slug).await, seen, "{slug}");
+    }
+    let clean_draft = draft(&app, &clean).await;
+    assert_eq!(clean_draft.published_revision, Some(clean_draft.revision));
+    let edited_draft = draft(&app, &edited).await;
+    assert_eq!(edited_draft.title, "Not ready");
+    assert_eq!(edited_draft.published_revision, Some(1));
+    assert_eq!(draft(&app, &never).await.published_revision, None);
+
+    let boot = bootstrap(&app).await;
+    assert_eq!(boot.expiries[0].unpublish_at, soon);
+    assert_eq!(boot.schedules[0].page_id, waiting.id);
+    let mut db = app.db.admin.get_conn().unwrap();
+    let scheduled_slug: String = db
+        .query_first(format!(
+            "SELECT JSON_VALUE(data,'$.page.slug') FROM `{}`.scheduled_publications",
+            app.db.name
+        ))
+        .unwrap()
+        .unwrap();
+    assert_eq!(scheduled_slug, "/work/career/waiting");
+
+    // Publishing the pending rename leaves both earlier addresses working.
+    go_live(&app, &draft(&app, &renamed).await).await;
+    for old in ["/career/old-name", "/work/career/old-name"] {
+        assert_eq!(visit(&app, old).await, "/work/career/new-name");
+    }
+
+    // Moving back restores every address, and the ones in between lead there.
+    let (status, back) = move_section(&app, &section, "/career", true).await;
+    assert_eq!(status, StatusCode::OK, "{back}");
+    for (slug, seen) in [
+        ("/career", "/career at /career"),
+        ("/career/pay", "/career/pay at /career/pay"),
+        ("/work/career", "/career"),
+        ("/work/career/pay", "/career/pay"),
+    ] {
+        assert_eq!(visit(&app, slug).await, seen, "{slug}");
+    }
+    assert_eq!(
+        draft(&app, &section).await.aliases,
+        vec![path("/work/career")]
+    );
+}
+
+#[tokio::test]
+async fn a_move_stops_when_other_pages_would_move_than_the_plan_showed() {
+    let app = setup().await;
+    let section = create_test_page(&app, "/career").await;
+    let article = create_test_page(&app, "/career/pay").await;
+    go_live(&app, &section).await;
+    go_live(&app, &article).await;
+    let url = format!("/api/admin/pages/{}/move", section.id);
+    let plan = async || {
+        let uri = format!("{url}?to=/work");
+        ask(&app, "GET", &uri, Value::Null).await.1["pages"].take()
+    };
+    let before = plan().await;
+    let mut change = json!(article);
+    change["title"] = json!("Changed by someone else");
+    save(&app, change).await;
+    let added = create_test_page(&app, "/career/added").await;
+    let body = json!({"to":"/work", "pages": before, "live": true});
+    let (status, _) = ask(&app, "POST", &url, body.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(visit(&app, "/career").await, "/career at /career");
+    assert_eq!(visit(&app, "/work").await, "404");
+    // Someone editing an article does not stop the move, and keeps the edit.
+    let delete = format!("/api/admin/pages/{}", added.id);
+    ask(&app, "DELETE", &delete, Value::Null).await;
+    assert_eq!(ask(&app, "POST", &url, body).await.0, StatusCode::OK);
+    assert_eq!(visit(&app, "/work/pay").await, "/career/pay at /work/pay");
+    assert_eq!(draft(&app, &article).await.title, "Changed by someone else");
+}
+
+#[tokio::test]
+async fn a_draft_move_can_go_live_later_without_the_other_edits() {
+    let app = setup().await;
+    let section = create_test_page(&app, "/career").await;
+    let article = create_test_page(&app, "/career/pay").await;
+    go_live(&app, &section).await;
+    go_live(&app, &article).await;
+    assert_eq!(
+        move_section(&app, &section, "/first", false).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        visit(&app, "/career/pay").await,
+        "/career/pay at /career/pay"
+    );
+    let mut change = json!(draft(&app, &article).await);
+    change["title"] = json!("Not ready");
+    save(&app, change).await;
+    // A second move before the first went live still takes the live pages along.
+    assert_eq!(
+        move_section(&app, &section, "/second", false).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        move_section(&app, &section, "/second", true).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        visit(&app, "/second/pay").await,
+        "/career/pay at /second/pay"
+    );
+    assert_eq!(visit(&app, "/career/pay").await, "/second/pay");
+    assert_eq!(visit(&app, "/first/pay").await, "404");
+    assert_eq!(draft(&app, &article).await.title, "Not ready");
+}
+
+#[tokio::test]
+async fn a_schedule_still_fires_after_a_move_and_leaves_no_dead_address() {
+    let app = setup().await;
+    let state = AppState::open(&app.db.url, None, false, memory()).unwrap();
+    let mut conn = app.db.admin.get_conn().unwrap();
+    // One section moves live before its article is due, the other moves only its drafts.
+    for (from, to, live) in [("/career", "/work", true), ("/news", "/press", false)] {
+        let section = create_test_page(&app, from).await;
+        let article = create_test_page(&app, &format!("{from}/pay")).await;
+        go_live(&app, &section).await;
+        let url = format!("/api/admin/pages/{}/schedule", article.id);
+        let body = json!({"revision": article.revision, "publish_at": unix_now() + 3600});
+        assert_eq!(ask(&app, "PUT", &url, body).await.0, StatusCode::OK);
+        assert_eq!(
+            move_section(&app, &section, to, live).await.0,
+            StatusCode::OK
+        );
+        conn.query_drop(format!(
+            "UPDATE `{}`.scheduled_publications SET publish_at=1",
+            app.db.name
+        ))
+        .unwrap();
+        assert_eq!(state.publish_due().await.unwrap(), 1);
+        let (old, new) = (format!("{from}/pay"), format!("{to}/pay"));
+        if !live {
+            assert_eq!(visit(&app, &old).await, format!("{old} at {old}"));
+            go_live(&app, &draft(&app, &article).await).await;
+        }
+        assert_eq!(visit(&app, &new).await, format!("{old} at {new}"));
+        assert_eq!(visit(&app, &old).await, new);
+    }
+}
+
+#[tokio::test]
+async fn moving_back_leaves_an_old_address_with_the_page_that_took_it() {
+    let app = setup().await;
+    let section = create_test_page(&app, "/career").await;
+    let article = create_test_page(&app, "/career/pay").await;
+    go_live(&app, &section).await;
+    go_live(&app, &article).await;
+    assert_eq!(
+        move_section(&app, &section, "/work", true).await.0,
+        StatusCode::OK
+    );
+    // An editor gives up the old address of the article, and a new page takes it.
+    let mut change = json!(draft(&app, &article).await);
+    change["aliases"] = json!([]);
+    go_live(&app, &save(&app, change).await).await;
+    let newer = create_test_page(&app, "/career/pay").await;
+    go_live(&app, &newer).await;
+    let url = format!("/api/admin/pages/{}/move?to=/career", section.id);
+    let (status, body) = ask(&app, "GET", &url, Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(visit(&app, "/work/pay").await, "/career/pay at /work/pay");
+    assert_eq!(
+        visit(&app, "/career/pay").await,
+        "/career/pay at /career/pay"
+    );
+    // Another destination still works, and the taken address stays with the newer page.
+    assert_eq!(
+        move_section(&app, &section, "/jobs", true).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(visit(&app, "/work/pay").await, "/jobs/pay");
+    assert_eq!(draft(&app, &newer).await.slug, "/career/pay");
+    assert_eq!(
+        visit(&app, "/career/pay").await,
+        "/career/pay at /career/pay"
     );
 }
 
@@ -5127,16 +5662,13 @@ async fn scheduled_publication_records_failures_and_review_approval_schedules() 
         StatusCode::FORBIDDEN
     );
 
-    // Move the draft away and let another page publish at the scheduled path.
+    // Move the draft away. It keeps the scheduled path until an editor gives that up, and
+    // then another page can publish there.
     page.slug = path("/news/b");
-    call(
-        &app.app,
-        "PUT",
-        &format!("/api/admin/pages/{}", page.id),
-        Some(&app.cookie),
-        Some(&page),
-    )
-    .await;
+    let mut moved = save(&app, json!(page)).await;
+    assert_eq!(moved.aliases, vec![path("/news/a")]);
+    moved.aliases.clear();
+    save(&app, json!(moved)).await;
     let other = create_test_page(&app, "/news/a").await;
     let response = call(
         &app.app,
@@ -6157,7 +6689,7 @@ async fn a_page_unpublishes_at_its_expiry_which_editors_cannot_extend() {
     assert_eq!(
         receiver.take(),
         [
-            json!({"event":"page.unpublished","page_id":page.id,"revision":null,"slug":null,"paths":["/news/moved"]})
+            json!({"event":"page.unpublished","page_id":page.id,"revision":null,"slug":null,"paths":["/news/moved","/news/offer"]})
         ]
     );
 
@@ -7520,7 +8052,7 @@ async fn webhooks_sign_each_live_change_and_deliver_without_blocking_editors() {
         [
             json!({"event":"page.published","page_id":news.id,"revision":moved.revision,"slug":"/latest","paths":["/latest","/news"]}),
             json!({"event":"component.unpublished","page_id":"home","revision":home.revision + 1,"slug":"/","paths":["/"],"component_id":component}),
-            json!({"event":"page.unpublished","page_id":news.id,"revision":null,"slug":null,"paths":["/latest"]}),
+            json!({"event":"page.unpublished","page_id":news.id,"revision":null,"slug":null,"paths":["/latest","/news"]}),
         ]
     );
 

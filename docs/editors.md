@@ -67,7 +67,9 @@ You can follow a page that you submitted under **Reviews**. If your colleague as
 
 The new page is empty and is not on the site. Add components, and publish it when it is ready.
 
-To change the address of a page later, open **Page details** in the page editor. Links from other sites to the old address stop working, unless you add the old address under **Route aliases**.
+To change the address of a page later, open **Page details** in the page editor and choose **Move or rename…**. Pages below it move along. The window first shows which pages move, and which lists and links point at them. The old addresses redirect to the new ones, and appear under **Route aliases**.
+
+Administrators can move the live pages at once. Other unpublished changes stay in the drafts. When an editor moves a page, visitors keep finding it at the old address until an administrator opens the same window and chooses **Put the move live**.
 
 ## Go back to an earlier version
 

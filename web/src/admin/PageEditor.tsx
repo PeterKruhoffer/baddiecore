@@ -24,7 +24,7 @@ import { PreviewWidths } from "./PreviewWidths";
 import { AppPreview, type PageAction } from "./AppPreview";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
-import { joinPath, pageParentPaths, parentPath, pathSegment } from "./pageTree";
+import { MovePage } from "./MovePage";
 import { FieldInput } from "./FieldInput";
 import { NotLiveNotice, type SharedContent } from "./ItemField";
 import { fieldIssues, itemIssues, type FieldIssue } from "./fieldIssues";
@@ -231,6 +231,8 @@ type Props = {
   /** Edit on the app's own page in a frame instead of the built-in renderer's preview. */
   appPreview: boolean;
   onDelete: (p: Page) => Promise<void>;
+  /** Follows a move that has already happened, of this page and those below it. */
+  onMoved: (p: Page) => Promise<void>;
   onDirty: (dirty: boolean) => void;
 };
 /** The content before an edit, so it can be undone: this page's, or that of a shared item on it. */
@@ -239,8 +241,6 @@ export function PageEditor(p: Props) {
   // The editor is remounted per page, so it seeds its draft from props once.
   const page = untrack(() => structuredClone(p.page));
   const [draft, setDraft] = createSignal(page);
-  const [parent, setParent] = createSignal(parentPath(page.slug));
-  const [segment, setSegment] = createSignal(pathSegment(page.slug));
   const [aliasesText, setAliasesText] = createSignal((page.aliases ?? []).join("\n"));
   const [selected, setSelected] = createSignal<string | undefined>(
     untrack(() => p.initialComponentId ?? (p.appPreview ? undefined : page.components[0]?.id)),
@@ -339,11 +339,6 @@ export function PageEditor(p: Props) {
     }
   }
   const isRoot = () => p.page.slug === "/";
-  const availableParents = () =>
-    [...new Set([...pageParentPaths(p.pages), ...p.paths, parentPath(p.page.slug)])]
-      .sort()
-      .filter((path) => path !== p.page.slug && !path.startsWith(`${p.page.slug}/`));
-  const validPath = () => isRoot() || /^[A-Za-z0-9_-]+$/.test(segment());
   const onPage = () => p.appPreview && experience();
   const panelOpen = () => onPage() && panel();
   function apply(value: Page) {
@@ -1038,7 +1033,7 @@ export function PageEditor(p: Props) {
                 </Show>
                 <button
                   {...stylex.attrs(common.button)}
-                  disabled={!!busy() || !validPath()}
+                  disabled={!!busy()}
                   onClick={() => act("save", saveDraft)}
                 >
                   {busy() === "save" ? "Saving…" : "Save draft"}
@@ -1065,7 +1060,7 @@ export function PageEditor(p: Props) {
           </Show>
           <button
             {...stylex.attrs(common.button)}
-            disabled={!!busy() || !validPath()}
+            disabled={!!busy()}
             title="Let your app show this draft before it goes live"
             onClick={() => void openPreview()}
           >
@@ -1073,7 +1068,7 @@ export function PageEditor(p: Props) {
           </button>
           <button
             {...stylex.attrs(common.button, !p.isAdmin && common.primary)}
-            disabled={!!busy() || !validPath()}
+            disabled={!!busy()}
             onClick={() => openDialog("submit")}
           >
             {busy() === "submit" ? "Submitting…" : "Submit for review"}
@@ -1086,7 +1081,7 @@ export function PageEditor(p: Props) {
           <Show when={p.isAdmin}>
             <button
               {...stylex.attrs(common.button, common.primary)}
-              disabled={!!busy() || !validPath()}
+              disabled={!!busy()}
               onClick={() => openDialog("publish")}
             >
               {busy() === "publish" ? "Publishing…" : "Publish"}
@@ -1327,55 +1322,29 @@ export function PageEditor(p: Props) {
                 </p>
               }
             >
-              <label {...stylex.attrs(common.label)}>
-                Parent
-                <select
-                  {...stylex.attrs(common.control)}
-                  value={parent()}
-                  onChange={(e) => {
-                    setParent(e.currentTarget.value);
-                    update({
-                      ...draft(),
-                      slug: joinPath(e.currentTarget.value, segment()),
-                    });
-                  }}
-                >
-                  <For each={availableParents()}>
-                    {(path) => <option value={path}>{path}</option>}
-                  </For>
-                </select>
-              </label>
-              <label {...stylex.attrs(common.label)}>
-                URL segment
-                <input
-                  {...stylex.attrs(common.control)}
-                  required
-                  pattern="[A-Za-z0-9_\-]+"
-                  data-field-path="slug"
-                  aria-invalid={message("slug") ? "true" : "false"}
-                  value={segment()}
-                  onInput={(e) => {
-                    setSegment(e.currentTarget.value);
-                    update({
-                      ...draft(),
-                      slug: joinPath(parent(), e.currentTarget.value),
-                    });
-                  }}
-                />
-              </label>
-              <Show when={message("slug")}>
-                {(text) => <small class="field-error">{text()}</small>}
-              </Show>
               <p {...stylex.attrs(styles.pathHelp)}>
-                Path preview: <code {...stylex.attrs(styles.pathPreview)}>{draft().slug}</code>
+                <code {...stylex.attrs(styles.pathPreview)}>{draft().slug}</code>
               </p>
-              <Show when={!validPath()}>
-                <p {...stylex.attrs(common.error)}>Use letters, numbers, hyphens or underscores.</p>
-              </Show>
-              <p {...stylex.attrs(styles.pathHelp)}>
-                Saving a move or rename also moves every descendant draft URL. Published pages keep
-                their current URLs until each changed page is published again.
-              </p>
+              <MovePage
+                page={draft()}
+                pages={p.pages}
+                paths={p.paths}
+                isAdmin={p.isAdmin}
+                blocked={
+                  busy() || saving() || unsaved() ? "Save your changes before you move" : undefined
+                }
+                onMoved={async (moved) => {
+                  setDraft({
+                    ...draft(),
+                    slug: moved.slug,
+                    aliases: moved.aliases,
+                    revision: moved.revision,
+                    published_revision: moved.published_revision,
+                  });
+                  setAliasesText((moved.aliases ?? []).join("\n"));
+                  await p.onMoved(moved);
+                }}
+              />
             </Show>
             <label {...stylex.attrs(common.label)}>
               Route aliases

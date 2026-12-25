@@ -326,6 +326,12 @@ pub struct Review {
 #[derive(Deserialize)]
 pub(super) struct Submission {
     revision: i64,
+    #[serde(flatten)]
+    request: Request,
+}
+/// When the submitter wants the page online.
+#[derive(Default, Deserialize)]
+pub(crate) struct Request {
     #[serde(default)]
     publish_at: Option<i64>,
     #[serde(default)]
@@ -368,34 +374,49 @@ pub(super) async fn submit(
             if page.revision != input.revision {
                 return Err(ApiError::conflict("stale revision"));
             }
-            if let Some(publish_at) = input.publish_at {
-                schedule::validate_time("publish time", publish_at)?;
-            }
-            schedule::validate_expiry(input.unpublish_at, input.publish_at)?;
-            let review = Review {
-                id: page.id.clone(),
-                submission_id: Uuid::new_v4().to_string(),
-                content: current_content(db, page)?,
-                submitted_by: access.id,
-                status: ReviewStatus::Submitted,
-                feedback: String::new(),
-                reviewed_by: None,
-                publish_at: input.publish_at,
-                unpublish_at: input.unpublish_at,
-            };
-            db.exec_drop(
-                "INSERT INTO reviews(id,data) VALUES(?,?) ON DUPLICATE KEY UPDATE data=VALUES(data)",
-                (&id, json(&review)?),
-            )
-            .map_err(db_error)?;
-            uses::replace_content(db, uses::State::Review, &review.content)?;
-            let mut entry = history::Entry::new(&review.content, Event::Submitted, &review.submitted_by);
-            entry.publish_at = review.publish_at;
-            entry.unpublish_at = review.unpublish_at;
-            history::record(db, &entry, None)?;
-            Ok(Json(review))
+            Ok(Json(submit_draft(db, &access, page, input.request)?))
         })
         .await
+}
+
+/// Sends the current draft to review, in place of an earlier submission. Callers check
+/// the member's grants and the revision.
+pub(crate) fn submit_draft(
+    db: &mut Locked<'_>,
+    access: &Access,
+    page: Page,
+    request: Request,
+) -> Result<Review> {
+    let Request {
+        publish_at,
+        unpublish_at,
+    } = request;
+    if let Some(publish_at) = publish_at {
+        schedule::validate_time("publish time", publish_at)?;
+    }
+    schedule::validate_expiry(unpublish_at, publish_at)?;
+    let review = Review {
+        id: page.id.clone(),
+        submission_id: Uuid::new_v4().to_string(),
+        content: current_content(db, page)?,
+        submitted_by: access.id.clone(),
+        status: ReviewStatus::Submitted,
+        feedback: String::new(),
+        reviewed_by: None,
+        publish_at,
+        unpublish_at,
+    };
+    db.exec_drop(
+        "INSERT INTO reviews(id,data) VALUES(?,?) ON DUPLICATE KEY UPDATE data=VALUES(data)",
+        (&review.id, json(&review)?),
+    )
+    .map_err(db_error)?;
+    uses::replace_content(db, uses::State::Review, &review.content)?;
+    let mut entry = history::Entry::new(&review.content, Event::Submitted, &review.submitted_by);
+    entry.publish_at = review.publish_at;
+    entry.unpublish_at = review.unpublish_at;
+    history::record(db, &entry, None)?;
+    Ok(review)
 }
 
 #[derive(Deserialize)]

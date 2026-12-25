@@ -42,6 +42,7 @@ const via: Record<NonNullable<HistoryEntry["via"]>, string> = {
   publish: "directly",
   schedule: "on schedule",
   review: "on approval",
+  move: "by moving it",
 };
 export const eventLabel = (entry: HistoryEvent) =>
   entry.via ? `${label[entry.event]} ${via[entry.via]}` : label[entry.event];

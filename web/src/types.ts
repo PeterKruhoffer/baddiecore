@@ -214,6 +214,40 @@ export interface PageLink {
   slug: string;
   title: string;
 }
+/** What moving a page would change. Nothing has moved yet. */
+export interface MovePlan {
+  from: string;
+  to: string;
+  /** The page and everything below it, by path. */
+  pages: {
+    id: string;
+    title: string;
+    revision: number;
+    from: string;
+    to: string;
+    /** Where visitors find the page now, or null when it is not live. */
+    live_path: string | null;
+    /** Where a live move puts it, or null when it stays. */
+    live_to: string | null;
+    /** The draft has unpublished changes that a live move leaves there. */
+    other_edits: boolean;
+    scheduled: boolean;
+    in_review: boolean;
+  }[];
+  /** The pages and shared items that point at the moved pages. */
+  dependents: {
+    kind: "page" | "item";
+    id: string;
+    name: string;
+    path: string | null;
+    /** A page field picks a moved page, so it follows the move. */
+    picks_page: boolean;
+    /** It holds a moved page's address as text. */
+    names_path: boolean;
+  }[];
+  /** How many more are outside the member's paths. */
+  hidden_dependents: number;
+}
 export type Role = "admin" | "reviewer" | "editor";
 export interface Access {
   id: string;
@@ -271,7 +305,7 @@ export interface HistoryEvent {
   /** Unix seconds. */
   at: number;
   /** How a publication went live, or "schedule" when a page unpublished at its expiry. */
-  via: "publish" | "schedule" | "review" | null;
+  via: "publish" | "schedule" | "review" | "move" | null;
   feedback: string;
   publish_at?: number | null;
   /** The expiry requested, approved, published with or changed to. */

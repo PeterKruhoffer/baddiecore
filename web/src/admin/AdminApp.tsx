@@ -677,6 +677,10 @@ export function AdminApp() {
                                       onPreview={(value, edit) => api.preview(value.id, edit)}
                                       appPreview={d().app_preview}
                                       onDirty={setDirty}
+                                      onMoved={async (value) => {
+                                        setOpened(value);
+                                        await refresh();
+                                      }}
                                       onSave={async (value) => {
                                         const result = await api.savePage(value);
                                         setOpened(result);
@@ -685,13 +689,7 @@ export function AdminApp() {
                                       }}
                                       onAutosave={async (value) => {
                                         const saved = await api.savePage(value);
-                                        // Moving a page also moves the pages under it.
-                                        const moved = saved.slug !== page()?.slug;
                                         setOpened(saved);
-                                        if (moved) {
-                                          await refresh();
-                                          return saved;
-                                        }
                                         request.update((current) => ({
                                           ...current,
                                           pages: current.pages.map((p) =>

@@ -32,6 +32,7 @@ use seed::seed;
 
 mod agents;
 pub mod auth;
+mod batch;
 mod cache;
 mod db;
 mod definitions;
@@ -44,6 +45,7 @@ pub mod item_admin;
 pub mod items;
 mod mcp;
 pub mod media;
+pub mod moves;
 mod package;
 mod pages;
 mod query;
@@ -468,10 +470,12 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         .route("/overview", get(bootstrap::<Omitted>))
         .route("/search", get(search::components))
         .route("/pages", post(create_page))
+        .route("/batch", post(batch::run))
         .route(
             "/pages/{id}",
             get(read_page).put(update_page).delete(delete_page),
         )
+        .route("/pages/{id}/move", get(moves::plan).post(moves::carry_out))
         .route("/pages/{id}/publish", post(publish_page))
         .route("/pages/{id}/unpublish", post(unpublish_page))
         .route(
@@ -678,13 +682,7 @@ async fn redirect_alias(State(state): State<AppState>, request: Request, next: N
     {
         let target = state
             .db
-            .read(move |db| {
-                db.exec_first::<String, _, _>(
-                    "SELECT s.slug FROM route_aliases a JOIN snapshots s ON s.page_id=a.page_id WHERE a.slug=?",
-                    (path,),
-                )
-                .map_err(db_error)
-            })
+            .read(move |db| pages::alias_target(db, &path))
             .await;
         match target {
             Ok(Some(mut target)) => {
@@ -692,8 +690,13 @@ async fn redirect_alias(State(state): State<AppState>, request: Request, next: N
                     target.push('?');
                     target.push_str(query);
                 }
-                return (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, target)])
-                    .into_response();
+                // A page can move back to its old address, and a browser that kept both redirects
+                // would then loop.
+                let headers = [
+                    (header::LOCATION, target),
+                    (header::CACHE_CONTROL, "no-cache".into()),
+                ];
+                return (StatusCode::MOVED_PERMANENTLY, headers).into_response();
             }
             Err(error) => return error.into_response(),
             Ok(None) => {}

@@ -7,6 +7,7 @@ use axum::{
     Extension,
     extract::{Path as AxumPath, Query, State},
     http::StatusCode,
+    response::{IntoResponse, Response},
 };
 use mysql::prelude::Queryable;
 use serde::Deserialize;
@@ -21,7 +22,7 @@ use crate::{
     history::{self, Via},
     items, media, path_id, schedule, store, uses,
     webhooks::{Event, Webhooks, live_paths},
-    workflow,
+    workflow::{self, Access},
 };
 
 #[derive(Deserialize)]
@@ -75,71 +76,188 @@ pub(crate) async fn update_page(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
     AxumPath(id): AxumPath<String>,
-    Json(mut page): Json<Page>,
+    Json(page): Json<Page>,
 ) -> Result<Json<Page>> {
     state
         .run_as(editor, move |db, access| {
             if page.id != id.as_str() {
                 return Err(ApiError::bad("page id does not match path"));
             }
-            let old = require_page(db, &page.id)?;
-            access.page(&old.slug)?;
-            access.page(&page.slug)?;
-            let old_aliases: HashSet<_> = old.aliases.iter().collect();
-            let new_aliases: HashSet<_> = page.aliases.iter().collect();
-            for path in old_aliases.symmetric_difference(&new_aliases) {
-                access.page(path)?;
-            }
-            if page.revision != old.revision {
-                return Err(ApiError::conflict("stale revision"));
-            }
-            page.published_revision = old.published_revision;
-            page.revision += 1;
-            let mut changed = Vec::new();
-            if page.slug != old.slug {
-                if old.slug == SitePath::root() {
-                    return Err(ApiError::bad("the root page cannot be moved"));
-                }
-                if page.slug.is_descendant_of(&old.slug) {
-                    return Err(ApiError::bad("a page cannot move into its own subtree"));
-                }
-                let children: Vec<String> = db
-                    .exec(
-                        "SELECT data FROM pages WHERE slug>? AND slug<? ORDER BY id",
-                        old.slug.below(),
-                    )
-                    .map_err(db_error)?;
-                for child in children {
-                    let mut child: Page = parse(&child)?;
-                    access.page(&child.slug)?;
-                    child.slug = child.slug.rebase(&old.slug, &page.slug).ok_or_else(|| {
-                        ApiError::bad(format!(
-                            "moving {} would give it an invalid path",
-                            child.slug
-                        ))
-                    })?;
-                    child.revision += 1;
-                    access.page(&child.slug)?;
-                    changed.push(child);
-                }
-            }
-            changed.push(page.clone());
-            if page.slug != old.slug {
-                // A page that moves too leaves its path free.
-                let moving: HashSet<&str> = changed.iter().map(|page| page.id.as_str()).collect();
-                for page in &changed {
-                    let owner: Option<String> = db
-                        .exec_first("SELECT id FROM pages WHERE slug=?", (&page.slug,))
-                        .map_err(db_error)?;
-                    if owner.is_some_and(|id| !moving.contains(id.as_str())) {
-                        return Err(ApiError::conflict("a destination path already exists"));
-                    }
-                }
-            }
-            store::save_pages(db, &changed)?;
-            Ok(Json(page))
+            Ok(Json(relocate(db, &access, vec![page])?.swap_remove(0)))
         })
         .await
+}
+/// Collects what is wrong with each page of a set, so that one error can name them all.
+pub(crate) struct Failures {
+    pages: usize,
+    found: Vec<(String, ApiError)>,
+}
+impl Failures {
+    pub(crate) fn among(pages: usize) -> Self {
+        let found = Vec::new();
+        Self { pages, found }
+    }
+    /// Keeps an error about the page `name`, and returns any other, such as a lost database.
+    pub(crate) fn check<T>(&mut self, name: impl ToString, result: Result<T>) -> Result<Option<T>> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(error) if error.0.is_client_error() => {
+                self.found.push((name.to_string(), error));
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+    pub(crate) fn finish(mut self) -> Result<()> {
+        if self.found.is_empty() {
+            return Ok(());
+        }
+        if self.pages == 1 {
+            return Err(self.found.swap_remove(0).1);
+        }
+        let status = self.found[0].1.0;
+        let messages: Vec<String> = self
+            .found
+            .into_iter()
+            .map(|(name, ApiError(_, message))| format!("{name}: {message}"))
+            .collect();
+        Err(ApiError(status, messages.join("; ")))
+    }
+}
+/// Saves drafts, each at the revision it was read at, and takes the pages below one that has
+/// a new path along. A page that is in `drafts` itself goes to its own path there, and takes
+/// the pages below it. Saves all or none, and returns `drafts` first, then the pages below.
+pub(crate) fn relocate(
+    db: &mut Locked<'_>,
+    access: &Access,
+    drafts: Vec<Page>,
+) -> Result<Vec<Page>> {
+    let mut failures = Failures::among(drafts.len());
+    let mut moves: Vec<(SitePath, SitePath)> = Vec::new();
+    let mut seen: HashSet<PageId> = HashSet::new();
+    let mut changed = Vec::with_capacity(drafts.len());
+    let mut moved: HashSet<PageId> = HashSet::new();
+    for mut page in drafts {
+        if !seen.insert(page.id.clone()) {
+            return Err(ApiError::bad("a page is listed twice"));
+        }
+        let stored = require_page(db, &page.id);
+        let Some(old) = failures.check(&page.id, stored)? else {
+            continue;
+        };
+        failures.check(&old.slug, may_save(access, &old, &page))?;
+        page.published_revision = old.published_revision;
+        page.revision += 1;
+        if old.slug != page.slug {
+            moved.insert(page.id.clone());
+        }
+        moves.push((old.slug, page.slug.clone()));
+        changed.push(page);
+    }
+    failures.finish()?;
+    // The nearest page above decides, so look at the longest path first.
+    moves.sort_by_key(|(from, _)| std::cmp::Reverse(from.as_str().len()));
+    let mut below = Vec::new();
+    for (from, to) in &moves {
+        if from != to {
+            below.extend(store::pages_below(db, from)?);
+        }
+    }
+    let mut failures = Failures::among(below.len());
+    for mut page in below {
+        if !seen.insert(page.id.clone()) {
+            continue;
+        }
+        let Some((from, to)) = moves
+            .iter()
+            .find(|(from, _)| page.slug.is_descendant_of(from))
+            .filter(|(from, to)| from != to)
+        else {
+            continue;
+        };
+        access.page(&page.slug)?;
+        let path = page
+            .slug
+            .rebase(from, to)
+            .ok_or_else(|| ApiError::bad("moving it would give it an invalid path"));
+        let Some(path) = failures.check(&page.slug, path)? else {
+            continue;
+        };
+        access.page(&path)?;
+        page.slug = path;
+        page.revision += 1;
+        moved.insert(page.id.clone());
+        changed.push(page);
+    }
+    failures.finish()?;
+    keep_live_addresses(db, &moved, &mut changed)?;
+    let mut failures = Failures::among(changed.len());
+    let mut paths = HashSet::new();
+    for page in &changed {
+        let owner: Option<String> = db
+            .exec_first("SELECT page_id FROM page_paths WHERE path=?", (&page.slug,))
+            .map_err(db_error)?;
+        if !paths.insert(&page.slug) {
+            let twice = ApiError::conflict("two of these pages would get this path");
+            failures.check::<()>(&page.slug, Err(twice))?;
+        } else if owner.is_some_and(|id| !changed.iter().any(|page| page.id == id.as_str())) {
+            let taken = ApiError::conflict("a page or alias already uses this path");
+            failures.check::<()>(&page.slug, Err(taken))?;
+        }
+    }
+    failures.finish()?;
+    store::save_pages(db, &changed)?;
+    Ok(changed)
+}
+/// Gives each of `moved` its live path as an alias, so that publishing the move keeps the old
+/// address working. So does the path of a scheduled version, which may go live before the move. A path that another draft has taken stays with that page, and a page that
+/// returns to an old address no longer needs the alias for it.
+fn keep_live_addresses(
+    db: &mut impl Queryable,
+    moved: &HashSet<PageId>,
+    changed: &mut [Page],
+) -> Result<()> {
+    let slugs: HashSet<SitePath> = changed.iter().map(|page| page.slug.clone()).collect();
+    let ids: HashSet<PageId> = changed.iter().map(|page| page.id.clone()).collect();
+    for page in changed.iter_mut().filter(|page| moved.contains(&page.id)) {
+        let slug = page.slug.clone();
+        page.aliases.retain(|alias| *alias != slug);
+        let addresses: Vec<(String, Option<String>)> = db
+            .exec(
+                "SELECT a.path,p.page_id FROM (SELECT slug AS path FROM snapshots WHERE page_id=? UNION SELECT JSON_VALUE(data,'$.page.slug') FROM scheduled_publications WHERE page_id=?) a LEFT JOIN page_paths p ON p.path=a.path",
+                (&page.id, &page.id),
+            )
+            .map_err(db_error)?;
+        for (address, owner) in addresses {
+            let address: SitePath = address.parse().map_err(ApiError::bad)?;
+            let taken = slugs.contains(&address)
+                || owner.is_some_and(|owner| !ids.iter().any(|id| *id == owner.as_str()));
+            if !taken && !page.aliases.contains(&address) {
+                page.aliases.push(address);
+            }
+        }
+    }
+    Ok(())
+}
+/// Whether the member may replace the stored draft `old` with `new`.
+fn may_save(access: &Access, old: &Page, new: &Page) -> Result<()> {
+    access.page(&old.slug)?;
+    access.page(&new.slug)?;
+    let old_aliases: HashSet<_> = old.aliases.iter().collect();
+    let new_aliases: HashSet<_> = new.aliases.iter().collect();
+    for path in old_aliases.symmetric_difference(&new_aliases) {
+        access.page(path)?;
+    }
+    if new.revision != old.revision {
+        return Err(ApiError::conflict("stale revision"));
+    }
+    if new.slug != old.slug && old.slug == SitePath::root() {
+        return Err(ApiError::bad("the root page cannot be moved"));
+    }
+    if new.slug.is_descendant_of(&old.slug) {
+        return Err(ApiError::bad("a page cannot move into its own subtree"));
+    }
+    Ok(())
 }
 #[derive(Deserialize)]
 pub(crate) struct Revision {
@@ -188,19 +306,27 @@ pub(crate) async fn unpublish_page(
     let hooks = state.webhooks.clone();
     state
         .run_as(editor, move |db, access| {
-            let id: PageId = path_id(&id)?;
-            let page = require_page(db, &id)?;
-            access.page(&page.slug)?;
-            db.exec_drop("DELETE FROM scheduled_publications WHERE page_id=?", (&id,))
-                .map_err(db_error)?;
-            uses::clear(db, uses::Source::Page(&id), uses::State::Schedule)?;
-            let Some(live) = live_content(db, &id)? else {
-                return Ok(Json(page));
-            };
-            access.page(&live.page.slug)?;
-            Ok(Json(take_offline(db, &hooks, &live, &access.id, None)?))
+            let page = require_page(db, &path_id(&id)?)?;
+            Ok(Json(unpublish(db, &hooks, &access, page)?))
         })
         .await
+}
+pub(crate) fn unpublish(
+    db: &mut Locked<'_>,
+    hooks: &Webhooks,
+    access: &Access,
+    page: Page,
+) -> Result<Page> {
+    let id = &page.id;
+    access.page(&page.slug)?;
+    db.exec_drop("DELETE FROM scheduled_publications WHERE page_id=?", (id,))
+        .map_err(db_error)?;
+    uses::clear(db, uses::Source::Page(id), uses::State::Schedule)?;
+    let Some(live) = live_content(db, id)? else {
+        return Ok(page);
+    };
+    access.page(&live.page.slug)?;
+    take_offline(db, hooks, &live, &access.id, None)
 }
 impl Page {
     /// Removes the components that `remove` picks, with everything inside them.
@@ -396,19 +522,94 @@ pub(crate) struct Release<'a> {
     /// When it goes offline by itself. None keeps the expiry of the version it replaces.
     pub unpublish_at: Option<i64>,
 }
-// Callers build and validate the snapshot within this same locked transaction.
-// Records the publication in the page history, and queues its webhook delivery.
-// Returns the current draft, which a scheduled snapshot may predate.
+/// Publishes one version and returns the current draft, which a scheduled version may predate.
+/// See `publish_all`.
 pub(crate) fn publish(
     db: &mut Locked<'_>,
     hooks: &Webhooks,
-    mut snapshot: Content,
+    version: Content,
     release: Release<'_>,
+) -> Result<Page> {
+    Ok(publish_all(db, hooks, vec![version], &release)?.swap_remove(0))
+}
+/// Publishes current drafts, all or none. Callers check their revisions.
+pub(crate) fn publish_together(
+    db: &mut Locked<'_>,
+    hooks: &Webhooks,
+    access: &Access,
+    drafts: Vec<Page>,
+) -> Result<Vec<Page>> {
+    access.admin()?;
+    let mut failures = Failures::among(drafts.len());
+    let mut versions = Vec::with_capacity(drafts.len());
+    for page in drafts {
+        let path = page.slug.clone();
+        versions.extend(failures.check(path, workflow::current_content(db, page))?);
+    }
+    failures.finish()?;
+    let release = Release {
+        by: &access.id,
+        via: Via::Publish,
+        at: schedule::now(),
+        unpublish_at: None,
+    };
+    publish_all(db, hooks, versions, &release)
+}
+/// What a page's live version leaves to the one that replaces it.
+struct Replaced {
+    paths: Vec<String>,
+    expiry: Option<schedule::Expiry>,
+}
+/// Puts versions of different pages live, all or none, and returns their current drafts.
+/// They may take over each other's paths, as after a move or a swap. Callers build and
+/// validate them within this same locked transaction.
+pub(crate) fn publish_all(
+    db: &mut Locked<'_>,
+    hooks: &Webhooks,
+    versions: Vec<Content>,
+    release: &Release<'_>,
+) -> Result<Vec<Page>> {
+    let mut replaced = Vec::with_capacity(versions.len());
+    for version in &versions {
+        let id = &version.page.id;
+        replaced.push(Replaced {
+            paths: live_paths(db, id)?,
+            expiry: schedule::expiry(db, id)?,
+        });
+    }
+    // Never use an upsert instead: a conflicting slug belongs to another page.
+    for version in &versions {
+        for table in ["snapshots", "route_aliases"] {
+            db.exec_drop(
+                format!("DELETE FROM {table} WHERE page_id=?"),
+                (&version.page.id,),
+            )
+            .map_err(db_error)?;
+        }
+    }
+    let mut failures = Failures::among(versions.len());
+    for version in &versions {
+        let free = check_published_paths(db, &version.page);
+        failures.check(&version.page.slug, free)?;
+    }
+    failures.finish()?;
+    versions
+        .into_iter()
+        .zip(replaced)
+        .map(|(version, replaced)| go_live(db, hooks, version, replaced, release))
+        .collect()
+}
+/// Records the publication in the page history, and queues its webhook delivery.
+fn go_live(
+    db: &mut Locked<'_>,
+    hooks: &Webhooks,
+    mut snapshot: Content,
+    replaced: Replaced,
+    release: &Release<'_>,
 ) -> Result<Page> {
     snapshot.page.published_revision = Some(snapshot.page.revision);
     let page = &snapshot.page;
-    check_published_paths(db, page)?;
-    let mut paths = live_paths(db, &page.id)?;
+    let mut paths = replaced.paths;
     paths.push(page.slug.to_string());
     paths.extend(page.aliases.iter().map(ToString::to_string));
     let mut event = Event::new("page.published", &page.id, paths);
@@ -416,23 +617,25 @@ pub(crate) fn publish(
     event.slug = Some(page.slug.to_string());
     hooks.enqueue(db, event)?;
     let draft = store::mark_published(db, &page.id, Some(page.revision))?;
-    // A newer publication supersedes any pending schedule for this page.
-    db.exec_drop(
-        "DELETE FROM scheduled_publications WHERE page_id=?",
-        (&page.id,),
-    )
-    .map_err(db_error)?;
+    // A newer publication supersedes any pending schedule for this page. A move only gives the
+    // live version another address; see moves.
+    if release.via != Via::Move {
+        db.exec_drop(
+            "DELETE FROM scheduled_publications WHERE page_id=?",
+            (&page.id,),
+        )
+        .map_err(db_error)?;
+        uses::clear(db, uses::Source::Page(&page.id), uses::State::Schedule)?;
+    }
     // An expiry due before this version is only about the version it replaces.
     let expiry = match release.unpublish_at {
         Some(unpublish_at) => Some((unpublish_at, release.by.to_string())),
-        None => schedule::expiry(db, &page.id)?
+        None => replaced
+            .expiry
             .filter(|current| current.unpublish_at > release.at)
             .map(|current| (current.unpublish_at, current.set_by)),
     };
     let (unpublish_at, expiry_set_by) = expiry.clone().unzip();
-    // Never use an upsert here: a conflicting slug belongs to another page.
-    db.exec_drop("DELETE FROM snapshots WHERE page_id=?", (&page.id,))
-        .map_err(db_error)?;
     db.exec_drop(
         "INSERT INTO snapshots(page_id,slug,data,unpublish_at,expiry_set_by) VALUES(?,?,?,?,?)",
         (
@@ -445,10 +648,7 @@ pub(crate) fn publish(
     )
     .map_err(constraint_error)?;
     cache::clear(db)?;
-    uses::clear(db, uses::Source::Page(&page.id), uses::State::Schedule)?;
     uses::replace_content(db, uses::State::Live, &snapshot)?;
-    db.exec_drop("DELETE FROM route_aliases WHERE page_id=?", (&page.id,))
-        .map_err(db_error)?;
     for alias in &page.aliases {
         db.exec_drop(
             "INSERT INTO route_aliases(slug,page_id) VALUES(?,?)",
@@ -457,7 +657,7 @@ pub(crate) fn publish(
         .map_err(constraint_error)?;
     }
     let mut entry = history::Entry::new(&snapshot, history::Event::Published, release.by);
-    entry.via = Some(release.via);
+    entry.via = Some(release.via.clone());
     entry.unpublish_at = unpublish_at;
     history::record(db, &entry, Some(&snapshot))?;
     // A server stopped past both times never shows this version to readers.
@@ -496,33 +696,54 @@ pub(crate) struct ContentQuery {
 pub(crate) async fn content(
     State(state): State<AppState>,
     Query(query): Query<ContentQuery>,
-) -> Result<Json<Content>> {
+) -> Result<Response> {
     let slug: SitePath = query.slug.parse().map_err(ApiError::bad)?;
     state
         .db
         .read(move |db| {
-            let (content, one_moment) = content_at(db, &slug)?;
-            if one_moment {
-                return Ok(Json(content));
+            if let Some((content, true)) = content_at(db, &slug)? {
+                return Ok(Json(content).into_response());
             }
-            in_snapshot(db, |db| Ok(Json(content_at(db, &slug)?.0)))
+            // A page may return to an old address between two queries, so one moment decides.
+            in_snapshot(db, |db| {
+                if let Some((content, _)) = content_at(db, &slug)? {
+                    return Ok(Json(content).into_response());
+                }
+                let Some(moved_to) = alias_target(db, slug.as_str())? else {
+                    return Err(ApiError::not_found());
+                };
+                let body = serde_json::json!({"error": "not found", "moved_to": moved_to});
+                Ok((StatusCode::NOT_FOUND, Json(body)).into_response())
+            })
         })
         .await
 }
 
+/// The published path of the page that `path` is a live alias of.
+pub(crate) fn alias_target(db: &mut impl Queryable, path: &str) -> Result<Option<String>> {
+    db.exec_first(
+        "SELECT s.slug FROM route_aliases a JOIN snapshots s ON s.page_id=a.page_id WHERE a.slug=?",
+        (path,),
+    )
+    .map_err(db_error)
+}
+
 /// The live version of the page at `slug`, and whether all of it is from one moment.
-fn content_at(db: &mut impl Queryable, slug: &SitePath) -> Result<(Content, bool)> {
+fn content_at(db: &mut impl Queryable, slug: &SitePath) -> Result<Option<(Content, bool)>> {
     let row: Option<(String, Option<String>)> = db
         .exec_first(
             "SELECT data,(SELECT version FROM live_version WHERE id=1) FROM snapshots WHERE slug=?",
             (slug,),
         )
         .map_err(db_error)?;
-    let (raw, version) = row.ok_or_else(ApiError::not_found)?;
+    let Some((raw, version)) = row else {
+        return Ok(None);
+    };
     let mut content = parse(&raw)?;
     // One statement sees one moment, so a page that references nothing needs no check.
     let queried = resolve(db, items::View::Live, &mut content)?;
-    Ok((content, !queried || live_version(db)? == version))
+    let one_moment = !queried || live_version(db)? == version;
+    Ok(Some((content, one_moment)))
 }
 
 /// The IDs of the items and pages that a page's own fields and components reference.
