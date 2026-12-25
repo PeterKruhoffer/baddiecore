@@ -12,7 +12,7 @@ These steps are for an installation that runs with Docker Compose, on your own c
 scripts/backup
 ```
 
-This writes a folder such as `backups/2026-12-24-030000` while the CMS keeps running. It holds the database, the uploaded files, and the version of the code. To write somewhere else, name an empty folder: `scripts/backup /mnt/disk/today`.
+This writes a folder such as `backups/2026-12-24-030000` while the CMS keeps running. It holds the database, the uploaded files, and the version of Baddiecore. To write somewhere else, name an empty folder: `scripts/backup /mnt/disk/today`.
 
 If you set `BADDIE_MEDIA_STORE` to a bucket, the files are not in the backup. [Protect the bucket](#protect-files-in-a-bucket) instead.
 
@@ -40,27 +40,48 @@ Try a restore once before you need one: install Baddiecore on your own computer 
 
 ## Upgrade
 
+Run this in the `baddiecore` folder, on Windows in Git Bash:
+
+```sh
+scripts/backup
+curl -fsSL https://github.com/PeterKruhoffer/baddiecore/releases/latest/download/baddiecore-compose.tar.gz | tar -xz --strip-components=1
+docker compose up -d
+```
+
+This gets the latest [release](https://github.com/PeterKruhoffer/baddiecore/releases) and leaves `.env` and your content alone. It replaces `compose.yaml` and the scripts, so put your own changes in a `compose.override.yaml`.
+
+If you [build from the source](install.md#build-it-from-the-source), run this instead:
+
 ```sh
 scripts/backup
 git pull
 docker compose up --build -d
 ```
 
-The CMS keeps running while the new version compiles, and is away for some seconds when it restarts. It updates the database by itself when it starts. To see how that went, run `docker compose logs cms`; the last line is `listening on 0.0.0.0:3000`.
+The CMS keeps running while the new version downloads or compiles, and is away for some seconds when it restarts. It updates the database by itself when it starts. To see how that went, run `docker compose logs cms`; the last line is `listening on 0.0.0.0:3000`.
 
-To get security fixes for MySQL and for the parts of Linux inside the image as well, do this once a month:
+To get security fixes for MySQL as well, do this once a month:
 
 ```sh
 docker compose pull --ignore-buildable
-docker compose build --pull
 docker compose up -d
 ```
+
+If you build from the source, run `docker compose build --pull` between the two. It updates the parts of Linux inside the CMS image, which otherwise come with a new release.
 
 Keep MySQL on version 8.4. MySQL cannot go back to an older version once a newer one has opened its files.
 
 ### Go back after a failed upgrade
 
-An older version may not work with a database that a newer one has updated. So go back to the old code and the old content together, with the backup from before the upgrade:
+An older version may not work with a database that a newer one has updated. So go back to the old version and the old content together, with the backup from before the upgrade:
+
+```sh
+version=$(cat backups/2026-12-24-030000/version)
+curl -fsSL https://github.com/PeterKruhoffer/baddiecore/releases/download/v$version/baddiecore-compose.tar.gz | tar -xz --strip-components=1
+scripts/restore backups/2026-12-24-030000
+```
+
+If you build from the source:
 
 ```sh
 git checkout $(cat backups/2026-12-24-030000/version)
@@ -68,7 +89,7 @@ docker compose build
 scripts/restore backups/2026-12-24-030000
 ```
 
-Everything edited after that backup is lost. To upgrade later, run `git checkout main` first.
+Everything edited after that backup is lost. To upgrade a source folder later, run `git checkout main` first.
 
 If you used [single sign-on](authentication.md#single-sign-on) and run a version from before it on the newer database anyway, that version does not know the provider:
 

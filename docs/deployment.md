@@ -12,7 +12,7 @@ Baddiecore is one Docker image that needs a MySQL 8.4 database and a place for i
 | [Azure](azure.md) | Your organization uses Azure. Uses Container Apps, managed MySQL and Blob Storage |
 | [AWS](aws.md) | Your organization uses AWS. Uses EC2 and S3, and RDS if you want |
 
-On other hosts, build the `Dockerfile`, send traffic to port 3000, check `/health`, and fill in the [settings](settings.md).
+On other hosts, run the image `ghcr.io/peterkruhoffer/baddiecore:latest`, send traffic to port 3000, check `/health`, and fill in the [settings](settings.md).
 
 ## Before others can reach it
 

@@ -97,7 +97,7 @@ On the machine, [start the CMS without Compose](linux-server.md#use-a-mysql-serv
 ```sh
 curl -fsSo rds.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
 sudo docker run -d --name cms --restart unless-stopped --env-file cms.env \
-  -p 127.0.0.1:3000:3000 -v "$PWD/rds.pem:/rds.pem:ro" baddiecore
+  -p 127.0.0.1:3000:3000 -v "$PWD/rds.pem:/rds.pem:ro" ghcr.io/peterkruhoffer/baddiecore:latest
 ```
 
 To move an installation that already has content, [restore a backup](backup.md#azure-aws-and-other-managed-databases) into the new database before you start the CMS.

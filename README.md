@@ -12,17 +12,19 @@ This is an early version. See [current limits](docs/deployment.md#limits) before
 
 ## Quick start
 
-You need [Docker](https://docs.docker.com/get-started/get-docker/) and Git. On Mac or Linux, paste this into a terminal:
+You need [Docker](https://docs.docker.com/get-started/get-docker/). On Mac or Linux, paste this into a terminal:
 
 ```sh
-git clone https://github.com/PeterKruhoffer/baddiecore && cd baddiecore &&
+mkdir baddiecore &&
+curl -fsSL https://github.com/PeterKruhoffer/baddiecore/releases/latest/download/baddiecore-compose.tar.gz | tar -xz &&
+cd baddiecore &&
 for name in BADDIE_ADMIN_PASSWORD MYSQL_PASSWORD MYSQL_ROOT_PASSWORD; do
   echo "$name=$(openssl rand -hex 32)"
 done > .env &&
-docker compose up --build -d
+docker compose up -d
 ```
 
-The first start takes about five minutes. Then open `http://localhost:3000/admin`, sign in as `admin` with the `BADDIE_ADMIN_PASSWORD` from `.env`, and publish Home to make `/` available.
+This downloads the latest release and starts it. Open `http://localhost:3000/admin`, sign in as `admin` with the `BADDIE_ADMIN_PASSWORD` from `.env`, and publish Home to make `/` available.
 
 [Install](docs/install.md) has the commands for Windows and what to do when something goes wrong. To put Baddiecore on the Internet, see [Host it](docs/deployment.md).
 

@@ -6,23 +6,24 @@ This puts Baddiecore on the Internet, with HTTPS, on one server of your own, suc
 
 You need:
 
-- **A server** with Ubuntu or Debian, 4 GB of memory and 20 GB of disk. Building the program needs about 2 GB of free memory; running it needs far less.
+- **A server** with Ubuntu or Debian, 2 GB of memory and 20 GB of disk.
 - **A domain name** that points to the server, such as `cms.example.com`. Create an `A` record with the server's address at your domain provider first, because Let's Encrypt checks it.
 - **Ports 80 and 443** open in the hosting provider's firewall.
 
 ## Set it up
 
-1. Install Docker and Git on the server:
+1. Install Docker on the server:
 
    ```sh
    curl -fsSL https://get.docker.com | sudo sh
-   sudo apt-get install -y git openssl
+   sudo apt-get install -y openssl
    ```
 
-2. Get the code and create `.env`, with your own address in the last command:
+2. Get the latest [release](https://github.com/PeterKruhoffer/baddiecore/releases) and create `.env`, with your own address in the last command:
 
    ```sh
-   git clone https://github.com/PeterKruhoffer/baddiecore && cd baddiecore
+   mkdir baddiecore && curl -fsSL https://github.com/PeterKruhoffer/baddiecore/releases/latest/download/baddiecore-compose.tar.gz | tar -xz
+   cd baddiecore
    for name in BADDIE_ADMIN_PASSWORD MYSQL_PASSWORD MYSQL_ROOT_PASSWORD; do
      echo "$name=$(openssl rand -hex 32)"
    done > .env
@@ -32,10 +33,10 @@ You need:
 
    `COMPOSE_PROFILES=https` starts Caddy. `BADDIE_ORIGIN` is the address that Caddy gets a certificate for and that the CMS uses in links and to check requests.
 
-3. Start it. The first start compiles the program, which takes some minutes.
+3. Start it:
 
    ```sh
-   sudo docker compose up --build -d
+   sudo docker compose up -d
    ```
 
 4. Open `https://cms.example.com/admin` and sign in as `admin` with the `BADDIE_ADMIN_PASSWORD` from `.env`.
@@ -97,10 +98,11 @@ BADDIE_ORIGIN=https://cms.example.com
 ```
 
 ```sh
-sudo docker build -t baddiecore .
 sudo docker run -d --name cms --restart unless-stopped --env-file cms.env \
-  -p 127.0.0.1:3000:3000 -v media_data:/app/media baddiecore
+  -p 127.0.0.1:3000:3000 -v media_data:/app/media ghcr.io/peterkruhoffer/baddiecore:latest
 ```
+
+To upgrade, back up, run `sudo docker pull ghcr.io/peterkruhoffer/baddiecore:latest` and `sudo docker rm -f cms`, and start it again with the same command.
 
 The end of the `DATABASE_URL` above turns on an encrypted connection; see [connecting to MySQL](settings.md#connect-to-mysql). Put nginx or Caddy in front as before.
 

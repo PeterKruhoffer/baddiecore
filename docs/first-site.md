@@ -4,7 +4,7 @@
 
 This takes you from nothing to a site of your own that editors change directly on the page. Then you add a component that you designed yourself. It uses the Next.js Pages Router. The three other examples differ only where the text says so.
 
-You need Baddiecore [running on your computer](install.md), and [Node.js](https://nodejs.org) 22.23.4 or newer. On Windows, run the commands in Git Bash.
+You need Baddiecore [running on your computer](install.md), [Git](https://git-scm.com/downloads), and [Node.js](https://nodejs.org) 22.23.4 or newer. On Windows, run the commands in Git Bash.
 
 ## 1. Let your site read from the CMS
 
@@ -21,13 +21,14 @@ The first key lets your site read content, and the second lets you add component
 
 ## 2. Copy an example
 
-Put your site next to the `baddiecore` folder:
+The examples are in the source code. Get it, and put your site next to the `baddiecore` folder:
 
 ```sh
 cd ..
-cp -r baddiecore/examples/next-pages my-site
+git clone https://github.com/PeterKruhoffer/baddiecore baddiecore-source
+cp -r baddiecore-source/examples/next-pages my-site
 cd my-site
-npm install ../baddiecore/kit
+npm install ../baddiecore-source/kit
 cp .env.example .env
 grep BADDIE_CONTENT_API_KEY ../baddiecore/.env
 ```
