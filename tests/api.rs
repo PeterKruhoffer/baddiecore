@@ -1471,9 +1471,11 @@ async fn editorial_lock_contention_leaves_public_site_available() {
         );
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
-    // Editorial capacity is full, and says so instead of queueing more work.
-    let response = call(&app, "POST", &publish, Some(&cookie), Some(&body)).await;
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    // Editorial capacity is full, so one more request waits for its turn.
+    let extra = call(&app, "POST", &publish, Some(&cookie), Some(&body));
+    tokio::pin!(extra);
+    let refused = tokio::time::timeout(std::time::Duration::from_millis(100), &mut extra).await;
+    assert!(refused.is_err(), "refused at once: {refused:?}");
 
     for path in ["/health", "/api/content?slug=/", "/about", "/"] {
         let response = tokio::time::timeout(
@@ -1494,6 +1496,7 @@ async fn editorial_lock_contention_leaves_public_site_available() {
     for request in queued {
         assert_eq!(request.await.unwrap(), StatusCode::OK);
     }
+    assert_eq!(extra.await.status(), StatusCode::OK);
 }
 
 #[tokio::test]

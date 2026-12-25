@@ -34,6 +34,9 @@ const PUBLIC_JOBS: usize = 12;
 /// How long a public read waits for a free slot. A burst of visitors then queues for
 /// some milliseconds instead of getting errors, while a stalled MySQL still fails fast.
 pub(crate) const PUBLIC_WAIT: Duration = Duration::from_secs(1);
+/// The same for editorial jobs. An editor would rather wait than see a save refused, for
+/// example while a large package installs.
+const EDITORIAL_WAIT: Duration = Duration::from_secs(10);
 /// Limit on sign-in and session queries per Database.
 const SESSION_JOBS: usize = 4;
 
@@ -188,7 +191,7 @@ impl Database {
         T: Send + 'static,
         F: FnOnce(&mut Locked<'_>) -> Result<T> + Send + 'static,
     {
-        self.job(slot(&self.editorial)?, move |conn| {
+        self.job(slot(&self.editorial, EDITORIAL_WAIT).await?, move |conn| {
             locked(conn, TransactionMode::Commit, f)
         })
         .await
@@ -202,8 +205,10 @@ impl Database {
         T: Send + 'static,
         F: FnOnce(&mut Transaction<'_>) -> Result<T> + Send + 'static,
     {
-        self.job(slot(&self.editorial)?, move |conn| in_snapshot(conn, f))
-            .await
+        self.job(slot(&self.editorial, EDITORIAL_WAIT).await?, move |conn| {
+            in_snapshot(conn, f)
+        })
+        .await
     }
 
     /// Public reads that need several queries to agree on one moment.
@@ -212,8 +217,10 @@ impl Database {
         T: Send + 'static,
         F: FnOnce(&mut Transaction<'_>) -> Result<T> + Send + 'static,
     {
-        self.job(self.public_slot().await?, move |conn| in_snapshot(conn, f))
-            .await
+        self.job(slot(&self.public, PUBLIC_WAIT).await?, move |conn| {
+            in_snapshot(conn, f)
+        })
+        .await
     }
 
     /// Editorial work that must not wait on, or hold, the `cms_lock` row.
@@ -222,7 +229,8 @@ impl Database {
         T: Send + 'static,
         F: FnOnce(&mut PooledConn) -> Result<T> + Send + 'static,
     {
-        self.job(slot(&self.editorial)?, f).await
+        self.job(slot(&self.editorial, EDITORIAL_WAIT).await?, f)
+            .await
     }
 
     /// Sign-in and session queries. These wait for a slot instead of failing,
@@ -242,14 +250,7 @@ impl Database {
         T: Send + 'static,
         F: FnOnce(&mut PooledConn) -> Result<T> + Send + 'static,
     {
-        self.job(self.public_slot().await?, f).await
-    }
-
-    async fn public_slot(&self) -> Result<OwnedSemaphorePermit> {
-        match tokio::time::timeout(PUBLIC_WAIT, self.public.clone().acquire_owned()).await {
-            Ok(permit) => Ok(permit.unwrap()),
-            Err(_elapsed) => Err(busy()),
-        }
+        self.job(slot(&self.public, PUBLIC_WAIT).await?, f).await
     }
 
     /// Runs `f` on a live pooled connection. See `checkout`.
@@ -329,8 +330,11 @@ fn checkout(db: &Pool) -> Result<PooledConn> {
     }
 }
 
-fn slot(slots: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit> {
-    slots.clone().try_acquire_owned().map_err(|_full| busy())
+async fn slot(slots: &Arc<Semaphore>, wait: Duration) -> Result<OwnedSemaphorePermit> {
+    match tokio::time::timeout(wait, slots.clone().acquire_owned()).await {
+        Ok(permit) => Ok(permit.unwrap()),
+        Err(_elapsed) => Err(busy()),
+    }
 }
 
 pub(crate) fn busy() -> ApiError {
@@ -808,7 +812,7 @@ mod tests {
         let running = {
             let db = db.clone();
             tokio::spawn(async move {
-                db.blocking(slot(&db.editorial)?, move |_| {
+                db.blocking(slot(&db.editorial, EDITORIAL_WAIT).await?, move |_| {
                     started.send(()).unwrap();
                     wait.recv_timeout(Duration::from_secs(5)).unwrap();
                     Ok(())
@@ -817,16 +821,15 @@ mod tests {
             })
         };
         ready.await.unwrap();
-        assert_eq!(
-            slot(&db.editorial).unwrap_err().0,
-            StatusCode::SERVICE_UNAVAILABLE
-        );
         running.abort();
         assert!(running.await.unwrap_err().is_cancelled());
-        assert_eq!(
-            slot(&db.editorial).unwrap_err().0,
-            StatusCode::SERVICE_UNAVAILABLE
+        tokio::time::pause();
+        let (full, ()) = tokio::join!(
+            slot(&db.editorial, EDITORIAL_WAIT),
+            tokio::time::advance(EDITORIAL_WAIT * 2)
         );
+        assert_eq!(full.unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
+        tokio::time::resume();
         finish.send(()).unwrap();
         let permit = tokio::time::timeout(Duration::from_secs(2), db.editorial.acquire())
             .await
@@ -834,9 +837,11 @@ mod tests {
             .unwrap();
         drop(permit);
         assert_eq!(
-            db.blocking(slot(&db.editorial).unwrap(), |_| Ok(42))
-                .await
-                .unwrap(),
+            db.blocking(slot(&db.editorial, EDITORIAL_WAIT).await.unwrap(), |_| Ok(
+                42
+            ))
+            .await
+            .unwrap(),
             42
         );
     }

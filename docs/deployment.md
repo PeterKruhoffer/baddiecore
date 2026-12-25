@@ -37,6 +37,6 @@ This is an early version.
 - **Languages:** one language per installation.
 - **The built-in site** writes each page's title, description and other head tags on the server, but draws the page itself in the browser. For a site that must be complete without JavaScript, use [your own frontend](headless.md).
 - **Extensions** are changes to the source; there is no plugin system.
-- **Busy servers:** one server works on at most 16 editing requests and 12 uncached public reads at once. More editing requests get status 503 at once. More reads wait for up to a second first. Writes happen one at a time.
+- **Busy servers:** one server works on at most 16 editing requests and 12 uncached public reads at once. More editing requests wait for up to 10 seconds, and more reads for up to a second, before they get status 503. Writes happen one at a time.
 - **Memory:** published content stays in memory, up to 32 MB per server, until something goes live or offline. After you change the database by hand, readers can see the old content for up to 60 seconds; restart the server to show the change at once.
 - **API clients** that change templates or component types without `If-Match` can overwrite a newer version.
