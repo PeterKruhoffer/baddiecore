@@ -12,7 +12,8 @@ case $1 in
     notes=$(awk -v heading="## $version" '$0 == heading { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md)
     [ -n "${notes//[[:space:]]/}" ] ||
       { echo "CHANGELOG.md has no \"## $version\" section with text; write what changed for people who run it" >&2; exit 1; }
-    echo "$notes"
+    # The release page is not in the repository's folder, so relative links would break there.
+    echo "$notes" | sed -E "s#\]\(([A-Za-z][^):]*)\)#](https://github.com/PeterKruhoffer/baddiecore/blob/v$version/\1)#g"
     ;;
   compose)
     mkdir -p "$folder/scripts"
