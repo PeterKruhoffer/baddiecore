@@ -3,7 +3,9 @@
 //! change after upload, so public responses are cacheable forever.
 use std::{
     collections::{BTreeSet, HashMap},
+    future::Future,
     sync::Arc,
+    time::Duration,
 };
 
 use axum::{
@@ -92,6 +94,23 @@ fn key(id: &MediaId) -> Key {
     Key::from(id.as_str())
 }
 
+/// How long an upload, a deletion or the start of a download may wait for the store.
+/// The bucket clients try again within it, but would go on for three minutes by themselves.
+const STORE_LIMIT: Duration = Duration::from_secs(60);
+
+async fn answered<T>(
+    work: impl Future<Output = object_store::Result<T>>,
+) -> object_store::Result<T> {
+    tokio::time::timeout(STORE_LIMIT, work)
+        .await
+        .unwrap_or_else(|late| {
+            Err(object_store::Error::Generic {
+                store: "media",
+                source: late.into(),
+            })
+        })
+}
+
 fn store_error(error: object_store::Error) -> ApiError {
     store_error_message(&error.to_string())
 }
@@ -107,7 +126,7 @@ fn store_error_message(message: &str) -> ApiError {
 /// Deletes bytes no row points at. A failure leaves an unreachable orphan, so it
 /// is logged rather than returned.
 async fn forget(store: &Store, id: &MediaId) {
-    match store.delete(&key(id)).await {
+    match answered(store.delete(&key(id))).await {
         Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
         Err(error) => eprintln!("could not delete media bytes {}: {error}", id.as_str()),
     }
@@ -339,9 +358,7 @@ pub(super) async fn upload(
     // row without bytes.
     let id = MediaId::new();
     let size = bytes.len() as i64;
-    state
-        .media
-        .put(&key(&id), bytes.into())
+    answered(state.media.put(&key(&id), bytes.into()))
         .await
         .map_err(store_error)?;
     let created = state
@@ -559,7 +576,7 @@ async fn respond(state: &AppState, id: &str, filename: Option<&str>) -> Result<R
         return Err(ApiError::not_found());
     }
     let id = MediaId::parse(id).ok_or_else(ApiError::not_found)?;
-    let object = match state.media.get(&key(&id)).await {
+    let object = match answered(state.media.get(&key(&id))).await {
         Ok(object) => object,
         Err(object_store::Error::NotFound { .. }) => return Err(ApiError::not_found()),
         Err(error) => return Err(store_error(error)),

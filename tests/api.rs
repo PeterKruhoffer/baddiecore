@@ -5287,6 +5287,43 @@ async fn an_upload_that_mysql_kept_keeps_its_file_when_the_answer_is_lost() {
     assert_eq!(served.status(), StatusCode::OK);
 }
 
+/// The bucket accepts connections and never answers. Paused time skips the waits.
+#[tokio::test]
+async fn a_silent_bucket_fails_uploads_and_downloads_within_a_minute() {
+    let app = setup().await;
+    // `open_store` does this for a real bucket.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let bucket = object_store::aws::AmazonS3Builder::new()
+        .with_bucket_name("media")
+        .with_region("x")
+        .with_access_key_id("x")
+        .with_secret_access_key("x")
+        .with_endpoint(format!("http://{}", silent.local_addr().unwrap()))
+        .with_allow_http(true);
+    let cms = router(
+        AppState::open(
+            &app.db.url,
+            None,
+            false,
+            std::sync::Arc::new(bucket.build().unwrap()),
+        )
+        .unwrap(),
+        app._dir.path(),
+    );
+    tokio::time::pause();
+    let started = tokio::time::Instant::now();
+    let uploaded = upload(&cms, &app.cookie, "logo.png", PNG.to_vec()).await;
+    assert_eq!(uploaded.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(started.elapsed().as_secs() <= 61, "{:?}", started.elapsed());
+    let started = tokio::time::Instant::now();
+    let uri = format!("/media/{}", uuid::Uuid::new_v4());
+    let served = call(&cms, "GET", &uri, None, None::<&Value>).await;
+    assert_eq!(served.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(started.elapsed().as_secs() <= 61, "{:?}", started.elapsed());
+    assert!(bootstrap(&app).await.media.is_empty());
+}
+
 /// Downloads stream from the store in chunks; the whole file must still arrive intact.
 #[tokio::test]
 async fn media_downloads_stream_every_byte_from_a_folder_store() {

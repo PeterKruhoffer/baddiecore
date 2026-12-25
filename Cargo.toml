@@ -44,6 +44,7 @@ futures-util = { version = "0.3", default-features = false }
 
 [dev-dependencies]
 http-body-util = "0.1"
+tokio = { version = "1", features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
 
 # Line tables keep file:line in panics and backtraces; dropping the rest of the
