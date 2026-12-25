@@ -553,7 +553,9 @@ test("route aliases preserve multiline editing, save with the draft, and can be 
 test("a move shows what it changes, sends exactly those pages, and can be undone", async ({
   page,
 }) => {
-  await openWorkspace(page);
+  const data = bootstrap();
+  data.templates.unshift({ ...data.templates[0], id: "article", name: "Article" });
+  await openWorkspace(page, data);
   const sent: Record<string, any>[] = [];
   const row = { title: "Team", revision: 4, other_edits: true, scheduled: false, in_review: false };
   await page.route("**/api/admin/pages/team/move**", async (route) => {
@@ -598,6 +600,8 @@ test("a move shows what it changes, sends exactly those pages, and can be undone
   await expect(dialog).toBeHidden();
   expect(sent).toEqual([{ to: "/team", pages: [{ id: "team", from: "/about/team" }], live: true }]);
   await expect(page.getByRole("textbox", { name: "Route aliases" })).toHaveValue("/about/team");
+  // A move loads the templates again, and the menu keeps the page's own.
+  await expect(page.getByRole("combobox", { name: /^Template/ })).toHaveValue("landing");
   await page.getByRole("button", { name: "Move back…" }).click();
   await expect(dialog.getByLabel("Parent")).toHaveValue("/about");
   await expect(dialog.getByRole("button", { name: "Move 1 page" })).toBeEnabled();

@@ -1492,7 +1492,14 @@ export function PageEditor(p: Props) {
                 value={draft().template_id}
                 onChange={(e) => changeTemplate(e.currentTarget.value)}
               >
-                <For each={p.templates}>{(t) => <option value={t.id}>{t.name}</option>}</For>
+                {/* Chosen on the option, because a reload of the templates replaces the options. */}
+                <For each={p.templates}>
+                  {(t) => (
+                    <option value={t.id} selected={t.id === draft().template_id}>
+                      {t.name}
+                    </option>
+                  )}
+                </For>
               </select>
             </label>
             <h3 {...stylex.attrs(styles.sideHeading)}>URL</h3>
