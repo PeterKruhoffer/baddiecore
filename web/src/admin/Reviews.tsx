@@ -1,7 +1,18 @@
 import { createEffect, createMemo, createSignal, flush, For, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
-import type { Bootstrap, Content, Field, ItemContent, ItemReview, Media, Review } from "../types";
+import type {
+  Audience,
+  Bootstrap,
+  Content,
+  Field,
+  ItemContent,
+  ItemReview,
+  ItemUses,
+  Media,
+  PreviewLink,
+  Review,
+} from "../types";
 import { api } from "../lib/api";
 import { itemChanges, type Names, pageChanges } from "../lib/changes";
 import { formatTime } from "../lib/time";
@@ -11,7 +22,23 @@ import { type ChangeEntry, ChangeList } from "./ChangeList";
 import { ErrorAlert } from "./ErrorAlert";
 import { FieldList, Labelled } from "./FieldList";
 import { Components, Value } from "../components/Renderer";
-import { audienceLabel, draftLinks, pageItems, usedItems } from "../lib/fields";
+import {
+  audienceLabel,
+  componentsWith,
+  draftLinks,
+  type LiveAudiences,
+  liveAudiences,
+  pageItems,
+  usedItems,
+} from "../lib/fields";
+import {
+  isPersonalized,
+  previewQuery,
+  readerOf,
+  seenBy,
+  type Visitor,
+  visitorWith,
+} from "../lib/visitors";
 import {
   allReviews,
   type AnyReview,
@@ -29,6 +56,7 @@ import { PlaceholderNotice } from "./PlaceholderNotice";
 import { PreviewWidths } from "./PreviewWidths";
 import { countPages, UsesList } from "./SharedContent";
 import { type FrameCommand, type Marked, SiteFrame } from "./SiteFrame";
+import { ForVisitor, VisitorChoice } from "./VisitorChoice";
 
 const narrow = "@media (max-width: 1050px)";
 const styles = stylex.create({
@@ -108,6 +136,12 @@ const styles = stylex.create({
     overflow: "hidden",
   },
   behind: { visibility: "hidden" },
+  visitor: {
+    gridArea: "1 / 1",
+    display: "grid",
+    gridTemplate: "minmax(0, 1fr) / minmax(0, 1fr)",
+    minHeight: 0,
+  },
   builtIn: {
     gridArea: "1 / 1",
     overflow: "auto",
@@ -250,6 +284,31 @@ export function Reviews(p: {
   /** The change that the reviewer is at, from the top. */
   const [at, setAt] = createSignal<number>();
   const [width, setWidth] = createSignal(0);
+  /** Whom to see pages as. Until the reviewer chooses, that is someone who can read the page. */
+  const [chosen, setChosen] = createSignal<Visitor>();
+  const live = createMemo(() => liveAudiences(p.data));
+  /** Whom a submission shows its page as, or nobody when all visitors get the same. */
+  function visitorOf(review: FullReview): Visitor | undefined {
+    const on = itemPage(review.submission_id);
+    if (isItemReview(review) && !on) return;
+    const pages = isItemReview(review)
+      ? [on?.live?.page]
+      : [review.content.page, liveContent(compared()[review.submission_id])?.page];
+    const audience = pages[0]?.audience ?? live()[on?.id ?? ""] ?? "public";
+    const differs =
+      p.data.member_groups.groups.length > 0 ||
+      audience !== "public" ||
+      pages.some((page) => page && (page.audience !== "public" || isPersonalized(page.components)));
+    if (!differs) return;
+    const reader = readerOf(audience);
+    const withItem =
+      on?.live && visitorWith(on.components, on.live.page.components, audience, reader);
+    return chosen() ?? withItem ?? reader;
+  }
+  const visitor = () => {
+    const review = content(current()?.submission_id ?? "");
+    return review && visitorOf(review);
+  };
   const { busy, setBusy, error, setError, run } = createAction();
   /**
    * The last decision, which stays open until the reviewer goes on. If the next submission
@@ -327,7 +386,9 @@ export function Reviews(p: {
     } catch (e) {
       return open({ state: "failed", message: errorMessage(e) });
     }
-    open({ state: "open", review: full });
+    // The page decides whom to show it as, so it comes first.
+    const on = isItemReview(full) && p.data.app_preview ? await firstPage(full.id) : undefined;
+    open({ state: "open", review: full, on });
     try {
       settle(await compare(full, p.data));
     } catch (e) {
@@ -347,6 +408,20 @@ export function Reviews(p: {
     const opened = contents()[id];
     return opened?.state === "open" ? opened.review : undefined;
   };
+  /** The page that a submitted shared item shows on, if there is one. */
+  const itemPage = (id: string) => {
+    const opened = contents()[id];
+    return opened?.state === "open" ? opened.on : undefined;
+  };
+  let asked = "";
+  /** Shows a submitted shared item on another page. */
+  async function changePage(review: FullReview, page: string) {
+    const { pages } = itemPage(review.submission_id)!;
+    asked = page;
+    const on = await showOn(review.id, pages, page);
+    if (asked !== page) return;
+    setContents((all) => ({ ...all, [review.submission_id]: { state: "open", review, on } }));
+  }
   const comparison = () => compared()[current()?.submission_id ?? ""];
   const changes = () => {
     const found = comparison();
@@ -357,6 +432,21 @@ export function Reviews(p: {
     const entry = changes()[index];
     if (!entry) return;
     setAt(index);
+    const id = current()!.submission_id;
+    const review = content(id);
+    const on = itemPage(id);
+    // A change can be in a version for others, which the page shows only to them.
+    const inside = entry.component ? [entry.component] : (on?.components ?? []);
+    const page =
+      on?.live?.page ??
+      (entry.kind === "removed" || !review || isItemReview(review)
+        ? liveContent(comparison())?.page
+        : review.content.page);
+    const now = visitor();
+    if (page && now && inside.length) {
+      const other = visitorWith(inside, page.components, page.audience, now);
+      if (other && other !== now) setChosen(other);
+    }
     if (!entry.component) return;
     setView(entry.kind === "removed" ? "live" : "page");
     setCommand({ show: { component: entry.component } });
@@ -569,6 +659,15 @@ export function Reviews(p: {
                   <Key name="L" />
                 </button>
               </Show>
+              <Show when={view() !== "fields" && visitor()}>
+                {(visitor) => (
+                  <VisitorChoice
+                    visitor={visitor()}
+                    groups={p.data.member_groups.groups}
+                    onChange={setChosen}
+                  />
+                )}
+              </Show>
               <Show when={view() !== "fields"}>
                 <PreviewWidths width={width()} onChange={setWidth} />
               </Show>
@@ -594,6 +693,10 @@ export function Reviews(p: {
                         shown={current()?.submission_id === id}
                         view={view()}
                         comparison={compared()[id]}
+                        visitor={visitorOf(review())}
+                        on={itemPage(id)}
+                        onPage={(page) => void changePage(review(), page)}
+                        live={live()}
                         command={command()}
                         onKey={press}
                       />
@@ -758,7 +861,29 @@ type Comparison =
 type Opened =
   | { state: "loading" }
   | { state: "failed"; message: string }
-  | { state: "open"; review: FullReview };
+  | { state: "open"; review: FullReview; on?: ItemPage };
+
+/** The live page that shows a submitted shared item, and the others that could. */
+type ItemPage = {
+  pages: ItemUses["pages"];
+  id: string;
+  /** Missing when it did not load. The site can still show the page. */
+  live?: Content;
+  /** The components that show the item, or none when every reader of the page gets it. */
+  components: string[];
+};
+
+async function showOn(item: string, pages: ItemUses["pages"], id: string): Promise<ItemPage> {
+  const live = await api.livePage(id).catch(() => undefined);
+  return { pages, id, live, components: live ? componentsWith(item, live) : [] };
+}
+
+/** The first page that shows the item. Without one, the reviewer reads its fields. */
+async function firstPage(item: string) {
+  const uses = await api.itemUses(item).catch(() => undefined);
+  const first = uses?.pages[0];
+  return first && showOn(item, uses.pages, first.id);
+}
 
 const isLive = (review: FullReview, data: Bootstrap) =>
   (isItemReview(review) ? data.items : data.pages).find((draft) => draft.id === review.id)
@@ -790,6 +915,7 @@ async function compare(review: FullReview, data: Bootstrap): Promise<Comparison>
     media: media(live.media),
     links: [...links, ...live.links],
     items: [...data.items, ...live.items],
+    groups: data.member_groups.groups,
   };
   const { fields, components } = pageChanges(live, review.content, names);
   return {
@@ -834,6 +960,12 @@ type ShownProps = {
   shown: boolean;
   view: View;
   comparison?: Comparison;
+  /** Whom to show the page as. Undefined when all visitors get the same. */
+  visitor?: Visitor;
+  live: LiveAudiences;
+  /** The page that a submitted shared item shows on. */
+  on?: ItemPage;
+  onPage: (id: string) => void;
   command?: FrameCommand;
   onKey: (key: string) => void;
 };
@@ -842,10 +974,7 @@ type ShownProps = {
 function Submission(p: ShownProps & { review: FullReview }) {
   const review = untrack(() => p.review);
   const links = () => draftLinks(p.data.pages);
-  const live = () => {
-    const content = p.comparison?.state === "compared" ? p.comparison.live : undefined;
-    return content && "page" in content ? content : undefined;
-  };
+  const live = () => liveContent(p.comparison);
   return isItemReview(review) ? (
     <ItemSubmission {...p} review={review} />
   ) : (
@@ -861,14 +990,13 @@ function Submission(p: ShownProps & { review: FullReview }) {
           </>
         }
       >
-        <SiteFrame
-          load={() => api.previewReview(review)}
+        <VisitorFrame
+          {...p}
+          audience={review.content.page.audience}
+          load={(visitor) => api.previewReview(review, visitor)}
           title={`${review.content.page.title} as submitted`}
           shown={p.shown && p.view === "page"}
           changed={marked(p.comparison)}
-          command={p.command}
-          onKey={p.onKey}
-          hint={hint}
         />
         <LiveFrame {...p} page={review.id} changed={marked(p.comparison)} />
       </Show>
@@ -902,6 +1030,45 @@ const marked = (comparison: Comparison | undefined): Marked[] =>
     ? comparison.entries.flatMap(({ component }) => (component ? [{ component }] : []))
     : [];
 
+const liveContent = (comparison?: Comparison) =>
+  comparison?.state === "compared" && "page" in comparison.live ? comparison.live : undefined;
+
+/** The page on the site as the chosen visitor gets it, in a new frame for each visitor. */
+function VisitorFrame(
+  p: Pick<ShownProps, "data" | "visitor" | "shown" | "command" | "onKey"> & {
+    audience: Audience;
+    load: (visitor?: Visitor) => Promise<PreviewLink>;
+    title: string;
+    changed: Marked[];
+    start?: Marked;
+  },
+) {
+  return (
+    <For each={[previewQuery(p.visitor)]}>
+      {() => (
+        <div {...stylex.attrs(styles.visitor, !p.shown && styles.behind)}>
+          <ForVisitor
+            visitor={p.visitor}
+            audience={p.audience}
+            groups={p.data.member_groups.groups}
+          >
+            <SiteFrame
+              load={() => p.load(p.visitor)}
+              title={p.title}
+              shown={p.shown}
+              changed={p.changed}
+              start={p.start}
+              command={p.command}
+              onKey={p.onKey}
+              hint={hint}
+            />
+          </ForVisitor>
+        </div>
+      )}
+    </For>
+  );
+}
+
 const hint = "All fields shows the same content without it.";
 
 /** The live version of a page, which loads when the reviewer first looks at it. */
@@ -909,15 +1076,12 @@ function LiveFrame(p: ShownProps & { page: string; changed: Marked[]; start?: Ma
   const opened = createMemo((before?: boolean) => before || (p.shown && p.view === "live"));
   return (
     <Show when={opened()}>
-      <SiteFrame
-        load={() => api.previewLive(p.page)}
+      <VisitorFrame
+        {...p}
+        audience={p.live[p.page] ?? "public"}
+        load={(visitor) => api.previewLive(p.page, visitor)}
         title="What readers see now"
         shown={p.shown && p.view === "live"}
-        changed={p.changed}
-        start={p.start}
-        command={p.command}
-        onKey={p.onKey}
-        hint={hint}
       />
     </Show>
   );
@@ -973,22 +1137,30 @@ function BuiltIn(p: ShownProps & { content: Content }) {
         if ((e.target as HTMLElement).closest("a")) e.preventDefault();
       }}
     >
-      <Components
-        components={p.content.page.components}
-        componentTypes={p.content.component_types}
-        regions={p.content.template.regions}
-        media={p.content.media}
-        links={draftLinks(p.data.pages)}
-        items={p.data.items}
-        wrap={(component, shown) => (
-          <div
-            {...stylex.attrs(changed().has(component.id) && styles.marked)}
-            data-reviewed={component.id}
-          >
-            {shown}
-          </div>
-        )}
-      />
+      <ForVisitor
+        visitor={p.visitor}
+        audience={p.content.page.audience}
+        groups={p.data.member_groups.groups}
+      >
+        <Components
+          components={
+            p.visitor ? seenBy(p.visitor, p.content.page.components) : p.content.page.components
+          }
+          componentTypes={p.content.component_types}
+          regions={p.content.template.regions}
+          media={p.content.media}
+          links={draftLinks(p.data.pages)}
+          items={p.data.items}
+          wrap={(component, shown) => (
+            <div
+              {...stylex.attrs(changed().has(component.id) && styles.marked)}
+              data-reviewed={component.id}
+            >
+              {shown}
+            </div>
+          )}
+        />
+      </ForVisitor>
     </div>
   );
 }
@@ -997,10 +1169,6 @@ function BuiltIn(p: ShownProps & { content: Content }) {
 function ItemSubmission(p: ShownProps & { review: ItemReview }) {
   const review = untrack(() => p.review);
   const item = { item: review.id };
-  const uses = createRequest(() => api.itemUses(review.id));
-  const [chosen, setChosen] = createSignal<string>();
-  const page = () => chosen() ?? uses.value()?.pages[0]?.id;
-  const onPage = () => p.data.app_preview && !!page();
   /** The version whose fields to list. */
   const content = () => {
     const live = p.view === "live" && p.comparison?.state === "compared" && p.comparison.live;
@@ -1008,26 +1176,25 @@ function ItemSubmission(p: ShownProps & { review: ItemReview }) {
   };
   return (
     <>
-      <Show when={onPage()}>
-        <For each={[page()!]}>
+      <Show when={p.on}>
+        <For each={[p.on!.id]}>
           {(id) => (
             <>
-              <SiteFrame
-                load={() => api.previewItemReview(review, id)}
+              <VisitorFrame
+                {...p}
+                audience={p.live[id] ?? "public"}
+                load={(visitor) => api.previewItemReview(review, id, visitor)}
                 title={`${review.content.item.name} as submitted, on a page that shows it`}
                 shown={p.shown && p.view === "page"}
                 changed={[item]}
                 start={item}
-                command={p.command}
-                onKey={p.onKey}
-                hint={hint}
               />
               <LiveFrame {...p} page={id} changed={[item]} start={item} />
             </>
           )}
         </For>
       </Show>
-      <Show when={p.shown && !uses.loading() && (p.view === "fields" || !onPage())}>
+      <Show when={p.shown && (p.view === "fields" || !p.on)}>
         <Pane {...p}>
           <div {...stylex.attrs(styles.component)}>
             <h3 {...stylex.attrs(styles.componentName)}>{content().item.name}</h3>
@@ -1041,8 +1208,8 @@ function ItemSubmission(p: ShownProps & { review: ItemReview }) {
           </div>
         </Pane>
       </Show>
-      <Show when={p.shown && p.view !== "fields" && onPage() && uses.value()!.pages.length > 1}>
-        <PageChoice pages={uses.value()!.pages} value={page()!} onChange={(id) => setChosen(id)} />
+      <Show when={p.shown && p.view !== "fields" && p.on && p.on.pages.length > 1}>
+        <PageChoice pages={p.on!.pages} value={p.on!.id} onChange={(id) => p.onPage(id)} />
       </Show>
     </>
   );
@@ -1189,8 +1356,9 @@ function AboutContent(p: {
               </p>
               <AudienceChange
                 audience={review().content.page.audience}
-                live={review().status === "submitted" && isLive(review(), p.data)}
-                liveForMembers={p.data.live_for_members.includes(review().id)}
+                isLive={review().status === "submitted" && isLive(review(), p.data)}
+                live={liveAudiences(p.data)[review().id]}
+                groups={p.data.member_groups.groups}
               />
               <PlaceholderNotice
                 components={review().content.page.components}

@@ -2,7 +2,7 @@ import { createEffect, createSignal, For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type { Audience, Media, MemberGroup, PageSummary, ShownTo } from "../types";
 import { common } from "../common.stylex";
-import { audienceLabel, audienceStatus, isWithin } from "../lib/fields";
+import { audienceLabel, audienceStatus, isWithin, sameAudience, whoCan } from "../lib/fields";
 import { api } from "../lib/api";
 import { createAction } from "../lib/resource";
 import { ErrorAlert } from "./ErrorAlert";
@@ -43,7 +43,12 @@ const styles = stylex.create({
 
 type Props = {
   page: Pick<PageSummary, "audience" | "published_revision">;
-  liveForMembers: boolean;
+  /** Who can read the live version. Missing means everyone, or that there is none. */
+  live?: Audience;
+};
+type MarkProps = Props & {
+  /** Whether some components of a page for everyone are for certain visitors only. */
+  personalized?: boolean;
 };
 
 const Lock = () => (
@@ -53,8 +58,8 @@ const Lock = () => (
 );
 
 /** Says that a page is not for everyone, or is about to change. Nothing for a public page. */
-export function AudienceBadge(p: Props) {
-  const status = () => audienceStatus(p.page, p.liveForMembers);
+export function AudienceBadge(p: MarkProps) {
+  const status = () => audienceStatus(p.page, p.live, p.personalized);
   return (
     <Show when={status().key !== "public"}>
       <span
@@ -70,31 +75,38 @@ export function AudienceBadge(p: Props) {
   );
 }
 
-/** A lock for a row of the page tree. A page that everyone can still read has none. */
-export function AudienceMark(p: Props) {
-  const status = () => audienceStatus(p.page, p.liveForMembers);
+/** A lock for a row of the page tree, or people when only parts of the page are closed. */
+export function AudienceMark(p: MarkProps) {
+  const status = () => audienceStatus(p.page, p.live, p.personalized);
   return (
-    <Show when={status().key === "members"}>
+    <Show when={status().key === "members" || status().key === "parts"}>
       <span
         {...stylex.attrs(styles.icon, styles.mark)}
         role="img"
         aria-label={status().label}
         title={status().label}
       >
-        <Icon name="lock" size={13} />
+        <Icon name={status().key === "parts" ? "people" : "lock"} size={13} />
       </span>
     </Show>
   );
 }
 
 /** What publishing changes about who can read the page. */
-export function AudienceChange(p: { audience: Audience; live: boolean; liveForMembers: boolean }) {
+export function AudienceChange(p: {
+  audience: Audience;
+  isLive: boolean;
+  /** Who can read the live version. Missing means everyone. */
+  live?: Audience;
+  groups: MemberGroup[];
+}) {
+  const live = () => p.live ?? "public";
+  const now = () => whoCan(live(), p.groups, "public");
   return (
-    <Show when={p.live && (p.audience !== "public") !== p.liveForMembers}>
+    <Show when={p.isLive && !sameAudience(p.audience, live())}>
       <p {...stylex.attrs(common.notice, common.warning, styles.change)}>
-        {p.audience !== "public"
-          ? `Everyone can read the live page. Once this is published, only ${p.audience === "members" ? "members" : "the groups you chose"} can.`
-          : "Only members can read the live page. Once this is published, everyone can."}
+        {now().charAt(0).toUpperCase() + now().slice(1)} can read the live page. Once this is
+        published, {whoCan(p.audience, p.groups, live())} can.
       </p>
     </Show>
   );
@@ -373,8 +385,9 @@ export function AudienceField(
       </Show>
       <AudienceChange
         audience={p.page.audience}
-        live={p.page.published_revision !== null}
-        liveForMembers={p.liveForMembers}
+        isLive={p.page.published_revision !== null}
+        live={p.live}
+        groups={p.groups}
       />
     </div>
   );

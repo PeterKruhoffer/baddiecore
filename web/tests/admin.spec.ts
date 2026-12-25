@@ -2940,6 +2940,188 @@ test("a new version of a component lands where its visitors get it, and one that
   await expect(page.getByText("Nobody gets this version")).toBeVisible();
 });
 
+/** Home with a version of its hero for students, submitted for review, on a site of its own. */
+function withVersions(role: "admin" | "reviewer") {
+  const data = bootstrap(role);
+  const groups = [
+    { id: "students", name: "Students" },
+    { id: "retired", name: "Retired" },
+  ];
+  data.member_groups = { revision: 1, groups };
+  for (const page of [data.pages[0], data.reviews[0].content.page]) {
+    const hero = page.components[0];
+    page.components.unshift({
+      ...structuredClone(hero),
+      id: "for-students",
+      shown_to: { groups: ["students"] },
+      version_of: hero.id,
+    });
+    page.components[0].fields.title = "Free for students";
+  }
+  data.personalized = ["home"];
+  return data;
+}
+
+test("an editor sees the page as a chosen visitor, and links to it as that visitor", async ({
+  page,
+}) => {
+  const data = withVersions("admin");
+  await openWorkspace(page, data);
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/preview")) asked.push(new URL(request.url()).search);
+  });
+  await expect(page.getByText("Parts for certain visitors")).toBeVisible();
+  await page.getByRole("button", { name: /^Home/ }).first().click();
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  const canvas = page.getByRole("main", { name: "Live preview" });
+  const students = canvas.getByText("Free for students");
+  const others = canvas.getByText("A home for your next idea.");
+  await expect(students).toBeVisible();
+  await expect(others).toBeVisible();
+  const choice = page.getByLabel("Preview as");
+  await choice.selectOption("Not signed in");
+  await expect(students).toHaveCount(0);
+  await expect(others).toBeVisible();
+  await choice.selectOption("Several groups…");
+  const groups = page.getByRole("group", { name: "Groups of the visitor" });
+  await groups.getByLabel("Retired").check();
+  await expect(others).toBeVisible();
+  await groups.getByLabel("Students").check();
+  await expect(students).toBeVisible();
+  await expect(others).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Preview in app" }).click();
+  await expect(page.getByRole("link", { name: "Open preview ↗" })).toBeVisible();
+  await expect(page.getByText("shows anyone who has it what is for members")).toBeVisible();
+  expect(asked).toEqual(["?audience=members&groups=retired%2Cstudents"]);
+
+  // While the link for someone else is on its way, or fails, the one before is gone.
+  let answer = () => {};
+  const waits = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/admin/pages/home/preview?audience=public", async (route) => {
+    await waits;
+    return route.fulfill({ status: 502, json: { error: "Bad gateway" } });
+  });
+  const notice = page.getByRole("status").filter({ has: page.getByLabel("Preview as") });
+  const link = notice.getByRole("link", { name: "Open preview ↗" });
+  await notice.getByLabel("Preview as").selectOption("Not signed in");
+  await expect(notice).toContainText("Preparing the link…");
+  await expect(link).toHaveCount(0);
+  answer();
+  await expect(notice).toContainText("The link could not be made.");
+  await expect(link).toHaveCount(0);
+  await page.unroute("**/api/admin/pages/home/preview?audience=public");
+  await notice.getByRole("button", { name: "Try again" }).click();
+  await expect(link).toBeVisible();
+  await expect(notice).not.toContainText("what is for members");
+  expect(asked.at(-1)).toBe("?audience=public");
+
+  // Closing the page leaves nothing to show to someone who is not signed in.
+  await page.getByRole("button", { name: "Content", exact: true }).click();
+  await page.getByLabel("Who can read this page").selectOption("Members only");
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await choice.first().selectOption("Not signed in");
+  await expect(canvas).toHaveText(/This page is not for visitors who are not signed in/);
+});
+
+test("a reviewer sees a change as a visitor who gets it", async ({ page }) => {
+  const data = withVersions("reviewer");
+  await openWorkspace(page, data);
+  await page.getByRole("button", { name: /Reviews .*pending/ }).click();
+  const shown = page.getByRole("region", { name: "Submitted preview" });
+  const choice = shown.getByLabel("Preview as");
+  await expect(choice).toHaveValue("guests");
+  await expect(shown).not.toContainText("Free for students");
+  await page
+    .getByRole("region", { name: "Changes" })
+    .getByRole("button", { name: /Hero.*Changed/ })
+    .click();
+  await expect(choice).toHaveValue("group:students");
+  await expect(shown).toContainText("Free for students");
+  await expect(shown).not.toContainText("A home for your next idea.");
+});
+
+test("a shared item is reviewed as a visitor who gets it on the page that shows it", async ({
+  page,
+}) => {
+  const data = withTeachers(withVersions("reviewer"));
+  data.app_preview = true;
+  data.reviews = [];
+  const [item] = data.items;
+  const review = { id: item.id, submission_id: "submission-mette", status: "submitted" };
+  data.item_reviews = [
+    {
+      ...review,
+      submitted_by: "Editor 1",
+      submitted_at: 1,
+      reviewed_by: null,
+      feedback: "",
+      message: "",
+      content: { item, item_type: data.item_types[0], media: [] },
+    } as unknown as Workspace["item_reviews"][number],
+  ];
+  const live = structuredClone(data.pages[0]);
+  live.audience = { groups: ["retired"] };
+  live.components[0].fields.teacher = item.id;
+  const teacher = { name: "teacher", label: "Teacher", kind: "item" as const, required: false };
+  await openWorkspace(page, data);
+  await serveItems(page, data);
+  await page.route("**/api/admin/pages/home/live", (route) =>
+    route.fulfill({
+      json: {
+        page: live,
+        template: data.templates[0],
+        component_types: data.component_types.map((t) => ({
+          ...t,
+          fields: [...t.fields, teacher],
+        })),
+        media: [],
+        links: [],
+        items: [],
+      },
+    }),
+  );
+  const asked: string[] = [];
+  await page.route("**/api/admin/items/mette-1/live", (route) =>
+    route.fulfill({ json: { item, item_type: data.item_types[0], media: [] } }),
+  );
+  await page.route("**/api/admin/items/mette-1/review/preview?*", (route) => {
+    asked.push(new URL(route.request().url()).search);
+    const url = "https://app.example/api/preview?token=item";
+    return route.fulfill({ json: { token: "item", expires_at: 1_900_000_000, url } });
+  });
+  await page.route("https://app.example/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<p>Mette</p>" }),
+  );
+  await page.getByRole("button", { name: /Reviews .*pending/ }).click();
+  const shown = page.getByRole("region", { name: "Submitted preview" });
+  await expect(shown.locator("iframe")).toHaveCount(1);
+  await expect(shown.getByRole("group", { name: "Groups of the visitor" })).toBeVisible();
+  // The page is for the retired, and the version with the item for students.
+  expect(asked).toEqual(["?audience=members&groups=retired%2Cstudents"]);
+});
+
+test("publishing for other members than now says who can read the page before and after", async ({
+  page,
+}) => {
+  const data = withVersions("admin");
+  data.pages[0].audience = { groups: ["students"] };
+  data.live_for_members = ["home"];
+  data.live_groups = { home: ["students"] };
+  await openWorkspace(page, data);
+  await page.getByRole("button", { name: /^Home/ }).first().click();
+  const badge = page.locator("header [data-audience]");
+  await expect(badge).toHaveText("Certain members only");
+  const field = page.getByLabel("Who can read this page");
+  await field.selectOption("Members only");
+  await expect(badge).toHaveText("Certain members only until published");
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Publish Home?" })).toContainText(
+    "Only members of Students can read the live page. Once this is published, all members can.",
+  );
+});
+
 test("editors upload an image from the page editor's picker, see it previewed and save its ID", async ({
   page,
 }) => {

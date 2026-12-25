@@ -41,6 +41,7 @@ Use the first column in the admin, the docs and conversation.
 | Audience | Who may read a published page: everyone, members only, or certain member groups; `audience` in the API | An access right for extranet users |
 | Edit on page | Change content directly on the page, inside your frontend | Experience Editor, Pages |
 | Expiry | The time a live page unpublishes by itself; `Expiry` and `unpublish_at` in the API | Valid to, Publishable to |
+| Preview as | See a page as a chosen visitor: not signed in, or a member of certain groups; `visitor` in code | Personalization in Experience Editor and Preview |
 | Preview in app | Look at a draft in your frontend without editing it | Preview mode |
 | Trash | Where deleted pages and shared items wait until an administrator restores them or deletes them permanently; `trash` in the API | Recycle Bin |
 | Reviewer | The role that edits every page and approves submissions | A workflow role |

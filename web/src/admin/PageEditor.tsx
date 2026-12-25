@@ -2,6 +2,7 @@ import { createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-j
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import type {
+  Audience,
   Component,
   ComponentType,
   FieldKind,
@@ -56,6 +57,7 @@ import {
 import {
   componentsIn,
   countIn,
+  hasVersions,
   neverShown,
   versionsOf,
   hasRoom,
@@ -65,7 +67,17 @@ import {
   without,
   type Place,
 } from "../lib/components";
+import {
+  canRead,
+  isPersonalized,
+  previewQuery,
+  readerOf,
+  type Visitor,
+  visitorLabel,
+} from "../lib/visitors";
 import { PageHistory } from "./PageHistory";
+import { SiteFrame } from "./SiteFrame";
+import { ForVisitor, VisitorChoice } from "./VisitorChoice";
 import { createSiteDelivery, SiteDeliveryLine, SiteDeliveryProblem } from "./SiteDelivery";
 const styles = stylex.create({
   editor: {
@@ -247,14 +259,32 @@ const styles = stylex.create({
     borderLeftStyle: "solid",
     borderLeftColor: "var(--line)",
   },
+  view: {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: "6px 16px",
+    // Takes what the page tools leave, and wraps itself before their labels do.
+    flex: { default: "1 1 0", "@media (max-width: 1050px)": "1 1 100%" },
+    minWidth: 0,
+  },
+  asVisitor: {
+    display: "grid",
+    gridTemplate: "minmax(0, 1fr) / minmax(0, 1fr)",
+    backgroundColor: "var(--surface)",
+    overflow: "hidden",
+    minHeight: { default: null, "@media (max-width: 1050px)": "80vh" },
+  },
+  waiting: { gridArea: "1 / 1", padding: 24 },
   shownTo: { marginLeft: 10, fontWeight: 400, color: "var(--muted)" },
   panelHead: { display: "flex", justifyContent: "space-between", alignItems: "center" },
 });
 type Props = {
   page: Page;
   previouslyPublished: boolean;
-  /** Whether the live version is for members. */
-  liveForMembers: boolean;
+  /** Who can read the live version, unless that is everyone. */
+  liveAudience?: Audience;
   /** The groups that pages and components can be for. */
   memberGroups: MemberGroup[];
   initialComponentId?: string;
@@ -283,8 +313,8 @@ type Props = {
   onSchedule: (p: Page, publishAt: number, unpublishAt?: number) => Promise<Page>;
   onCancelSchedule: (p: Page) => Promise<void>;
   onSubmit: (p: Page, message: string, publishAt?: number, unpublishAt?: number) => Promise<Page>;
-  /** With `edit`, the link shows drafts of shared items too, for the canvas only. */
-  onPreview: (p: Page, edit?: boolean) => Promise<PreviewLink>;
+  /** As one visitor, or with `edit` all versions and drafts of shared items, for the canvas only. */
+  onPreview: (p: Page, as?: Visitor | "edit") => Promise<PreviewLink>;
   /** Finds out why the app's preview does not show. */
   onCheckPreview: (p: Page) => Promise<PreviewCheck>;
   /** Edit on the app's own page in a frame instead of the built-in renderer's preview. */
@@ -312,10 +342,18 @@ export function PageEditor(p: Props) {
   );
   const [experience, setExperience] = createSignal(untrack(() => p.appPreview));
   const [width, setWidth] = createSignal(0);
+  /** Whom the canvas shows the page as. It only shows then; without anyone it has every version. */
+  const [visitor, setVisitor] = createSignal<Visitor>();
+  /** Whether visitors can differ in what they get, so that choosing one makes sense. */
+  const differs = () =>
+    p.memberGroups.length > 0 ||
+    draft().audience !== "public" ||
+    isPersonalized(draft().components);
   const [busy, setBusy] = createSignal("");
   const [error, setError] = createSignal("");
   const [dirty, setDirty] = createSignal(false);
-  const [preview, setPreview] = createSignal<PreviewLink>();
+  /** The link to the app and whom it shows the page as. It has no link until that arrives. */
+  const [preview, setPreview] = createSignal<{ as?: Visitor; link?: PreviewLink }>();
   const [mode, setMode] = createSignal<"publish" | "submit">("publish");
   const [toReviewer, setToReviewer] = createSignal("");
   /** Times chosen in the publish and unpublish dialogs; undefined while none is. */
@@ -423,7 +461,7 @@ export function PageEditor(p: Props) {
   }
   const isRoot = () => p.page.slug === "/";
   const onPage = () => p.appPreview && experience();
-  const panelOpen = () => onPage() && panel();
+  const panelOpen = () => onPage() && panel() && !visitor();
   function apply(value: Page) {
     if (rejected()) setError("");
     setDraft(value);
@@ -590,8 +628,6 @@ export function PageEditor(p: Props) {
     setError("");
     added = component.id;
   }
-  const hasVersions = (component: Component) =>
-    draft().components.some((c) => c !== component && versionsOf(c) === versionsOf(component));
   /**
    * Adds a copy for members, above the versions for all members and everyone else, which would
    * otherwise take the visitors of any group that the editor chooses for it.
@@ -763,7 +799,9 @@ export function PageEditor(p: Props) {
     if (!place) {
       const label = places().find((x) => x.key === key)?.label ?? "that region";
       return setError(
-        `That component is not allowed in ${label}, or ${label} is full or too deep.`,
+        hasVersions(component, draft().components)
+          ? "That component has versions for other visitors, and they all stay in the same region."
+          : `That component is not allowed in ${label}, or ${label} is full or too deep.`,
       );
     }
     const { parent: _, ...moved } = component;
@@ -862,7 +900,11 @@ export function PageEditor(p: Props) {
     }
   }
   /** Saves pending edits, since the app previews the saved draft. */
-  async function openPreview() {
+  async function openPreview(
+    as = differs() ? (visitor() ?? readerOf(draft().audience)) : undefined,
+  ) {
+    // The link for the visitor before must not stand beside the name of this one.
+    setPreview({ as });
     await settle();
     setBusy("preview");
     setError("");
@@ -872,7 +914,7 @@ export function PageEditor(p: Props) {
         setDirty(false);
         p.onDirty(false);
       }
-      setPreview(await p.onPreview(draft()));
+      setPreview({ as, link: await p.onPreview(draft(), as) });
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -980,7 +1022,7 @@ export function PageEditor(p: Props) {
           <ShownToField
             shownTo={component().shown_to}
             groups={p.memberGroups}
-            versions={hasVersions(component())}
+            versions={hasVersions(component(), draft().components)}
             never={neverShown(component(), draft().components)}
             onChange={(shown_to) =>
               update({
@@ -1050,7 +1092,7 @@ export function PageEditor(p: Props) {
   const audienceField = () => (
     <AudienceField
       page={draft()}
-      liveForMembers={p.liveForMembers}
+      live={p.liveAudience}
       ownSite={p.appPreview}
       groups={p.memberGroups}
       onChange={(audience) => update({ ...draft(), audience })}
@@ -1125,12 +1167,16 @@ export function PageEditor(p: Props) {
                       >
                         <span>⠿</span>
                         {def?.name}
-                        <Show when={component().shown_to || hasVersions(component())}>
+                        <Show
+                          when={
+                            component().shown_to || hasVersions(component(), draft().components)
+                          }
+                        >
                           <small {...stylex.attrs(styles.shownTo)}>
                             {shownToLabel(
                               component().shown_to,
                               p.memberGroups,
-                              hasVersions(component()),
+                              hasVersions(component(), draft().components),
                             )}
                             {neverShown(component(), draft().components) && " · nobody gets it"}
                           </small>
@@ -1283,7 +1329,11 @@ export function PageEditor(p: Props) {
                   ? "Published"
                   : "Published · Newer draft"}
             </span>
-            <AudienceBadge page={draft()} liveForMembers={p.liveForMembers} />
+            <AudienceBadge
+              page={draft()}
+              live={p.liveAudience}
+              personalized={isPersonalized(draft().components)}
+            />
             <Show
               when={onPage() && !error()}
               fallback={
@@ -1410,22 +1460,36 @@ export function PageEditor(p: Props) {
         </button>
         <Show when={onPage()}>
           <div {...stylex.attrs(styles.tools)} role="group" aria-label="Page tools">
-            <button {...stylex.attrs(common.button)} disabled={!past().length} onClick={undo}>
+            <button
+              {...stylex.attrs(common.button)}
+              disabled={!!visitor() || !past().length}
+              onClick={undo}
+            >
               Undo
             </button>
-            <button {...stylex.attrs(common.button)} disabled={!future().length} onClick={redo}>
+            <button
+              {...stylex.attrs(common.button)}
+              disabled={!!visitor() || !future().length}
+              onClick={redo}
+            >
               Redo
             </button>
             <button
               {...stylex.attrs(common.button)}
+              disabled={!!visitor()}
               onClick={() => setAdding({ after: selected() })}
             >
               + Add component
             </button>
             <button
-              {...stylex.attrs(common.button, styles.settingsButton, panel() && common.selected)}
+              {...stylex.attrs(
+                common.button,
+                styles.settingsButton,
+                panelOpen() && common.selected,
+              )}
               title={`${selectedDefinition()?.name ?? "Page"} settings`}
-              aria-expanded={panel() ? "true" : "false"}
+              disabled={!!visitor()}
+              aria-expanded={panelOpen() ? "true" : "false"}
               onClick={() => setPanel(!panel())}
             >
               {selectedDefinition()?.name ?? "Page"} settings
@@ -1433,7 +1497,17 @@ export function PageEditor(p: Props) {
           </div>
         </Show>
         <Show when={experience()}>
-          <PreviewWidths width={width()} onChange={setWidth} />
+          <div {...stylex.attrs(styles.view)}>
+            <Show when={differs()}>
+              <VisitorChoice
+                all
+                visitor={visitor()}
+                groups={p.memberGroups}
+                onChange={setVisitor}
+              />
+            </Show>
+            <PreviewWidths width={width()} onChange={setWidth} />
+          </div>
         </Show>
       </div>
       <Show when={p.review}>
@@ -1541,40 +1615,83 @@ export function PageEditor(p: Props) {
         </div>
       </Show>
       <Show when={preview()}>
-        {(link) => (
+        {(shown) => (
           <div {...stylex.attrs(common.notice, styles.previewNotice)} role="status">
+            <Show when={shown().as}>
+              {(visitor) => (
+                <VisitorChoice
+                  visitor={visitor()}
+                  groups={p.memberGroups}
+                  disabled={!!busy()}
+                  onChange={(as) => void openPreview(as)}
+                />
+              )}
+            </Show>
             <Show
-              when={link().url}
+              when={canRead(shown().as ?? readerOf(draft().audience), draft().audience)}
               fallback={
-                <>
-                  <span>
-                    Preview token for your app, valid until {formatTime(link().expires_at)}:
-                  </span>
-                  <input
-                    {...stylex.attrs(common.control, styles.previewToken)}
-                    aria-label="Preview token"
-                    readonly
-                    value={link().token}
-                    onFocus={(e) => e.currentTarget.select()}
-                  />
-                </>
+                <span>
+                  This page is not for {visitorLabel(shown().as!, p.memberGroups)}, so there is
+                  nothing to open.
+                </span>
               }
             >
-              {(url) => (
-                <>
-                  <a
-                    {...stylex.attrs(common.button, common.primary)}
-                    href={url()}
-                    target="_blank"
-                    rel="noreferrer"
+              <Show
+                when={shown().link}
+                fallback={
+                  <Show when={busy() !== "preview"} fallback={<span>Preparing the link…</span>}>
+                    <span>The link could not be made.</span>
+                    <button
+                      {...stylex.attrs(common.button)}
+                      disabled={!!busy()}
+                      onClick={() => void openPreview(shown().as)}
+                    >
+                      Try again
+                    </button>
+                  </Show>
+                }
+              >
+                {(link) => (
+                  <Show
+                    when={link().url}
+                    fallback={
+                      <>
+                        <span>
+                          Preview token for your app, valid until {formatTime(link().expires_at)}:
+                        </span>
+                        <input
+                          {...stylex.attrs(common.control, styles.previewToken)}
+                          aria-label="Preview token"
+                          readonly
+                          value={link().token}
+                          onFocus={(e) => e.currentTarget.select()}
+                        />
+                      </>
+                    }
                   >
-                    Open preview ↗
-                  </a>
-                  <span>
-                    Shows saved changes. The link works until {formatTime(link().expires_at)}.
-                  </span>
-                </>
-              )}
+                    {(url) => (
+                      <>
+                        <a
+                          {...stylex.attrs(common.button, common.primary)}
+                          href={url()}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Open preview ↗
+                        </a>
+                        <span>
+                          Shows saved changes. The link works until {formatTime(link().expires_at)}
+                          <Show when={shown().as && shown().as !== "guests"}>
+                            {" "}
+                            and shows anyone who has it what is for members
+                          </Show>
+                          .
+                        </span>
+                      </>
+                    )}
+                  </Show>
+                )}
+              </Show>
             </Show>
             <button {...stylex.attrs(common.button)} onClick={() => setPreview()}>
               Dismiss
@@ -1727,6 +1844,8 @@ export function PageEditor(p: Props) {
           fallback={
             <PagePreview
               page={draft()}
+              visitor={visitor()}
+              groups={p.memberGroups}
               template={template()}
               pages={p.pages}
               componentTypes={p.componentTypes}
@@ -1754,12 +1873,43 @@ export function PageEditor(p: Props) {
             onAction={actOnPage}
             onMove={drop}
             places={places()}
-            onPreview={(page) => p.onPreview(page, true)}
+            onPreview={(page) => p.onPreview(page, "edit")}
             onCheck={p.onCheckPreview}
             onForm={() => setExperience(false)}
             onLinkAnswer={(answer) => (answerLink = answer)}
-            visible={experience()}
+            visible={experience() && !visitor()}
           />
+          <Show when={experience() && visitor()}>
+            {(visitor) => (
+              <main aria-label="Page" {...stylex.attrs(styles.asVisitor)}>
+                <ForVisitor visitor={visitor()} audience={draft().audience} groups={p.memberGroups}>
+                  <Show
+                    when={!unsaved()}
+                    fallback={
+                      <p {...stylex.attrs(common.muted, styles.waiting)} role="status">
+                        {blocked()
+                          ? `Not saved. ${blocked()!.label}: ${blocked()!.message}`
+                          : "Saving the draft…"}
+                      </p>
+                    }
+                  >
+                    {/* A frame shows one version for one visitor, so another choice takes a new one. */}
+                    <For each={[`${draft().revision}${previewQuery(visitor())}`]}>
+                      {() => (
+                        <SiteFrame
+                          load={() => p.onPreview(draft(), visitor())}
+                          title={`The page for ${visitorLabel(visitor(), p.memberGroups)}`}
+                          shown
+                          changed={[]}
+                          onKey={() => {}}
+                        />
+                      )}
+                    </For>
+                  </Show>
+                </ForVisitor>
+              </main>
+            )}
+          </Show>
         </Show>
         <Show when={panelOpen()}>
           <section {...stylex.attrs(styles.panel)} aria-label="Settings">
@@ -1813,8 +1963,14 @@ export function PageEditor(p: Props) {
                 : `Saved draft · Revision ${draft().revision}`}
         </span>
         <Show
-          when={experience() && path().length > 1}
-          fallback={<span>Draft changes are private until published.</span>}
+          when={experience() && !visitor() && path().length > 1}
+          fallback={
+            <span>
+              {onPage() && visitor()
+                ? "Choose All versions to edit on the page."
+                : "Draft changes are private until published."}
+            </span>
+          }
         >
           <nav {...stylex.attrs(styles.path)} aria-label="Selected component">
             <For each={path()} keyed={(step) => step.id}>
@@ -1980,8 +2136,9 @@ export function PageEditor(p: Props) {
         </dl>
         <AudienceChange
           audience={draft().audience}
-          live={draft().published_revision !== null}
-          liveForMembers={p.liveForMembers}
+          isLive={draft().published_revision !== null}
+          live={p.liveAudience}
+          groups={p.memberGroups}
         />
         <PlaceholderNotice components={draft().components} componentTypes={p.componentTypes} />
         <NotLiveNotice ids={pageItems(draft(), p.templates, p.componentTypes)} items={items()} />

@@ -1,7 +1,8 @@
 import { createMemo, createSignal, flush, For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
-import type { PageSummary, ReviewSummary } from "../types";
+import type { MemberGroup, PageSummary, ReviewSummary } from "../types";
 import { api, type BatchAction } from "../lib/api";
+import { type LiveAudiences, sameAudience, whoCan } from "../lib/fields";
 import { createAction } from "../lib/resource";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
@@ -178,8 +179,8 @@ export function SelectionBar(p: {
   /** The paths that a page can move below. */
   paths: string[];
   reviews: ReviewSummary[];
-  /** The pages whose live version is for members. */
-  liveForMembers: string[];
+  liveAudiences: LiveAudiences;
+  groups: MemberGroup[];
   isAdmin: boolean;
   onRefresh: () => Promise<void>;
 }) {
@@ -221,13 +222,12 @@ export function SelectionBar(p: {
     );
   }
   /** How publishing the page changes who can read it. */
-  const opensOrCloses = (page: PageSummary) =>
-    page.published_revision === null ||
-    (page.audience !== "public") === p.liveForMembers.includes(page.id)
-      ? undefined
-      : page.audience !== "public"
-        ? "Only members can read it from then on"
-        : "Everyone can read it from then on";
+  const opensOrCloses = (page: PageSummary) => {
+    const live = p.liveAudiences[page.id] ?? "public";
+    if (page.published_revision === null || sameAudience(page.audience, live)) return;
+    const who = whoCan(page.audience, p.groups, live);
+    return `${who.charAt(0).toUpperCase()}${who.slice(1)} can read it from then on`;
+  };
   const skipReason: Record<Kind, string> = {
     publish: "already published in this version",
     unpublish: "not online",

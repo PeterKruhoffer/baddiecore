@@ -207,7 +207,8 @@ A page can show one visitor something else than another. Select a component and 
 To show others something in its place, choose **Add a version for other visitors**. That adds a copy for you to change, above the versions for all members and for everyone else. **A visitor gets only the first version, from the top, that is for them.** So put the most specific one first, such as Students, then All members, then the one for everyone else. The editor says when nobody gets a version because the ones above it take all its visitors. What is inside a component is not copied with it.
 
 - All versions of a component stay in the same region, and count as one towards its limit.
-- The component list says who sees each version, and the canvas shows them all. A shared preview shows the version for the visitor that your site names, or else the one for visitors who are not signed in.
+- The component list says who sees each version, and the canvas shows them all until you choose a visitor under [Preview as](#preview-as-a-visitor).
+- In the page tree and under **All pages**, a page for everyone that has such components is marked **Parts for certain visitors**.
 - The built-in site always shows the version for visitors who are not signed in.
 - The title, page fields and search description of a page are the same for everyone who can read it.
 
@@ -218,6 +219,16 @@ To show others something in its place, choose **Add a version for other visitors
 - A page for certain groups counts as one for all members, so publishing it there opens it to all of them. While one is live, member pages and lists fail with an error.
 - The admin does not open while a page for everyone has components that not everyone sees.
 - The trash does not list pages that use groups or versions. They are there again after you upgrade.
+
+### Preview as a visitor
+
+**Preview as** above the page shows it as someone who is not signed in, as a member in no group, or as a member of a group such as Students. Choose **Several groups…** for someone who is in more than one. If that visitor cannot read the page, the editor says so. Choose **All versions** to edit on the page again.
+
+**Preview in app** has the same choice, and the link it makes shows the page as that visitor. **Anyone who has the link sees what that visitor would see**, for one hour, also what is only for members. They cannot change the link to see it as somebody else.
+
+**Reviews** has the choice too. It starts with someone who can read the page, and for a shared item with someone who gets it there. When you go to a change that this visitor does not get, it switches to one who does.
+
+Your choice only changes what you see. Visitors get what is published for them.
 
 ### Keep a PDF for members
 

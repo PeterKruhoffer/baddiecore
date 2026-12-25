@@ -1,7 +1,9 @@
 import type {
   Audience,
+  Bootstrap,
   Component,
   ComponentType,
+  Content,
   Field,
   FieldKind,
   FieldValue,
@@ -212,6 +214,24 @@ export const pageItems = (page: Page, templates: Template[], componentTypes: Com
   ]),
 ];
 
+/**
+ * The components of a live page that show a shared item, directly or through other items. None
+ * when a field of the page itself does, because then everyone who can read the page gets it.
+ */
+export function componentsWith(item: string, { page, template, component_types, items }: Content) {
+  const shows = new Set([item]);
+  const has = (fields: Field[] | undefined, values: Fields | undefined) =>
+    usedItems(fields ?? [], values ?? {}).some((id) => shows.has(id));
+  for (let before = 0; before < shows.size;) {
+    before = shows.size;
+    for (const other of items) if (has(other.definitions, other.fields)) shows.add(other.id);
+  }
+  if (has(template.fields, page.fields)) return [];
+  return page.components
+    .filter((c) => has(component_types.find((t) => t.id === c.type_id)?.fields, c.fields))
+    .map((c) => c.id);
+}
+
 /** What readers see of an item: this draft, an older version, or nothing. */
 export const itemStatus = (item: Pick<Item, "revision" | "published_revision">) =>
   item.published_revision === null
@@ -234,7 +254,7 @@ export const pageStatus = (
       : ({ key: "draft", label: "Draft changes" } as const);
 
 /** Names of the groups, for a sentence or label. One that is not in the list shows its ID. */
-const groupNames = (ids: string[], groups: MemberGroup[]) =>
+export const groupNames = (ids: string[], groups: MemberGroup[]) =>
   ids.map((id) => groups.find((group) => group.id === id)?.name ?? id).join(", ");
 
 export const audienceLabel = (audience: Audience, groups: MemberGroup[] = []) =>
@@ -269,21 +289,55 @@ export const shownToLabel = (
         ? "All members"
         : groupNames(shown_to.groups, groups) || "Nobody yet";
 
-/** Who can read a page. A draft's choice counts once it is published, so until then the live page's does. */
+/** Who can read the live version of each page that is not for everyone. */
+export const liveAudiences = (
+  data: Pick<Bootstrap, "live_for_members" | "live_groups">,
+): LiveAudiences =>
+  Object.fromEntries(
+    data.live_for_members.map((id) => [
+      id,
+      data.live_groups[id] ? { groups: data.live_groups[id] } : "members",
+    ]),
+  );
+export type LiveAudiences = Record<string, Audience>;
+
+export const sameAudience = (one: Audience, other: Audience) =>
+  typeof one === "object" && typeof other === "object"
+    ? one.groups.length === other.groups.length &&
+      one.groups.every((id) => other.groups.includes(id))
+    : one === other;
+
+/**
+ * Who can read a page. A draft's choice counts once it is published, so until then the live page's
+ * does. `personalized` says that some components of a page for everyone are not.
+ */
 export function audienceStatus(
   page: Pick<PageSummary, "audience" | "published_revision">,
-  liveForMembers: boolean,
+  live: Audience = "public",
+  personalized = false,
 ) {
-  const forMembers = page.audience !== "public";
-  if (page.published_revision === null || forMembers === liveForMembers)
-    return {
-      key: forMembers ? ("members" as const) : ("public" as const),
-      label: audienceLabel(page.audience),
-    };
-  return forMembers
-    ? ({ key: "open", label: "Public until published" } as const)
-    : ({ key: "members", label: "Members only until published" } as const);
+  if (page.published_revision !== null && !sameAudience(page.audience, live))
+    return live === "public"
+      ? ({ key: "open", label: "Public until published" } as const)
+      : ({ key: "members", label: `${audienceLabel(live)} until published` } as const);
+  if (page.audience !== "public")
+    return { key: "members", label: audienceLabel(page.audience) } as const;
+  return personalized
+    ? ({ key: "parts", label: "Parts for certain visitors" } as const)
+    : ({ key: "public", label: audienceLabel("public") } as const);
 }
+
+/** Who can read a page, in a sentence: `Only Students can read it`. `before` is who could until then. */
+export const whoCan = (audience: Audience, groups: MemberGroup[], before: Audience) =>
+  audience === "public"
+    ? "everyone"
+    : audience === "members"
+      ? typeof before === "object"
+        ? "all members"
+        : "only members"
+      : audience.groups.length
+        ? `only members of ${groupNames(audience.groups, groups)}`
+        : "nobody";
 
 /** Draft pages as links, for previews in the editor where nothing is published yet. */
 export const draftLinks = (pages: PageSummary[]): PageLink[] =>

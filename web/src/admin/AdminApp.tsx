@@ -21,7 +21,8 @@ import type {
 import { Icon } from "./Icon";
 import { WorkQueue } from "./WorkQueue";
 import "./desk.css";
-import { defaultFields } from "../lib/fields";
+import { defaultFields, type LiveAudiences, liveAudiences } from "../lib/fields";
+import { isPersonalized } from "../lib/visitors";
 import { formatTime } from "../lib/time";
 import { Login } from "./Login";
 import { PageEditor } from "./PageEditor";
@@ -322,6 +323,10 @@ export function AdminApp() {
   const passwords = () => authConfig.value()?.method === "password";
   const data = () => (request.error() ? undefined : request.value());
   const refetch = request.refetch;
+  const live = createMemo(() => {
+    const loaded = data();
+    return loaded ? liveAudiences(loaded) : {};
+  });
   const [place, setPlace] = createSignal(placeAt(location));
   const section = () => place().section;
   const opened = (...sections: Place["section"][]) =>
@@ -537,7 +542,8 @@ export function AdminApp() {
             {...stylex.attrs(styles.sidebar, !navigationOpen() && styles.navigationClosed)}
           >
             <ContentSidebar
-              liveForMembers={data()?.live_for_members ?? []}
+              liveAudiences={live()}
+              personalized={data()?.personalized ?? []}
               pages={data()?.pages ?? []}
               componentTypes={data()?.component_types ?? []}
               templates={data()?.templates ?? []}
@@ -890,7 +896,7 @@ export function AdminApp() {
                                         previouslyPublished={d().previously_published.includes(
                                           id(),
                                         )}
-                                        liveForMembers={d().live_for_members.includes(id())}
+                                        liveAudience={live()[id()]}
                                         memberGroups={d().member_groups.groups}
                                         initialComponentId={componentId()}
                                         pages={d().pages}
@@ -932,7 +938,7 @@ export function AdminApp() {
                                           await refresh();
                                           return value;
                                         }}
-                                        onPreview={(value, edit) => api.preview(value.id, edit)}
+                                        onPreview={(value, as) => api.preview(value.id, as)}
                                         onCheckPreview={(value) => api.checkPreview(value.id)}
                                         appPreview={d().app_preview}
                                         connected={d().site_url !== "/"}
@@ -961,6 +967,14 @@ export function AdminApp() {
                                             pages: current.pages.map((p) =>
                                               p.id === saved.id ? saved : p,
                                             ),
+                                            personalized: current.personalized
+                                              .filter((id) => id !== saved.id)
+                                              .concat(
+                                                saved.audience === "public" &&
+                                                  isPersonalized(saved.components)
+                                                  ? saved.id
+                                                  : [],
+                                              ),
                                             edits: [
                                               {
                                                 page_id: saved.id,
@@ -1065,6 +1079,7 @@ function PageHome(p: {
   const [templateId, setTemplateId] = createSignal("");
   /** What was filled in. A field that is missing here still has its default. */
   const [fields, setFields] = createSignal<Record<string, FieldValue | undefined>>({});
+  const live = createMemo(() => liveAudiences(p.list));
   const chosenTemplate = createMemo(() => {
     const id = templateId() || usualTemplate(p.pages, parent());
     return p.templates.find((t) => t.id === id) ?? p.templates[0];
@@ -1205,7 +1220,8 @@ function PageHome(p: {
                 pages={p.pages}
                 paths={p.paths}
                 reviews={p.list.reviews}
-                liveForMembers={p.list.live_for_members}
+                liveAudiences={live()}
+                groups={p.list.member_groups.groups}
                 isAdmin={p.isAdmin}
                 onRefresh={p.onInstalled}
               />
@@ -1227,7 +1243,8 @@ function PageHome(p: {
                       filters={filters}
                       selection={selection}
                       node={node}
-                      liveForMembers={p.list.live_for_members}
+                      liveAudiences={live()}
+                      personalized={p.list.personalized}
                       level={0}
                       isAdmin={p.isAdmin}
                       schedules={p.list.schedules}
@@ -1445,8 +1462,8 @@ function PageTreeRows(p: {
   filters: ReturnType<typeof createPageFilters>;
   selection: PageSelection;
   node: PageTreeNode;
-  /** The pages whose live version is for members. */
-  liveForMembers: string[];
+  liveAudiences: LiveAudiences;
+  personalized: string[];
   level: number;
   isAdmin: boolean;
   schedules: Schedule[];
@@ -1515,7 +1532,11 @@ function PageTreeRows(p: {
               >
                 {p.filters.status(page()).label}
               </span>
-              <AudienceBadge page={page()} liveForMembers={p.liveForMembers.includes(page().id)} />
+              <AudienceBadge
+                page={page()}
+                live={p.liveAudiences[page().id]}
+                personalized={p.personalized.includes(page().id)}
+              />
               <Show when={p.schedules.find((s) => s.page_id === page().id)}>
                 {(schedule) => (
                   <span

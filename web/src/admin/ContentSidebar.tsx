@@ -10,6 +10,7 @@ import type {
   Template,
 } from "../types";
 import { api } from "../lib/api";
+import type { LiveAudiences } from "../lib/fields";
 import { PageTree } from "./PageTree";
 import { sidebar, tree } from "./sidebar.stylex";
 import { Arrow, createFolderRows, createSections } from "./Tree";
@@ -27,7 +28,8 @@ const resultLabels: Record<ContentSearchResult["kind"], string> = {
 export interface ContentSidebarProps {
   pages: readonly PageSummary[];
   /** The pages whose live version is for members. */
-  liveForMembers: readonly string[];
+  liveAudiences: LiveAudiences;
+  personalized: readonly string[];
   componentTypes: readonly ComponentType[];
   templates: readonly Template[];
   items: readonly Item[];
@@ -233,7 +235,8 @@ export function ContentSidebar(props: ContentSidebarProps) {
                 <PageTree
                   pages={props.pages}
                   templates={props.templates}
-                  liveForMembers={props.liveForMembers}
+                  liveAudiences={props.liveAudiences}
+                  personalized={props.personalized}
                   openId={props.selectedSection === "pages" ? props.selectedPageId : undefined}
                   sections={sections}
                   rows={rows}

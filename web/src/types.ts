@@ -206,6 +206,10 @@ export interface Bootstrap {
   previously_published: string[];
   /** The pages whose live version is for members, whatever their drafts say. */
   live_for_members: string[];
+  /** The groups of those that are live for certain groups only. */
+  live_groups: Record<string, string[]>;
+  /** The pages for everyone with components in the draft that only some visitors see. */
+  personalized: string[];
   member_groups: MemberGroups;
   pages: PageSummary[];
   /** The latest save of each draft, latest first. */

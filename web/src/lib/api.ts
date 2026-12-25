@@ -36,6 +36,7 @@ import type {
   WebhookLog,
 } from "../types";
 import { recordRequest, redactPath } from "./diagnostics";
+import { previewQuery, type Visitor } from "./visitors";
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -231,10 +232,13 @@ export const api = {
       `/api/admin/pages/${encodeURIComponent(page.id)}/components/${encodeURIComponent(componentId)}/unpublish`,
       { method: "POST", body: JSON.stringify({ revision: page.revision }) },
     ),
-  /** With `edit`, the link also shows drafts of shared items. Never share that one. */
-  preview: (id: string, edit = false) =>
+  /**
+   * The draft in the connected app, as a visitor gets it, or as the site says when there is none.
+   * With `edit`, it has every version and drafts of shared items. Never share that one.
+   */
+  preview: (id: string, as?: Visitor | "edit") =>
     request<PreviewLink>(
-      `/api/admin/pages/${encodeURIComponent(id)}/preview${edit ? "?edit=true" : ""}`,
+      `/api/admin/pages/${encodeURIComponent(id)}/preview${as === "edit" ? "?edit=true" : previewQuery(as)}`,
       { method: "POST" },
     ),
   /** Changes all of `pages` or none. An error names every page that stood in the way. */
@@ -250,24 +254,25 @@ export const api = {
   livePage: (id: string) => request<Content>(`/api/admin/pages/${encodeURIComponent(id)}/live`),
   liveItem: (id: string) => request<ItemContent>(`${itemUrl(id)}/live`),
   /** What readers see now, in the connected app. */
-  previewLive: (id: string) =>
-    request<PreviewLink>(`/api/admin/pages/${encodeURIComponent(id)}/preview?live=true`, {
-      method: "POST",
-    }),
+  previewLive: (id: string, visitor?: Visitor) =>
+    request<PreviewLink>(
+      `/api/admin/pages/${encodeURIComponent(id)}/preview${previewQuery(visitor, { live: "true" })}`,
+      { method: "POST" },
+    ),
   /** One publication from the page's history, in the connected app. */
   previewVersion: (id: string, entry: number) =>
     request<PreviewLink>(`/api/admin/pages/${encodeURIComponent(id)}/history/${entry}/preview`, {
       method: "POST",
     }),
   /** Exactly the submitted version, in the connected app. */
-  previewReview: (review: Review) =>
-    request<PreviewLink>(`/api/admin/reviews/${encodeURIComponent(review.id)}/preview`, {
-      method: "POST",
-      body: JSON.stringify({ submission_id: review.submission_id }),
-    }),
+  previewReview: (review: Review, visitor?: Visitor) =>
+    request<PreviewLink>(
+      `/api/admin/reviews/${encodeURIComponent(review.id)}/preview${previewQuery(visitor)}`,
+      { method: "POST", body: JSON.stringify({ submission_id: review.submission_id }) },
+    ),
   /** A live page with the submitted version of a shared item on it, in the connected app. */
-  previewItemReview: (review: ItemReview, page_id: string) =>
-    request<PreviewLink>(`${itemUrl(review.id)}/review/preview`, {
+  previewItemReview: (review: ItemReview, page_id: string, visitor?: Visitor) =>
+    request<PreviewLink>(`${itemUrl(review.id)}/review/preview${previewQuery(visitor)}`, {
       method: "POST",
       body: JSON.stringify({ submission_id: review.submission_id, page_id }),
     }),

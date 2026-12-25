@@ -126,7 +126,7 @@ async function fetchPage(slug, member) {
 - **Send what you render for a member with `Cache-Control: private, no-store`.** This also goes for a public page that you fetched with `audience=members`, because it can name member-only pages. If your app caches fetched content, keep each combination of audience and groups apart. The addresses differ, so a cache that uses the whole address as its key does so by itself.
 - **To send visitors to your sign-in page** instead of a 404, look at `audience` in the body of the 404 from `/content`. It is there when the page exists for others, and says for whom. Showing it lets a visitor tell that the address exists.
 - **Search, feeds and your sitemap** are public. Build them without `audience=members`.
-- **Preview** shows a member-only draft to anyone with the preview link, as it does for every draft. Its `links` follow `audience` in the same way.
+- **Preview** shows a member-only draft to anyone with the preview link, as it does for every draft. Its `links` follow the visitor that the editor chose, or else `audience`.
 - **When a page changes audience**, the CMS sends the `page.published` [webhook](#refresh-your-app-when-content-changes) with its paths. Clear them from your caches.
 
 What the CMS does not protect:
@@ -145,7 +145,7 @@ An administrator names groups of members, such as `students`, under **Organizati
 Editors can show visitors who are not signed in, members and groups different versions of a component. **Your app only has to name the visitor.** The response already holds just the version for them, and does not say that there are others. A public page then differs between visitors, so:
 
 - Request it for each combination of groups that you meet, and keep those apart in your cache. A page that you build once as a static file shows the version for visitors who are not signed in.
-- In your preview route, `/preview` takes `audience` and `groups` as well. The editing canvas gets every version, with `shown_to` and `version_of` on the components.
+- **Your preview route needs no change.** Editors choose in the admin whom to see a page as, and the token holds their choice. `/preview` then ignores `audience` and `groups`. For a token without a choice it uses them. The editing canvas gets every version, with `shown_to` and `version_of` on the components.
 
 ### PDFs for members
 

@@ -208,7 +208,6 @@ export function Trash(p: {
                       <code>{entry.draft.slug}</code>
                       <AudienceMark
                         page={{ audience: entry.draft.audience, published_revision: null }}
-                        liveForMembers={false}
                       />
                     </>
                   ) : (

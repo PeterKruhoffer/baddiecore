@@ -25,6 +25,10 @@ export const componentsIn = (components: Component[], region: string, parent?: s
 /** The same for all versions of one component. */
 export const versionsOf = (component: Component) => component.version_of ?? component.id;
 
+/** Whether other visitors get another version of a component. */
+export const hasVersions = (component: Component, components: Component[]) =>
+  components.some((c) => c.id !== component.id && versionsOf(c) === versionsOf(component));
+
 /** Whether the versions above a component take every visitor it is for, so that nobody gets it. */
 export function neverShown(component: Component, components: Component[]) {
   const versions = components.filter((c) => versionsOf(c) === versionsOf(component));
@@ -93,10 +97,13 @@ export function placesFor(component: Component, components: Component[], places:
   const outside = new Set(without(components, (c) => c.id === component.id).map((c) => c.id));
   const own = placeKey(component);
   const extra = levels(components, component.id) - 1;
+  // The server keeps versions together: one that moved alone would be refused with the next save.
+  const alone = !hasVersions(component, components);
   return places.filter(
     ({ key, parent, region, level }) =>
       key === own ||
-      (region.allowed_component_types.includes(component.type_id) &&
+      (alone &&
+        region.allowed_component_types.includes(component.type_id) &&
         (parent === undefined || outside.has(parent)) &&
         level + extra <= MAX_LEVELS &&
         countIn(components, region.name, parent) < region.max_components),
