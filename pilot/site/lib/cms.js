@@ -1,5 +1,6 @@
 // Reads from the CMS. Server code only: it holds the content key.
 import { sharedItems } from "@baddiecore/kit/fields";
+import { fetchPage } from "@baddiecore/kit/server";
 
 const api = process.env.CMS_INTERNAL_URL;
 /** The address visitors' browsers load images from, and the origin that may frame the preview. */
@@ -17,7 +18,7 @@ async function get(path, params = {}) {
 }
 
 /** The CMS answers 400 for addresses that no page can have, such as /favicon.ico. */
-export const getContent = (slug) => (/^\/([\w-]+(\/[\w-]+)*)?$/.test(slug) ? get("content", { slug }) : null);
+export const getContent = (slug) => (/^\/([\w-]+(\/[\w-]+)*)?$/.test(slug) ? fetchPage({ cmsUrl: api, key: cmsKey, slug }) : null);
 export const queryPages = (params) => get("query", params);
 export const queryItems = (params) => get("items", params);
 

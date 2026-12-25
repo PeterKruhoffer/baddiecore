@@ -90,3 +90,12 @@ The ranked list is https://ampcode.com/artifacts/magazine-pilot-findings-cd206eb
 - Zoom, 720 × 450 at 2x: the page starts 335 px down in the page editor.
 - axe-core 4.14.1: no contrast errors. No main landmark except on Work queue and Edit on page.
 - The admin address is always /admin, and the title always "Baddiecore".
+
+## Retest on main (1c2db08), 25 December
+
+The site now redirects old addresses, and the page's headline, summary and picture are marked with the kit's `pageSource`.
+
+- Fixed: review in the site's design, double approval, page picker, section move, table paste, schedule notice and change of time, admin addresses, page fields on the page, splitting text, placeholder warning, notice of submissions, New page address, keyboard access to components.
+- Left: planned pages on an issue, required empty fields when adding a component, history, component search beside a selected component, sidebar search order, focus after a failed sign-in, main landmarks.
+- Not tried: Word and Google Docs, Teams, a screen reader.
+
