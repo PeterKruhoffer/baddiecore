@@ -98,6 +98,8 @@ dialog{color-scheme:light;width:min(560px,calc(100vw - 32px));max-height:86svh;o
 dialog::backdrop{background:#17131399}
 dialog h3{font-size:24px;line-height:1.2;margin-bottom:10px}
 dialog p{margin:12px 0 0;color:var(--muted)}
+dialog pre{max-height:50svh;overflow:auto;padding:16px;background:var(--wash);font:14px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+dialog pre+form{margin-top:16px}
 dialog .choice{display:grid;gap:3px;width:100%;margin:8px 0;text-align:left;font-weight:400}
 dialog .choice[aria-pressed=true]{outline:3px solid var(--cut);outline-offset:-3px}
 .library{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:10px}

@@ -24,7 +24,7 @@
   </div>
   <div class="print" id="print">
     <h1 id="print-left">An open source CMS</h1>
-    <div class="say" id="print-right"><p>Baddiecore is where you write and edit the pages of your website. It runs on your own server, and the code is yours to change. Open the zip to try it.</p><a class="cta" href="/docs/quick-start">Run it</a></div>
+    <div class="say" id="print-right"><p>Baddiecore is where you write and edit the pages of your website. It runs on your own server, and the code is yours to change. Open the zip to try it.</p><div class="actions"><a class="cta" href="/docs/quick-start">Run it</a><button class="cta" id="copy-prompt" type="button" aria-live="polite">Let your agent install</button></div></div>
   </div>
   <canvas class="leather" id="leather" aria-hidden="true"></canvas>
   <button class="pull" id="pull" type="button" role="slider" aria-orientation="vertical" aria-label="Zip" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -60,6 +60,24 @@
     </div>
   </div>
 </header>
+<!-- What the button above copies. It opens when the browser does not allow copying. -->
+<dialog id="prompt" aria-labelledby="prompt-title">
+  <h3 id="prompt-title">Copy this prompt into your coding agent</h3>
+  <pre id="prompt-text" tabindex="0">Install Baddiecore on this machine and get it running, so that I can sign in to its admin. Baddiecore is an open source CMS. It runs in Docker, together with a MySQL database.
+
+Follow these instructions and use their commands:
+https://raw.githubusercontent.com/PeterKruhoffer/baddiecore/main/docs/install.md
+
+They make Baddiecore reachable from this machine only. If I give you a domain name that points to this machine, follow these instead, which put it on the Internet with HTTPS:
+https://raw.githubusercontent.com/PeterKruhoffer/baddiecore/main/docs/linux-server.md
+
+- If Baddiecore is already installed here, change nothing and tell me.
+- If Docker is missing, install it.
+- Let the commands generate the passwords, and keep the passwords out of this chat.
+
+It works when POST /api/login with the username admin and the generated password returns status 204. Check that. Then tell me the address of the admin, my username, the command that shows my password, how to publish the first page, and how to open the address if this machine is a server that I connect to from another computer.</pre>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
 
 <main>
 <section class="demo" id="demo">

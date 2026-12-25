@@ -162,6 +162,9 @@ function build() {
   for (const page of pages)
     for (const { target, hash, href } of page.links)
       if (!target.anchors.has(hash)) problems.push(`${page.file}: ${href} has no such heading`);
+  // The install prompt sends agents to the Markdown files themselves.
+  for (const [, file] of template("index.html").matchAll(/raw\.githubusercontent\.com\/PeterKruhoffer\/baddiecore\/main\/(\S+)/g))
+    if (!existsSync(join(repo, file))) problems.push(`site/src/index.html: ${file} does not exist`);
   if (problems.length) throw new Error(`broken links in the docs:\n  ${problems.join("\n  ")}`);
 
   const nav = (current) =>
