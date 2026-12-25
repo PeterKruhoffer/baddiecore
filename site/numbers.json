@@ -1,14 +1,14 @@
 {
   "binary": "22 MB",
   "idle": "13 MB",
-  "peak": "128 MB",
-  "requests": "57,000",
+  "peak": "129 MB",
+  "requests": "55,000",
   "median": "3 ms",
-  "p99": "13 ms",
-  "uncached": "2,800",
-  "bigPeak": "224 MB",
-  "bigRequests": "163,000",
+  "p99": "15 ms",
+  "uncached": "2,700",
+  "bigPeak": "149 MB",
+  "bigRequests": "169,000",
   "bigMedian": "1 ms",
-  "bigP99": "3.5 ms",
-  "bigUncached": "8,700"
+  "bigP99": "3.8 ms",
+  "bigUncached": "9,000"
 }
