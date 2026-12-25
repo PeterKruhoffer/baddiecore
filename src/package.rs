@@ -33,6 +33,7 @@ use crate::{
 
 const MAX_ENTRIES: usize = 10_000;
 const MAX_UNPACKED_SIZE: u64 = 64 * 1024 * 1024;
+pub(crate) const TOO_LARGE: &str = "package is too large";
 
 #[derive(Deserialize)]
 pub(crate) struct ExportQuery {
@@ -270,10 +271,13 @@ fn zip_files(files: &[serialization::ExportFile<'_>]) -> Result<Vec<u8>> {
     Ok(zip.finish().map_err(failed)?.into_inner())
 }
 
-/// What a package from the browser may hold. Operators' own files have no such limits.
+/// What a package may hold, since a small zip can unpack to any size.
 pub(crate) struct Limits {
-    entries: usize,
-    unpacked: u64,
+    pub(crate) entries: usize,
+    /// Bytes of YAML, which stay in memory until the package is installed.
+    pub(crate) text: u64,
+    /// Bytes of everything, media included.
+    pub(crate) unpacked: u64,
 }
 
 fn unzip(bytes: &[u8]) -> std::result::Result<Items, serialization::Error> {
@@ -281,6 +285,7 @@ fn unzip(bytes: &[u8]) -> std::result::Result<Items, serialization::Error> {
         .map_err(|e| serialization::Error(format!("not a valid zip file: {e}")))?;
     let limits = Limits {
         entries: MAX_ENTRIES,
+        text: MAX_UNPACKED_SIZE,
         unpacked: MAX_UNPACKED_SIZE,
     };
     let refused = || {
@@ -288,31 +293,31 @@ fn unzip(bytes: &[u8]) -> std::result::Result<Items, serialization::Error> {
             "this package holds media; install it with baddiecore import on the server".into(),
         )
     };
-    let items = read(&mut archive, Some(limits), |_, _, _, _| Err(refused()))?;
+    let items = read(&mut archive, limits, |_, _, _, _| Err(refused()))?;
     if !items.media.is_empty() {
         return Err(refused());
     }
     Ok(items)
 }
 
-/// Parses every YAML file of a package, and hands `media` the index, ID, size and bytes
-/// of each media file.
+/// Parses every YAML file of a package, and hands `on_media` the index, ID, size and first
+/// bytes of each media file.
 pub(crate) fn read<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
-    limits: Option<Limits>,
-    mut media: impl FnMut(
+    limits: Limits,
+    mut on_media: impl FnMut(
         usize,
         MediaId,
         u64,
-        &mut dyn Read,
+        &[u8],
     ) -> std::result::Result<(), serialization::Error>,
 ) -> std::result::Result<Items, serialization::Error> {
     let error = |message: &str| serialization::Error(message.into());
-    if limits.as_ref().is_some_and(|l| archive.len() > l.entries) {
+    if archive.len() > limits.entries {
         return Err(error("package has too many files"));
     }
     let mut items = Items::new();
-    let mut unpacked = 0;
+    let (mut text, mut unpacked) = (0, 0);
     for index in 0..archive.len() {
         let mut file = archive
             .by_index(index)
@@ -329,11 +334,29 @@ pub(crate) fn read<R: Read + Seek>(
             return Err(serialization::Error(format!("unexpected file: {name}")));
         }
         if let Some(id) = name.strip_prefix("media/").and_then(MediaId::parse) {
-            let size = file.size();
-            media(index, id, size, &mut file)?;
+            // Never trust declared sizes; read at most one byte past the limit.
+            let unreadable = |e: std::io::Error| error(&format!("could not read {name}: {e}"));
+            let mut head = Vec::new();
+            (&mut file)
+                .take(media::SNIFF_BYTES as u64)
+                .read_to_end(&mut head)
+                .map_err(unreadable)?;
+            let rest = (media::MAX_BYTES + 1 - head.len()) as u64;
+            let rest = std::io::copy(&mut (&mut file).take(rest), &mut std::io::sink());
+            let size = head.len() as u64 + rest.map_err(unreadable)?;
+            if size > media::MAX_BYTES as u64 {
+                return Err(serialization::Error(format!(
+                    "file too large: {name}; media can be up to {} MB",
+                    media::MAX_BYTES >> 20
+                )));
+            }
+            unpacked += size;
+            if unpacked > limits.unpacked {
+                return Err(error(TOO_LARGE));
+            }
+            on_media(index, id, size, &head)?;
             continue;
         }
-        // Never trust declared sizes; read at most one byte past each limit.
         let mut data = Vec::new();
         (&mut file)
             .take(MAX_FILE_SIZE + 1)
@@ -342,9 +365,10 @@ pub(crate) fn read<R: Read + Seek>(
         if data.len() as u64 > MAX_FILE_SIZE {
             return Err(serialization::Error(format!("file too large: {name}")));
         }
+        text += data.len() as u64;
         unpacked += data.len() as u64;
-        if limits.as_ref().is_some_and(|l| unpacked > l.unpacked) {
-            return Err(error("package is too large"));
+        if text > limits.text || unpacked > limits.unpacked {
+            return Err(error(TOO_LARGE));
         }
         items.add(&name, &data)?;
     }
@@ -424,5 +448,45 @@ mod tests {
             .err()
             .unwrap();
         assert!(error.0.contains("too large"));
+    }
+
+    #[test]
+    fn stops_at_each_limit_and_not_before() {
+        let media = [
+            "media/6d0a3a52-5a5c-4c6b-9d38-0c1f3d2b7a10",
+            "media/6d0a3a52-5a5c-4c6b-9d38-0c1f3d2b7a11",
+        ];
+        let read = |size: usize, text: u64, unpacked: u64| {
+            let bytes = "x".repeat(size);
+            let files = [
+                ("pages/about.yaml", PAGE),
+                (media[0], &bytes),
+                (media[1], &bytes),
+            ];
+            let mut archive = ZipArchive::new(Cursor::new(package(&files))).unwrap();
+            let limits = Limits {
+                entries: 3,
+                text,
+                unpacked,
+            };
+            let mut sizes = Vec::new();
+            let result = super::read(&mut archive, limits, |_, _, size, _| {
+                sizes.push(size);
+                Ok(())
+            });
+            result.map(|_| sizes).map_err(|e| e.0)
+        };
+        let page = PAGE.len() as u64;
+        let largest = media::MAX_BYTES as u64;
+        // Media counts toward the whole, but not as text.
+        let all = page + 2 * largest;
+        assert_eq!(read(media::MAX_BYTES, page, all), Ok(vec![largest; 2]));
+        assert!(read(media::MAX_BYTES, page, all - 1).is_err());
+        assert!(read(media::MAX_BYTES, page - 1, all).is_err());
+        let error = read(media::MAX_BYTES + 1, page, u64::MAX).unwrap_err();
+        assert!(
+            error.contains(media[0]) && error.contains("10 MB"),
+            "{error}"
+        );
     }
 }

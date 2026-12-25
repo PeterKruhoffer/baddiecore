@@ -28,11 +28,12 @@ pub(super) const DISPLAY_NAME: Uuid = uuid!("b5e02ad9-d56f-4c41-a065-a133db87bde
 pub(super) const SORT_ORDER: Uuid = uuid!("ba3f86a2-4a1c-4d78-b63d-91c2779c1b5e");
 pub(super) const NEVER_PUBLISH: Uuid = uuid!("9135200a-5626-4dd8-ab9d-d665b8c11748");
 pub(super) const VALID_TO: Uuid = uuid!("4c346442-e859-4efd-89b2-44aedf467d21");
+pub(super) const SECURITY: Uuid = uuid!("dec8d2d5-e3cf-48b6-a653-8e69e2716641");
 const CREATED: Uuid = uuid!("25bed78c-4957-4165-998a-ca1b52f67497");
 const UPDATED: Uuid = uuid!("d9cf14b1-fa16-4ba6-9288-e8a174d4d522");
 
 /// The system fields, named `__…`, that a conversion can use.
-const KEPT: [Uuid; 11] = [
+const KEPT: [Uuid; 12] = [
     BASE_TEMPLATE,
     STANDARD_VALUES,
     RENDERINGS,
@@ -41,6 +42,7 @@ const KEPT: [Uuid; 11] = [
     SORT_ORDER,
     NEVER_PUBLISH,
     VALID_TO,
+    SECURITY,
     CREATED,
     UPDATED,
     FIELD_TITLE,

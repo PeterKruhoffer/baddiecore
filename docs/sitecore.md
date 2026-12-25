@@ -117,8 +117,9 @@ Avoid the IDs `hero`, `text`, `callout` and `cards` for components. A new instal
 baddiecore sitecore convert <export directory> mapping.yaml pilot.zip
 ```
 
-`pilot.zip.report.md` has four parts:
+`pilot.zip.report.md` has five parts:
 
+- **Who could read it in Sitecore**: the pages, items and files that were not for every visitor. See [Member-only pages](#member-only-pages).
 - **Content that is not in the package**, grouped by reason, with a line for each place.
 - **Unused parts of the export**: how many items and files no page uses, by branch.
 - **Styling and details that changed**, such as colors in the text. The words are in the package.
@@ -131,9 +132,22 @@ These never carry over:
 - Tables in rich text become lines of text, and images and embeds in rich text are left out. The images are in the media library, so an editor can place them.
 - Personalization, tests, workflow states, security, publishing limits and older versions.
 - Languages other than the one you convert.
-- Files other than PDFs and PNG, JPEG, GIF, WebP and AVIF images. SVG is not accepted.
+- Files other than PDFs and PNG, JPEG, GIF, WebP and AVIF images, and files over 10 MB. SVG is not accepted.
+
+### Member-only pages
+
+**Baddiecore does not carry over who may read what.** A page that was for members arrives as an ordinary draft, and anyone can read it once it is published. Images and PDFs are public as soon as they are imported, to anyone who has their address.
+
+`convert` therefore warns when the export's access rules kept visitors out, and the report lists each page, shared item, file and component:
+
+- **Only for visitors who signed in**: a rule denies reading to Anonymous or Everyone, or stops the rights they had from above.
+- **With rules for certain roles or users**: a rule names a role such as `extranet\Member`. The export does not say who is in it, so check who could read the page.
+
+The converter sees only rules on items in the export. Include the site's top item, because rules there apply to everything below it. It cannot see rules in your site's own code, or a field of your own such as "Members only". Until you have checked the list, leave those pages unpublished, and set `skip: true` for templates that hold only member content.
 
 ## Import
+
+A package may unpack to 2 GB, with 64 MB of text, which is roughly 15,000 articles. For a larger site, `--max-size 8` allows 8 GB with 256 MB of text.
 
 Run this where the server's `DATABASE_URL` and `BADDIE_MEDIA_STORE` are set, and [back up](backup.md) an installation that holds work first:
 

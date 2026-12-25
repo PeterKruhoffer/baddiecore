@@ -5,6 +5,7 @@
 //!
 //! Nothing is left out silently: whatever has no place in the package is in the report.
 
+mod access;
 mod export;
 mod layout;
 mod mapping;
@@ -33,6 +34,7 @@ use crate::{
     package,
     serialization::{self, Error},
 };
+use access::Readers;
 use export::{Export, Item, parse_id, parse_ids};
 use mapping::{FieldRule, Kind, Mapping, Ordered, RenderingRule, TemplateRule, TimeZone};
 
@@ -50,6 +52,10 @@ pub struct Report {
     /// Old address and new path of pages whose address changes.
     moved: Vec<(String, String)>,
     losses: BTreeMap<(Severity, String), Vec<String>>,
+    /// What not every visitor could read in Sitecore, by kind.
+    restricted: BTreeMap<String, Vec<String>>,
+    /// Whether the export says who may read anything at all.
+    has_access_rules: bool,
     /// Items outside the site that nothing on it uses, counted by the branch they are in.
     pub outside: BTreeMap<String, usize>,
 }
@@ -77,6 +83,12 @@ impl Report {
         content.map(|(_, lines)| lines.len()).sum()
     }
 
+    /// How many pages, shared items, files and components' content in the package were not
+    /// for every visitor.
+    pub fn restricted(&self) -> usize {
+        self.restricted.values().map(Vec::len).sum()
+    }
+
     /// Kinds of missing content, the most common first.
     pub fn summary(&self) -> Vec<(usize, &str)> {
         let content = self
@@ -93,6 +105,20 @@ impl Report {
             "# Sitecore conversion report\n\n{} pages, {} shared items and {} media files are in the package.\n",
             self.pages, self.items, self.media
         );
+        text.push_str("\n## Who could read it in Sitecore\n\n");
+        text.push_str(if !self.restricted.is_empty() {
+            "**Baddiecore does not carry over who may read what.** Anyone can read these pages once they are published. Files are public as soon as they are imported, to anyone who has their address.\n"
+        } else if self.has_access_rules {
+            "No access rule in the export kept visitors from anything in the package. Rules on items that are not in the export, or in your site's own code, do not show here.\n"
+        } else {
+            "The export has no access rules, so this report cannot tell whether some pages were for members only. Check that before you publish.\n"
+        });
+        for (what, lines) in &self.restricted {
+            text.push_str(&format!("\n### {what} ({})\n\n", lines.len()));
+            for line in lines {
+                text.push_str(&format!("- {line}\n"));
+            }
+        }
         text.push_str("\n## Content that is not in the package\n");
         if self.missing() == 0 {
             text.push_str("\nNone.\n");
@@ -277,6 +303,7 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
             }
         }
         self.report_unused(&items);
+        self.report_access(&items);
         self.write_definitions()?;
         let drafts: Vec<MediaDraft> = std::mem::take(&mut self.drafts).into_values().collect();
         self.report.media = drafts.len();
@@ -327,11 +354,15 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
                 continue;
             }
             let mut path = new_path(old, item.id);
-            let base = path.to_string();
+            let mut base = path.to_string();
             let mut number = 2;
             while !taken.insert(path.clone()) {
+                // `/` and the longest paths have no room for a number, but an ID always has.
                 let next = SitePath::parse(&format!("{}-{number}", base.trim_end_matches('/')));
-                path = next.unwrap_or(path);
+                path = next.unwrap_or_else(|| {
+                    base = format!("/{}", item.id);
+                    SitePath::parse(&base).unwrap_or_else(SitePath::root)
+                });
                 number += 1;
             }
             let address = match old.to_lowercase().replace(' ', "-") {
@@ -1218,6 +1249,9 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
             return Err("its file is not in the export".into());
         }
         let bytes = self.export.blob(item).map_err(|e| e.0)?;
+        if bytes.len() > media::MAX_BYTES {
+            return Err(format!("larger than {} MB", media::MAX_BYTES >> 20));
+        }
         let content_type =
             media::sniff(&bytes).ok_or("only PDFs and PNG, JPEG, GIF, WebP and AVIF images fit")?;
         // Browsers keep media forever, so a replaced file needs an ID of its own.
@@ -1408,6 +1442,40 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
         }
         let files = serialization::export_files(&data)?;
         package::write(&mut self.zip, &files).map_err(|e| Error(e.1))
+    }
+
+    /// Names what the package makes readable for more people than Sitecore did.
+    fn report_access(&mut self, items: &[&'a Item]) {
+        for item in items {
+            let rules = self.export.own_system(item, export::SECURITY);
+            self.report.has_access_rules |= rules.is_some_and(|rules| !rules.trim().is_empty());
+            let is_page = |rule: &&TemplateRule| rule.page.is_some();
+            let (kind, name) = if let Some(path) = self.pages.get(&item.id) {
+                ("page", path.to_string())
+            } else if self.items.contains_key(&item.id) {
+                ("shared item", item.path.clone())
+            } else if let Some(Some(stored)) = self.media.get(&item.id) {
+                ("file", format!("{} at {}", item.path, stored.path))
+            } else if self.used.contains(&item.id)
+                && item.has_version
+                && !item.has_blob()
+                && !self.templates.get(&item.template).is_some_and(is_page)
+            {
+                ("content of a component", item.path.clone())
+            } else {
+                continue;
+            };
+            let (what, line) = match access::readers(self.export, item) {
+                Readers::Everyone => continue,
+                Readers::SignedIn => ("only for visitors who signed in", name),
+                Readers::Named(accounts) => (
+                    "with rules for certain roles or users",
+                    format!("{name}: {}", accounts.join(", ")),
+                ),
+            };
+            let lines = self.report.restricted.entry(format!("{kind} {what}"));
+            lines.or_default().push(line);
+        }
     }
 
     /// Names every item with content of its own that nothing took.
@@ -1750,6 +1818,61 @@ mod tests {
         ] {
             assert!(local_date(bad, TimeZone::CentralEurope).is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn pages_that_share_an_address_each_get_a_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let export = dir.path().join("export");
+        std::fs::create_dir(&export).unwrap();
+        let id = Uuid::from_u128;
+        let long = |length: usize| {
+            let start = format!("/{}", "a".repeat(1000));
+            format!("{start}/{}", "b".repeat(length - start.len() - 1))
+        };
+        let shared = [
+            "".to_owned(),
+            "/Nyt".into(),
+            long(2045),
+            long(2047),
+            long(2048),
+        ];
+        // The third page of each address has the ID that the second one falls back to as
+        // its name, so the fallback can be taken too.
+        for n in 0..shared.len() * 3 {
+            let below = match n % 3 {
+                2 if n < 3 => format!("/{}", id(2)),
+                _ => shared[n / 3].clone(),
+            };
+            let own = id(n as u128 + 1);
+            let text = format!(
+                "ID: \"{own}\"\nParent: \"{own}\"\nTemplate: \"{}\"\nPath: /sitecore/content/Home{below}\nLanguages:\n- Language: da\n  Versions:\n  - Version: 1\n",
+                id(99)
+            );
+            std::fs::write(export.join(format!("{n:02}.yml")), text).unwrap();
+        }
+        let mapping = format!(
+            "language: da\nroot: /sitecore/content/Home\ntemplates: {{\"{}\": {{page: a}}}}",
+            id(99)
+        );
+        let file = dir.path().join("p.zip");
+        let report = convert(&export, &mapping, &file).unwrap();
+        assert_eq!(report.pages, 15);
+        let archive = std::fs::File::open(&file).unwrap();
+        let mut archive = zip::ZipArchive::new(archive).unwrap();
+        let mut slugs = HashSet::new();
+        for index in 0..archive.len() {
+            let mut text = String::new();
+            let mut entry = archive.by_index(index).unwrap();
+            std::io::Read::read_to_string(&mut entry, &mut text).unwrap();
+            let slug = text.lines().find_map(|line| line.strip_prefix("  slug: "));
+            slugs.extend(slug.map(str::to_owned));
+        }
+        assert_eq!(slugs.len(), 15);
+        for path in ["/", "/nyt", "/nyt-2", "/nyt-3"] {
+            assert!(slugs.contains(path), "{path}");
+        }
+        assert!(slugs.contains(&format!("/{}", id(2))));
     }
 
     #[test]

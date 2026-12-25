@@ -25,7 +25,7 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 - An open admin tells people about submissions and decisions, and `BADDIE_REVIEW_WEBHOOK_URL` sends them to Microsoft Teams or another chat.
 - Editors can write a message to the reviewer when they submit.
 - Reviews show each submission as it will look on your site, list what changed since the live version, and take keys for every step. Published pages, editing and previews keep working with the kit you have. Update it when it suits you, to mark the changes on the page and use the keys after a click on it. Preview links shared before this update stop working.
-- Move a site from Sitecore: `baddiecore sitecore map` and `convert` turn its exported items into pages, shared items and media, with a report of everything they leave out. See [Move from Sitecore](docs/sitecore.md).
+- Move a site from Sitecore: `baddiecore sitecore map` and `convert` turn its exported items into pages, shared items and media, with a report of everything they leave out and of pages that were for members only. See [Move from Sitecore](docs/sitecore.md).
 - Move large branches of pages with their images and PDFs through `baddiecore export` and `baddiecore import`.
 
 ## 0.1.0

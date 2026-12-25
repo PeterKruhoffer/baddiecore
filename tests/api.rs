@@ -11664,9 +11664,11 @@ async fn a_sitecore_export_becomes_pages_items_and_media_and_can_come_again() {
         "Brødtekst: https://video.example/42",
         "/sitecore/content/Magasin/Data/Bruges ikke",
         "/nyheder/artikel-2-ny-på-jobbet → /nyheder/artikel-2-ny-paa-jobbet",
+        "### page only for visitors who signed in (1)\n\n- /loen-og-karriere/artikel-3-hoejere-loen\n",
     ] {
         assert!(report.contains(lost), "{lost}: {report}");
     }
+    assert!(text.contains("WARNING: not every visitor"), "{text}");
     assert!(!run(&["sitecore", "convert", &export, &mapping, &first]).0);
 
     let (ok, text) = run(&["import", &first, "--apply"]);

@@ -1,4 +1,4 @@
-//! Moves content packages through files instead of the browser: no size limit, and with
+//! Moves content packages through files instead of the browser: larger ones, and with
 //! the media their content uses. For operators, on the command line.
 //!
 //! An import can run again. `sync_base` keeps, under `import/`, what each entry held when
@@ -19,9 +19,12 @@ use crate::{
     ApiError, Page, SitePath,
     db::{Locked, StoredData, TransactionMode, db_error, load_data, transaction},
     media::{self, MediaDraft, MediaId, Store},
-    package,
+    package::{self, Limits},
     serialization::{self, Change, DefinitionPolicy, Error, Hashes, Items, Side},
 };
+
+/// How many GB a package may unpack to unless the operator allows more.
+pub const DEFAULT_MAX_GB: u32 = 2;
 
 /// What an import changed, or would change.
 #[derive(Debug, Default)]
@@ -41,25 +44,29 @@ struct Bytes {
 }
 
 /// Installs the package at `file` as drafts, in one transaction. Without `apply` it makes
-/// every check and rolls back. `force` replaces entries changed in the CMS too.
+/// every check and rolls back. `force` replaces entries changed in the CMS too. The package
+/// may unpack to `max_gb`, with 32 MB of text for each, since parsed text stays in memory
+/// and can take twenty times its size.
 pub async fn import(
     db: &Pool,
     store: &Store,
     file: &Path,
     apply: bool,
     force: bool,
+    max_gb: u32,
 ) -> Result<Outcome, Error> {
     let opened = File::open(file).map_err(|e| Error(format!("open {}: {e}", file.display())))?;
     let mut archive = ZipArchive::new(BufReader::new(opened))
         .map_err(|e| Error(format!("{} is not a zip file: {e}", file.display())))?;
     let mut bytes = HashMap::new();
-    let mut items = package::read(&mut archive, None, |index, id, size, reader| {
-        let mut head = Vec::new();
-        reader
-            .take(media::SNIFF_BYTES as u64)
-            .read_to_end(&mut head)
-            .map_err(|e| Error(format!("could not read media/{}: {e}", id.as_str())))?;
-        let content_type = media::sniff(&head).ok_or_else(|| {
+    let unpacked = u64::from(max_gb) << 30;
+    let limits = Limits {
+        entries: usize::MAX,
+        text: unpacked / 32,
+        unpacked,
+    };
+    let mut items = package::read(&mut archive, limits, |index, id, size, head| {
+        let content_type = media::sniff(head).ok_or_else(|| {
             Error(format!(
                 "media/{} is not a PDF or a PNG, JPEG, GIF, WebP or AVIF image",
                 id.as_str()
@@ -72,6 +79,14 @@ pub async fn import(
         };
         bytes.insert(id, found);
         Ok(())
+    })
+    .map_err(|e| match e.0.as_str() {
+        package::TOO_LARGE => Error(format!(
+            "{} unpacks to more than {max_gb} GB, or to more than {} MB of text; if you trust it, allow more with --max-size <GB>",
+            file.display(),
+            u64::from(max_gb) * 32
+        )),
+        _ => e,
     })?;
     let described: HashSet<&MediaId> = items.media.iter().map(|m| &m.id).collect();
     if let Some(id) = bytes.keys().find(|id| !described.contains(id)) {
@@ -163,10 +178,11 @@ async fn put<R: Read + Seek>(
     archive
         .by_index(found.index)
         .map_err(|e| failed(e.to_string()))?
+        .take(found.size + 1)
         .read_to_end(&mut data)
         .map_err(|e| failed(e.to_string()))?;
     if data.len() as u64 != found.size {
-        return Err(failed("its size is not what the zip declares".into()));
+        return Err(failed("it changed during the import".into()));
     }
     media::put(store, id, data.into())
         .await

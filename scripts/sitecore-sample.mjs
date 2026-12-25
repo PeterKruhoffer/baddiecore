@@ -27,6 +27,7 @@ const SYSTEM = {
   "__Base template": "12c33f3f-86c5-43a5-aeb4-5598cec45116",
   "__Standard values": "f7d48a55-2158-4f02-9356-756654404f73",
   __Sortorder: "ba3f86a2-4a1c-4d78-b63d-91c2779c1b5e",
+  __Security: "dec8d2d5-e3cf-48b6-a653-8e69e2716641",
   __Updated: "d9cf14b1-fa16-4ba6-9288-e8a174d4d522",
   Type: "ab162cc0-dc80-4abf-8871-998ee5d7ba32",
   Title: "19a69332-a23e-4e70-8d16-b2640cb24cc8",
@@ -163,6 +164,8 @@ for (let n = 1; n <= count; n++) {
     ] : []),
   ].join("\n");
   item(path, of("Artikel"), {
+    // Every tenth article is for members, as Sitecore's Require Login writes it.
+    shared: n % 10 === 3 ? { __Security: "au|extranet\\Anonymous|pe|-item:read|pd|-item:read|" } : {},
     versions: [{ Overskrift: "Gammel overskrift" }, {
       Overskrift: `Artikel ${n}: Højere løn & bedre ledelse`,
       Manchet: "Først en linje.\nSå en til.",

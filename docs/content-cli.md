@@ -51,6 +51,8 @@ baddiecore import news.zip                # show what would change, and change n
 baddiecore import news.zip --apply        # install it as drafts, all or nothing
 ```
 
+A package may unpack to 2 GB, with 64 MB of text, because text is held in memory. That is roughly 15,000 articles. Allow more for a package you trust: `--max-size 8` allows 8 GB with 256 MB of text. Each image or PDF can be up to 10 MB, as for uploads.
+
 Nothing goes live: publish the drafts as usual. When pages don't fit their templates, or other pages already use their paths, the import names each problem and changes nothing. Editors can read and visitors see the site during an import, but saving waits until it is done.
 
 You can import the same package, or a newer one, again. Each page, shared item, file and definition falls into one of these groups:

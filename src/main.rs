@@ -233,11 +233,20 @@ async fn package_cli(args: &[String]) {
     let importing = args[0] == "import";
     let mut apply = false;
     let mut force = false;
+    let mut max_gb = import::DEFAULT_MAX_GB;
     let mut values = Vec::new();
-    for arg in &args[1..] {
+    let mut args = args[1..].iter();
+    while let Some(arg) = args.next() {
         match arg.as_str() {
             "--apply" if importing => apply = true,
             "--force" if importing => force = true,
+            "--max-size" if importing => {
+                max_gb = args
+                    .next()
+                    .and_then(|value| value.parse().ok())
+                    .filter(|gb| *gb > 0)
+                    .unwrap_or_else(|| cli_fail("--max-size takes a whole number of GB"));
+            }
             "-h" | "--help" => {
                 print_serialization_help();
                 return;
@@ -259,11 +268,18 @@ async fn package_cli(args: &[String]) {
         return;
     }
     let [file] = values[..] else {
-        cli_fail("usage: baddiecore import <package.zip> [--apply] [--force]");
+        cli_fail("usage: baddiecore import <package.zip> [--apply] [--force] [--max-size <GB>]");
     };
-    let outcome = import::import(&database(), &media_store(), file.as_ref(), apply, force)
-        .await
-        .unwrap_or_else(|e| cli_fail(&format!("import failed, nothing changed: {e}")));
+    let outcome = import::import(
+        &database(),
+        &media_store(),
+        file.as_ref(),
+        apply,
+        force,
+        max_gb,
+    )
+    .await
+    .unwrap_or_else(|e| cli_fail(&format!("import failed, nothing changed: {e}")));
     print_changes(&outcome.applied);
     if !outcome.kept.is_empty() {
         println!("Kept, because they were changed or deleted in the CMS (--force replaces them):");
@@ -333,6 +349,12 @@ fn sitecore_cli(args: &[String]) {
                 "{file} holds {} pages, {} shared items and {} media files.",
                 report.pages, report.items, report.media
             );
+            if report.restricted() > 0 {
+                println!(
+                    "WARNING: not every visitor could read {} of the pages, items and files in Sitecore. Here anyone can, files at once and the rest when published.",
+                    report.restricted()
+                );
+            }
             if report.missing() > 0 {
                 println!("{} pieces of content are not in it:", report.missing());
                 let kinds = report.summary();
@@ -435,10 +457,11 @@ baddiecore push [directory] [--force] [--dry-run]
   makes the database mirror the files, discarding database changes that were not pulled.
   --dry-run validates and rolls back.
 
-baddiecore import <package.zip> [--apply] [--force]
-  Show what installing a content package of any size, media included, would change. --apply
+baddiecore import <package.zip> [--apply] [--force] [--max-size <GB>]
+  Show what installing a content package, media included, would change. --apply
   installs it as drafts, all or nothing. Importing again updates what an earlier import
   installed, except entries changed in the CMS since; --force replaces those too.
+  A package may unpack to 2 GB, with 64 MB of text. --max-size raises both together.
 
 baddiecore export <page path> <new package.zip>
   Write the page, every page below it and all they use, media included, to a package.
