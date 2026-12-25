@@ -292,8 +292,7 @@ impl<'a> Proposal<'a> {
                 if !children.is_empty() {
                     let of: BTreeSet<Uuid> = children.iter().map(|item| item.template).collect();
                     let of: Vec<Uuid> = of.into_iter().collect();
-                    let mut fields = self.collect_fields(&of, &children);
-                    fields.retain(|(_, _, kind, _)| *kind != Kind::Pages);
+                    let fields = self.collect_fields(&of, &children);
                     let group = unique("entries", &mut names, '_');
                     text.push_str("    # An entry for each item below the data source.\n");
                     text.push_str(&format!("    entries:\n      name: {group}\n"));

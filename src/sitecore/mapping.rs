@@ -129,7 +129,6 @@ pub(super) enum Kind {
     File,
     Url,
     Page,
-    /// A group field with one page per entry, since no field holds a list of pages.
     Pages,
     Item,
     Items,
@@ -149,7 +148,7 @@ impl Kind {
             Self::File => FieldKind::File,
             Self::Url => FieldKind::Url,
             Self::Page => FieldKind::Page,
-            Self::Pages => FieldKind::Group,
+            Self::Pages => FieldKind::Pages,
             Self::Item => FieldKind::Item,
             Self::Items => FieldKind::Items,
             Self::Select => FieldKind::Select,
@@ -203,15 +202,6 @@ impl Mapping {
             }
             if let Some(entries) = &rule.entries {
                 check(&entries.fields, &label)?;
-                let nested = entries.fields.0.iter();
-                if let Some((field, _)) = nested
-                    .into_iter()
-                    .find(|(_, f)| f.kind == Some(Kind::Pages))
-                {
-                    return Err(Error(format!(
-                        "mapping: {label}: {field} cannot be pages inside entries"
-                    )));
-                }
             }
         }
         Ok(mapping)

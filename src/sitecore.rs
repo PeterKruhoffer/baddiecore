@@ -856,16 +856,18 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
                 value.map(FieldValue::Text)
             }
             Kind::Pages => {
-                let mut entries = Vec::new();
+                let mut ids: Vec<String> = Vec::new();
                 for id in parse_ids(raw) {
                     if let Some(path) = self.pages.get(&id) {
-                        let entry = Fields::from([("page".into(), page_id(id, path).into())]);
-                        entries.push(entry);
+                        let page = page_id(id, path);
+                        if !ids.contains(&page) {
+                            ids.push(page);
+                        }
                     } else {
                         self.lose_reference(id, &at);
                     }
                 }
-                (!entries.is_empty()).then_some(FieldValue::Items(entries))
+                (!ids.is_empty()).then_some(FieldValue::Ids(ids))
             }
             Kind::Item | Kind::Items => {
                 let mut ids: Vec<String> = Vec::new();
@@ -993,7 +995,11 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
                 return (Target::Nowhere, None);
             };
             if let Some(path) = self.pages.get(&id) {
-                return (Target::To(format!("{path}{fragment}")), None);
+                let target = Target::Page {
+                    id: page_id(id, path),
+                    address: format!("{path}{fragment}"),
+                };
+                return (target, None);
             }
             if let Some(stored) = self.stored(id, "") {
                 return (Target::To(stored.path), None);
@@ -1020,7 +1026,12 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
                 let end = local.find(['?', '#']).unwrap_or(local.len());
                 let (path, suffix) = local.split_at(end);
                 if let Some(id) = self.addresses.get(&fold(path)) {
-                    return (Target::To(format!("{}{suffix}", self.pages[id])), None);
+                    let path = &self.pages[id];
+                    let target = Target::Page {
+                        id: page_id(*id, path),
+                        address: format!("{path}{suffix}"),
+                    };
+                    return (target, None);
                 }
                 let kept = encode(&local);
                 if validate_url(&kept).is_ok() {
@@ -1082,7 +1093,7 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
                     self.lose(what, format!("{at}: {address}"));
                 }
                 match target {
-                    Target::To(address) => Some(address),
+                    Target::To(address) | Target::Page { address, .. } => Some(address),
                     Target::Nowhere => {
                         self.lose("link", format!("{at}: {url}"));
                         None
@@ -1317,12 +1328,7 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
             return;
         }
         let label = rule.label.as_deref().unwrap_or(source_name);
-        let mut field = new_field(&rule.name, label, kind.field_kind());
-        if kind == Kind::Pages {
-            field
-                .fields
-                .push(new_field("page", "Page", FieldKind::Page));
-        }
+        let field = new_field(&rule.name, label, kind.field_kind());
         let definition = self.definitions.entry(owner.clone()).or_default();
         let fields = match group {
             None => &mut definition.fields,

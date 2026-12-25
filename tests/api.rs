@@ -11607,10 +11607,15 @@ async fn a_sitecore_export_becomes_pages_items_and_media_and_can_come_again() {
         (&json!(2), &json!(true))
     );
     let next = at("/nyheder/artikel-2-ny-paa-jobbet");
-    assert_eq!(fields["relaterede"], json!([{"page": next["id"]}]));
+    assert_eq!(fields["relaterede"], json!([next["id"]]));
     let text = fields["broedtekst"].as_str().unwrap();
     assert!(
         text.contains(r#""href":"/nyheder/artikel-2-ny-paa-jobbet""#),
+        "{text}"
+    );
+    // The link names the page, so it follows when that page moves.
+    assert!(
+        text.contains(&format!(r#""page":{}"#, next["id"])),
         "{text}"
     );
     let item = |id: &Value| {

@@ -22,6 +22,8 @@ pub struct Loss {
 pub enum Target {
     /// An address that rich text accepts.
     To(String),
+    /// A page, so that the link follows it when it moves.
+    Page { id: String, address: String },
     /// Nowhere; the link's text stays without a link.
     Nowhere,
 }
@@ -705,8 +707,16 @@ impl Converter<'_> {
             self.collect(&element.children, marks, depth, line, blocks);
             return;
         }
-        if let Target::To(address) = (self.link)(href) {
+        let (address, page) = match (self.link)(href) {
+            Target::To(address) => (Some(address), None),
+            Target::Page { id, address } => (Some(address), Some(id)),
+            Target::Nowhere => (None, None),
+        };
+        if let Some(address) = address {
             let mut attributes = Map::from_iter([("href".to_owned(), Value::from(address))]);
+            if let Some(page) = page {
+                attributes.insert("page".into(), page.into());
+            }
             for key in ["target", "title"] {
                 if let Some(value) = element.attribute(key).filter(|v| !v.trim().is_empty()) {
                     attributes.insert(key.into(), value.into());

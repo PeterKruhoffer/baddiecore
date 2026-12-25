@@ -142,7 +142,7 @@ baddiecore import pilot.zip             # show what would change, and change not
 baddiecore import pilot.zip --apply     # install it as drafts, all or nothing
 ```
 
-Everything arrives as drafts, so nothing is public until you publish it. There is no way to publish many pages at once yet.
+Everything arrives as drafts, so nothing is public until you publish it. Tick the pages under **All pages** to publish many at once.
 
 An import replaces the Home page only while nobody has edited it. If the output lists `page /` as kept, someone has, or the installation is from before this feature. Run it with `--force` to replace Home. Use `--force` only while no other imported page has been edited here, because it replaces those too.
 
