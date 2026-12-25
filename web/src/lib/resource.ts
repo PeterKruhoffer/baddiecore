@@ -1,4 +1,30 @@
 import { createEffect, createSignal } from "solid-js";
+
+export const errorMessage = (error: unknown) =>
+  error instanceof Error ? error.message : "Request failed";
+
+/** Runs one action at a time. `error` says why the last one failed, until the next one starts. */
+export function createAction() {
+  const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal("");
+  /** Returns whether the action ran and succeeded. */
+  async function run(action: () => Promise<unknown>) {
+    if (busy()) return false;
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+      return true;
+    } catch (e) {
+      setError(errorMessage(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+  return { busy, error, setError, run };
+}
+
 export function createRequest<T>(load: () => Promise<T>) {
   const [value, setValue] = createSignal<T>();
   const [error, setError] = createSignal<unknown>();

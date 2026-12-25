@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, Show } fro
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import { api, fileUrl, findMedia, mediaKind, mediaUrl } from "../lib/api";
+import { errorMessage } from "../lib/resource";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import { Icon } from "./Icon";
@@ -119,7 +120,7 @@ async function uploadAll(files: File[]) {
     try {
       uploaded.push(await api.uploadMedia(file));
     } catch (e) {
-      errors.push(`${file.name}: ${e instanceof Error ? e.message : "upload failed"}`);
+      errors.push(`${file.name}: ${errorMessage(e)}`);
     }
   }
   return { uploaded, error: errors.join("\n") };
@@ -307,7 +308,7 @@ export function MediaLibrary(p: {
       await fn();
       await p.onRefresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Request failed");
+      setError(errorMessage(e));
     }
   }
   return (

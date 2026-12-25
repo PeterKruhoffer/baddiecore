@@ -2,7 +2,7 @@ import { createSignal, For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { api } from "../lib/api";
 import { copyText } from "../lib/clipboard";
-import { createRequest } from "../lib/resource";
+import { createAction, createRequest, errorMessage } from "../lib/resource";
 import { formatTime } from "../lib/time";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
@@ -127,25 +127,13 @@ export function Agents(p: { id: string; isAdmin: boolean }) {
   const [appId, setAppId] = createSignal(apps[0].id);
   const app = () => apps.find((app) => app.id === appId())!;
   const [created, setCreated] = createSignal<{ id: string; token: string }>();
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal("");
-  async function run(action: () => Promise<unknown>) {
-    setBusy(true);
-    setError("");
-    try {
-      await action();
-      await request.refetch();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Request failed");
-    } finally {
-      setBusy(false);
-    }
-  }
+  const { busy, error, run } = createAction();
   function disconnect(agent: Agent) {
     if (confirm(`Disconnect ${agent.name}? It stops working at once.`))
       void run(async () => {
         await api.removeAgent(agent.id);
         if (created()?.id === agent.id) setCreated(undefined);
+        await request.refetch();
       });
   }
   return (
@@ -159,12 +147,7 @@ export function Agents(p: { id: string; isAdmin: boolean }) {
         publish.
       </p>
       <Show when={request.error()}>
-        <ErrorAlert
-          message={
-            request.error() instanceof Error ? (request.error() as Error).message : "Request failed"
-          }
-          screen="Account: agents"
-        />
+        <ErrorAlert message={errorMessage(request.error())} screen="Account: agents" />
       </Show>
       <Show when={request.value()}>
         {(value) => (
@@ -229,6 +212,7 @@ export function Agents(p: { id: string; isAdmin: boolean }) {
                         });
                         setCreated(result);
                         form.reset();
+                        await request.refetch();
                       });
                     }}
                   >

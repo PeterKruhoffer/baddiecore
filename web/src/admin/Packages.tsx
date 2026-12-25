@@ -1,6 +1,7 @@
 import { createSignal, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { api } from "../lib/api";
+import { createAction } from "../lib/resource";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import type { PackageResult } from "../types";
@@ -16,23 +17,17 @@ const styles = stylex.create({
 /** Download the page at `path` and all pages below it as a zip package. */
 export function PackageExport(p: { path: string }) {
   let dialog!: HTMLDialogElement;
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal("");
+  const { busy, error, run } = createAction();
   async function download() {
-    setBusy(true);
-    try {
+    const downloaded = await run(async () => {
       const { blob, filename } = await api.exportPackage(p.path);
       const link = document.createElement("a");
       link.href = URL.createObjectURL(blob);
       link.download = filename;
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not export package");
-      dialog.showModal();
-    } finally {
-      setBusy(false);
-    }
+    });
+    if (!downloaded) dialog.showModal();
   }
   return (
     <>
@@ -68,8 +63,7 @@ export function PackageExport(p: { path: string }) {
 export function PackageInstall(p: { onInstalled: () => Promise<void> }) {
   let dialog!: HTMLDialogElement;
   const [file, setFile] = createSignal<File>();
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal("");
+  const { busy, error, setError, run } = createAction();
   const [result, setResult] = createSignal<PackageResult>();
   function open() {
     setFile();
@@ -77,19 +71,13 @@ export function PackageInstall(p: { onInstalled: () => Promise<void> }) {
     setResult();
     dialog.showModal();
   }
-  async function install() {
+  function install() {
     const selected = file();
-    if (!selected || busy()) return;
-    setBusy(true);
-    setError("");
-    try {
+    if (!selected) return;
+    void run(async () => {
       setResult(await api.installPackage(selected));
       await p.onInstalled();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not install package");
-    } finally {
-      setBusy(false);
-    }
+    });
   }
   const pages = (label: string, paths: string[]) =>
     paths.length > 0 && (
@@ -191,7 +179,7 @@ export function PackageInstall(p: { onInstalled: () => Promise<void> }) {
             <button
               {...stylex.attrs(common.button, common.primary)}
               disabled={busy() || !file()}
-              onClick={() => void install()}
+              onClick={install}
             >
               {busy() ? "Installing…" : "Install package"}
             </button>
