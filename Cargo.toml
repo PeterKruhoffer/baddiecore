@@ -82,9 +82,12 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
-# Speed over size. On 2 CPUs, "s" served 12 to 16% fewer requests when every answer was
-# built from the database. It made the binary 4 MB smaller and a rebuild 35 s shorter.
-# Memory use was the same.
+# Small, and compiled as one program, which wins back the speed that "s" alone costs: on
+# 2 CPUs it served as many requests as level 3. The program is about 10 MB smaller than with
+# level 3 and no LTO. A rebuild takes about a minute longer, and converting an uploaded photo
+# 13 to 33% longer.
 [profile.release]
-opt-level = 3
+opt-level = "s"
+lto = true
+codegen-units = 1
 strip = true
