@@ -56,6 +56,7 @@ pub mod moves;
 mod package;
 mod pages;
 mod preview_check;
+mod protected;
 mod query;
 pub mod richtext;
 pub mod schedule;
@@ -647,6 +648,7 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         .route("/agents/approve", post(agents::approve))
         .route("/media/move", post(media::move_together))
         .route("/media/{id}", put(media::update).delete(media::delete))
+        .route("/media/{id}/file", get(protected::for_editor))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth))
         .layer(middleware::map_response(no_store));
     // Merged after the 1 MiB layer below, which would otherwise cap uploads too.

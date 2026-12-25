@@ -163,15 +163,11 @@ impl Component {
 impl Page {
     /// Every group that the page or one of its components is for.
     pub(crate) fn member_groups(&self) -> impl Iterator<Item = &GroupId> {
-        let of_page = match &self.audience {
-            Audience::Groups(groups) => groups.as_slice(),
-            Audience::Public | Audience::Members => &[],
-        };
         let of_components = self.components.iter().flat_map(|c| match &c.shown_to {
             Some(ShownTo::Groups(groups)) => groups.as_slice(),
             Some(ShownTo::Guests | ShownTo::Members) | None => &[],
         });
-        of_page.iter().chain(of_components)
+        self.audience.groups().iter().chain(of_components)
     }
 
     /// Whether everyone who may read the page sees all of it.
@@ -213,8 +209,15 @@ impl Page {
 pub(crate) const LIVE_TABLES: [&str; 2] = ["snapshots", "member_snapshots"];
 
 impl Audience {
-    pub(crate) fn is_public(&self) -> bool {
+    pub fn is_public(&self) -> bool {
         *self == Self::Public
+    }
+
+    pub(crate) fn groups(&self) -> &[GroupId] {
+        match self {
+            Self::Groups(groups) => groups,
+            Self::Public | Self::Members => &[],
+        }
     }
 
     /// The table that holds the live version of a page for this audience.

@@ -8766,6 +8766,265 @@ async fn a_visitor_gets_only_their_version_of_a_component() {
     sees(&body.to_string(), &["member", "retired"], "retired");
 }
 
+/// A PDF for members has no public address, whatever the page that names it says.
+#[tokio::test]
+async fn a_pdf_for_members_leaves_its_public_address_and_opens_for_whom_it_is() {
+    let app = headless_setup().await;
+    let file: Value =
+        read(upload(&app.app, &app.cookie, "L%C3%B8n%202026.pdf", PDF.to_vec()).await).await;
+    let id = file["id"].as_str().unwrap();
+    let edit = format!("/api/admin/media/{id}");
+    let public = [format!("/media/{id}"), format!("/media/{id}/pay.pdf")];
+    let groups = "/api/admin/member-groups";
+    let named = json!([{"id":"students", "name":"Students"}, {"id":"retired", "name":"Retired"}]);
+    admin_call(
+        &app,
+        "PUT",
+        groups,
+        Some(json!({"revision":0, "groups":named})),
+    )
+    .await;
+    let mut template = serde_json::to_value(&bootstrap(&app).await.templates[0]).unwrap();
+    template["fields"] =
+        json!([{"name":"report", "label":"Report", "kind":"file", "required":false}]);
+    admin_call(&app, "PUT", "/api/admin/templates/homepage", Some(template)).await;
+    publish_changed(&app, "home", |page| page["fields"]["report"] = id.into()).await;
+    let answers = ["/api/headless/content?slug=/", "/api/headless/query"];
+    let shown = async || {
+        let mut found = Vec::new();
+        for uri in answers {
+            found.push(app_reads(&app, uri).await.1["media"][0]["audience"].clone());
+        }
+        found.push(Value::Null);
+        found.dedup();
+        found.remove(0)
+    };
+    // What each visitor gets, through the app that signs them in.
+    let visitors = [
+        "",
+        "?audience=members",
+        "?audience=members&groups=retired",
+        "?audience=members&groups=students",
+    ];
+    let opens_for = async || {
+        let mut opened = Vec::new();
+        for who in visitors {
+            let uri = format!("/api/headless/media/{id}{who}");
+            let answer = key_call(&app.app, "GET", &uri, CONTENT_KEY, None).await;
+            assert_eq!(answer.headers()[header::CACHE_CONTROL], "no-store", "{who}");
+            let status = answer.status();
+            let (headers, body) = (answer.headers().clone(), body_bytes(answer).await);
+            if status == StatusCode::OK {
+                assert_eq!(body, PDF);
+                assert_eq!(headers[header::CONTENT_TYPE], "application/pdf");
+                let saved_as = "attachment; filename*=UTF-8''L%C3%B8n%202026.pdf";
+                assert_eq!(headers[header::CONTENT_DISPOSITION], saved_as);
+            } else {
+                assert_eq!(status, StatusCode::NOT_FOUND);
+                assert!(!body.starts_with(b"%PDF"));
+            }
+            opened.push(status == StatusCode::OK);
+        }
+        opened
+    };
+    let status_of = async |uri: &str| {
+        call(&app.app, "GET", uri, None, None::<&Value>)
+            .await
+            .status()
+    };
+    assert_eq!(shown().await, Value::Null);
+    assert_eq!(opens_for().await, [true; 4]);
+
+    // The answers were in memory; they follow without a publication.
+    for (audience, expected) in [
+        (json!("members"), [false, true, true, true]),
+        (json!({"groups":["students"]}), [false, false, false, true]),
+        // Twice, as after a failure halfway.
+        (json!({"groups":["students"]}), [false, false, false, true]),
+    ] {
+        admin_call(&app, "PUT", &edit, Some(json!({"audience":audience}))).await;
+        assert_eq!(shown().await, audience);
+        assert_eq!(opens_for().await, expected, "{audience}");
+        for uri in &public {
+            assert_eq!(status_of(uri).await, StatusCode::NOT_FOUND, "{uri}");
+        }
+    }
+    for uri in [
+        format!("/media/members/{id}"),
+        format!("/media/members%2F{id}"),
+    ] {
+        assert_eq!(status_of(&uri).await, StatusCode::NOT_FOUND, "{uri}");
+    }
+    // Neither the key nor a session is optional.
+    assert_eq!(
+        status_of(&format!(
+            "/api/headless/media/{id}?audience=members&groups=students"
+        ))
+        .await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        status_of(&format!("{edit}/file")).await,
+        StatusCode::UNAUTHORIZED
+    );
+    let own = call(
+        &app.app,
+        "GET",
+        &format!("{edit}/file"),
+        Some(&app.cookie),
+        None::<&Value>,
+    )
+    .await;
+    assert_eq!(own.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(body_bytes(own).await, PDF);
+
+    // Other edits leave it closed, and its group stays while it needs it.
+    admin_call(&app, "PUT", &edit, Some(json!({"folder":"Pay"}))).await;
+    assert_eq!(opens_for().await, [false, false, false, true]);
+    let fewer = json!({"revision":1, "groups":[{"id":"retired", "name":"Retired"}]});
+    let answer = call(&app.app, "PUT", groups, Some(&app.cookie), Some(&fewer)).await;
+    assert_eq!(answer.status(), StatusCode::CONFLICT);
+    let refusal: Value = read(answer).await;
+    assert!(
+        refusal["error"].as_str().unwrap().contains("2026.pdf"),
+        "{refusal}"
+    );
+    let image: Value = read(upload(&app.app, &app.cookie, "a.png", PNG.to_vec()).await).await;
+    let image = format!("/api/admin/media/{}", image["id"].as_str().unwrap());
+    for (uri, audience) in [
+        (&image, json!("members")),
+        (&edit, json!({"groups":[]})),
+        (&edit, json!({"groups":["nobody"]})),
+    ] {
+        let status = send(&app, "PUT", uri, Some(&json!({"audience":audience}))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{audience}");
+    }
+
+    // A change that MySQL refuses leaves no public copy.
+    let mut db = Pool::new(Opts::from_url(&app.db.url).unwrap())
+        .unwrap()
+        .get_conn()
+        .unwrap();
+    db.query_drop(
+        "CREATE TRIGGER refuse BEFORE UPDATE ON media FOR EACH ROW SIGNAL SQLSTATE '45000'",
+    )
+    .unwrap();
+    let status = send(&app, "PUT", &edit, Some(&json!({"audience":"public"}))).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    db.query_drop("DROP TRIGGER refuse").unwrap();
+    assert_eq!(status_of(&public[0]).await, StatusCode::NOT_FOUND);
+    assert_eq!(opens_for().await, [false, false, false, true]);
+
+    // It can open again, and deleting it leaves no copy behind.
+    admin_call(&app, "PUT", &edit, Some(json!({"audience":"public"}))).await;
+    assert_eq!(status_of(&public[0]).await, StatusCode::OK);
+    assert_eq!(shown().await, Value::Null);
+    publish_changed(&app, "home", |page| page["fields"]["report"] = "".into()).await;
+    assert_eq!(
+        send(&app, "DELETE", &edit, None).await,
+        StatusCode::NO_CONTENT
+    );
+    for key in [id.to_owned(), format!("members/{id}")] {
+        assert!(app.media.head(&key.into()).await.is_err());
+    }
+}
+
+/// An import must not put a protected file at its public address, not even one it already has.
+#[tokio::test]
+async fn imports_and_exports_keep_a_pdf_for_members_closed() {
+    let app = setup().await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("store");
+    let id = IMPORTED_IMAGE;
+    let (open, closed) = (store.join(id), store.join("members").join(id));
+    let file = dir.path().join("site.zip");
+    let name = file.to_str().unwrap();
+    let package = |audience: Option<Value>| {
+        let mut data = json!({"id":id, "filename":"pay.pdf"});
+        if let Some(audience) = audience {
+            data["audience"] = audience;
+        }
+        let page = json!({"schema_version":2,"kind":"page","data":{"id":"first","title":"First","slug":"/first",
+            "template_id":"homepage","components":[{"id":"t","type_id":"text","region":"main","fields":{"title":"T","body":
+            json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Pay","marks":[
+                {"type":"link","attrs":{"href":format!("/media/{id}/pay.pdf")}}]}]}]}).to_string()}}]}});
+        let media = json!({"schema_version":2,"kind":"media","data":data});
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&file).unwrap());
+        for (name, bytes) in [
+            (
+                "pages/first.yaml".to_owned(),
+                serde_yaml_ng::to_string(&page).unwrap().into_bytes(),
+            ),
+            (
+                format!("media/{id}.yaml"),
+                serde_yaml_ng::to_string(&media).unwrap().into_bytes(),
+            ),
+            (format!("media/{id}"), PDF.to_vec()),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            std::io::Write::write_all(&mut zip, &bytes).unwrap();
+        }
+        zip.finish().unwrap();
+    };
+    // Said, or left out later: closed. Only a package that says so opens it.
+    for (audience, is_open) in [
+        (None, true),
+        (Some(json!("members")), false),
+        (None, false),
+        (Some(json!("public")), true),
+        (Some(json!("members")), false),
+    ] {
+        package(audience.clone());
+        let (ok, text) = package_cli(&app, &store, &["import", name, "--apply"]);
+        assert!(ok, "{text}");
+        assert_eq!(open.exists(), is_open, "{audience:?}: {text}");
+        assert_eq!(
+            bootstrap(&app).await.media[0].media.audience.is_public(),
+            is_open
+        );
+    }
+    // Groups are written as in JSON, for pages, components and files alike.
+    let students = json!({"groups":["students"]});
+    let named = json!({"revision":0, "groups":[{"id":"students", "name":"Students"}]});
+    admin_call(&app, "PUT", "/api/admin/member-groups", Some(named.clone())).await;
+    package(Some(students.clone()));
+    let (ok, text) = package_cli(&app, &store, &["import", name, "--apply"]);
+    assert!(ok, "{text}");
+    let mut first = admin_call(&app, "GET", "/api/admin/pages/first", None).await;
+    first["audience"] = students.clone();
+    first["components"][0]["shown_to"] = students.clone();
+    admin_call(&app, "PUT", "/api/admin/pages/first", Some(first)).await;
+    package(Some(json!({"groups":["nobody"]})));
+    let (ok, text) = package_cli(&app, &store, &["import", name, "--apply"]);
+    assert!(!ok && text.contains("no member group nobody"), "{text}");
+
+    let copy = dir.path().join("copy.zip");
+    let (ok, text) = package_cli(&app, &store, &["export", "/first", copy.to_str().unwrap()]);
+    assert!(ok, "{text}");
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(&copy).unwrap()).unwrap();
+    let entry = archive.by_name("pages/first.yaml").unwrap();
+    let page: Value = serde_yaml_ng::from_reader(entry).unwrap();
+    let page = &page["data"];
+    assert_eq!(page["audience"], students);
+    assert_eq!(page["components"][0]["shown_to"], students);
+    let other = setup().await;
+    let other_store = dir.path().join("other");
+    let import = ["import", copy.to_str().unwrap(), "--apply"];
+    // Another installation needs the group first, and says so.
+    let (ok, text) = package_cli(&other, &other_store, &import);
+    assert!(!ok && text.contains("no member group students"), "{text}");
+    assert!(!other_store.join("members").join(id).exists());
+    admin_call(&other, "PUT", "/api/admin/member-groups", Some(named)).await;
+    let (ok, text) = package_cli(&other, &other_store, &import);
+    assert!(ok, "{text}");
+    assert!(closed.exists() && !other_store.join(id).exists());
+    assert_eq!(
+        std::fs::read(other_store.join("members").join(id)).unwrap(),
+        PDF
+    );
+}
+
 /// Moves, copies, the trash and actions on many pages write live versions and addresses too.
 #[tokio::test]
 async fn a_page_for_members_stays_hidden_through_moves_copies_and_the_trash() {

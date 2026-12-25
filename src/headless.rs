@@ -28,7 +28,7 @@ use crate::{
     history,
     items::{self, PublishedItem, View},
     pages::{follow_all_links, headless_content, keep_for, live_content, published_links, resolve},
-    path_id,
+    path_id, protected,
     query::Reached,
     richtext,
     schedule::now,
@@ -241,6 +241,8 @@ pub(crate) fn routes(state: AppState) -> Router<AppState> {
         .route("/preview", get(preview))
         .route("/component-types/{id}", put(register_component_type))
         .route_layer(middleware::from_fn_with_state(state.clone(), cache::serve))
+        // Files stream, so the memory of answers above never holds one.
+        .route("/media/{id}", get(protected::for_app))
         .route_layer(middleware::from_fn_with_state(state, require_key))
 }
 

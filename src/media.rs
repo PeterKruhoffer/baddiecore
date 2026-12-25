@@ -1,6 +1,7 @@
 //! Uploaded images and PDFs. MySQL holds their metadata; the bytes live in an object
 //! store (a local folder, S3 or Azure Blob) under the media ID. Images are stored as WebP. Bytes never
-//! change after upload, so public responses are cacheable forever.
+//! change after upload, so public responses are cacheable forever. A PDF can be for members;
+//! see protected.
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     future::Future,
@@ -27,13 +28,13 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::{
-    ApiError, AppState, ComponentType, ComponentTypeId, Content, FieldKind, Item, ItemType,
-    ItemTypeId, Json, Page, Result, SitePath, Template, TemplateId, auth,
+    ApiError, AppState, Audience, ComponentType, ComponentTypeId, Content, FieldKind, Item,
+    ItemType, ItemTypeId, Json, Page, Result, SitePath, Template, TemplateId, auth, cache,
     db::{Locked, data_of, db_error, json, load_all, load_matching, parse},
     image,
     item_admin::ItemReview,
     items::ItemContent,
-    richtext, schedule, trash, workflow,
+    protected, richtext, schedule, trash, workflow,
 };
 
 /// Where uploaded bytes live, keyed by media ID.
@@ -92,7 +93,8 @@ fn prefixed(store: impl ObjectStore, prefix: Key) -> std::result::Result<Store, 
     })
 }
 
-fn key(id: &MediaId) -> Key {
+/// Where the bytes that anyone may load are.
+pub(crate) fn public_key(id: &MediaId) -> Key {
     Key::from(id.as_str())
 }
 
@@ -100,7 +102,7 @@ fn key(id: &MediaId) -> Key {
 /// The bucket clients try again within it, but would go on for three minutes by themselves.
 const STORE_LIMIT: Duration = Duration::from_secs(60);
 
-async fn answered<T>(
+pub(crate) async fn answered<T>(
     work: impl Future<Output = object_store::Result<T>>,
 ) -> object_store::Result<T> {
     tokio::time::timeout(STORE_LIMIT, work)
@@ -113,7 +115,7 @@ async fn answered<T>(
         })
 }
 
-fn store_error(error: object_store::Error) -> ApiError {
+pub(crate) fn store_error(error: object_store::Error) -> ApiError {
     store_error_message(&error.to_string())
 }
 
@@ -135,7 +137,8 @@ fn copy_key(id: &MediaId, width: u32) -> Key {
 /// unreachable orphan, so it is logged rather than returned.
 pub(crate) async fn forget(store: &Store, id: &MediaId) {
     // The original first: `make_copy` looks for it after it stored a copy.
-    delete_bytes(store, &key(id)).await;
+    delete_bytes(store, &public_key(id)).await;
+    delete_bytes(store, &protected::key(id)).await;
     for width in image::WIDTHS {
         delete_bytes(store, &copy_key(id, width)).await;
     }
@@ -148,21 +151,21 @@ async fn delete_bytes(store: &Store, key: &Key) {
     }
 }
 
-pub(crate) async fn put(store: &Store, id: &MediaId, bytes: Bytes) -> Result<()> {
-    answered(store.put(&key(id), bytes.into()))
+pub(crate) async fn put(store: &Store, key: &Key, bytes: Bytes) -> Result<()> {
+    answered(store.put(key, bytes.into()))
         .await
         .map(|_stored| ())
         .map_err(store_error)
 }
 
-pub(crate) async fn read(store: &Store, id: &MediaId) -> Result<Bytes> {
-    let object = answered(store.get(&key(id))).await.map_err(store_error)?;
+pub(crate) async fn read(store: &Store, key: &Key) -> Result<Bytes> {
+    let object = answered(store.get(key)).await.map_err(store_error)?;
     object.bytes().await.map_err(store_error)
 }
 
-/// How many bytes the store holds for `id`, if any.
-pub(crate) async fn stored_size(store: &Store, id: &MediaId) -> Result<Option<u64>> {
-    match answered(store.head(&key(id))).await {
+/// How many bytes the store holds under `key`, if any.
+pub(crate) async fn stored_size(store: &Store, key: &Key) -> Result<Option<u64>> {
+    match answered(store.head(key)).await {
         Ok(meta) => Ok(Some(meta.size)),
         Err(object_store::Error::NotFound { .. }) => Ok(None),
         Err(error) => Err(store_error(error)),
@@ -225,6 +228,10 @@ pub struct Media {
     pub width: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
+    /// Who may open it. Published content keeps the one from when it went live, so answers
+    /// get the current one from `protected::refresh`.
+    #[serde(default, skip_serializing_if = "Audience::is_public")]
+    pub audience: Audience,
 }
 
 impl Media {
@@ -246,7 +253,7 @@ impl Media {
     }
 }
 
-const PDF: &str = "application/pdf";
+pub(crate) const PDF: &str = "application/pdf";
 
 /// How many leading bytes `sniff` reads, so serving needs only the start of a file.
 pub(crate) const SNIFF_BYTES: usize = 4096;
@@ -361,6 +368,15 @@ pub(crate) struct MediaDraft {
     pub(crate) alt: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) folder: String,
+    /// Always exported. Missing in packages from before protected files, whose files then
+    /// keep the one they have.
+    // YAML would otherwise write groups with a tag instead of as in JSON.
+    #[serde(
+        with = "serde_yaml_ng::with::singleton_map_recursive",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) audience: Option<Audience>,
 }
 
 impl MediaDraft {
@@ -369,6 +385,9 @@ impl MediaDraft {
     pub(crate) fn normalize(&mut self, content_type: &str) -> Result<()> {
         self.filename = library_name(&self.filename, content_type)?;
         self.folder = library_folder(&self.folder)?;
+        if content_type != PDF && self.audience.as_ref().is_some_and(|a| !a.is_public()) {
+            return Err(protected::only_pdfs());
+        }
         Ok(())
     }
 }
@@ -380,6 +399,7 @@ impl From<&LibraryItem> for MediaDraft {
             filename: item.media.filename.clone(),
             alt: item.media.alt.clone(),
             folder: item.folder.clone(),
+            audience: Some(item.media.audience.clone()),
         }
     }
 }
@@ -388,7 +408,7 @@ pub(crate) fn find(db: &mut impl Queryable, id: &MediaId) -> Result<Option<Media
     Ok(library_item(db, id)?.map(|item| item.media))
 }
 
-fn library_item(db: &mut impl Queryable, id: &MediaId) -> Result<Option<LibraryItem>> {
+pub(crate) fn library_item(db: &mut impl Queryable, id: &MediaId) -> Result<Option<LibraryItem>> {
     let raw: Option<String> = db
         .exec_first("SELECT data FROM media WHERE id=?", (id.as_str(),))
         .map_err(db_error)?;
@@ -451,7 +471,7 @@ pub(super) async fn upload(
     let id = MediaId::new();
     let size = bytes.len() as i64;
     let (width, height) = image::dimensions(&bytes).unzip();
-    put(&state.media, &id, bytes).await?;
+    put(&state.media, &public_key(&id), bytes).await?;
     let created = state
         .run_as(editor, {
             let id = id.clone();
@@ -467,6 +487,7 @@ pub(super) async fn upload(
                         created_at: schedule::now(),
                         width,
                         height,
+                        audience: Audience::Public,
                     },
                     folder,
                 };
@@ -537,7 +558,16 @@ pub(crate) fn save(
     size: i64,
     dimensions: Option<(u32, u32)>,
 ) -> Result<()> {
-    let old = library_item(db, &draft.id)?.map(|old| old.media);
+    let old = library_item(db, &draft.id)?;
+    let audience = draft.audience.unwrap_or_default();
+    protected::check_groups(db, &audience)?;
+    if old
+        .as_ref()
+        .is_some_and(|old| old.media.audience != audience)
+    {
+        cache::clear(db)?;
+    }
+    let old = old.map(|old| old.media);
     let (width, height) = match &old {
         Some(old) if dimensions.is_none() => (old.width, old.height),
         _ => dimensions.unzip(),
@@ -557,6 +587,7 @@ pub(crate) fn save(
             created_at,
             width,
             height,
+            audience,
         },
         folder: draft.folder,
     };
@@ -576,6 +607,7 @@ fn is_pdf_name(filename: &str) -> bool {
 pub(super) enum MediaEdit {
     Description { alt: String },
     Move { folder: String },
+    Protect { audience: Audience },
 }
 
 /// Editors may change a file unless a page outside their paths uses it: its alt
@@ -587,7 +619,10 @@ pub(super) async fn update(
     Json(input): Json<MediaEdit>,
 ) -> Result<Json<LibraryItem>> {
     let id = MediaId::parse(&id).ok_or_else(ApiError::not_found)?;
-    state
+    let store = state.media.clone();
+    let protects = matches!(input, MediaEdit::Protect { .. });
+    let file = id.clone();
+    let saved = state
         .run_as(editor, move |db, access| {
             let mut media = library_item(db, &id)?.ok_or_else(ApiError::not_found)?;
             if access.role == workflow::Role::Editor
@@ -603,6 +638,10 @@ pub(super) async fn update(
             match input {
                 MediaEdit::Description { alt } => media.media.alt = alt,
                 MediaEdit::Move { folder } => media.folder = library_folder(&folder)?,
+                MediaEdit::Protect { audience } => {
+                    protected::change(db, &store, &media.media, &audience)?;
+                    media.media.audience = audience;
+                }
             }
             db.exec_drop(
                 "UPDATE media SET data=? WHERE id=?",
@@ -611,7 +650,11 @@ pub(super) async fn update(
             .map_err(db_error)?;
             Ok(Json(media))
         })
-        .await
+        .await;
+    if protects && saved.is_err() {
+        protected::undo(&state, file).await;
+    }
+    saved
 }
 
 /// Every writer waits while files move, so it has to end within a few seconds.
@@ -822,12 +865,12 @@ impl AppState {
     async fn measure(&self, id: MediaId) -> Result<()> {
         // Enough for all but JPEGs with a large preview or profile in front.
         const START: u64 = 64 * 1024;
-        let start = answered(self.media.get_range(&key(&id), 0..START))
+        let start = answered(self.media.get_range(&public_key(&id), 0..START))
             .await
             .map_err(store_error)?;
         let found = match image::dimensions(&start) {
             None if start.len() as u64 == START => {
-                image::dimensions(&read(&self.media, &id).await?)
+                image::dimensions(&read(&self.media, &public_key(&id)).await?)
             }
             found => found,
         };
@@ -880,7 +923,7 @@ pub(super) async fn serve(
         }
     };
     match object {
-        Some(object) if object.meta.size > 0 => send(object, None).await,
+        Some(object) if object.meta.size > 0 => send_public(object, None).await,
         _ => respond(&state, id.as_str(), None).await,
     }
 }
@@ -904,7 +947,7 @@ async fn make_copy(store: &Store, id: &MediaId, width: u32) -> Result<()> {
     // On its own, so that the work is kept when the visitor leaves, and still counts as the one.
     tokio::spawn(async move {
         let _turn = turn;
-        let Some(original) = open(&store, &key(&id)).await? else {
+        let Some(original) = open(&store, &public_key(&id)).await? else {
             return Err(ApiError::not_found());
         };
         let original = original.bytes().await.map_err(store_error)?;
@@ -918,7 +961,7 @@ async fn make_copy(store: &Store, id: &MediaId, width: u32) -> Result<()> {
             .await
             .map_err(store_error)?;
         // Deleted meanwhile, the image must not live on in its copy.
-        if stored_size(&store, &id).await?.is_none() {
+        if stored_size(&store, &public_key(&id)).await?.is_none() {
             delete_bytes(&store, &copy).await;
         }
         Ok(())
@@ -943,13 +986,13 @@ async fn respond(state: &AppState, id: &str, filename: Option<&str>) -> Result<R
         return Err(ApiError::not_found());
     }
     let id = MediaId::parse(id).ok_or_else(ApiError::not_found)?;
-    let object = open(&state.media, &key(&id))
+    let object = open(&state.media, &public_key(&id))
         .await?
         .ok_or_else(ApiError::not_found)?;
-    send(object, filename).await
+    send_public(object, filename).await
 }
 
-async fn open(store: &Store, key: &Key) -> Result<Option<GetResult>> {
+pub(crate) async fn open(store: &Store, key: &Key) -> Result<Option<GetResult>> {
     match answered(store.get(key)).await {
         Ok(object) => Ok(Some(object)),
         Err(object_store::Error::NotFound { .. }) => Ok(None),
@@ -957,9 +1000,22 @@ async fn open(store: &Store, key: &Key) -> Result<Option<GetResult>> {
     }
 }
 
+async fn send_public(object: GetResult, filename: Option<&str>) -> Result<Response> {
+    let mut response = send(object).await?;
+    let headers = response.headers_mut();
+    if filename.is_some() && headers[header::CONTENT_TYPE] != PDF {
+        return Err(ApiError::not_found());
+    }
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=31536000, immutable"),
+    );
+    Ok(response)
+}
+
 /// Streams `object`, so each download holds one chunk in memory rather than the whole file.
-/// The type comes from the bytes, the same check upload made.
-async fn send(object: GetResult, filename: Option<&str>) -> Result<Response> {
+/// The type comes from the bytes, the same check upload made. Callers say who may keep the answer.
+pub(crate) async fn send(object: GetResult) -> Result<Response> {
     let size = object.meta.size;
     let mut chunks = object.into_stream();
     let mut head = Vec::new();
@@ -971,9 +1027,6 @@ async fn send(object: GetResult, filename: Option<&str>) -> Result<Response> {
     }
     let content_type =
         sniff(&head).ok_or_else(|| store_error_message("stored media is not a supported file"))?;
-    if filename.is_some() && content_type != PDF {
-        return Err(ApiError::not_found());
-    }
     // A store failure after the headers can only cut the response short.
     let rest = chunks.map(move |chunk| {
         chunk.inspect_err(|error| eprintln!("media store failed mid-download: {error}"))
@@ -983,10 +1036,6 @@ async fn send(object: GetResult, filename: Option<&str>) -> Result<Response> {
         [
             (header::CONTENT_TYPE, content_type.to_owned()),
             (header::CONTENT_LENGTH, size.to_string()),
-            (
-                header::CACHE_CONTROL,
-                "public, max-age=31536000, immutable".to_owned(),
-            ),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
         ],
         body,

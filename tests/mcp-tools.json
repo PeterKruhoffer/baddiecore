@@ -90,7 +90,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Lists uploaded images and PDFs, newest first, at most 50. Use an image's id as the value of a media field or as seo.image, and a PDF's id as the value of a file field. To link to either from rich text or a url field, use its path. Files are uploaded in the admin, not here.",
+      "description": "Lists uploaded images and PDFs, newest first, at most 50. Use an image's id as the value of a media field or as seo.image, and a PDF's id as the value of a file field. To link to either from rich text or a url field, use its path. audience says who may open a file; only a PDF can be for members. Files are uploaded in the admin, not here.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -190,7 +190,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Creates a draft page without components and returns its ID and revision. It starts with the audience of the nearest page above it, public or members. Add content with save_page.",
+      "description": "Creates a draft page without components and returns its ID and revision. It starts with the audience of the nearest page above it, so it can be for members only. Add content with save_page.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -238,12 +238,11 @@
             "type": "array"
           },
           "audience": {
-            "description": "Who may read the page once it is published. Omit to keep what it has. Change it only when the user asks.",
-            "enum": [
-              "public",
-              "members"
-            ],
-            "type": "string"
+            "description": "Who may read the page once it is published: \"public\", \"members\" for everyone who is signed in, or {\"groups\": [\"students\"]} with IDs of member_groups from get_site. Omit to keep what it has. Change it only when the user asks.",
+            "type": [
+              "string",
+              "object"
+            ]
           },
           "components": {
             "description": "All components in one flat list, in display order within each region. One inside another component names it in parent.",
@@ -269,8 +268,23 @@
                   "description": "A region that allows the component type: one of the template's, or with parent, one of the parent's component type.",
                   "type": "string"
                 },
+                "shown_to": {
+                  "description": "Who sees the component: \"guests\" for visitors who are not signed in, \"members\", or {\"groups\": [\"students\"]} with IDs of member_groups from get_site. Null is everyone. Omit to keep what it has. Change it only when the user asks.",
+                  "type": [
+                    "string",
+                    "object",
+                    "null"
+                  ]
+                },
                 "type_id": {
                   "type": "string"
+                },
+                "version_of": {
+                  "description": "Makes the component another version of the one with this ID, in the same region. A visitor gets only the first version, in list order, that is shown to them.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [

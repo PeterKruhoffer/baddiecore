@@ -11,6 +11,7 @@ use crate::{
     audience::GroupId,
     auth,
     db::{PAGE_DATA, db_error, json, load_matching, parse},
+    media::LibraryItem,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -33,7 +34,8 @@ pub(crate) fn load(db: &mut impl Queryable) -> Result<MemberGroups> {
     raw.map_or_else(|| Ok(MemberGroups::default()), |raw| parse(&raw))
 }
 
-/// The groups of `gone` that a draft, a live or scheduled version, or a page in the trash is for.
+/// Where a draft, a live or scheduled version, a page in the trash or a file is for one of the
+/// groups in `gone`.
 fn in_use(db: &mut impl Queryable, gone: &HashSet<GroupId>) -> Result<BTreeSet<String>> {
     let ids: Vec<String> = gone
         .iter()
@@ -56,11 +58,25 @@ fn in_use(db: &mut impl Queryable, gone: &HashSet<GroupId>) -> Result<BTreeSet<S
             load_matching(db, &format!("SELECT data FROM {table}"), mentions)?;
         pages.extend(found.into_iter().map(|content| content.page));
     }
-    Ok(pages
+    let mut users: BTreeSet<String> = pages
         .iter()
         .filter(|page| page.member_groups().any(|id| gone.contains(id)))
         .map(|page| page.slug.to_string())
-        .collect())
+        .collect();
+    let files: Vec<LibraryItem> = load_matching(db, "SELECT data FROM media", mentions)?;
+    users.extend(
+        files
+            .iter()
+            .filter(|file| {
+                file.media
+                    .audience
+                    .groups()
+                    .iter()
+                    .any(|id| gone.contains(id))
+            })
+            .map(|file| format!("file {}", file.media.filename)),
+    );
+    Ok(users)
 }
 
 /// Replaces the list. A group that a page still names cannot go, because nobody could then

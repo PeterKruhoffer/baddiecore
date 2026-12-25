@@ -16,11 +16,12 @@ use mysql::{Pool, prelude::Queryable};
 use zip::ZipArchive;
 
 use crate::{
-    ApiError, Page, SitePath,
+    ApiError, Audience, Page, SitePath,
     db::{Locked, StoredData, TransactionMode, db_error, load_data, transaction},
     image,
     media::{self, MediaDraft, MediaId, Store},
     package::{self, Limits},
+    protected,
     serialization::{self, Change, DefinitionPolicy, Error, Hashes, Items, Side},
 };
 
@@ -139,7 +140,7 @@ pub async fn import(
         let Some(found) = bytes.get_mut(&draft.id) else {
             continue;
         };
-        result = put(&mut archive, store, &draft.id, found).await;
+        result = put(&mut archive, store, draft, found).await;
         if result.is_err() {
             break;
         }
@@ -151,6 +152,15 @@ pub async fn import(
         })
         .map_err(|e| Error(e.1))
     });
+    let installed = match installed {
+        Ok(outcome) => {
+            protected::settle_all(db, store, bytes.keys().filter(|id| !written.contains(id)))
+                .await
+                .map(|()| outcome)
+                .map_err(|e| Error(e.1))
+        }
+        failed => failed,
+    };
     // MySQL may have saved the rows although its answer got lost, so ask which there are.
     // Waiting for the lock settles that. Without an answer, orphans are harmless.
     let rows = transaction(db, TransactionMode::Rollback, |tx| media_ids(tx));
@@ -170,10 +180,12 @@ fn media_ids(db: &mut impl Queryable) -> crate::Result<HashSet<String>> {
 async fn put<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     store: &Store,
-    id: &MediaId,
+    draft: &MediaDraft,
     found: &mut Bytes,
 ) -> Result<(), Error> {
-    if media::stored_size(store, id)
+    let id = &draft.id;
+    let key = protected::key_for(id, draft.audience.as_ref().unwrap_or(&Audience::Public));
+    if media::stored_size(store, &key)
         .await
         .map_err(|e| Error(e.1))?
         == Some(found.size)
@@ -192,7 +204,7 @@ async fn put<R: Read + Seek>(
         return Err(failed("it changed during the import".into()));
     }
     found.dimensions = image::dimensions(&data);
-    media::put(store, id, data.into())
+    media::put(store, &key, data.into())
         .await
         .map_err(|e| Error(e.1))
 }
@@ -205,13 +217,21 @@ fn install(
 ) -> crate::Result<Outcome> {
     let data = load_data(tx, true)?;
     items.settle_audiences(tx, &data.pages)?;
+    let library = media::list(tx)?;
+    let audiences: HashMap<&MediaId, &Audience> = library
+        .iter()
+        .map(|item| (&item.media.id, &item.media.audience))
+        .collect();
+    for draft in &mut items.media {
+        let kept = || audiences.get(&draft.id).copied().cloned();
+        draft.audience = draft.audience.take().or_else(kept);
+    }
     let entries = items.entries()?;
     let incoming: Hashes = entries
         .iter()
         .map(|e| (e.path.clone(), e.hash.clone()))
         .collect();
     let labels: HashMap<String, String> = entries.into_iter().map(|e| (e.path, e.label)).collect();
-    let library = media::list(tx)?;
     for item in &library {
         // Browsers keep media forever, so an ID never gets other bytes.
         if let Some(found) = bytes.get(&item.media.id)
@@ -355,7 +375,8 @@ pub async fn export(
         package::write(&mut zip, &files).map_err(|e| Error(e.1))?;
         for draft in &media {
             let id = &draft.id;
-            let bytes = media::read(store, id).await.map_err(|e| Error(e.1))?;
+            let key = protected::key_for(id, draft.audience.as_ref().unwrap_or(&Audience::Public));
+            let bytes = media::read(store, &key).await.map_err(|e| Error(e.1))?;
             package::write_media(&mut zip, id, &bytes).map_err(|e| Error(e.1))?;
         }
         zip.finish().map_err(|e| failed(e.to_string()))?;

@@ -1299,6 +1299,7 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
                 .trim()
                 .to_owned(),
             folder: folder.chars().take(80).collect(),
+            audience: None,
         };
         draft.normalize(content_type).map_err(|e| e.1)?;
         let media = Media {
@@ -1311,6 +1312,7 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
             created_at: 0,
             width: None,
             height: None,
+            audience: crate::Audience::Public,
         };
         package::write_media(&mut self.zip, &media_id, &bytes).map_err(|e| e.1)?;
         self.drafts.insert(media_id.clone(), draft);

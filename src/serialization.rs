@@ -111,7 +111,12 @@ struct PageDraft {
     fields: Fields,
     /// Always exported. Missing in packages from before audiences and in hand-written ones,
     /// where it means "leave it as it is"; see `merge`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    // YAML would otherwise write groups with a tag instead of as in JSON.
+    #[serde(
+        with = "serde_yaml_ng::with::singleton_map_recursive",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     audience: Option<Audience>,
 }
 
@@ -126,7 +131,12 @@ struct ComponentDraft {
     fields: Fields,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     hidden: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    // YAML would otherwise write groups with a tag instead of as in JSON.
+    #[serde(
+        with = "serde_yaml_ng::with::singleton_map_recursive",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     shown_to: Option<ShownTo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     version_of: Option<String>,
@@ -851,7 +861,12 @@ impl Items {
         }
         for item in &self.media {
             let label = format!("media {}", item.filename);
-            entries.push(entry("media", item.id(), label, item)?);
+            // As for pages below.
+            let item = MediaDraft {
+                audience: item.audience.clone().filter(|a| !a.is_public()),
+                ..item.clone()
+            };
+            entries.push(entry("media", item.id(), label, &item)?);
         }
         for item in &self.shared {
             let label = format!("item {}", item.name);

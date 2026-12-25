@@ -22,7 +22,7 @@ use crate::{
     items::{self, PublishedItem, View},
     media::{Media, in_value},
     pages::{follow_links, linked_in, published_links, stored_audience},
-    uses,
+    protected, uses,
 };
 use narrow::Narrowed;
 
@@ -123,6 +123,8 @@ impl Reached {
                 .collect();
             queried |= audience::hide_links(db, reader, &mut values)?;
         }
+        let items = returned.iter_mut().chain(&mut related);
+        queried |= protected::refresh(db, items.flat_map(|item| &mut item.media))?;
         Ok((Self { related, links }, queried))
     }
 }
@@ -665,6 +667,8 @@ impl Query {
             .chain(items.iter_mut().map(|item| &mut item.fields))
             .collect();
         audience::hide_links(db, &self.reader, &mut values)?;
+        let of_items = items.iter_mut().flat_map(|item| &mut item.media);
+        protected::refresh(db, media.values_mut().chain(of_items))?;
         Ok(Listing {
             pages: pages.into_iter().map(|(page, _)| page).collect(),
             total,

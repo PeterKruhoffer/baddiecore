@@ -24,7 +24,7 @@ use crate::{
     definitions::{self, Definitions},
     history::{self, Via},
     items::{self, View},
-    live_fields, media, path_id, richtext, schedule, store, trash, uses,
+    live_fields, media, path_id, protected, richtext, schedule, store, trash, uses,
     webhooks::{Event, Webhooks, live_paths},
     workflow::{self, Access},
 };
@@ -201,7 +201,8 @@ impl PageUpdate {
                 && let Some(old) = old.components.iter().find(|c| c.id == component.id)
             {
                 component.shown_to = old.shown_to.clone();
-                component.version_of = old.version_of.clone();
+                let version_of = component.version_of.take();
+                component.version_of = version_of.or_else(|| old.version_of.clone());
             }
         }
         page
@@ -1111,7 +1112,9 @@ pub(crate) fn resolve(
     pages.extend(items::linked_pages(&items));
     content.links = published_links(db, reader, &pages)?;
     content.items = items;
-    Ok(queried)
+    let of_items = content.items.iter_mut().flat_map(|item| &mut item.media);
+    let checked = protected::refresh(db, content.media.iter_mut().chain(of_items))?;
+    Ok(queried || checked)
 }
 
 /// Page IDs that one value links to: what a page or pages field holds, and the pages that links in

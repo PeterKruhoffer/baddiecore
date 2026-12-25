@@ -159,7 +159,7 @@ const TOOLS: [Tool; 18] = [
         title: "List images and PDFs",
         needs: Needs::Read,
         overwrites: false,
-        description: "Lists uploaded images and PDFs, newest first, at most 50. Use an image's id as the value of a media field or as seo.image, and a PDF's id as the value of a file field. To link to either from rich text or a url field, use its path. Files are uploaded in the admin, not here.",
+        description: "Lists uploaded images and PDFs, newest first, at most 50. Use an image's id as the value of a media field or as seo.image, and a PDF's id as the value of a file field. To link to either from rich text or a url field, use its path. audience says who may open a file; only a PDF can be for members. Files are uploaded in the admin, not here.",
         properties: || {
             json!({
                 "query": {"type": "string", "description": "Keep files whose filename, alt text or folder contains this. Omit for the newest."},
@@ -205,7 +205,7 @@ const TOOLS: [Tool; 18] = [
         title: "Create page",
         needs: Needs::Write,
         overwrites: false,
-        description: "Creates a draft page without components and returns its ID and revision. It starts with the audience of the nearest page above it, public or members. Add content with save_page.",
+        description: "Creates a draft page without components and returns its ID and revision. It starts with the audience of the nearest page above it, so it can be for members only. Add content with save_page.",
         properties: || {
             json!({
                 "title": {"type": "string"},
@@ -241,7 +241,9 @@ const TOOLS: [Tool; 18] = [
                             "region": {"type": "string", "description": "A region that allows the component type: one of the template's, or with parent, one of the parent's component type."},
                             "parent": {"type": "string", "description": "The ID of the component this one is inside. Omit for a component placed directly on the page. At most 5 levels."},
                             "fields": {"type": "object", "description": FIELDS_ARGUMENT},
-                            "hidden": {"type": "boolean", "description": "Keeps the component, and everything inside it, in the draft but out of publication."}
+                            "hidden": {"type": "boolean", "description": "Keeps the component, and everything inside it, in the draft but out of publication."},
+                            "shown_to": {"type": ["string", "object", "null"], "description": "Who sees the component: \"guests\" for visitors who are not signed in, \"members\", or {\"groups\": [\"students\"]} with IDs of member_groups from get_site. Null is everyone. Omit to keep what it has. Change it only when the user asks."},
+                            "version_of": {"type": ["string", "null"], "description": "Makes the component another version of the one with this ID, in the same region. A visitor gets only the first version, in list order, that is shown to them."}
                         },
                         "required": ["id", "type_id", "region", "fields"]
                     }
@@ -255,7 +257,7 @@ const TOOLS: [Tool; 18] = [
                     }
                 },
                 "fields": {"type": "object", "description": "Page fields. Values as in components."},
-                "audience": {"type": "string", "enum": ["public", "members"], "description": "Who may read the page once it is published. Omit to keep what it has. Change it only when the user asks."},
+                "audience": {"type": ["string", "object"], "description": "Who may read the page once it is published: \"public\", \"members\" for everyone who is signed in, or {\"groups\": [\"students\"]} with IDs of member_groups from get_site. Omit to keep what it has. Change it only when the user asks."},
                 "published_revision": {"type": ["integer", "null"], "description": "Accepted so a page from get_page can be sent back. The server keeps its own value."}
             })
         },
@@ -1122,7 +1124,9 @@ fn get_site(data: Bootstrap<Omitted, workflow::SubmittedPage>) -> Result<Value> 
         .iter()
         .map(|template| json!({"id": template.id, "name": template.name}))
         .collect();
-    Ok(json!({"you": data.access, "pages": pages, "templates": templates}))
+    Ok(
+        json!({"you": data.access, "pages": pages, "templates": templates, "member_groups": data.member_groups.groups}),
+    )
 }
 
 #[derive(Deserialize)]
@@ -1305,6 +1309,7 @@ fn list_media(media: &[media::LibraryItem], input: MediaQuery) -> Result<Value> 
                 "folder": item.folder,
                 "content_type": item.media.content_type,
                 "path": item.media.path(),
+                "audience": item.media.audience,
             })
         })
         .collect();
