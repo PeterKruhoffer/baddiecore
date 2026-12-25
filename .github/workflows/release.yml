@@ -82,13 +82,8 @@ jobs:
           # The oldest Ubuntu that GitHub offers, so the program runs on systems from 2022 on.
           - { runner: ubuntu-22.04, name: linux-x64 }
           - { runner: ubuntu-22.04-arm, name: linux-arm64 }
-          - { runner: macos-15, name: mac-arm64 }
-          - { runner: windows-2025, name: windows-x64 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
     env:
       FOLDER: baddiecore-${{ needs.version.outputs.version }}-${{ matrix.name }}
     steps:
@@ -106,8 +101,7 @@ jobs:
       # The program looks for web/dist where it runs, so it works from its own folder.
       - run: |
           mkdir -p "$FOLDER/web" "$FOLDER/licenses"
-          cp target/release/baddiecore* "$FOLDER/" 2>/dev/null || true
-          rm -f "$FOLDER"/*.d "$FOLDER"/*.pdb
+          cp target/release/baddiecore "$FOLDER/"
           cp -R web/dist "$FOLDER/web/dist"
           cp LICENSE "$FOLDER/licenses/"
           scripts/crate-licenses > "$FOLDER/licenses/crates.txt"

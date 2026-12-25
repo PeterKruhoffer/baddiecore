@@ -4,6 +4,8 @@
 
 This starts Baddiecore on your own computer, to try it or to build a site with it. To put it on the Internet, follow [Host it](deployment.md) instead.
 
+Baddiecore runs on Linux. On Windows and Mac, Docker runs the same Linux containers.
+
 You need:
 
 - **Docker with Docker Compose.** Docker Desktop includes both, on Windows and Mac. On a Mac you can also use OrbStack. On Linux, install [Docker Engine](https://docs.docker.com/engine/install/).

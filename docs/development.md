@@ -64,7 +64,7 @@ The `lint` step catches mistakes that reached this repository before. Each error
 - the image, as `ghcr.io/peterkruhoffer/baddiecore:<version>` and `latest`;
 - a [GitHub release](https://github.com/PeterKruhoffer/baddiecore/releases) with the notes from `CHANGELOG.md`;
 - `baddiecore-compose.tar.gz`, which holds `compose.yaml` with that image and the scripts, for people who do not need the source;
-- the program for Linux, Mac and Windows, each with the admin and the licenses.
+- the program for Linux on Intel and ARM processors, each with the admin and the licenses.
 
 To see that a release would work, choose **Run workflow** on the Release workflow in GitHub's **Actions** tab. That builds and tests everything and publishes nothing.
 
@@ -75,8 +75,6 @@ To publish one:
 3. Commit, push, and wait until CI passes. Then run `git tag v0.2.0` and `git push origin v0.2.0`.
 
 A version with a hyphen, such as `0.2.0-rc.1`, becomes a pre-release and does not move `latest`. After the first release, make the package public in its settings on GitHub, or nobody else can download the image.
-
-GitHub sometimes has no free Mac machine and cancels that job after 15 minutes. Choose **Re-run failed jobs**; nothing is published until every job has passed.
 
 ### Publish the kit
 
