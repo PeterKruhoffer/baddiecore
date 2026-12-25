@@ -23,7 +23,7 @@ Move code you change toward these. When a script or lint can check one, add it t
 - Copies to keep: `examples/` (people copy one app), `kit/` (ships without `web/`), `web/src/types.ts` (mirrors the API) and applied migrations.
 - Reads: use `read_as` in a handler that writes nothing, as `src/history.rs` does. `run_as` holds the lock every writer waits for.
 - Queries: select the rows you need, as `uses::users` does through the `item_uses` table. `load_all` on pages, items or snapshots, or one query per ID in a loop, gets slower as the site grows.
-- Admin data: load with `createRequest`, run actions through one function that owns busy and error state, as `run` in `SharedContent.tsx` does, and wrap a computed list that is read more than once in `createMemo`, as `WorkQueue.tsx` does.
+- Admin data: load with `createRequest`, and wrap a computed list that is read more than once in `createMemo`, as `WorkQueue.tsx` does.
 - Admin status labels: compute each status in one function that returns its key and label, as `itemStatus` in `web/src/lib/fields.ts` does.
 - Admin styles: write StyleX beside the component, with colors from `web/src/theme.css`. Add nothing to `desk.css`, and never select on `aria-label`, because rewording a label then changes the design.
 
