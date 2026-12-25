@@ -11,6 +11,7 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 - Administrators can set a display size on a media field, with a height to crop every image to the same shape. See [image sizes](docs/headless.md#image-sizes).
 - Show pages, components and PDFs to certain members. Administrators name groups such as Students. A page can be for some of them, and a component can have versions for visitors who are not signed in, for members and for each group. A PDF can leave its public address and open only through your app. Your app says with `groups=` which groups a visitor is in. See [Groups of members](docs/headless.md#groups-of-members).
 - See a page as a chosen visitor, such as someone who is not signed in or a member of Students, while you edit, in a preview link and in Reviews. Your site needs no change. See [Preview as a visitor](docs/editing.md#preview-as-a-visitor).
+- The server needs about half as much memory when many visitors come at once.
 - Page lists mark pages that have parts for certain visitors, and publishing warns when a page changes from one group of members to another.
 
 ## 0.1.0

@@ -67,8 +67,8 @@ pub(crate) fn connect(
         ));
     }
     // Defaults for options the URL leaves out. The pool never closes a connection,
-    // and each one grows to about 8 MB of buffers once used, so open them on demand
-    // rather than 10 up front. Jobs keep no session state, and resetting a returned
+    // and each one keeps buffers as large as the largest rows it read, so open them on
+    // demand rather than 10 up front. Jobs keep no session state, and resetting a returned
     // connection drops its prepared statements, so every query would be prepared again.
     // The pool's health check pings on every checkout; `checkout` pings only
     // connections that sat idle, which saves a round trip on each busy request.

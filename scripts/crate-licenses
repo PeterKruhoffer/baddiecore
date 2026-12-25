@@ -10,7 +10,8 @@ crates=$(cargo tree --locked --edges normal --prefix none --format '{p}|{l}' | s
 while IFS='|' read -r package license; do
   read -r name version _ <<<"$package"
   [ "$name" = baddiecore ] && continue
-  folder=$(echo "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/"$name-${version#v}")
+  folder=vendor/$name
+  [ -d "$folder" ] || folder=$(echo "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/"$name-${version#v}")
   files=$(find "$folder" -type f \( "${names[@]}" \) | sort)
   [ -n "$files" ] || { echo "crate-licenses: $name $version has no license file" >&2; exit 1; }
   printf '\n==== %s %s (%s)\n' "$name" "$version" "${license:-see below}"

@@ -20,7 +20,7 @@ Move code you change toward these. When a script or lint can check one, add it t
 - Files: one subject per file. Add code to the file that owns its subject, and split a file that has gained a second one.
 - Comments: write only a reason or limit the code cannot show, such as the `tap_io` comment in `src/main.rs`. Delete comments that repeat the code, and update the ones your change makes wrong.
 - Helpers: look in `src/db.rs`, `src/ids.rs` and `web/src/lib/` before writing one. On the second copy, move it there and use it in both places.
-- Copies to keep: `examples/` (people copy one app), `kit/` (ships without `web/`), `web/src/types.ts` (mirrors the API) and applied migrations.
+- Copies to keep: `examples/` (people copy one app), `kit/` (ships without `web/`), `web/src/types.ts` (mirrors the API), `vendor/` (a dependency with our change, see `Cargo.toml`) and applied migrations.
 - Reads: use `read_as` in a handler that writes nothing, as `src/history.rs` does. `run_as` holds the lock every writer waits for.
 - Queries: select the rows you need, as `uses::users` does through the `item_uses` table. `load_all` on pages, items or snapshots, or one query per ID in a loop, gets slower as the site grows.
 - Admin data: load with `createRequest`, and wrap a computed list that is read more than once in `createMemo`, as `WorkQueue.tsx` does.

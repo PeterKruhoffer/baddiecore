@@ -12,6 +12,7 @@ RUN pnpm run build
 FROM rust:1.100.1-bookworm AS backend
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
+COPY vendor/ vendor/
 # Compile dependencies in their own layer, which a change to src/ alone reuses.
 RUN mkdir src && echo 'fn main() {}' > src/main.rs && touch src/lib.rs \
     && cargo build --locked --release && rm -rf src

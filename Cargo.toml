@@ -60,6 +60,13 @@ http-body-util = "0.1"
 tokio = { version = "1", features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
 
+# The released driver holds two buffers of 4 MB for each connection, which was half of the
+# server's peak memory. vendor/mysql_common is that release with the start size changed in
+# src/proto/sync_framed.rs, and nothing else. Go back to the released crate when it starts small.
+# To update mysql, copy the version that Cargo.lock then names and make the same change.
+[patch.crates-io]
+mysql_common = { path = "vendor/mysql_common" }
+
 # Line tables keep file:line in panics and backtraces; dropping the rest of the
 # debug info makes a cold test build about 20% faster and target/ 40% smaller.
 [profile.dev]
