@@ -2,6 +2,8 @@
 
 [Back to README](../README.md)
 
+New to this? [Build your first site](first-site.md) takes you there step by step. This page has the details.
+
 The CMS delivers published pages to your own app. Your app needs the CMS's HTTPS URL and a server-side content API key. It gets published pages as JSON and renders them with its own components. Editors still author pages, place components in template regions, and publish or submit for review in `/admin`. Editors can preview drafts in your app before they go live, and webhooks tell your app when published content changes.
 
 ## Configure API keys
@@ -20,18 +22,71 @@ curl --fail --silent --show-error "$CMS_URL/api/headless/content?slug=%2Fabout" 
   -H "Authorization: Bearer $BADDIE_CONTENT_API_KEY"
 ```
 
-`GET /api/headless/pages` lists published `{id, title, slug, template_id, revision, fields}` records ordered by published path. Use it to discover routes or build navigation; `fields` holds the page fields described below, such as a nav title or sort order. `GET /api/headless/content?slug=/about` returns `{page, template, component_types, media, links, items}` from the published snapshot. The page contains ordered components with `id`, `type_id`, `region`, and `fields`. Render regions in `template.regions` order and preserve component order within each region. Resolve each component's definition through `type_id`. A `media` field holds a media ID, or is empty; find its `{id, filename, content_type, size, alt}` in `media` and load the image from the public `GET /media/{id}`, which needs no key and may be cached forever. A `page` field holds a page ID; find its current `{id, slug, title}` in `links`, which lists only targets that are published now, and render it as text when it is missing. `page.seo` holds `{title, description, image}` for your own `<head>`; an empty title means use `page.title`, and `image` is a media ID found in `media`. A path with no live page returns 404. When the path is an old address or a route alias of a live page, the 404 body also has `moved_to`, the page's current path; answer the visitor with a permanent redirect to it, and keep the query string. Draft changes and definition updates stay invisible until publication. See [CONTRACT.md](../CONTRACT.md#headless-integration) for the API contract.
+`GET /api/headless/pages` lists published `{id, title, slug, aliases, template_id, revision, fields}` records ordered by published path. Use it to discover routes or build navigation; `fields` holds the page fields described below, such as a nav title or sort order. `GET /api/headless/content?slug=/about` returns `{page, template, component_types, media, links, items}` from the published snapshot. The page contains ordered components with `id`, `type_id`, `region`, and `fields`. Render regions in `template.regions` order and preserve component order within each region. Resolve each component's definition through `type_id`. A `media` field holds a media ID, or is empty; find its `{id, filename, content_type, size, alt}` in `media` and load the image from the public `GET /media/{id}`, which needs no key and may be cached forever. A `page` field holds a page ID; find its current `{id, slug, title}` in `links`, which lists only targets that are published now, and render it as text when it is missing. `page.seo` holds `{title, description, image}` for your own `<head>`; an empty title means use `page.title`, and `image` is a media ID found in `media`. A path with no live page returns 404. When the path is an old address or a route alias of a live page, the 404 body also has `moved_to`, the page's current path; redirect the visitor to it with the query string, and send `Cache-Control: no-cache` with a permanent redirect, because an editor can move a page back. Draft changes and definition updates stay invisible until publication. See [CONTRACT.md](../CONTRACT.md#headless-integration) for the API contract.
+
+## Read published content with the kit
+
+A JavaScript or TypeScript app does not need to write those requests itself. `@baddiecore/kit/server` makes them, and types what comes back. [Install the kit](#edit-on-the-page) first, and call it on the server only, because it holds the content key:
+
+```ts
+import { fetchItem, fetchPage, queryPages } from "@baddiecore/kit/server";
+
+const cms = { cmsUrl: process.env.CMS_URL!, key: process.env.BADDIE_CONTENT_API_KEY! };
+
+// A page with its components, or null when no page is live there.
+const content = await fetchPage({ ...cms, slug: "/about" });
+
+// The ten latest articles about jobs or law. Name the page fields to have them checked.
+const news = await queryPages<{ teaser?: string; date?: string }>({
+  ...cms,
+  parent: "/news",
+  where: { category: ["jobs", "law"], date: { gte: "2026-01-01" } },
+  sort: "-field.date",
+  limit: 10,
+});
+
+// A shared item by its ID, or null when it is not live.
+const footer = await fetchItem<{ address?: string }>({ ...cms, id: "footer-91d7f620" });
+```
+
+| Function | Returns |
+| --- | --- |
+| `fetchPage({slug})` | The live page at a path as Content, or null. `slug` can be a [route alias](editing.md#route-aliases): when `content.page.slug` differs from it, redirect there. |
+| `fetchPages()` | Every live page without its components, with its `aliases`, for static routes and a sitemap |
+| `queryPages({parent, under, template, where, sort, fields, limit, offset})` | [Pages filtered by path and page fields](#list-pages-by-their-page-fields), for menus and lists |
+| `fetchItem({id, token})` | One [shared item](#use-shared-items), or null |
+| `queryItems({type, where, sort, fields, limit, offset, token})` | Shared items filtered by type and fields |
+| `sitemap(pages, siteUrl)` | The XML of a sitemap, from what `fetchPages` returns |
+
+Each function that reads also takes `cmsUrl` and `key`, and `init` with more options for `fetch`, such as Next.js's `{next: {revalidate: 60}}`. In `where`, name a field with one value, a list of accepted values, or a range of `gt`, `gte`, `lt` and `lte`. A field that is `undefined` or an empty list is left out of the filter, so an optional filter needs no `if`.
+
+**A failure throws, and a missing page is null.** A wrong key, an unreachable CMS or a request that takes longer than 15 seconds throws, so your app shows its error page or fails its build instead of telling visitors that the page does not exist.
+
+For your page's `<head>`, `seo` turns what editors wrote under SEO into a title, description, canonical address and image:
+
+```ts
+import { seo } from "@baddiecore/kit/fields";
+
+const { title, description, canonical, image } = seo(content, {
+  cmsUrl: cms.cmsUrl,
+  siteUrl: "https://example.com",
+});
+```
+
+`title` falls back to the page's own title. `description` is empty and `image` is null when the page has none.
 
 ## Show the 404 page
 
-Editors write the [404 page](editing.md#write-the-404-page) at `/404`. When a path has no content, first look for `moved_to` in the 404 answer: the path is then an old address, and the visitor should be redirected there. Without it, request `GET /api/headless/content?slug=/404`, render it like any page and answer with status 404. That request returns 404 itself until editors publish the page, so keep a plain message as the last resort:
+Editors write the [404 page](editing.md#write-the-404-page) at `/404`. When a path has no page, read `/404` instead, render it like any page and answer with status 404. The CMS has nothing at `/404` until editors publish the page, so keep a plain message as the last resort. Look for an old address first, or visitors with an old link see the 404 page instead of the page that moved:
 
-```js
-let content = await read(path); // {moved_to} for an old address, null for any other 404
-if (content?.moved_to) return redirect(content.moved_to, 301);
+```ts
+let content = await fetchPage({ ...cms, slug: path });
+if (content && content.page.slug !== path) return redirect(content.page.slug); // an old address
 const status = content ? 200 : 404;
-content ??= await read("/404");
+content ??= await fetchPage({ ...cms, slug: "/404" });
 ```
+
+An app without the kit finds the old address in `moved_to` of the 404 answer.
 
 The route list and the query endpoint leave the page out. When a [webhook](#refresh-your-app-when-content-changes) names the path `/404`, refresh every missing page that your app has cached.
 
@@ -141,23 +196,23 @@ The [`kit`](../kit) folder holds the bridge and thin adapters. Install it into y
 
 | Module | Use |
 | --- | --- |
-| `@baddiecore/kit/server` | `fetchPreview({cmsUrl, key, token})` returns the draft, or null for an invalid or expired token. `previewHeaders(cmsUrl)` returns the framing and cache headers. Server code only. |
+| `@baddiecore/kit/server` | [Reads published content](#read-published-content-with-the-kit). `fetchPreview({cmsUrl, key, token})` returns a draft, or null for an invalid or expired token. `previewHeaders(cmsUrl)` returns the framing and cache headers. Server code only. |
 | `@baddiecore/kit/rich-text` | `richTextHtml(value, {icons, cmsUrl})` turns a rich-text field into HTML with all text escaped. |
-| `@baddiecore/kit/fields` | `text`, `richText`, `image`, `file`, `groupEntries`, `region` and `componentAttributes`: plain functions to build your own components with, in any framework. |
+| `@baddiecore/kit/fields` | `text`, `richText`, `image`, `file`, `href`, `groupEntries`, `region` and `componentAttributes`: plain functions to build your own components with, in any framework. `seo` for a page's `<head>`. |
 | `@baddiecore/kit/react` | `<BaddieComponent>`, `<Region>`, `<BaddieBridge>`, `<SharedItem>`, `<Text>`, `<RichText>`, `<Image>` and `<File>` for Next.js and TanStack Start. |
 | `@baddiecore/kit/<name>.astro` | The same eight components for Astro, one file each, such as `@baddiecore/kit/Text.astro`. |
 | `@baddiecore/kit/bridge` | `startBridge({cmsOrigin})` for any other framework. Bundle it with your app: it loads the rich-text editor (Tiptap) as a separate file, and only on preview pages. |
 
-Each reference app in [`examples`](../examples) is a preview route plus a `Components` file that renders regions in order, with components inside components, and wraps each one:
+Each app in [`examples`](../examples) is a whole site: published pages, a menu, search engine tags, redirects from aliases, a sitemap and a not-found page. Its `Components` file renders the regions, with components inside components, for the published pages and the preview route alike:
 
 | Framework | Preview route | Where the headers are set |
 | --- | --- | --- |
-| [Next.js Pages Router](../examples/next-pages) | `pages/cms-preview.jsx` with `getServerSideProps` | `res.setHeader` |
-| [Next.js App Router](../examples/next-app) | `app/cms-preview/page.jsx`, a server component | `headers()` in `next.config.mjs` |
+| [Next.js Pages Router](../examples/next-pages) | `pages/cms-preview.tsx` with `getServerSideProps` | `res.setHeader` |
+| [Next.js App Router](../examples/next-app) | `app/cms-preview/page.tsx`, a server component | `headers()` in `next.config.mjs` |
 | [TanStack Start](../examples/tanstack-start) | `src/routes/cms-preview.tsx` with a server function | the route's `headers` |
 | [Astro](../examples/astro) | `src/pages/cms-preview.astro`, rendered on demand | `Astro.response.headers` |
 
-Run one with `CMS_URL` and `BADDIE_CONTENT_API_KEY` set, then set `BADDIE_PREVIEW_URL=http://localhost:3000/cms-preview` (or the app's port) on the CMS. Reuse `Components` on your published routes; the marks do nothing there. If a wrapping `div` breaks your layout, spread `componentAttributes(component)` on the component's own root element instead.
+Copy `.env.example` to `.env` to run one, and set `BADDIE_PREVIEW_URL=http://localhost:3001/cms-preview` on the CMS. The marks do nothing on published pages. If a wrapping `div` breaks your layout, spread `componentAttributes(component)` on the component's own root element instead.
 
 ## Show fields with the kit
 
@@ -181,6 +236,21 @@ function Hero({ component, content, cmsUrl }) {
 `as` picks the element or component to render, a `span` for `Text` and a `div` for `RichText` by default. Every other prop goes to that element, so `<Text as="a" href="/book" …>` is a link whose label is edited on the page. `Image` takes its alt text from the media library; pass `alt` to replace it. `File` is a link that downloads the PDF and shows its filename; give it children to show something else. `cmsUrl` is the public address of the CMS, because visitors' browsers load images and PDFs from there. **Pass it to `RichText` too**, or links to PDFs point at your app instead of the CMS. Pass `RichText` the field's `icons` when it has any.
 
 **An empty field is hidden from visitors and shown to editors**, as its label or as a box to put an image in.
+
+A `url` or `page` field holds where something leads, so it is not shown. `href` turns it into an address, and editors change it in the component's settings:
+
+```jsx
+import { href } from "@baddiecore/kit/fields";
+
+<Text
+  as="a"
+  href={href(component, "button_url", { links: content.links, cmsUrl })}
+  source={component}
+  field="button_label"
+/>
+```
+
+It returns undefined while the field is empty or names a page that is not live.
 
 For a group field, `groupEntries` turns each entry into a `source` of its own:
 
@@ -265,6 +335,7 @@ The components above are thin wrappers around the functions in `@baddiecore/kit/
 | `richText(source, field, {icons, cmsUrl})` | `{html, attributes}`, with all text escaped |
 | `image(source, field, {media, cmsUrl})` | `{src, alt, attributes}`; `src` is undefined while no image is chosen |
 | `file(source, field, {media, cmsUrl})` | `{href, filename, size, attributes}`, with `size` in bytes; `href` is undefined while no PDF is chosen |
+| `href(source, field, {links, cmsUrl})` | The address that a `url` or `page` field leads to, or undefined |
 | `groupEntries(source, field)` | A group's entries, each usable as a `source` above |
 | `region(content, name, parent)` | `{components, attributes}`: the components in a region of the page, or of the component `parent`, instead of `Region`'s `div` |
 | `componentAttributes(component)` | The attributes for a component's root element, instead of `BaddieComponent`'s `div` |
@@ -312,6 +383,143 @@ A rich-text field holds a JSON document, or plain text if it was last saved befo
 Links to files in the media library are stored as CMS paths, such as `/media/<id>/price-list.pdf`. The kit puts `cmsUrl` before them. If you render rich text yourself, or show a URL field that may hold such a path, do the same.
 
 See [rich-text configuration](editing.md#configure-rich-text) for the document format, if you want to render it yourself.
+
+## Show a publish on your site
+
+Your app can read content **on each request**, or **when it builds**. The Next.js and TanStack Start examples do the first, and the Astro example the second.
+
+| | Read on each request | Rebuild |
+| --- | --- | --- |
+| A publish shows | On the next page load | After a build. With 500 pages the Astro example built in 6 seconds, and your host adds its own install and deploy time |
+| A moved page's old address redirects | At once | After a build |
+| While the CMS is down | Your pages fail | Visitors notice nothing. A build fails, and your host keeps the site it has |
+| The CMS answers | Two requests per page view: the page and the menu | Two requests per page in each build |
+| A page takes | 4 to 8 ms to render, plus twice the travel time between your app and the CMS when they are apart | About 1 ms, or less from a CDN |
+| You pay for | A server that always runs | A build for every publish, however small, and a server or function for the preview route |
+
+Those times are from the examples on a machine with two processor cores, with the CMS on the same machine.
+
+**Read on each request when many people publish, or when the site has thousands of pages**, and run the app close to the CMS. **Rebuild when you publish a few times a day at most**, or when the site has to stay up without the CMS.
+
+There is a way in between: [keep each page until it changes](#keep-pages-in-nextjs-until-they-change). Visitors then rarely wait for the CMS, and a publish still shows within seconds.
+
+### Start a build on each publish
+
+Set `BADDIE_WEBHOOK_URL` on the CMS to your host's deploy hook, such as one from Vercel, and `BADDIE_WEBHOOK_SECRET` to a random value. Each publish then starts a build. The host ignores the signature, but the CMS needs the secret. Anyone with a deploy hook's address can start builds, and administrators see the address under **Webhooks**.
+
+The kit throws when the CMS cannot be reached, so the build fails and your host keeps the version it has. If you build on your own server, build into a new folder and switch to it when the build succeeds, because a build that fails halfway leaves its folder incomplete. The preview route still has to run on demand.
+
+### Switch an example to the other way
+
+**Astro, on each request.** In `astro.config.mjs`, set `output: "server"` and remove `fetchPages` and `redirects`. Delete `src/fetch.ts`. In `src/pages/[...path].astro`, remove `getStaticPaths` and send the redirects yourself:
+
+```ts
+const slug = `/${Astro.params.path ?? ""}`;
+const content = await fetchPage({ ...cms, slug });
+if (!content) return new Response(null, { status: 404 });
+// A route alias. Browsers must not keep the redirect, because an editor can move the page back.
+if (content.page.slug !== slug)
+  return new Response(null, {
+    status: 301,
+    headers: { Location: content.page.slug + Astro.url.search, "Cache-Control": "no-cache" },
+  });
+```
+
+**Next.js Pages Router, when it builds.** In `pages/[[...path]].tsx`, rename `getServerSideProps` to `getStaticProps`, use the types `GetStaticProps` and `InferGetStaticPropsType`, remove the redirect, and list the pages:
+
+```ts
+export const getStaticPaths: GetStaticPaths = async () => ({
+  paths: (await fetchPages(cms)).map(({ slug }) => slug),
+  fallback: false,
+});
+```
+
+Redirects then belong in `next.config.mjs`:
+
+```js
+import { fetchPages } from "@baddiecore/kit/server";
+
+export default {
+  async redirects() {
+    const cms = { cmsUrl: process.env.CMS_URL, key: process.env.BADDIE_CONTENT_API_KEY };
+    return (await fetchPages(cms)).flatMap(({ slug, aliases = [] }) =>
+      aliases.map((source) => ({ source, destination: slug, permanent: false })),
+    );
+  },
+};
+```
+
+`permanent: false` matters: browsers keep a permanent redirect, and after an editor moved a page back they would go back and forth between its two addresses.
+
+**Next.js App Router: keep reading on each request.** Next.js stores what `fetch` returned in `.next/cache` and uses it again in the next build, so a rebuilt site can show the content from before the publish.
+
+### Keep pages in Next.js until they change
+
+Next.js can keep what it read, and drop it when the CMS sends a [webhook](#refresh-your-app-when-content-changes). Set `BADDIE_WEBHOOK_URL` on the CMS to `https://<your site>/api/cms-webhook`, and give both the same `BADDIE_WEBHOOK_SECRET`. This suits a site that runs as one server. With several, each keeps its own copy and the webhook reaches only one of them, unless they share a [cache handler](https://nextjs.org/docs/app/api-reference/config/next-config-js/incrementalCacheHandlerPath).
+
+**While the CMS is down, pages that someone has opened keep working.** Other pages fail until it is back.
+
+**App Router.** Give every read a tag in `lib/cms.ts`:
+
+```ts
+export const cms: Cms = {
+  cmsUrl: process.env.CMS_URL!,
+  key: process.env.BADDIE_CONTENT_API_KEY!,
+  init: { next: { tags: ["cms"], revalidate: 3600 } },
+};
+```
+
+In `app/api/cms-webhook/route.ts`, use the handler from [the webhook section](#refresh-your-app-when-content-changes), and replace the lines that read the event with one that drops everything, menus and lists too:
+
+```ts
+revalidateTag("cms", { expire: 0 }); // from "next/cache"
+```
+
+`revalidate` is the longest a page stays old, in seconds, if a webhook gets lost.
+
+**Pages Router.** In `pages/[[...path]].tsx`, replace `getServerSideProps` with these, and use the type `InferGetStaticPropsType`:
+
+```ts
+export const getStaticPaths: GetStaticPaths = () => ({ paths: [], fallback: "blocking" });
+
+export const getStaticProps = (async ({ params }) => {
+  const slug = `/${[params?.path ?? []].flat().join("/")}`;
+  const [content, menu] = await Promise.all([fetchPage({ ...cms, slug }), fetchMenu()]);
+  if (!content) return { notFound: true, revalidate: 60 };
+  if (content.page.slug !== slug)
+    return { redirect: { destination: content.page.slug, permanent: false }, revalidate: 60 };
+  const { cmsUrl } = cms;
+  const head = seo(content, { cmsUrl, siteUrl });
+  return { props: { content, cmsUrl, menu, head }, revalidate: 60 };
+}) satisfies GetStaticProps<Props>;
+```
+
+Then add `pages/api/cms-webhook.ts`:
+
+```ts
+import { createHmac, timingSafeEqual } from "node:crypto";
+import type { NextApiRequest, NextApiResponse } from "next";
+
+// The signature covers the body exactly as it was sent.
+export const config = { api: { bodyParser: false } };
+
+export default async function handler(request: NextApiRequest, response: NextApiResponse) {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(chunk);
+  const body = Buffer.concat(chunks).toString();
+  const timestamp = String(request.headers["x-baddiecore-timestamp"]);
+  const signature = Buffer.from(String(request.headers["x-baddiecore-signature"]));
+  const digest = createHmac("sha256", process.env.BADDIE_WEBHOOK_SECRET!).update(`${timestamp}.${body}`);
+  const expected = Buffer.from(`sha256=${digest.digest("hex")}`);
+  const fresh = Math.abs(Date.now() / 1000 - Number(timestamp)) < 300;
+  if (!fresh || signature.length !== expected.length || !timingSafeEqual(signature, expected))
+    return response.status(401).end();
+  await Promise.all(JSON.parse(body).paths.map((path: string) => response.revalidate(path)));
+  response.status(204).end();
+}
+```
+
+The webhook names the pages that changed, so those update at once, also after a move or an unpublish. **Menus and lists on other pages can stay old for a minute**, until `revalidate` has passed and someone opens the page. An alias redirects without the query, such as campaign tags, because a kept page cannot see it.
 
 ## Refresh your app when content changes
 
@@ -384,12 +592,6 @@ For another receiver, read the event as JSON:
 
 `event` is `review.submitted`, `review.approved` or `review.changes_requested`. Shared items have `item_id` instead of `page_id`, and no `slug`. The body also holds `type` and `attachments`, the card for Teams. Retries and the log under **Webhooks** work as for your site, and requests are signed when `BADDIE_WEBHOOK_SECRET` is set.
 
-### Rebuild a site that reads content when it builds
-
-A site that fetches its content at build time needs no endpoint of its own. Set `BADDIE_WEBHOOK_URL` to your host's deploy hook, such as one from Vercel, and each event starts a build. The host ignores the signature, but the CMS still needs `BADDIE_WEBHOOK_SECRET`. Anyone with a deploy hook's address can start builds, and administrators see the address under **Webhooks**.
-
-Let the build fail when a request to the CMS fails. The host then keeps the version it has, so visitors never notice that the CMS is down. The preview route still has to run on demand.
-
 ## Register your app's component types
 
 Choose a stable component type ID, such as `shop-product-promo`, and keep it in your app's renderer map. Registration sends only the field schema, never JavaScript or HTML. The CMS supports `text`, `textarea`, `url`, `richtext`, `media`, `file`, `date`, `select` and `page` string fields, `boolean` and `number` fields, and `group` fields whose value is a list of entries with their own fields. See the Field and FieldValue models in [CONTRACT.md](../CONTRACT.md#models) for each value's JSON shape. Rich-text strings contain Tiptap JSON; see [rich-text configuration and rendering](editing.md#configure-rich-text) for supported nodes, marks, and site icons.
@@ -419,6 +621,6 @@ An administrator then opens System → Templates and allows the component type i
 
 ## Limits
 
-The headless API does not provide embedded external renderers or a full SDK; the kit covers fetching drafts, and showing and editing components in your app. Listings sort strings by code point, not by language, so Danish titles starting with Æ, Ø or Å sort in code point order (Å before Æ); sort by a number field when order matters. There is one webhook endpoint per installation, with no per-event filtering or manual redelivery; a delivery that exhausts its retries stays failed in the log, so rebuild by hand if one shows there. Published content is not private. Without `BADDIE_PREVIEW_URL`, `/api/content` and the built-in site show it to anyone. Headless API keys control the integration endpoints, not confidentiality of published pages.
+The headless API does not provide embedded external renderers. The kit reads content, and shows and edits components in your app; it does not route or cache for you. Listings sort strings by code point, not by language, so Danish titles starting with Æ, Ø or Å sort in code point order (Å before Æ); sort by a number field when order matters. There is one webhook endpoint per installation, with no per-event filtering or manual redelivery; a delivery that exhausts its retries stays failed in the log, so rebuild by hand if one shows there. Published content is not private. Without `BADDIE_PREVIEW_URL`, `/api/content` and the built-in site show it to anyone. Headless API keys control the integration endpoints, not confidentiality of published pages.
 
-Headless consumers receive [route aliases](editing.md#route-aliases) in published Page JSON and must implement redirects on their own frontend host.
+[Route aliases](editing.md#route-aliases) redirect on your own site, so your app has to send the redirect, as the examples do.

@@ -4,6 +4,8 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 
 ## Unreleased
 
+- Read published pages, listings and shared items through the kit, with types. Each example is now a whole site, and [a guide](docs/first-site.md) takes you from nothing to a site of your own.
+- The headless API lists each page's aliases, and answers an alias with the address the page moved to in `moved_to`.
 - Submitting, reviewing and publishing a page warn about placeholder text that nobody has replaced.
 - Saving a page or shared item without a change no longer cancels its waiting review.
 - An open admin tells people about submissions and decisions, and `BADDIE_REVIEW_WEBHOOK_URL` sends them to Microsoft Teams or another chat.

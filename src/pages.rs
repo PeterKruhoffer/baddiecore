@@ -806,7 +806,7 @@ pub(crate) async fn content(
                 if let Some((content, _)) = content_at(db, &slug)? {
                     return Ok(Json(content).into_response());
                 }
-                let Some(moved_to) = alias_target(db, slug.as_str())? else {
+                let Some(moved_to) = alias_target(db, &slug)? else {
                     return Err(ApiError::not_found());
                 };
                 let body = serde_json::json!({"error": "not found", "moved_to": moved_to});
@@ -817,7 +817,7 @@ pub(crate) async fn content(
 }
 
 /// The published path of the page that `path` is a live alias of.
-pub(crate) fn alias_target(db: &mut impl Queryable, path: &str) -> Result<Option<String>> {
+pub(crate) fn alias_target(db: &mut impl Queryable, path: &SitePath) -> Result<Option<String>> {
     db.exec_first(
         "SELECT s.slug FROM route_aliases a JOIN snapshots s ON s.page_id=a.page_id WHERE a.slug=?",
         (path,),

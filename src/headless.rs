@@ -273,6 +273,9 @@ pub(crate) struct PublishedPage {
     pub(crate) id: PageId,
     pub(crate) title: String,
     pub(crate) slug: SitePath,
+    /// Paths that redirect to the page, so an app that builds static files can write its redirects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) aliases: Vec<SitePath>,
     pub(crate) template_id: TemplateId,
     pub(crate) revision: i64,
     /// Page field values; missing in snapshots from before page fields.

@@ -1,6 +1,6 @@
 ---
 // Renders the components in one region of the page, or of `parent`. Without `region`, it
-// renders the whole page, region by region. Use it on published pages too.
+// renders the whole page, region by region, live or as a draft.
 import BaddieComponent from "@baddiecore/kit/BaddieComponent.astro";
 import File from "@baddiecore/kit/File.astro";
 import Image from "@baddiecore/kit/Image.astro";
@@ -8,9 +8,31 @@ import Region from "@baddiecore/kit/Region.astro";
 import RichText from "@baddiecore/kit/RichText.astro";
 import SharedItem from "@baddiecore/kit/SharedItem.astro";
 import Text from "@baddiecore/kit/Text.astro";
-import { sharedItems } from "@baddiecore/kit/fields";
+import { groupEntries, href, sharedItems } from "@baddiecore/kit/fields";
+import type { Component, Content } from "@baddiecore/kit/server";
+
+interface Props {
+  content: Content;
+  cmsUrl: string;
+  region?: string;
+  parent?: { id: string };
+}
+
+// Your components' fields, as defined in the CMS. A misspelled field below is a type error.
+type Button = { button_label?: string; button_url?: string };
+type Hero = Component<{ eyebrow?: string; title: string; body?: string; image?: string } & Button, "hero">;
+type TextComponent = Component<{ title: string; body?: string; file?: string }, "text">;
+type Callout = Component<{ title: string; body?: string } & Button, "callout">;
+type Card = { title: string; body?: string; link?: string };
+type Cards = Component<{ title: string; cards?: Card[] }, "cards">;
+type Teachers = Component<{ teachers?: string[] }, "teachers">;
+type Teacher = { job_title?: string; biography?: string; photo?: string };
+type Accordion = Component<{ title?: string }, "accordion">;
+type AccordionSection = Component<{ title: string }, "accordion-section">;
+type KnownComponent = Hero | TextComponent | Callout | Cards | Teachers | Accordion | AccordionSection;
 
 const { content, cmsUrl, region, parent } = Astro.props;
+const { links, media } = content;
 ---
 
 {
@@ -20,26 +42,47 @@ const { content, cmsUrl, region, parent } = Astro.props;
     ))
   ) : (
     <Region content={content} name={region} parent={parent}>
-      {(component) => (
+      {(component: KnownComponent) => (
         <BaddieComponent component={component}>
           {/* Map each component type to your own component. Unknown types render visibly.
               Text, RichText, Image and File show a field and let editors change it on the page. */}
           {component.type_id === "hero" ? (
             <header>
+              <Text as="p" source={component} field="eyebrow" />
               <Text as="h1" source={component} field="title" />
               <RichText source={component} field="body" cmsUrl={cmsUrl} />
-              <Image source={component} field="image" media={content.media} cmsUrl={cmsUrl} style="max-width: 100%" />
+              <Text as="a" href={href(component, "button_url", { links, cmsUrl })} source={component} field="button_label" />
+              <Image source={component} field="image" media={media} cmsUrl={cmsUrl} />
             </header>
           ) : component.type_id === "text" ? (
             <section>
               <Text as="h2" source={component} field="title" />
               <RichText source={component} field="body" cmsUrl={cmsUrl} />
-              <File source={component} field="file" media={content.media} cmsUrl={cmsUrl} />
+              <File source={component} field="file" media={media} cmsUrl={cmsUrl} />
+            </section>
+          ) : component.type_id === "callout" ? (
+            <aside>
+              <Text as="h2" source={component} field="title" />
+              <RichText source={component} field="body" cmsUrl={cmsUrl} />
+              <Text as="a" href={href(component, "button_url", { links, cmsUrl })} source={component} field="button_label" />
+            </aside>
+          ) : component.type_id === "cards" ? (
+            <section>
+              {/* A group field. Each entry has fields of its own, and `link` names a page. */}
+              <Text as="h2" source={component} field="title" />
+              <ul class="cards">
+                {groupEntries(component, "cards").map((card) => (
+                  <li>
+                    <h3><Text as="a" href={href(card, "link", { links, cmsUrl })} source={card} field="title" /></h3>
+                    <Text as="p" source={card} field="body" />
+                  </li>
+                ))}
+              </ul>
             </section>
           ) : component.type_id === "teachers" ? (
             <section>
               {/* A Shared items field. Each teacher changes on every page that shows it. */}
-              {sharedItems(component, "teachers", content.items).map((teacher) => (
+              {sharedItems<Teacher>(component, "teachers", content.items).map((teacher) => (
                 <SharedItem item={teacher}>
                   <Text as="h3" source={teacher} field="name" />
                   <Text as="p" source={teacher} field="job_title" />
@@ -62,7 +105,7 @@ const { content, cmsUrl, region, parent } = Astro.props;
               <Astro.self content={content} cmsUrl={cmsUrl} region="content" parent={component} />
             </details>
           ) : (
-            <p>No renderer for {component.type_id}</p>
+            <p>No renderer for {(component as Component).type_id}</p>
           )}
         </BaddieComponent>
       )}

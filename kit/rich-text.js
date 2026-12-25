@@ -12,8 +12,14 @@ const escape = (text) =>
 export const safeHref = (href) =>
   typeof href === "string" && /^(\/(?!\/)|https?:\/\/)[^\s\\]*$/i.test(href) ? href : undefined;
 
-/** The CMS address without its closing slash, to put before a `/media/` path. */
-export const mediaBase = (cmsUrl) => cmsUrl.replace(/\/$/, "");
+/** An address without its closing slash, to put before a path. */
+export const base = (url) => url.replace(/\/$/, "");
+
+/** A stored address as your app links to it, if it is safe. Files in the media library are on the CMS. */
+export const publicHref = (value, cmsUrl = "") => {
+  const href = safeHref(value);
+  return href?.startsWith("/media/") ? base(cmsUrl) + href : href;
+};
 
 /** The stored value as a Tiptap document. Text saved before the field was rich text is literal. */
 export function richTextDocument(value) {
@@ -46,7 +52,7 @@ const blocks = {
  * @param {{ icons?: { id: string, label: string, src: string }[], cmsUrl?: string }} [options]
  *   The field's site icons, and the CMS address that links to files in the media library load from.
  */
-export function richTextHtml(value, { icons = [], cmsUrl = "" } = {}) {
+export function richTextHtml(value, { icons = [], cmsUrl } = {}) {
   if (!value) return "";
   function html(node) {
     const children = () => (node.content ?? []).map(html).join("");
@@ -63,11 +69,8 @@ export function richTextHtml(value, { icons = [], cmsUrl = "" } = {}) {
         ? `<img data-site-icon="${escape(icon.id)}" src="${escape(icon.src)}" alt="${escape(icon.label)}">`
         : escape(node.text);
       for (const { type, attrs } of node.marks ?? []) {
-        const href = type === "link" && safeHref(attrs?.href);
-        if (href) {
-          const file = href.startsWith("/media/");
-          inline = `<a href="${escape(file ? mediaBase(cmsUrl) + href : href)}">${inline}</a>`;
-        }
+        const href = type === "link" && publicHref(attrs?.href, cmsUrl);
+        if (href) inline = `<a href="${escape(href)}">${inline}</a>`;
         else if (Object.hasOwn(marks, type)) inline = `<${marks[type]}>${inline}</${marks[type]}>`;
       }
       return inline;

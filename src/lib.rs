@@ -709,10 +709,9 @@ async fn send_in_full(mut request: Request, next: Next) -> Response {
 }
 
 async fn redirect_alias(State(state): State<AppState>, request: Request, next: Next) -> Response {
-    let path = request.uri().path().to_owned();
     if state.has_built_in_site()
         && matches!(*request.method(), Method::GET | Method::HEAD)
-        && SitePath::parse(&path).is_some()
+        && let Some(path) = SitePath::parse(request.uri().path())
     {
         let target = state
             .db

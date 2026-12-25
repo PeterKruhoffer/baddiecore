@@ -1,4 +1,4 @@
-import type { Component, Content, Media, RegionNames, SharedItem } from "./server";
+import type { Component, Content, Media, PageLink, RegionNames, SharedItem } from "./server.js";
 
 /** What a field is read from: a component, a group entry or a shared item. */
 export interface FieldSource<Fields extends object = Component["fields"]> {
@@ -86,6 +86,20 @@ export function file<Fields extends object>(
   field: TextField<Fields>,
   options: FileOptions,
 ): { href: string | undefined; filename: string; size: number; attributes: FieldAttributes };
+/**
+ * Where a url or page field leads, or undefined while it is empty or its page is not live.
+ * Editors change it in the component's settings, so it has no attributes.
+ */
+export function href<Fields extends object>(
+  source: FieldSource<Fields>,
+  field: TextField<Fields>,
+  options: {
+    /** `content.links` */
+    links: readonly PageLink[];
+    /** The CMS address PDFs download from. */
+    cmsUrl: string;
+  },
+): string | undefined;
 /** The entries of a group field. Pass each one to the functions above as you would a component. */
 export function groupEntries<Fields extends object, Name extends GroupField<Fields>>(
   source: FieldSource<Fields>,
@@ -103,3 +117,21 @@ export function sharedItems<Fields extends object = Component["fields"]>(
   field: string,
   items: SharedItem[],
 ): (FieldSource<Fields & { name: string }> & { id: string; media: Media[] })[];
+/**
+ * What a page's `<head>` holds. `title` is the page's own unless editors wrote one for search
+ * engines, and `description` is empty when they wrote none.
+ */
+export function seo(
+  content: Pick<Content<object>, "page" | "media">,
+  options: {
+    /** The CMS address images load from. */
+    cmsUrl: string;
+    /** Your site's address, such as `https://example.com`. */
+    siteUrl: string;
+  },
+): {
+  title: string;
+  description: string;
+  canonical: string;
+  image: { src: string; alt: string } | null;
+};

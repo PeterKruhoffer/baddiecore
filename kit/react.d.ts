@@ -1,6 +1,6 @@
 import type { ComponentPropsWithoutRef, ElementType, ReactNode } from "react";
-import type { FieldSource, FileOptions, ImageOptions, RichTextOptions, TextField } from "./fields";
-import type { Component, Content, RegionNames } from "./server";
+import type { FieldSource, FileOptions, ImageOptions, RichTextOptions, TextField } from "./fields.js";
+import type { Component, Content, RegionNames } from "./server.js";
 
 /** The element or component to render, and its own props. */
 type As<Element extends ElementType, Own> = { as?: Element } & Own &
@@ -19,7 +19,8 @@ export function Region<Names extends string = string, Element extends ElementTyp
       content: Pick<Content, "page">;
       name: NoInfer<Names>;
       parent?: { id: string } & RegionNames<Names>;
-      children: (component: Component) => ReactNode;
+      // Written as a method, so it may take your own union of component types.
+      children(component: Component): ReactNode;
     }
   >,
 ): ReactNode;

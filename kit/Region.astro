@@ -12,7 +12,8 @@ type Props<Names extends string = string, Tag extends HTMLTag = "div"> = Omit<
   content: Pick<Content, "page">;
   name: NoInfer<Names>;
   parent?: { id: string } & RegionNames<Names>;
-  children: (component: Component) => unknown;
+  // Written as a method, so it may take your own union of component types.
+  children(component: Component): unknown;
 };
 const { as: Tag = "div", content, name, parent, ...props } = Astro.props;
 const { components, attributes } = region(content, name, parent);

@@ -3,7 +3,7 @@
 // server and in any framework. The React and Astro components only wrap them;
 // build your own the same way. See docs/headless.md#build-your-own-components.
 
-import { mediaBase, richTextHtml } from "./rich-text.js";
+import { base, publicHref, richTextHtml } from "./rich-text.js";
 
 const string = (source, field) => {
   const value = source.fields[field];
@@ -51,7 +51,7 @@ export function image(source, field, { media, cmsUrl }) {
   const chosen = string(source, field);
   const item = media.find((item) => item.id === chosen && !isPdf(item));
   return {
-    src: item && `${mediaBase(cmsUrl)}/media/${item.id}`,
+    src: item && `${base(cmsUrl)}/media/${item.id}`,
     alt: item?.alt ?? "",
     attributes: mark(source, field, !item),
   };
@@ -62,11 +62,20 @@ export function file(source, field, { media, cmsUrl }) {
   const chosen = string(source, field);
   const item = media.find((item) => item.id === chosen && isPdf(item));
   return {
-    href: item && `${mediaBase(cmsUrl)}/media/${item.id}/${encodeURIComponent(item.filename)}`,
+    href: item && `${base(cmsUrl)}/media/${item.id}/${encodeURIComponent(item.filename)}`,
     filename: item?.filename ?? "",
     size: item?.size ?? 0,
     attributes: mark(source, field, !item),
   };
+}
+
+/**
+ * Where a url or page field leads, or undefined while it is empty or its page is not live.
+ * Editors change it in the component's settings, so it has no attributes.
+ */
+export function href(source, field, { links, cmsUrl }) {
+  const value = string(source, field);
+  return links.find(({ id }) => id === value)?.slug ?? publicHref(value, cmsUrl);
 }
 
 /** The entries of a group field. Pass each one to the functions above as you would a component. */
@@ -91,4 +100,17 @@ export function sharedItems(source, field, items) {
     // An item that is missing here is not live.
     return item ? [{ id, fields: { name: item.name, ...item.fields }, media: item.media }] : [];
   });
+}
+
+/** What a page's `<head>` holds. `description` is empty, and `image` null, when it has none. */
+export function seo(content, { cmsUrl, siteUrl }) {
+  const { title, slug, seo } = content.page;
+  const image = content.media.find((item) => item.id === seo.image);
+  return {
+    title: seo.title || title,
+    description: seo.description,
+    canonical: base(siteUrl) + slug,
+    // Null, because Next.js cannot pass undefined to a page.
+    image: image ? { src: `${base(cmsUrl)}/media/${image.id}`, alt: image.alt } : null,
+  };
 }

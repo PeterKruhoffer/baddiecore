@@ -55,7 +55,7 @@ The browser tests use mock API responses and need no database. They need Chromiu
 
 The `lint` step catches mistakes that reached this repository before. Each error names its fix.
 
-`scripts/check examples` builds the four apps in `examples/`, opens each one against a stand-in CMS and checks that the draft is readable. It takes about a minute and downloads packages, so it is not part of `scripts/check`; CI runs it as a separate job. `INSTALL_DATE` in `tests/examples.mjs` limits which package versions it installs.
+`scripts/check examples` builds the four apps in `examples/` against a real CMS. It starts this checkout's server with its own database, fills it with a small site, and checks what each app gives visitors, search engines and editors: the pages, the menu, SEO tags, redirects, the sitemap, missing pages, drafts, and when a publish shows. It takes about a minute and a half and downloads packages, so it is not part of `scripts/check`; CI runs it as a separate job. `EXAMPLES="astro next-app" scripts/check examples` checks only those. `INSTALL_DATE` in `tests/examples.mjs` limits which package versions it installs.
 
 ## Make a release
 
@@ -77,6 +77,15 @@ To publish one:
 A version with a hyphen, such as `0.2.0-rc.1`, becomes a pre-release and does not move `latest`. After the first release, make the package public in its settings on GitHub, or nobody else can download the image.
 
 GitHub sometimes has no free Mac machine and cancels that job after 15 minutes. Choose **Re-run failed jobs**; nothing is published until every job has passed.
+
+### Publish the kit
+
+`kit/` is an npm package of its own, `@baddiecore/kit`, with its own version in `kit/package.json`. Nothing publishes it automatically, and it is not on npm yet.
+
+1. Once: sign in at npmjs.com, create the free organization `baddiecore`, and run `npm login`.
+2. Raise the version. Until 1.0, raise the middle number for a change that apps have to follow.
+3. Run `scripts/check node-test examples`. It installs the kit in every example the way npm does.
+4. In `kit/`, run `npm publish --dry-run` and read the list of files. Then run `npm publish`.
 
 ## Third-party licenses
 

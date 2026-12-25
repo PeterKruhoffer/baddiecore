@@ -50,7 +50,7 @@ These steps have been tested on Windows Server 2025 with Windows PowerShell and 
 3. Open **Home**, choose **Publish**, and confirm.
 4. Open `http://localhost:3000`. Until you publish Home, this address says that the page is not found.
 
-Next, read the [guide for editors](editors.md), or [connect your own frontend](headless.md). [Settings](settings.md) lists everything you can put in `.env`; run `docker compose up -d` after you change it.
+Next, read the [guide for editors](editors.md), or [build your first site](first-site.md) with Next.js, TanStack Start or Astro. [Settings](settings.md) lists everything you can put in `.env`; run `docker compose up -d` after you change it.
 
 ## Everyday commands
 

@@ -36,6 +36,7 @@ The first start takes about five minutes. Then open `http://localhost:3000/admin
 - [Authentication](docs/authentication.md) covers local accounts, administrator recovery, and custom providers.
 - [Guide for editors](docs/editors.md) shows the everyday tasks, with pictures.
 - [Editing and publishing](docs/editing.md) covers pages, templates, route aliases, permissions, reviews, and moving pages between installations as zip packages.
+- [Build your first site](docs/first-site.md) goes from an example to a site of your own that editors change on the page.
 - [Headless integration](docs/headless.md) covers content API keys, draft preview, editing components inside your Next.js, TanStack Start or Astro app, publication webhooks and registering your app's component types.
 - [Agents](docs/agents.md) covers connecting Claude, ChatGPT, Codex and other AI agents over MCP, and what they may do.
 - [Content CLI](docs/content-cli.md) covers syncing templates and component types with Git, including deletions. Each database keeps one sync record shared by all checkouts and branches, so read [branches and multiple checkouts](docs/content-cli.md#branches-and-multiple-checkouts) before pushing from more than one.

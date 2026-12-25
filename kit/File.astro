@@ -4,7 +4,7 @@ import type { HTMLAttributes } from "astro/types";
 import { file } from "./fields.js";
 import type { FieldSource, FileOptions, TextField } from "./fields.js";
 
-type Props<Fields extends object> = Omit<HTMLAttributes<"a">, "href"> &
+type Props<Fields extends object> = Omit<HTMLAttributes<"a">, "href" | "media"> &
   FileOptions & {
     source: FieldSource<Fields>;
     field: TextField<Fields>;

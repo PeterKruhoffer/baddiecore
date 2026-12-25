@@ -25,6 +25,7 @@ const menu = {
     { slug: "editing", label: "Editing and publishing", file: "docs/editing.md" },
   ],
   "Build a site": [
+    { slug: "first-site", label: "Your first site", file: "docs/first-site.md" },
     { slug: "headless", label: "Headless integration", file: "docs/headless.md" },
     { slug: "agents", label: "Agents", file: "docs/agents.md" },
     { slug: "content-cli", label: "Definitions in Git", file: "docs/content-cli.md" },

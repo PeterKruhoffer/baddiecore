@@ -2099,6 +2099,19 @@ async fn aliases_redirect_only_after_publication_and_follow_the_published_path()
         .await,
     )
     .await;
+    // An app of its own learns from the 404 where an alias leads.
+    for (slug, moved_to) in [
+        ("/summer-sale", json!("/shop/autumn")),
+        ("/shop/campaign-2026", json!("/shop/autumn")),
+        ("/Sale", Value::Null),
+    ] {
+        let uri = format!("/api/content?slug={slug}");
+        let response = call(&app.app, "GET", &uri, None, None::<&Value>).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let body: Value = read(response).await;
+        assert_eq!(body["error"], "not found");
+        assert_eq!(body["moved_to"], moved_to, "{slug}");
+    }
     let reopened = router(
         AppState::open(&app.db.url, Some(PASSWORD.into()), false, memory()).unwrap(),
         app._dir.path(),
@@ -11561,4 +11574,62 @@ async fn reviewers_preview_the_exact_submission_and_the_live_version_it_replaces
         send(&app, "POST", &review_url, Some(&old)).await,
         StatusCode::CONFLICT
     );
+}
+
+/// `scripts/check examples` runs this. It installs four frameworks, so other runs skip it.
+#[test]
+#[ignore = "installs packages; run scripts/check examples"]
+fn examples_show_a_site_from_this_server() {
+    use std::process::{Child, Command};
+    struct Server(Child);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let db = TestDatabase::new();
+    let dir = tempfile::tempdir().unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let url = format!("http://127.0.0.1:{port}");
+    // Neither process may take settings from the shell, such as a real site's address.
+    let command = |program: &str| {
+        let mut command = Command::new(program);
+        for (name, _) in std::env::vars().filter(|(name, _)| name.starts_with("BADDIE_")) {
+            command.env_remove(name);
+        }
+        command
+            .env("BADDIE_ADMIN_PASSWORD", PASSWORD)
+            .env("BADDIE_CONTENT_API_KEY", CONTENT_KEY)
+            .env("BADDIE_COMPONENT_API_KEY", COMPONENT_KEY);
+        command
+    };
+    let _server = Server(
+        command(env!("CARGO_BIN_EXE_baddiecore"))
+            .env("DATABASE_URL", &db.url)
+            .env("BADDIE_BIND", format!("127.0.0.1:{port}"))
+            .env("BADDIE_STATIC", dir.path())
+            .env(
+                "BADDIE_MEDIA_STORE",
+                format!("file://{}", dir.path().display()),
+            )
+            .env("BADDIE_PREVIEW_URL", "https://site.example/cms-preview")
+            .spawn()
+            .unwrap(),
+    );
+    let status = command("node")
+        .arg("tests/examples.mjs")
+        .args(
+            std::env::var("EXAMPLES")
+                .iter()
+                .flat_map(|only| only.split(' ')),
+        )
+        .env("CMS_URL", url)
+        .status()
+        .unwrap();
+    assert!(status.success());
 }

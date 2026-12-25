@@ -1,10 +1,18 @@
 {
   "name": "@baddiecore/kit",
   "version": "0.1.0",
-  "private": true,
+  "description": "Show and edit Baddiecore content in your own Next.js, TanStack Start or Astro site",
+  "keywords": ["baddiecore", "cms", "headless-cms", "nextjs", "tanstack-start", "astro"],
+  "homepage": "https://github.com/PeterKruhoffer/baddiecore/blob/main/docs/headless.md",
+  "bugs": "https://github.com/PeterKruhoffer/baddiecore/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PeterKruhoffer/baddiecore.git",
+    "directory": "kit"
+  },
   "license": "MIT",
-  "description": "Edit Baddiecore pages inside your own frontend",
   "type": "module",
+  "files": ["*.js", "*.d.ts", "*.astro"],
   "exports": {
     "./bridge": { "types": "./bridge.d.ts", "default": "./bridge.js" },
     "./server": { "types": "./server.d.ts", "default": "./server.js" },
@@ -25,6 +33,15 @@
     "@tiptap/pm": "^3.31.4",
     "@tiptap/starter-kit": "^3.31.4"
   },
-  "peerDependencies": { "react": ">=18" },
-  "peerDependenciesMeta": { "react": { "optional": true } }
+  "peerDependencies": {
+    "astro": ">=5",
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "astro": { "optional": true },
+    "react": { "optional": true }
+  },
+  "publishConfig": {
+    "access": "public"
+  }
 }

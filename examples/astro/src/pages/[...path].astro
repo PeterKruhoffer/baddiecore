@@ -1,0 +1,32 @@
+---
+// Every published page, written as a file when the site builds.
+import { seo } from "@baddiecore/kit/fields";
+import { fetchPage, fetchPages } from "@baddiecore/kit/server";
+import Components from "../components/Components.astro";
+import Layout from "../layouts/Layout.astro";
+import { cms, siteUrl } from "../lib/cms";
+
+export async function getStaticPaths() {
+  const pages = await fetchPages(cms);
+  return pages.map(({ slug }) => ({ params: { path: slug.slice(1) || undefined } }));
+}
+
+const { cmsUrl } = cms;
+const content = await fetchPage({ ...cms, slug: `/${Astro.params.path ?? ""}` });
+// Unpublished after the build began. The next build leaves it out.
+if (!content) return new Response(null, { status: 404 });
+const { title, description, canonical, image } = seo(content, { cmsUrl, siteUrl });
+---
+
+<Layout title={title}>
+  <Fragment slot="head">
+    <link rel="canonical" href={canonical} />
+    <meta property="og:title" content={title} />
+    <meta property="og:url" content={canonical} />
+    {description && <meta name="description" content={description} />}
+    {description && <meta property="og:description" content={description} />}
+    {image && <meta property="og:image" content={image.src} />}
+    {image && <meta property="og:image:alt" content={image.alt} />}
+  </Fragment>
+  <Components content={content} cmsUrl={cmsUrl} />
+</Layout>

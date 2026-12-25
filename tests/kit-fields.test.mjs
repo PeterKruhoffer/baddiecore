@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { file, groupEntries, image, region, richText, sharedItems, text } from "../kit/fields.js";
+import { file, groupEntries, href, image, region, richText, seo, sharedItems, text } from "../kit/fields.js";
 
 const component = {
   id: "intro",
@@ -100,4 +100,37 @@ test("a region holds only the components of its own parent, in page order", () =
     components: [],
     attributes: { "data-baddie-region": "empty" },
   });
+});
+
+test("a url or page field leads to a live page, a file on the CMS or a safe address", () => {
+  const links = [{ id: "about", slug: "/om", title: "Om" }];
+  const lead = (value) => href({ fields: { value } }, "value", { links, cmsUrl: "https://cms.example/" });
+  assert.equal(lead("about"), "/om");
+  assert.equal(lead("/book"), "/book");
+  assert.equal(lead("https://example.com/"), "https://example.com/");
+  assert.equal(lead("/media/m3/a.pdf"), "https://cms.example/media/m3/a.pdf");
+  // A page that is not live, a script and an empty field lead nowhere.
+  for (const value of ["draft-page", "javascript:alert(1)", "//evil.example", "", undefined])
+    assert.equal(lead(value), undefined);
+});
+
+test("a page's head falls back to its title and leaves out what is empty", () => {
+  const of = (written) =>
+    seo(
+      {
+        page: { title: "About", slug: "/about", seo: { title: "", description: "", image: null, ...written } },
+        media: options.media,
+      },
+      { cmsUrl: options.cmsUrl, siteUrl: "https://example.com/" },
+    );
+  assert.deepEqual(of({}), {
+    title: "About",
+    description: "",
+    canonical: "https://example.com/about",
+    image: null,
+  });
+  const written = of({ title: "Who we are", description: "Us", image: "m2" });
+  assert.equal(written.title, "Who we are");
+  assert.equal(written.description, "Us");
+  assert.deepEqual(written.image, { src: "https://cms.example/media/m2", alt: "Two" });
 });
