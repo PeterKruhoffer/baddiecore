@@ -99,3 +99,8 @@ The site now redirects old addresses, and the page's headline, summary and pictu
 - Left: planned pages on an issue, required empty fields when adding a component, history, component search beside a selected component, sidebar search order, focus after a failed sign-in, main landmarks.
 - Not tried: Word and Google Docs, Teams, a screen reader.
 
+Later the same day, each tried in the magazine:
+
+- Planned pages: the item Nr. 1, 2027 lists its four pages with their time under "Planned for 4 pages". Drafts without a time come last.
+- Required empty fields: adding Rettelse opens its settings in the empty date, and Om skribenten at "Choose existing".
+- History: a button at the top in both views. Old versions show on the site. Restoring from the page view saves the draft, and Undo takes it back.
