@@ -150,6 +150,7 @@ export function bootstrap(role: Role = "admin"): Workspace {
     media: [],
     app_preview: false,
     site_url: "/",
+    has_password: true,
     previously_published: ["home"],
     reviews: pages.map((page) => ({
       id: page.id,

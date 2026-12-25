@@ -40,6 +40,7 @@ const menu = {
     { slug: "backup", label: "Back up and upgrade", file: "docs/backup.md" },
     { slug: "settings", label: "Settings", file: "docs/settings.md" },
     { slug: "authentication", label: "Authentication", file: "docs/authentication.md" },
+    { slug: "entra-id", label: "Microsoft Entra ID", file: "docs/entra-id.md" },
     { slug: "development", label: "Development", file: "docs/development.md" },
   ],
   Reference: [{ slug: "api", label: "API contract", file: "CONTRACT.md" }],

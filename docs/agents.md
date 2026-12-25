@@ -19,7 +19,7 @@ Open Account in the admin. **Connect an agent** shows the address and the steps 
 
 A sign-in lasts 30 days. For scripts, CI and agents without a browser, create a **personal token** in the same place and send it as `Authorization: Bearer <token>`. The token is shown once and lasts up to 90 days.
 
-With a [custom sign-in provider](authentication.md#supply-your-own-authentication), sign in to the admin before you connect an agent. The provider's redirect returns to `/admin`, not to the approval page.
+With [single sign-on](authentication.md#single-sign-on), you sign in with your work account and come back to the approval page. The agent works for as long as your company's sign-in vouches for you, and pauses when it stops. The 30 days of a sign-in and the 90 days of a token still apply.
 
 ## What an agent can do
 

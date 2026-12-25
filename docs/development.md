@@ -87,6 +87,12 @@ GitHub sometimes has no free Mac machine and cancels that job after 15 minutes. 
 3. Run `scripts/check node-test examples`. It installs the kit in every example the way npm does.
 4. In `kit/`, run `npm publish --dry-run` and read the list of files. Then run `npm publish`.
 
+## Test single sign-on
+
+`tests/sso.rs` runs with the other API tests, against a stand-in provider that can also lie, for example with forged and expired tokens. `scripts/check sso` signs in through a real one: it starts Keycloak and MySQL in Docker, closes an account, takes away a group and stops the provider. It takes about three minutes, so it is not part of `scripts/check`; CI runs it as a separate job.
+
+To try it yourself, build the server and the admin and run `node tests/keycloak.mjs --keep`. It prints the address and the people you can sign in as.
+
 ## Third-party licenses
 
 The image build collects the license texts of everything it ships. `scripts/crate-licenses` prints those of the Rust crates and fails when a crate has no license file. Vite writes those of the bundled JavaScript to `web/dist/third-party-licenses.md`; `web/public/stylex-license.txt` adds the text the StyleX package leaves out. If you hand someone a build made without the Dockerfile, include both. Before adding a dependency, font or image, check that its license allows use in an MIT project.

@@ -3,6 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import type { Group, Member, Organization, Role } from "../types";
 import { api } from "../lib/api";
 import { createRequest } from "../lib/resource";
+import { formatTime } from "../lib/time";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 
@@ -29,6 +30,7 @@ const paths = (value: FormDataEntryValue | null) =>
 
 export function OrganizationEditor(p: {
   passwords: boolean;
+  singleSignOn: boolean;
   onDirty: (value: boolean) => void;
   onRefresh: () => Promise<void>;
 }) {
@@ -55,7 +57,12 @@ export function OrganizationEditor(p: {
       setBusy(false);
     }
   }
+  /** How a member's single sign-on stands, or undefined for a local account. */
+  const signedOn = (id?: string) =>
+    request.value()?.single_sign_on.find((account) => account.id === id);
+  const followsProvider = (group: Group) => !!group.provider_group;
   function memberForm(member?: Member) {
+    const provided = !!signedOn(member?.id);
     return (
       <form
         {...stylex.attrs(common.panel, styles.card)}
@@ -68,9 +75,15 @@ export function OrganizationEditor(p: {
           const next: Member = {
             id: String(data.get("id")),
             name: String(data.get("name")),
-            role: String(data.get("role")) as Role,
+            // A disabled control is not in the form's data.
+            role: provided ? member!.role : (String(data.get("role")) as Role),
             paths: paths(data.get("paths")),
-            groups: data.getAll("groups").map(String),
+            groups: [
+              ...data.getAll("groups").map(String),
+              ...org.groups
+                .filter((g) => provided && followsProvider(g) && member!.groups.includes(g.id))
+                .map((g) => g.id),
+            ],
           };
           const password = String(data.get("password") || "");
           void save(
@@ -85,6 +98,19 @@ export function OrganizationEditor(p: {
         }}
       >
         <h3>{member ? member.name : "Add member"}</h3>
+        <Show when={provided}>
+          <p {...stylex.attrs(common.notice)}>
+            Signs in with single sign-on, which decides their name and role.{" "}
+            {signedOn(member!.id)?.confirmed_at
+              ? `It last confirmed them ${formatTime(signedOn(member!.id)!.confirmed_at!)}.`
+              : "They have no access now, because it refused them."}
+          </p>
+        </Show>
+        <Show when={!member && p.singleSignOn}>
+          <p {...stylex.attrs(common.muted)}>
+            For people without single sign-on. The others appear here once they sign in.
+          </p>
+        </Show>
         <div {...stylex.attrs(styles.row)}>
           <label {...stylex.attrs(common.label)}>
             {p.passwords ? "Username" : "Provider user ID"}
@@ -102,10 +128,11 @@ export function OrganizationEditor(p: {
               {...stylex.attrs(common.control)}
               name="name"
               required
+              readonly={provided}
               value={member?.name || ""}
             />
           </label>
-          <Show when={p.passwords}>
+          <Show when={p.passwords && !provided}>
             <label {...stylex.attrs(common.label)}>
               {member ? "New password (optional)" : "Password"}
               <input
@@ -120,7 +147,12 @@ export function OrganizationEditor(p: {
           </Show>
           <label {...stylex.attrs(common.label)}>
             Role
-            <select {...stylex.attrs(common.control)} name="role" value={member?.role || "editor"}>
+            <select
+              {...stylex.attrs(common.control)}
+              name="role"
+              value={member?.role || "editor"}
+              disabled={provided}
+            >
               <option value="editor">Editor</option>
               <option value="reviewer">Reviewer</option>
               <option value="admin">Administrator</option>
@@ -151,6 +183,7 @@ export function OrganizationEditor(p: {
                     name="groups"
                     value={group.id}
                     checked={member?.groups.includes(group.id) || false}
+                    disabled={provided && followsProvider(group)}
                   />{" "}
                   {group.name}{" "}
                 </label>
@@ -167,7 +200,10 @@ export function OrganizationEditor(p: {
             {...stylex.attrs(common.button, common.danger)}
             disabled={busy()}
             onClick={() => {
-              if (confirm(`Remove ${member!.name}'s CMS access?`)) {
+              const back = provided
+                ? " They get in again at their next sign-in unless you also remove them at your sign-in provider."
+                : "";
+              if (confirm(`Remove ${member!.name}'s CMS access?${back}`)) {
                 const org = request.value()!;
                 void save({ ...org, members: org.members.filter((m) => m.id !== member!.id) });
               }
@@ -193,6 +229,9 @@ export function OrganizationEditor(p: {
             id: group?.id || crypto.randomUUID(),
             name: String(data.get("name")),
             paths: paths(data.get("paths")),
+            provider_group: String(
+              data.get("provider_group") ?? group?.provider_group ?? "",
+            ).trim(),
           };
           void save({
             ...org,
@@ -216,6 +255,21 @@ export function OrganizationEditor(p: {
             value={group?.paths.join(", ") || ""}
           />
         </label>
+        <Show when={p.singleSignOn}>
+          <label {...stylex.attrs(common.label)}>
+            Group at the sign-in provider (optional)
+            <input
+              {...stylex.attrs(common.control)}
+              name="provider_group"
+              value={group?.provider_group || ""}
+            />
+            <small {...stylex.attrs(common.muted)}>
+              People in that group join this one when they sign in, and leave it with that group.
+              Enter it as the provider sends it, which in Microsoft Entra ID is a group's object ID
+              or an app role's value.
+            </small>
+          </label>
+        </Show>
         <button {...stylex.attrs(common.button, common.primary)} disabled={busy()}>
           Save group
         </button>
@@ -295,6 +349,10 @@ export function OrganizationEditor(p: {
                   {member.name}{" "}
                   <small>
                     {member.id} · {member.role}
+                    {signedOn(member.id) &&
+                      (signedOn(member.id)!.confirmed_at
+                        ? " · single sign-on"
+                        : " · single sign-on, no access now")}
                   </small>
                 </summary>
                 {memberForm(member)}

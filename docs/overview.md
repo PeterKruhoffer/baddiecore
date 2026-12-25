@@ -30,7 +30,8 @@ Baddiecore is one program, a MySQL database, and a place to keep images and PDFs
 | [Headless integration](headless.md) | Reading content from your own frontend, listing and filtering pages, preview, editing on the page, webhooks, registering component types |
 | [Agents](agents.md) | Connecting Claude, ChatGPT, Codex and others over MCP, and what they may do |
 | [Definitions in Git](content-cli.md) | Keeping templates, component types and item types in Git |
-| [Authentication](authentication.md) | Accounts, passwords, sessions, recovering access, your own sign-in |
+| [Authentication](authentication.md) | Accounts, passwords, single sign-on, sessions, recovering access, your own sign-in |
+| [Microsoft Entra ID](entra-id.md) | Letting editors sign in with their Microsoft work account |
 | [Host it](deployment.md) | Guides for a Linux server, Railway, Azure and AWS, and the limits of this version |
 | [Back up, restore and upgrade](backup.md) | Scripts, managed databases, going back to an older version |
 | [Settings](settings.md) | Every setting, connecting to MySQL, media storage |

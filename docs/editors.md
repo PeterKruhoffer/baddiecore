@@ -14,7 +14,7 @@ This guide is for people who write and update pages. It needs no technical knowl
 
 ## Sign in
 
-Open the address of your site's admin, which ends in `/admin`, and sign in with the username and password you were given. You can change the password under **Account**.
+Open the address of your site's admin, which ends in `/admin`, and sign in with your work account if the page offers it. Otherwise, use the username and password you were given. You can change that password under **Account**.
 
 ![The work queue, with a menu on the left, tasks in the middle and recent edits on the right](images/editors-work-queue.png)
 

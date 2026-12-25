@@ -61,6 +61,7 @@ export function ApproveAgent() {
     const error = client.error();
     return error instanceof ApiError && error.status === 401;
   };
+  const [switching, setSwitching] = createSignal(false);
   const [write, setWrite] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
@@ -80,7 +81,10 @@ export function ApproveAgent() {
     }
   }
   return (
-    <Show when={!signedOut()} fallback={<Login onSuccess={() => window.location.reload()} />}>
+    <Show
+      when={!signedOut() && !switching()}
+      fallback={<Login onSuccess={() => window.location.reload()} switchAccount={switching()} />}
+    >
       <main id="sign-in" {...stylex.attrs(styles.page)}>
         <form
           {...stylex.attrs(common.panel, styles.card)}
@@ -133,7 +137,7 @@ export function ApproveAgent() {
                     onClick={async () => {
                       const result = await api.logout().catch(() => undefined);
                       if (result?.redirect_url) window.location.assign(result.redirect_url);
-                      else window.location.reload();
+                      else setSwitching(true);
                     }}
                   >
                     Use another account

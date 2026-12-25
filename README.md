@@ -33,7 +33,7 @@ The first start takes about five minutes. Then open `http://localhost:3000/admin
 - [Host it](docs/deployment.md) compares the ways to host it, with a guide for [a Linux server with HTTPS](docs/linux-server.md), [Railway](docs/railway.md), [Azure](docs/azure.md) and [AWS](docs/aws.md), and lists the limits of this version.
 - [Back up, restore and upgrade](docs/backup.md) has a script for each.
 - [Settings](docs/settings.md) lists every setting, and where images and PDFs can be kept.
-- [Authentication](docs/authentication.md) covers local accounts, administrator recovery, and custom providers.
+- [Authentication](docs/authentication.md) covers local accounts, single sign-on, administrator recovery, and custom providers. [Sign in with Microsoft Entra ID](docs/entra-id.md) has the steps for Entra ID, formerly Azure AD.
 - [Guide for editors](docs/editors.md) shows the everyday tasks, with pictures.
 - [Editing and publishing](docs/editing.md) covers pages, templates, route aliases, permissions, reviews, and moving pages between installations as zip packages.
 - [Build your first site](docs/first-site.md) goes from an example to a site of your own that editors change on the page.

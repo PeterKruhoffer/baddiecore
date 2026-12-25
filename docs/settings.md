@@ -26,6 +26,21 @@ Baddiecore reads its settings from environment variables when it starts. With Do
 | `BADDIE_WEBHOOK_SECRET` | Signs the webhooks. At least 32 characters. Set it together with `BADDIE_WEBHOOK_URL`. | No webhooks |
 | `BADDIE_REVIEW_WEBHOOK_URL` | The address that hears about submissions and decisions, such as a Microsoft Teams channel. See [tell a chat about reviews](headless.md#tell-a-chat-about-reviews). | Only an open admin tells people |
 
+## Single sign-on
+
+These let editors [sign in with their work account](authentication.md#single-sign-on). Set the first three together with at least one of the lists, and set `BADDIE_ORIGIN`. The server does not start when some are missing.
+
+| Setting | What it does | When not set |
+| --- | --- | --- |
+| `BADDIE_OIDC_ISSUER` | The address of your OpenID Connect provider, exactly as the provider writes it. | Only local accounts can sign in |
+| `BADDIE_OIDC_CLIENT_ID` | The ID that the provider gave the CMS. | Required with the issuer |
+| `BADDIE_OIDC_CLIENT_SECRET` | The secret that the provider gave the CMS. | Required with the issuer |
+| `BADDIE_OIDC_ADMINS` | The groups or roles at the provider whose people become administrators, separated by commas. | Nobody becomes one through the provider |
+| `BADDIE_OIDC_REVIEWERS` | The same for reviewers. | Nobody becomes one through the provider |
+| `BADDIE_OIDC_EDITORS` | The same for editors. | Nobody becomes one through the provider |
+| `BADDIE_OIDC_CLAIM` | The part of the provider's ID token that lists a person's groups or roles. | `groups` |
+| `BADDIE_OIDC_LABEL` | The text on the sign-in button. | `Sign in with your work account` |
+
 ## AI agents
 
 | Setting | What it does | When not set |

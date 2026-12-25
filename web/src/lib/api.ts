@@ -121,7 +121,9 @@ export const api = {
       () => undefined,
     ),
   authConfig: () =>
-    request<{ method: "password" | "redirect"; label?: string }>("/api/auth/config"),
+    request<{ method: "password" | "redirect"; label?: string; single_sign_on?: string }>(
+      "/api/auth/config",
+    ),
   login: (username: string, password: string) =>
     request<void>("/api/login", {
       method: "POST",

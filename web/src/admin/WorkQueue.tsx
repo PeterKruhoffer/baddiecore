@@ -159,7 +159,11 @@ export function WorkQueue(p: {
               tabs.find((t) => t.name === filter())?.count() === 0 && !log.loading() && !log.error()
             }
           >
-            <p class="empty">No tasks here. Choose a page in the tree or start a new one.</p>
+            <p class="empty">
+              {p.data.access.role === "editor" && !p.data.access.paths.length
+                ? "You have no pages yet. Ask an administrator to give you access to some."
+                : "No tasks here. Choose a page in the tree or start a new one."}
+            </p>
           </Show>
           <Show when={show("Alerts") && failures().length}>
             <details class="delivery">

@@ -160,6 +160,7 @@ dependencies = [
  "object_store",
  "quick-xml",
  "reqwest",
+ "ring",
  "rpassword",
  "rustls",
  "serde",

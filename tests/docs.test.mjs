@@ -47,7 +47,7 @@ test("the docs name no setting that does not exist", () => {
 test("CONTRACT.md lists the routes and methods that the server has", () => {
   const normal = (path) => path.replace(/\{[^}]*\}/g, "{}");
   const routes = new Set();
-  for (const file of globSync("*.rs", { cwd: join(repo, "src") })) {
+  for (const file of globSync("**/*.rs", { cwd: join(repo, "src") })) {
     const source = read(`src/${file}`);
     // Two routers are nested below a path: all of src/headless.rs, and `admin` in src/lib.rs.
     const admin = source.indexOf("let admin = ");
@@ -69,8 +69,6 @@ test("CONTRACT.md lists the routes and methods that the server has", () => {
     if (line.startsWith("- `"))
       for (const [, method, path] of line.matchAll(/`(GET|POST|PUT|DELETE|PATCH) (\/[^`?\s]*)/g))
         contract.add(`${method} ${normal(path)}`);
-  // Only a sign-in provider of your own has this one.
-  contract.delete("GET /api/login");
   assertSame(routes, contract, "src/", "CONTRACT.md");
 });
 

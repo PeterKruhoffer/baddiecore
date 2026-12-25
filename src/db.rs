@@ -526,6 +526,12 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE webhook_deliveries ADD COLUMN review BOOLEAN NOT NULL DEFAULT FALSE",
     // 39: the page each webhook is about, so its editor finds the latest one. Item events have none.
     "ALTER TABLE webhook_deliveries ADD COLUMN page_id VARCHAR(255) COLLATE utf8mb4_bin AS (JSON_UNQUOTE(JSON_EXTRACT(body, '$.page_id'))) STORED, ADD INDEX(page_id, seq)",
+    // 40: an account has a password hash, or an issuer and subject for single sign-on.
+    // `verified_at` is when the provider last vouched for it (Unix seconds). See auth::sso.
+    "ALTER TABLE accounts MODIFY password_hash VARCHAR(255) NULL, ADD COLUMN issuer VARBINARY(255) NULL, ADD COLUMN subject VARBINARY(255) NULL, ADD COLUMN verified_at BIGINT NULL, ADD UNIQUE INDEX(issuer, subject)",
+    // 41: what the hourly check with the provider needs: the token to ask with, and when to
+    // ask next (Unix seconds), or NULL for never. See auth::sso.
+    "ALTER TABLE accounts ADD COLUMN refresh_token BLOB NULL, ADD COLUMN check_at BIGINT NULL, ADD INDEX(check_at)",
 ];
 
 /// Migration 28. Renames the keys by their place in the document, because editors may

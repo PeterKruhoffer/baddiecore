@@ -39,6 +39,8 @@ object_store = { version = "0.14.2", features = ["aws-base", "azure-base", "reqw
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 hmac = "0.12"
+# Already in the tree through rustls; auth::id_token checks signatures with it.
+ring = "0.17"
 base64 = "0.22"
 # Already in the tree through axum and object_store; media::serve chains its streams.
 futures-util = { version = "0.3", default-features = false }

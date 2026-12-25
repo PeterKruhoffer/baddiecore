@@ -195,6 +195,8 @@ export interface Bootstrap {
   app_preview: boolean;
   /** Where readers see published pages: your frontend, or `/` for the built-in site. */
   site_url: string;
+  /** Whether the member has a password here, which they can change under Account. */
+  has_password: boolean;
 }
 export interface Schedule {
   page_id: string;
@@ -276,11 +278,20 @@ export interface Group {
   id: string;
   name: string;
   paths: string[];
+  /** The provider's group whose people belong to this one. Missing leaves it to administrators. */
+  provider_group?: string;
+}
+/** A member who signs in through the provider. */
+export interface SignedOn {
+  id: string;
+  /** When the provider last vouched for them (Unix seconds), or null after it refused. */
+  confirmed_at: number | null;
 }
 export interface Organization {
   revision: number;
   members: Member[];
   groups: Group[];
+  single_sign_on: SignedOn[];
 }
 export interface Review {
   id: string;

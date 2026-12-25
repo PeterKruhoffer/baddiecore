@@ -7,7 +7,10 @@ use std::{
 
 use axum::serve::ListenerExt;
 use baddiecore::{
-    AppState, auth, headless::ApiKeys, import, media, router, serialization, sitecore,
+    AppState,
+    auth::{self, sso::Sso},
+    headless::ApiKeys,
+    import, media, router, serialization, sitecore,
     webhooks::Webhooks,
 };
 use mysql::{Opts, Pool};
@@ -78,11 +81,22 @@ async fn main() {
     });
     let admin_password = setting("BADDIE_ADMIN_PASSWORD");
     let media = media_store();
+    let sso = Sso::new(setting).unwrap_or_else(|e| {
+        eprintln!("single sign-on configuration failed: {e}");
+        std::process::exit(2)
+    });
+    if let Some(sso) = &sso {
+        println!(
+            "single sign-on is on; its redirect URI is {}",
+            sso.redirect_uri()
+        );
+    }
     tokio::select! {
         () = baddiecore::wait_for_mysql(&db) => {}
         () = shutdown_signal() => return,
     }
-    let state = AppState::open(&db, admin_password, auth::secure_cookie_from_env(), media)
+    let secure_cookie = auth::secure_cookie_from_env();
+    let state = AppState::open_with_sso(&db, admin_password, secure_cookie, media, sso)
         .unwrap_or_else(|e| {
             eprintln!("startup failed: {e}");
             std::process::exit(2)
@@ -113,6 +127,7 @@ async fn main() {
         });
     tokio::spawn(state.clone().publish_scheduled_pages());
     tokio::spawn(state.clone().deliver_webhooks());
+    tokio::spawn(state.clone().confirm_members());
     println!("listening on {address}");
     let server =
         axum::serve(listener, router(state, static_dir)).with_graceful_shutdown(shutdown_signal());

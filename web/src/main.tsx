@@ -2,6 +2,7 @@ import { render } from "@solidjs/web";
 import "./styles.css";
 import "./theme.css";
 import { PublicPage } from "./PublicPage";
+import { resumePage } from "./lib/signIn";
 import { restoreTheme } from "./lib/theme";
 
 /** Loads the admin only under /admin, so visitors of the built-in site never download it. */
@@ -14,4 +15,5 @@ async function view() {
 }
 
 restoreTheme();
+resumePage();
 void view().then((View) => render(() => <View />, document.getElementById("root")!));

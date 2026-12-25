@@ -30,7 +30,7 @@ pub enum Role {
     Editor,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Member {
     pub id: String,
     pub name: String,
@@ -44,6 +44,10 @@ pub struct Group {
     pub id: String,
     pub name: String,
     pub paths: Vec<SitePath>,
+    /// People for whom single sign-on sends this value belong to the group, and nobody
+    /// else who uses it. Empty leaves the group to administrators.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub provider_group: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -172,7 +176,7 @@ pub(super) fn initialize(db: &mut Locked<'_>) -> Result<()> {
 /// a configured password never overrides administrators' later changes.
 pub(super) fn bootstrap_admin(db: &mut Locked<'_>, password: Option<&str>) -> Result<()> {
     for member in organization(db)?.members {
-        if member.role == Role::Admin && auth::has_account(db, &member.id)? {
+        if member.role == Role::Admin && auth::has_password(db, &member.id)? {
             return Ok(());
         }
     }
@@ -206,6 +210,55 @@ pub(super) fn reset_admin(db: &mut Locked<'_>, id: &str, hash: &str) -> Result<(
     auth::store_password(db, id, hash)
 }
 
+pub(crate) fn member_ids(db: &mut impl Queryable) -> Result<Vec<String>> {
+    Ok(organization(db)?
+        .members
+        .into_iter()
+        .map(|m| m.id)
+        .collect())
+}
+
+/// Makes the member match what single sign-on says about them, adding them if needed.
+/// Their own path grants belong to the CMS and stay, and so do groups that name no
+/// `provider_group`.
+pub(crate) fn sync_member(
+    db: &mut Locked<'_>,
+    id: &str,
+    name: &str,
+    role: &Role,
+    provider_groups: &[String],
+) -> Result<()> {
+    let mut org = organization(db)?;
+    let old = org.members.iter().position(|m| m.id == id);
+    let member = Member {
+        id: id.into(),
+        name: name.into(),
+        role: role.clone(),
+        paths: old.map_or_else(Vec::new, |at| org.members[at].paths.clone()),
+        groups: org
+            .groups
+            .iter()
+            .filter(|group| match group.provider_group.as_str() {
+                "" => old.is_some_and(|at| org.members[at].groups.contains(&group.id)),
+                name => provider_groups.iter().any(|given| given == name),
+            })
+            .map(|group| group.id.clone())
+            .collect(),
+    };
+    match old {
+        // An unchanged revision keeps an administrator's open Organization form valid.
+        Some(at) if org.members[at] == member => return Ok(()),
+        Some(at) => org.members[at] = member,
+        None => org.members.push(member),
+    }
+    org.revision += 1;
+    db.exec_drop(
+        "UPDATE organization SET data=? WHERE id='installation'",
+        (json(&org)?,),
+    )
+    .map_err(db_error)
+}
+
 #[derive(Deserialize)]
 pub(super) struct NewPassword {
     password: String,
@@ -237,20 +290,30 @@ pub(super) async fn set_password(
 pub(super) async fn get_organization(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
-) -> Result<Json<Organization>> {
+) -> Result<Json<OrganizationView>> {
     state
         .read_as(editor, |db, access| {
             access.admin()?;
-            Ok(Json(organization(db)?))
+            Ok(Json(OrganizationView {
+                organization: organization(db)?,
+                single_sign_on: auth::sso::members(db)?,
+            }))
         })
         .await
+}
+
+#[derive(Serialize)]
+pub(super) struct OrganizationView {
+    #[serde(flatten)]
+    organization: Organization,
+    single_sign_on: Vec<auth::sso::SignedOn>,
 }
 
 pub(super) async fn save_organization(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
     Json(mut org): Json<Organization>,
-) -> Result<Json<Organization>> {
+) -> Result<Json<OrganizationView>> {
     state
         .run_as(editor, move |db, access| {
             access.admin()?;
@@ -288,6 +351,20 @@ pub(super) async fn save_organization(
             {
                 return Err(ApiError::bad("keep at least one administrator"));
             }
+            // Single sign-on can fail, so someone must be able to sign in without it.
+            let has_way_in = |db: &mut Locked<'_>, org: &Organization| -> Result<bool> {
+                for member in org.members.iter().filter(|m| m.role == Role::Admin) {
+                    if auth::has_password(db, &member.id)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            };
+            if has_way_in(db, &old)? && !has_way_in(db, &org)? {
+                return Err(ApiError::bad(
+                    "keep at least one administrator who signs in with a password",
+                ));
+            }
             // Removed members lose their password and sessions immediately.
             for removed in old
                 .members
@@ -302,7 +379,10 @@ pub(super) async fn save_organization(
                 (json(&org)?,),
             )
             .map_err(db_error)?;
-            Ok(Json(org))
+            Ok(Json(OrganizationView {
+                organization: org,
+                single_sign_on: auth::sso::members(db)?,
+            }))
         })
         .await
 }
@@ -686,6 +766,7 @@ mod tests {
                 id: "team".into(),
                 name: "Team".into(),
                 paths: vec!["/about/team".parse().unwrap()],
+                provider_group: String::new(),
             }],
         };
         assert!(resolve(org.clone(), "admin".into()).is_err());

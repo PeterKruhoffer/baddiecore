@@ -1,6 +1,6 @@
 //! Authentication owns login routes and editor authorization, not CMS content.
-//! The built-in provider signs members in with local passwords. Custom
-//! implementations supply `AuthProvider` to `AppState::open_with_auth`.
+//! The built-in provider signs members in with local passwords and, when set up, single
+//! sign-on. Custom implementations supply `AuthProvider` to `AppState::open_with_auth`.
 use std::{
     collections::HashMap,
     future::Future,
@@ -37,6 +37,9 @@ use crate::{
     db::db_error,
     db::{Database, Locked},
 };
+
+mod id_token;
+pub mod sso;
 
 /// Authenticated identity. Local organization membership grants CMS access.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,7 +101,8 @@ static DUMMY_HASH: LazyLock<String> = LazyLock::new(|| hash_now("unknown account
 /// take no more memory.
 type Failures = HashMap<[u8; 32], (Instant, u32)>;
 
-/// Local accounts: Argon2id password hashes and sessions stored in MySQL.
+/// Accounts and sessions stored in MySQL. An account signs in with a local password,
+/// kept as an Argon2id hash, or through single sign-on, never both.
 /// Account IDs are organization member IDs.
 #[derive(Clone)]
 pub struct Auth {
@@ -106,15 +110,21 @@ pub struct Auth {
     secure_cookie: bool,
     origin: OriginPolicy,
     failures: Arc<Mutex<Failures>>,
+    sso: Option<sso::Sso>,
 }
 
 impl Auth {
-    pub(crate) fn new(db: Database, secure_cookie: bool) -> std::result::Result<Self, String> {
+    pub(crate) fn new(
+        db: Database,
+        secure_cookie: bool,
+        sso: Option<sso::Sso>,
+    ) -> std::result::Result<Self, String> {
         Ok(Self {
             db,
             secure_cookie,
             origin: OriginPolicy::from_env(secure_cookie)?,
             failures: Default::default(),
+            sso,
         })
     }
 
@@ -147,8 +157,11 @@ impl Auth {
         let hash: Option<String> = self
             .db
             .sessions(move |db| {
-                db.exec_first("SELECT password_hash FROM accounts WHERE id=?", (account,))
-                    .map_err(db_error)
+                db.exec_first(
+                    "SELECT password_hash FROM accounts WHERE id=? AND password_hash IS NOT NULL",
+                    (account,),
+                )
+                .map_err(db_error)
             })
             .await?;
         let known = hash.is_some();
@@ -282,21 +295,24 @@ impl AuthProvider for Auth {
     }
 
     fn routes(&self) -> Router {
-        Router::new()
+        let mut routes = Router::new()
             .route("/api/auth/config", get(config))
             .route("/api/login", post(login))
             .route("/api/logout", post(logout))
             .route("/api/account/password", post(change_password))
-            .layer(middleware::map_response(|mut response: Response| async {
-                response
-                    .headers_mut()
-                    .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
-                response
-                    .headers_mut()
-                    .insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
-                response
-            }))
-            .with_state(self.clone())
+            .with_state(self.clone());
+        if let Some(sso) = &self.sso {
+            routes = routes.merge(sso::routes(self.clone(), sso.clone()));
+        }
+        routes.layer(middleware::map_response(|mut response: Response| async {
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+            response
+                .headers_mut()
+                .insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
+            response
+        }))
     }
 
     fn authorize<'a>(&'a self, headers: &'a HeaderMap) -> Authorization<'a> {
@@ -308,8 +324,8 @@ impl AuthProvider for Auth {
                 .db
                 .sessions(move |db| {
                     db.exec_first(
-                        "SELECT account_id FROM sessions WHERE token_hash=? AND expires_at>?",
-                        (hashed, unix_now()),
+                        "SELECT s.account_id FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=? AND s.expires_at>? AND (a.verified_at IS NULL OR a.verified_at>?)",
+                        (hashed, unix_now(), sso::confirmed_since()),
                     )
                     .map_err(db_error)
                 })
@@ -320,8 +336,11 @@ impl AuthProvider for Auth {
     }
 }
 
-async fn config() -> Json<serde_json::Value> {
-    Json(json!({"method": "password"}))
+async fn config(State(auth): State<Auth>) -> Json<serde_json::Value> {
+    Json(match &auth.sso {
+        Some(sso) => json!({"method": "password", "single_sign_on": sso.label()}),
+        None => json!({"method": "password"}),
+    })
 }
 
 #[derive(Deserialize)]
@@ -452,13 +471,14 @@ async fn verify(permit: SemaphorePermit<'static>, hash: String, password: String
 }
 
 /// Sets an account's password hash, ends all of its sessions and disconnects its
-/// agents: whoever knew the old password could have connected one.
+/// agents: whoever knew the old password could have connected one. An account that used
+/// single sign-on becomes a local one, so `reset-admin` works for every member.
 pub(crate) fn store_password(db: &mut Locked<'_>, id: &str, hash: &str) -> Result<()> {
     if id.trim().is_empty() || id.len() > 255 {
         return Err(ApiError::bad("usernames need 1 to 255 bytes"));
     }
     db.exec_drop(
-        "INSERT INTO accounts(id,password_hash) VALUES(?,?) ON DUPLICATE KEY UPDATE password_hash=VALUES(password_hash)",
+        "INSERT INTO accounts(id,password_hash) VALUES(?,?) ON DUPLICATE KEY UPDATE password_hash=VALUES(password_hash), issuer=NULL, subject=NULL, verified_at=NULL, refresh_token=NULL, check_at=NULL",
         (id, hash),
     )
     .map_err(db_error)?;
@@ -474,7 +494,17 @@ pub(crate) fn remove_account(db: &mut Locked<'_>, id: &str) -> Result<()> {
         .map_err(db_error)
 }
 
-pub(crate) fn has_account(db: &mut impl Queryable, id: &str) -> Result<bool> {
+pub(crate) fn has_password(db: &mut impl Queryable, id: &str) -> Result<bool> {
+    Ok(db
+        .exec_first::<i64, _, _>(
+            "SELECT 1 FROM accounts WHERE id=? AND password_hash IS NOT NULL",
+            (id,),
+        )
+        .map_err(db_error)?
+        .is_some())
+}
+
+fn is_account(db: &mut impl Queryable, id: &str) -> Result<bool> {
     Ok(db
         .exec_first::<i64, _, _>("SELECT 1 FROM accounts WHERE id=?", (id,))
         .map_err(db_error)?

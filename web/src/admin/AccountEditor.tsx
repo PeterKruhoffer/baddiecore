@@ -19,7 +19,7 @@ const styles = stylex.create({
   status: { color: "var(--live-ink)" },
 });
 
-export function AccountEditor(p: { id: string; isAdmin: boolean; passwords: boolean }) {
+export function AccountEditor(p: { id: string; isAdmin: boolean; hasPassword: boolean }) {
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
   const [done, setDone] = createSignal(false);
@@ -55,7 +55,7 @@ export function AccountEditor(p: { id: string; isAdmin: boolean; passwords: bool
         </p>
       </header>
       <Appearance />
-      <Show when={p.passwords}>
+      <Show when={p.hasPassword}>
         <form {...stylex.attrs(common.panel, styles.form)} onSubmit={submit}>
           <h2>Password</h2>
           <p {...stylex.attrs(common.muted)}>

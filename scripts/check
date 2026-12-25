@@ -3,6 +3,7 @@
 #   scripts/check              all steps
 #   scripts/check lint clippy  only the named steps
 #   scripts/check examples     build and open the example frontends, which all steps leaves out
+#   scripts/check sso          sign in through Keycloak in Docker, which all steps leaves out
 # TEST_DATABASE_URL points rust-test at a disposable MySQL server. CHECK_MYSQL=docker
 # starts a throwaway mysql:8.4 container instead and removes it on exit.
 set -uo pipefail
@@ -104,6 +105,8 @@ node-test() { node --experimental-strip-types --test tests/*.test.mjs; }
 examples() {
   need_database && cargo test --locked --test api -- --ignored --nocapture examples_show_a_site_from_this_server
 }
+# Not a default step either: it downloads Keycloak and waits for checks that run once a minute.
+sso() { cargo build --locked && node tests/keycloak.mjs; }
 web-install() { pnpm --dir web install --frozen-lockfile; }
 web-check() { pnpm --dir web run check; }
 web-typecheck() { pnpm --dir web run typecheck; }

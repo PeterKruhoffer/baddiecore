@@ -373,7 +373,8 @@ export function AdminApp() {
   /** The submission on screen, whose address leads back to it. */
   function read(review?: AnyReview) {
     setReading(review?.submission_id);
-    if (review && untrack(section) === "reviews") setPlace({ section: "reviews", id: reviewKey(review) });
+    if (review && untrack(section) === "reviews")
+      setPlace({ section: "reviews", id: reviewKey(review) });
   }
   /** Where a notice about a review leads: a decision to make, or the draft that was decided on. */
   function openNews(review: AnyReview) {
@@ -467,7 +468,17 @@ export function AdminApp() {
         !loggedOut() &&
         !(request.error() instanceof ApiError && (request.error() as ApiError).status === 401)
       }
-      fallback={<Login onSuccess={() => window.location.reload()} />}
+      // Opens the same address again, without the error of an earlier attempt.
+      fallback={
+        <Login
+          onSuccess={() =>
+            new URLSearchParams(location.search).has("auth_error")
+              ? location.assign("/admin")
+              : location.reload()
+          }
+          switchAccount={loggedOut()}
+        />
+      }
     >
       <SitePagesProvider data={data()}>
         <div
@@ -716,13 +727,14 @@ export function AdminApp() {
                               <AccountEditor
                                 id={d().access.id}
                                 isAdmin={d().access.role === "admin"}
-                                passwords={passwords()}
+                                hasPassword={d().has_password}
                               />
                             }
                           >
                             <Show when={d().access.role === "admin"}>
                               <OrganizationEditor
                                 passwords={passwords()}
+                                singleSignOn={!!authConfig.value()?.single_sign_on}
                                 onDirty={setDirty}
                                 onRefresh={refresh}
                               />

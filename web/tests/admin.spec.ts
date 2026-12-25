@@ -6,6 +6,7 @@ const organization = {
   revision: 1,
   members: [{ id: "admin", name: "Admin", role: "admin", paths: [], groups: [] }],
   groups: [],
+  single_sign_on: [],
 };
 
 async function addComponent(within: Locator, region: string, name: string) {
@@ -3726,4 +3727,133 @@ test("members see how to connect an agent, create a token once and disconnect", 
   await expect(page.getByText("secret")).toHaveCount(0);
   await page.getByRole("button", { name: "Disconnect Codex" }).click();
   await expect(page.getByText("None yet.")).toBeVisible();
+});
+
+/** Signed out, with a provider set up. Going to it ends at a blank page. */
+async function signedOut(page: BrowserPage) {
+  const departures: string[] = [];
+  await page.route("**/api/**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/auth/config")
+      return route.fulfill({
+        json: { method: "password", single_sign_on: "Sign in with Microsoft" },
+      });
+    if (url.pathname === "/api/login") {
+      departures.push(url.pathname + url.search);
+      return route.fulfill({ contentType: "text/html", body: "<title>Provider</title>" });
+    }
+    return route.fulfill({ status: 401, json: { error: "authentication required" } });
+  });
+  return departures;
+}
+
+test("single sign-on comes first, and a password stays within reach", async ({ page }) => {
+  const departures = await signedOut(page);
+  await page.goto("/admin");
+  await expect(page.getByLabel("Password")).toHaveCount(0);
+  await page.getByRole("button", { name: "Use a password" }).click();
+  await expect(page.getByLabel("Username")).toBeVisible();
+  await page.getByRole("button", { name: "Sign in with Microsoft instead" }).click();
+  await page.getByRole("button", { name: "Sign in with Microsoft", exact: true }).click();
+  await expect(page).toHaveTitle("Provider");
+  expect(departures).toEqual(["/api/login"]);
+});
+
+test("a failed single sign-on says what to do next", async ({ page }) => {
+  const departures = await signedOut(page);
+  for (const [code, message] of [
+    ["provider", /not working right now.*use a password/],
+    ["attempt", /took too long or was already used/],
+    ["access", /no access here/],
+  ] as const) {
+    await page.goto(`/admin?auth_error=${code}`);
+    await expect(page.getByRole("alert")).toContainText(message);
+  }
+  // Trying the same account again would fail the same way.
+  await page.getByRole("button", { name: "Sign in with Microsoft" }).click();
+  await expect(page).toHaveTitle("Provider");
+  expect(departures).toEqual(["/api/login?switch"]);
+});
+
+test("signing in from a link to a page returns to that page", async ({ page }) => {
+  await signedOut(page);
+  await page.goto("/admin/pages/team?component=intro");
+  await page.getByRole("button", { name: "Sign in with Microsoft" }).click();
+  await expect(page).toHaveTitle("Provider");
+  await page.goto("/admin");
+  await expect(page).toHaveURL(/\/admin\/pages\/team\?component=intro$/);
+});
+
+test("signing in for an agent returns to its approval page", async ({ page }) => {
+  await signedOut(page);
+  await page.goto("/admin/connect?client_id=abc&state=s%20t");
+  await page.getByRole("button", { name: "Sign in with Microsoft" }).click();
+  await expect(page).toHaveTitle("Provider");
+  // The first attempt fails; the second one still knows where to go.
+  await page.goto("/admin?auth_error=attempt");
+  await page.getByRole("button", { name: "Sign in with Microsoft" }).click();
+  await expect(page).toHaveTitle("Provider");
+  await page.goto("/admin");
+  await expect(page).toHaveURL(/\/admin\/connect\?client_id=abc&state=s%20t$/);
+  // Only once: the next visit is a visit to the admin.
+  await page.goto("/admin");
+  await expect(page.getByRole("button", { name: "Sign in with Microsoft" })).toBeVisible();
+  await expect(page).toHaveURL(/\/admin$/);
+
+  // Someone who gives up on the agent and signs in to the admin later stays in the admin.
+  await page.goto("/admin/connect?client_id=abc");
+  await page.getByRole("button", { name: "Sign in with Microsoft" }).click();
+  await expect(page).toHaveTitle("Provider");
+  await page.evaluate(() => history.replaceState(null, "", "/admin?auth_error=attempt"));
+  await page.reload();
+  await page.evaluate(() => history.replaceState(null, "", "/admin"));
+  await page.getByRole("button", { name: "Sign in with Microsoft" }).click();
+  await expect(page).toHaveTitle("Provider");
+  await page.goto("/admin");
+  await expect(page.getByRole("button", { name: "Sign in with Microsoft" })).toBeVisible();
+  await expect(page).toHaveURL(/\/admin$/);
+});
+
+test("the provider decides a signed-on member's role and its own groups", async ({ page }) => {
+  await openWorkspace(page);
+  await page.route("**/api/auth/config", (route) =>
+    route.fulfill({ json: { method: "password", single_sign_on: "Sign in with Microsoft" } }),
+  );
+  const member = { name: "", role: "editor", paths: [], groups: [] };
+  const company = {
+    revision: 4,
+    members: [
+      ...organization.members,
+      { ...member, id: "anna@company.example", name: "Anna Holm", groups: ["news"] },
+      { ...member, id: "bo@company.example", name: "Bo Lund" },
+    ],
+    groups: [
+      { id: "news", name: "News", paths: ["/news"], provider_group: "news-desk" },
+      { id: "events", name: "Events", paths: ["/events"] },
+    ],
+    single_sign_on: [
+      { id: "anna@company.example", confirmed_at: 1_798_000_000 },
+      { id: "bo@company.example", confirmed_at: null },
+    ],
+  };
+  const saved: Record<string, any>[] = [];
+  await page.route("**/api/admin/organization", (route) => {
+    if (route.request().method() === "PUT") saved.push(route.request().postDataJSON());
+    return route.fulfill({ json: company });
+  });
+  await page.goto("/admin");
+  await page.getByRole("button", { name: "Organization" }).click();
+  await expect(
+    page.getByText("bo@company.example · editor · single sign-on, no access"),
+  ).toBeVisible();
+  await page.getByText("anna@company.example · editor").click();
+  const anna = page.locator("details[open] form");
+  await expect(anna.getByLabel("Role")).toBeDisabled();
+  await expect(anna.getByLabel("News")).toBeDisabled();
+  await expect(anna.getByLabel(/password/i)).toHaveCount(0);
+  await anna.getByLabel("Events").check();
+  await anna.getByRole("button", { name: "Save member" }).click();
+  await expect.poll(() => saved.length).toBe(1);
+  // What the form shows but cannot change is still sent back unchanged.
+  expect(saved[0].members.at(-1)).toEqual({ ...company.members[1], groups: ["events", "news"] });
 });

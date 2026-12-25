@@ -4,6 +4,7 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 
 ## Unreleased
 
+- Editors can [sign in with their work account](docs/authentication.md#single-sign-on) through Microsoft Entra ID or any other OpenID Connect provider. Local accounts work as before.
 - Editors pick pages and shared items from a searchable list, newest first. The new field kind `pages` holds several pages in order, and `templates` limits which pages a field offers.
 - **New page** suggests the address from the title, and a field can have a `default`, such as `today`.
 - On a site with more than 100 pages, the sections of the page tree start closed. `newest_first` on a template lists the pages below by date.

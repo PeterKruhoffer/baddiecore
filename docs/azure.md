@@ -93,6 +93,10 @@ If the page does not open, run `az containerapp logs show --resource-group $NAME
 az containerapp update --resource-group $NAME --name $NAME --set-env-vars BADDIE_ORIGIN=https://cms.example.com
 ```
 
+## Let editors sign in with Microsoft
+
+See [Sign in with Microsoft Entra ID](entra-id.md).
+
 ## Upgrade
 
 [Back up first](backup.md#azure-aws-and-other-managed-databases). Then build the new version under the next number and switch to it:

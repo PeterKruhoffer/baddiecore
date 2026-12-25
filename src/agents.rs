@@ -512,7 +512,8 @@ fn insert(db: &mut impl Queryable, token: &NewToken<'_>) -> Result<(String, i64)
 }
 
 /// The member the request's bearer token acts as, or `None` when the token is
-/// missing, unknown or expired. Tool calls still resolve membership themselves.
+/// missing, unknown or expired, or when single sign-on no longer vouches for the
+/// member. Tool calls still resolve membership themselves.
 pub(crate) async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<Option<Caller>> {
     let Some(token) = auth::bearer(headers) else {
         return Ok(None);
@@ -523,8 +524,8 @@ pub(crate) async fn authenticate(state: &AppState, headers: &HeaderMap) -> Resul
         .sessions(move |db| {
             let row: Option<(String, String, bool, Option<i64>)> = db
                 .exec_first(
-                    "SELECT id,member_id,can_write,last_used_at FROM agent_tokens WHERE token_hash=? AND expires_at>?",
-                    (hashed, now()),
+                    "SELECT t.id,t.member_id,t.can_write,t.last_used_at FROM agent_tokens t LEFT JOIN accounts a ON a.id=t.member_id WHERE t.token_hash=? AND t.expires_at>? AND (a.verified_at IS NULL OR a.verified_at>?)",
+                    (hashed, now(), auth::sso::confirmed_since()),
                 )
                 .map_err(db_error)?;
             let Some((id, member, write, last_used_at)) = row else {

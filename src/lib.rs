@@ -298,6 +298,8 @@ pub struct Bootstrap<Components = Vec<Component>, Submitted = Content> {
     pub app_preview: bool,
     /// Where readers see published pages: the consuming app, or `/` for the built-in site.
     pub site_url: String,
+    /// Whether the member has a password here, which they can change under Account.
+    pub has_password: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -345,6 +347,7 @@ pub struct AppState {
     lang: seo::Language,
     /// Whether agents may sign in and use `/mcp`; see `with_mcp`.
     mcp: bool,
+    sso: Option<auth::sso::Sso>,
 }
 
 #[derive(Debug)]
@@ -405,15 +408,29 @@ impl AppState {
         secure_cookie: bool,
         media: media::Store,
     ) -> std::result::Result<Self, String> {
+        Self::open_with_sso(database_url, admin_password, secure_cookie, media, None)
+    }
+
+    /// `open`, with single sign-on beside the local accounts. A local administrator
+    /// is still required: it is the way in when the provider is not.
+    pub fn open_with_sso(
+        database_url: &str,
+        admin_password: Option<String>,
+        secure_cookie: bool,
+        media: media::Store,
+        sso: Option<auth::sso::Sso>,
+    ) -> std::result::Result<Self, String> {
         let pool = db::connect(database_url, db::CONNECTIONS)?;
         prepare(&pool)?;
         db::transaction(&pool, TransactionMode::Commit, |tx| {
+            auth::sso::retire_others(tx, sso.as_ref())?;
             workflow::bootstrap_admin(tx, admin_password.as_deref())
         })
         .map_err(|e| e.1)?;
         let db = Database::new(pool);
-        let auth = auth::Auth::new(db.clone(), secure_cookie)?;
-        Self::new(db, Arc::new(auth), media)
+        let auth = auth::Auth::new(db.clone(), secure_cookie, sso.clone())?;
+        let state = Self::new(db, Arc::new(auth), media)?;
+        Ok(Self { sso, ..state })
     }
 
     pub fn open_with_auth(
@@ -441,6 +458,7 @@ impl AppState {
             media,
             lang: seo::Language::default(),
             mcp: false,
+            sso: None,
         })
     }
 
@@ -862,6 +880,7 @@ where
                 templates: data.templates,
                 component_types: data.component_types,
                 definition_revisions,
+                has_password: auth::has_password(db, &access.id)?,
                 access,
                 reviews,
                 schedules,
