@@ -74,7 +74,7 @@ To publish one:
 2. In `CHANGELOG.md`, give the lines under **Unreleased** a heading with the version, such as `## 0.2.0`.
 3. Commit, push, and wait until CI passes. Then run `git tag v0.2.0` and `git push origin v0.2.0`.
 
-A version with a hyphen, such as `0.2.0-rc.1`, becomes a pre-release and does not move `latest`. After the first release, make the package public in its settings on GitHub, or nobody else can download the image.
+A version with a hyphen, such as `0.2.0-rc.1`, becomes a pre-release and does not move `latest`.
 
 ### Publish the kit
 
