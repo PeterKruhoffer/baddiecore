@@ -164,19 +164,54 @@ pub(crate) async fn read_live(
         })
         .await
 }
-/// A whole page draft as a client sends it.
-#[derive(Deserialize)]
+/// A whole page draft as a client sends it. What it does not say about who sees the page and its
+/// components stays as it is, so that a client that does not know of audiences opens nothing.
 pub(crate) struct PageUpdate {
-    /// Missing keeps the audience the page has, so that a client that does not know of
-    /// audiences cannot make a page public.
-    audience: Option<Audience>,
-    #[serde(flatten)]
+    names_audience: bool,
+    /// The components without a `shown_to`. One that is null is for everyone.
+    silent: HashSet<String>,
     pub(crate) page: Page,
+}
+impl<'de> Deserialize<'de> for PageUpdate {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
+        let raw = serde_json::Value::deserialize(input)?;
+        let names_audience = raw.get("audience").is_some_and(|a| !a.is_null());
+        let silent = raw["components"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|component| component.get("shown_to").is_none())
+            .filter_map(|component| component["id"].as_str().map(String::from))
+            .collect();
+        Ok(Self {
+            names_audience,
+            silent,
+            page: serde_json::from_value(raw).map_err(serde::de::Error::custom)?,
+        })
+    }
+}
+impl PageUpdate {
+    fn onto(self, old: &Page) -> Page {
+        let mut page = self.page;
+        if !self.names_audience {
+            page.audience = old.audience.clone();
+        }
+        for component in &mut page.components {
+            if self.silent.contains(&component.id)
+                && let Some(old) = old.components.iter().find(|c| c.id == component.id)
+            {
+                component.shown_to = old.shown_to.clone();
+                component.version_of = old.version_of.clone();
+            }
+        }
+        page
+    }
 }
 impl From<Page> for PageUpdate {
     fn from(page: Page) -> Self {
         Self {
-            audience: Some(page.audience.clone()),
+            names_audience: true,
+            silent: HashSet::new(),
             page,
         }
     }
@@ -185,16 +220,16 @@ pub(crate) async fn update_page(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
     AxumPath(id): AxumPath<String>,
-    Json(PageUpdate { audience, mut page }): Json<PageUpdate>,
+    Json(update): Json<PageUpdate>,
 ) -> Result<Json<Page>> {
     state
         .run_as(editor, move |db, access| {
-            if page.id != id.as_str() {
+            if update.page.id != id.as_str() {
                 return Err(ApiError::bad("page id does not match path"));
             }
-            let old = require_page(db, &page.id)?;
+            let old = require_page(db, &update.page.id)?;
             access.page(&old.slug)?;
-            page.audience = audience.unwrap_or_else(|| old.audience.clone());
+            let mut page = update.onto(&old);
             page.published_revision = old.published_revision;
             if page == old {
                 // A new revision would cancel a waiting review for nothing.
@@ -596,7 +631,7 @@ fn remove_component(content: &mut Content, component_id: &str) {
 }
 
 /// Leaves only what `reader` sees in a version that they may read.
-fn keep_for(content: &mut Content, reader: &Reader) {
+pub(crate) fn keep_for(content: &mut Content, reader: &Reader) {
     if !content.page.is_same_for_all() {
         content.page.keep_for(reader);
         drop_unused(content);

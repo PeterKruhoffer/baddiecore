@@ -2827,6 +2827,49 @@ test("a PDF is offered only where one fits, and rich text links to it by filenam
     });
 });
 
+test("a new version of a component lands where its visitors get it, and one that nobody gets says so", async ({
+  page,
+}) => {
+  const data = bootstrap("editor");
+  const groups = [
+    { id: "students", name: "Students" },
+    { id: "retired", name: "Retired" },
+  ];
+  data.member_groups = { revision: 1, groups };
+  const home = data.pages.find((p) => p.id === "home")!;
+  const base = { ...home.components[0], id: "base" };
+  home.components = [
+    { ...base, id: "students", shown_to: { groups: ["students"] }, version_of: "base" },
+    { ...base, id: "members", shown_to: "members", version_of: "base" },
+    base,
+  ];
+  const state = await openWorkspace(page, data);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  const row = (id: string) => page.locator(`[data-component-id="${id}"]`);
+  await row("base").getByRole("button", { name: "Everyone else" }).click();
+  await page.getByRole("button", { name: "Add a version for other visitors" }).click();
+  // Until it is for a group, the new one takes all members from the version below it.
+  await expect(row("members")).toContainText("nobody gets it");
+  await page.getByLabel("Who sees this version").selectOption("Certain member groups");
+  await page.getByLabel("Retired", { exact: true }).check();
+  await expect(page.getByText("nobody gets it")).toHaveCount(0);
+  await page.getByRole("button", { name: "Save draft" }).click();
+  const saved = () => state.writes.find((w) => w.url === "/api/admin/pages/home")?.body.components;
+  await expect.poll(() => saved()?.length).toBe(4);
+  expect(saved().map((c: { shown_to?: unknown }) => c.shown_to ?? null)).toEqual([
+    { groups: ["students"] },
+    { groups: ["retired"] },
+    "members",
+    null,
+  ]);
+
+  await row(saved()[1].id)
+    .getByRole("button", { name: /^Move .* down$/ })
+    .click();
+  await expect(row(saved()[1].id)).toContainText("Retired · nobody gets it");
+  await expect(page.getByText("Nobody gets this version")).toBeVisible();
+});
+
 test("editors upload an image from the page editor's picker, see it previewed and save its ID", async ({
   page,
 }) => {

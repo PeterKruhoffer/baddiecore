@@ -14,9 +14,11 @@ use sha2::{Digest, Sha256};
 use crate::{
     ApiError, AppState, Component, ComponentType, ComponentTypeId, Field, FieldKind, FieldValue,
     Fields, Item, ItemType, ItemTypeId, Json, Page, PageId, Region, Renderer, Result, Template,
-    TemplateId, auth,
+    TemplateId,
+    audience::{Audience, GroupId, ShownTo},
+    auth,
     db::{Locked, db_error, json, load_all, load_naming, require_component_type, require_template},
-    items, media, richtext, search, trash, uses,
+    items, media, member_groups, richtext, search, trash, uses,
     workflow::Access,
 };
 
@@ -643,6 +645,7 @@ pub(crate) struct Definitions {
     pub(crate) pages: HashSet<String>,
     /// The type of every stored item draft, for item fields.
     pub(crate) items: HashMap<String, String>,
+    pub(crate) member_groups: HashSet<GroupId>,
 }
 
 impl Definitions {
@@ -683,6 +686,11 @@ impl Definitions {
             component_types,
             media: HashMap::new(),
             pages: ids,
+            member_groups: member_groups::load(db)?
+                .groups
+                .into_iter()
+                .map(|group| group.id)
+                .collect(),
             items: db
                 .query("SELECT id,type_id FROM items")
                 .map_err(db_error)?
@@ -921,6 +929,23 @@ impl Definitions {
             return Err(ApiError::bad(
                 "social image must reference an uploaded image",
             ));
+        }
+        let names_no_group = matches!(&page.audience, Audience::Groups(groups) if groups.is_empty())
+            || page
+                .components
+                .iter()
+                .any(|c| matches!(&c.shown_to, Some(ShownTo::Groups(groups)) if groups.is_empty()));
+        if names_no_group {
+            return Err(ApiError::bad("choose at least one member group"));
+        }
+        if let Some(id) = page
+            .member_groups()
+            .find(|id| !self.member_groups.contains(id))
+        {
+            return Err(ApiError::bad(format!(
+                "there is no member group {}; an administrator adds it under Organization",
+                String::from(id.clone())
+            )));
         }
         let template = self
             .templates

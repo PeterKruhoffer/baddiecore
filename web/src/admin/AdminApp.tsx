@@ -747,6 +747,7 @@ export function AdminApp() {
                               <OrganizationEditor
                                 passwords={passwords()}
                                 singleSignOn={!!authConfig.value()?.single_sign_on}
+                                memberGroups={d().member_groups}
                                 onDirty={setDirty}
                                 onRefresh={refresh}
                               />
@@ -888,6 +889,7 @@ export function AdminApp() {
                                           id(),
                                         )}
                                         liveForMembers={d().live_for_members.includes(id())}
+                                        memberGroups={d().member_groups.groups}
                                         initialComponentId={componentId()}
                                         pages={d().pages}
                                         templates={d().templates}

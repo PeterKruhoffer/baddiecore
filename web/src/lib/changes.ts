@@ -8,11 +8,20 @@ import type {
   Item,
   ItemContent,
   Media,
+  MemberGroup,
   PageLink,
   Region,
 } from "../types";
 import { componentsIn } from "./components.ts";
-import { audienceLabel, formatDate, isUnset, items, referencedIds, text } from "./fields.ts";
+import {
+  audienceLabel,
+  formatDate,
+  isUnset,
+  items,
+  referencedIds,
+  shownToLabel,
+  text,
+} from "./fields.ts";
 import { richTextDocument, richTextPlainText } from "./richtext.ts";
 
 /** A run of words that both versions have, or only one of them. */
@@ -50,6 +59,7 @@ export interface Names {
   media: Media[];
   links: PageLink[];
   items: Pick<Item, "id" | "name">[];
+  groups?: MemberGroup[];
 }
 
 /** Above this many comparisons, a text counts as rewritten where it differs. */
@@ -282,6 +292,7 @@ function componentChanges(live: Content, content: Content, names: Names): Compon
     component: Component,
     from: Fields,
     to: Fields,
+    previous?: Component,
   ): ComponentChange => {
     const [now, then] = [content, live].map((c) => typeOf(component, c.component_types));
     return {
@@ -289,13 +300,26 @@ function componentChanges(live: Content, content: Content, names: Names): Compon
       name: (now ?? then)?.name ?? component.type_id,
       kind,
       moved: moved.has(component.id),
-      fields: fieldChanges([...(now?.fields ?? []), ...(then?.fields ?? [])], from, to, names),
+      fields: [
+        ...fieldChanges(
+          [textField("shown_to", "Who sees it")],
+          { shown_to: previous ? shownToLabel(previous.shown_to, names.groups ?? []) : "" },
+          {
+            shown_to:
+              previous || component.shown_to
+                ? shownToLabel(component.shown_to, names.groups ?? [])
+                : "",
+          },
+          names,
+        ),
+        ...fieldChanges([...(now?.fields ?? []), ...(then?.fields ?? [])], from, to, names),
+      ],
     };
   };
   const changes = after.flatMap((component): ComponentChange[] => {
     const previous = old.get(component.id);
     if (!previous) return [describe("added", component, {}, component.fields)];
-    const change = describe("changed", component, previous.fields, component.fields);
+    const change = describe("changed", component, previous.fields, component.fields, previous);
     if (change.fields.length) return [change];
     return change.moved ? [{ ...change, kind: "moved" }] : [];
   });
@@ -327,12 +351,12 @@ const searchProperties = [
   textField("seo_description", "Description in search results"),
   textField("seo_image", "Picture when shared", "media"),
 ];
-function propertiesOf({ page, template }: Content): Fields {
+function propertiesOf({ page, template }: Content, groups?: MemberGroup[]): Fields {
   return {
     title: page.title,
     slug: page.slug,
     aliases: page.aliases.join("\n"),
-    audience: audienceLabel[page.audience],
+    audience: audienceLabel(page.audience, groups),
     template: template.name,
     seo_title: page.seo.title,
     seo_description: page.seo.description,
@@ -342,7 +366,7 @@ function propertiesOf({ page, template }: Content): Fields {
 
 /** What `content` changes for readers of `live`. */
 export function pageChanges(live: Content, content: Content, names: Names): Changes {
-  const [from, to] = [propertiesOf(live), propertiesOf(content)];
+  const [from, to] = [propertiesOf(live, names.groups), propertiesOf(content, names.groups)];
   return {
     fields: [
       ...fieldChanges(pageProperties, from, to, names),

@@ -27,7 +27,7 @@ use crate::{
     },
     history,
     items::{self, PublishedItem, View},
-    pages::{follow_all_links, headless_content, live_content, published_links, resolve},
+    pages::{follow_all_links, headless_content, keep_for, live_content, published_links, resolve},
     path_id,
     query::Reached,
     richtext,
@@ -434,6 +434,10 @@ async fn preview(
                     live_content(db, &id)?.ok_or_else(ApiError::not_found)?
                 }
             };
+            // The admin's canvas gets every version of a component, because editors work on them all.
+            if version != PreviewVersion::Edit {
+                keep_for(&mut content, &reader);
+            }
             // Page links show what is live now, as in `/api/content`.
             let view = version.items();
             resolve(db, &view, &reader, &mut content)?;

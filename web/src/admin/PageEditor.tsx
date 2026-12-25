@@ -8,6 +8,7 @@ import type {
   FieldValue,
   Item,
   Media,
+  MemberGroup,
   MediaId,
   Page,
   PageSummary,
@@ -26,7 +27,7 @@ import { LinkForm, type Link } from "./LinkForm";
 import { PreviewWidths } from "./PreviewWidths";
 import { AppPreview, type PageAction } from "./AppPreview";
 import { common } from "../common.stylex";
-import { AudienceBadge, AudienceChange, AudienceField } from "./Audience";
+import { AudienceBadge, AudienceChange, AudienceField, ShownToField } from "./Audience";
 import { ErrorAlert } from "./ErrorAlert";
 import { MovePage } from "./MovePage";
 import { FieldInput } from "./FieldInput";
@@ -40,6 +41,7 @@ import { MediaField, MediaPicker } from "./MediaPicker";
 import { Picker } from "./Picker";
 import {
   audienceLabel,
+  shownToLabel,
   emptyFields,
   itemPageFields,
   ownPageFields,
@@ -53,6 +55,9 @@ import {
 } from "../lib/fields";
 import {
   componentsIn,
+  countIn,
+  neverShown,
+  versionsOf,
   hasRoom,
   placeKey,
   placesFor,
@@ -242,6 +247,7 @@ const styles = stylex.create({
     borderLeftStyle: "solid",
     borderLeftColor: "var(--line)",
   },
+  shownTo: { marginLeft: 10, fontWeight: 400, color: "var(--muted)" },
   panelHead: { display: "flex", justifyContent: "space-between", alignItems: "center" },
 });
 type Props = {
@@ -249,6 +255,8 @@ type Props = {
   previouslyPublished: boolean;
   /** Whether the live version is for members. */
   liveForMembers: boolean;
+  /** The groups that pages and components can be for. */
+  memberGroups: MemberGroup[];
   initialComponentId?: string;
   pages: PageSummary[];
   templates: Template[];
@@ -562,7 +570,7 @@ export function PageEditor(p: Props) {
     () => new Set(without(draft().components, (b) => b.hidden === true).map((b) => b.id)),
   );
   function add({ region, parent }: Place, id: string, after?: string) {
-    if (componentsIn(draft().components, region.name, parent).length >= region.max_components)
+    if (countIn(draft().components, region.name, parent) >= region.max_components)
       return setError(`${region.name} allows up to ${region.max_components} components.`);
     const def = p.componentTypes.find((c) => c.id === id);
     if (!def || !region.allowed_component_types.includes(id))
@@ -582,6 +590,27 @@ export function PageEditor(p: Props) {
     setError("");
     added = component.id;
   }
+  const hasVersions = (component: Component) =>
+    draft().components.some((c) => c !== component && versionsOf(c) === versionsOf(component));
+  /**
+   * Adds a copy for members, above the versions for all members and everyone else, which would
+   * otherwise take the visitors of any group that the editor chooses for it.
+   */
+  function addVersion(id: string) {
+    lastEdit = 0; // its own step to undo
+    const copy = crypto.randomUUID();
+    const list = [...draft().components];
+    const component = list.find((c) => c.id === id);
+    if (!component) return;
+    const version_of = versionsOf(component);
+    const same = list.filter((c) => versionsOf(c) === version_of);
+    const below = same.find((c) => !c.shown_to || c.shown_to === "members");
+    const at = below ? list.indexOf(below) : list.indexOf(same[same.length - 1]) + 1;
+    list.splice(at, 0, { ...component, id: copy, shown_to: "members", version_of });
+    update({ ...draft(), components: list });
+    setSelected(copy);
+    setError("");
+  }
   /** Puts the second part of a component's rich text in a component of its own below it. */
   function split(id: string, field: string, [before, after]: [string, string]) {
     const component = draft().components.find((b) => b.id === id);
@@ -598,6 +627,8 @@ export function PageEditor(p: Props) {
               {
                 ...b,
                 id: crypto.randomUUID(),
+                // As another version, visitors would never get it beside the first part.
+                version_of: undefined,
                 fields: secondHalf(def.fields, b.fields, field, after),
               },
             ],
@@ -941,6 +972,28 @@ export function PageEditor(p: Props) {
       ),
     });
   }
+  const shownToField = (id: string) => {
+    const component = () => draft().components.find((c) => c.id === id);
+    return (
+      <Show when={component()}>
+        {(component) => (
+          <ShownToField
+            shownTo={component().shown_to}
+            groups={p.memberGroups}
+            versions={hasVersions(component())}
+            never={neverShown(component(), draft().components)}
+            onChange={(shown_to) =>
+              update({
+                ...draft(),
+                components: draft().components.map((c) => (c.id === id ? { ...c, shown_to } : c)),
+              })
+            }
+            onAddVersion={() => addVersion(id)}
+          />
+        )}
+      </Show>
+    );
+  };
   const componentFields = (id: string) => (
     <For
       each={
@@ -999,6 +1052,7 @@ export function PageEditor(p: Props) {
       page={draft()}
       liveForMembers={p.liveForMembers}
       ownSite={p.appPreview}
+      groups={p.memberGroups}
       onChange={(audience) => update({ ...draft(), audience })}
     />
   );
@@ -1028,7 +1082,7 @@ export function PageEditor(p: Props) {
             <div {...stylex.attrs(styles.between)}>
               <strong>{region.name}</strong>
               <small {...stylex.attrs(styles.small)}>
-                {inPlace().length}/{region.max_components}
+                {countIn(draft().components, region.name, parent)}/{region.max_components}
               </small>
             </div>
             <For each={inPlace().map((b) => b.id)}>
@@ -1071,6 +1125,16 @@ export function PageEditor(p: Props) {
                       >
                         <span>⠿</span>
                         {def?.name}
+                        <Show when={component().shown_to || hasVersions(component())}>
+                          <small {...stylex.attrs(styles.shownTo)}>
+                            {shownToLabel(
+                              component().shown_to,
+                              p.memberGroups,
+                              hasVersions(component()),
+                            )}
+                            {neverShown(component(), draft().components) && " · nobody gets it"}
+                          </small>
+                        </Show>
                       </button>
                       <button
                         {...stylex.attrs(common.button)}
@@ -1125,6 +1189,7 @@ export function PageEditor(p: Props) {
                     </Show>
                     <Show when={selected() === id}>
                       <div {...stylex.attrs(styles.fields)}>
+                        {shownToField(id)}
                         {componentFields(id)}
                         <button
                           {...stylex.attrs(common.button, common.danger)}
@@ -1725,7 +1790,14 @@ export function PageEditor(p: Props) {
                 </>
               }
             >
-              <For each={[selected()!]}>{(id) => componentFields(id)}</For>
+              <For each={[selected()!]}>
+                {(id) => (
+                  <>
+                    {shownToField(id)}
+                    {componentFields(id)}
+                  </>
+                )}
+              </For>
             </Show>
           </section>
         </Show>
@@ -1894,7 +1966,9 @@ export function PageEditor(p: Props) {
           <dt>URL</dt>
           <dd {...stylex.attrs(styles.metadataValue)}>{draft().slug}</dd>
           <dt>Who can read it</dt>
-          <dd {...stylex.attrs(styles.metadataValue)}>{audienceLabel[draft().audience]}</dd>
+          <dd {...stylex.attrs(styles.metadataValue)}>
+            {audienceLabel(draft().audience, p.memberGroups)}
+          </dd>
           <dt>Template</dt>
           <dd {...stylex.attrs(styles.metadataValue)}>{template()?.name}</dd>
           <dt>Saved draft revision</dt>

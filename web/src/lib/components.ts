@@ -22,6 +22,34 @@ export const placeKey = ({ parent, region }: Pick<Component, "parent" | "region"
 export const componentsIn = (components: Component[], region: string, parent?: string) =>
   components.filter((c) => c.region === region && c.parent === parent);
 
+/** The same for all versions of one component. */
+export const versionsOf = (component: Component) => component.version_of ?? component.id;
+
+/** Whether the versions above a component take every visitor it is for, so that nobody gets it. */
+export function neverShown(component: Component, components: Component[]) {
+  const versions = components.filter((c) => versionsOf(c) === versionsOf(component));
+  const above = versions
+    .slice(
+      0,
+      versions.findIndex((c) => c.id === component.id),
+    )
+    .filter((c) => !c.hidden)
+    .map((c) => c.shown_to);
+  const takes = (who: "guests" | "members") => above.some((to) => !to || to === who);
+  const to = component.shown_to;
+  if (!to) return takes("guests") && takes("members");
+  if (typeof to === "string") return takes(to);
+  return (
+    to.groups.length > 0 &&
+    (takes("members") ||
+      to.groups.every((id) => above.some((a) => typeof a === "object" && a?.groups.includes(id))))
+  );
+}
+
+/** How many components a region holds. A visitor gets one of the versions, so they count as one. */
+export const countIn = (components: Component[], region: string, parent?: string) =>
+  new Set(componentsIn(components, region, parent).map(versionsOf)).size;
+
 /** Every region on the page that can hold components, each before those inside its components. */
 export function placesOf(
   components: Component[],
@@ -71,7 +99,7 @@ export function placesFor(component: Component, components: Component[], places:
       (region.allowed_component_types.includes(component.type_id) &&
         (parent === undefined || outside.has(parent)) &&
         level + extra <= MAX_LEVELS &&
-        componentsIn(components, region.name, parent).length < region.max_components),
+        countIn(components, region.name, parent) < region.max_components),
   );
 }
 
@@ -83,7 +111,6 @@ export const hasRoom = (
 ) => {
   const place = component && places.find(({ key }) => key === placeKey(component));
   return (
-    !!place &&
-    componentsIn(components, place.region.name, place.parent).length < place.region.max_components
+    !!place && countIn(components, place.region.name, place.parent) < place.region.max_components
   );
 };

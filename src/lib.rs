@@ -51,6 +51,7 @@ pub mod items;
 mod live_fields;
 mod mcp;
 pub mod media;
+pub mod member_groups;
 pub mod moves;
 mod package;
 mod pages;
@@ -312,6 +313,8 @@ pub struct Bootstrap<Components = Vec<Component>, Submitted = Content> {
     pub edits: Vec<Edit>,
     /// The pages whose live version is for members, whatever their drafts say.
     pub live_for_members: Vec<String>,
+    /// The groups that pages and components can be for.
+    pub member_groups: member_groups::MemberGroups,
     pub templates: Vec<Template>,
     pub component_types: Vec<ComponentType>,
     pub item_types: Vec<ItemType>,
@@ -607,6 +610,7 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
             "/organization",
             get(workflow::get_organization).put(workflow::save_organization),
         )
+        .route("/member-groups", put(member_groups::save))
         .route("/members/{id}/password", put(workflow::set_password))
         .route("/templates", post(create_template))
         .route(
@@ -925,6 +929,7 @@ where
                 previously_published,
                 edits,
                 live_for_members,
+                member_groups: member_groups::load(db)?,
                 templates: data.templates,
                 component_types: data.component_types,
                 definition_revisions,

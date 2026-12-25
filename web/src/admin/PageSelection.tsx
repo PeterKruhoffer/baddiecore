@@ -223,9 +223,9 @@ export function SelectionBar(p: {
   /** How publishing the page changes who can read it. */
   const opensOrCloses = (page: PageSummary) =>
     page.published_revision === null ||
-    (page.audience === "members") === p.liveForMembers.includes(page.id)
+    (page.audience !== "public") === p.liveForMembers.includes(page.id)
       ? undefined
-      : page.audience === "members"
+      : page.audience !== "public"
         ? "Only members can read it from then on"
         : "Everyone can read it from then on";
   const skipReason: Record<Kind, string> = {

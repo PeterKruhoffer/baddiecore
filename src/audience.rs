@@ -161,6 +161,19 @@ impl Component {
 }
 
 impl Page {
+    /// Every group that the page or one of its components is for.
+    pub(crate) fn member_groups(&self) -> impl Iterator<Item = &GroupId> {
+        let of_page = match &self.audience {
+            Audience::Groups(groups) => groups.as_slice(),
+            Audience::Public | Audience::Members => &[],
+        };
+        let of_components = self.components.iter().flat_map(|c| match &c.shown_to {
+            Some(ShownTo::Groups(groups)) => groups.as_slice(),
+            Some(ShownTo::Guests | ShownTo::Members) | None => &[],
+        });
+        of_page.iter().chain(of_components)
+    }
+
     /// Whether everyone who may read the page sees all of it.
     pub(crate) fn is_same_for_all(&self) -> bool {
         self.components.iter().all(|c| c.shown_to.is_none())

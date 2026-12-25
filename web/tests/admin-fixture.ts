@@ -155,6 +155,7 @@ export function bootstrap(role: Role = "admin"): Workspace {
     has_password: true,
     previously_published: ["home"],
     live_for_members: [],
+    member_groups: { revision: 0, groups: [] },
     reviews: pages.map((page) => ({
       id: page.id,
       submission_id: `submission-${page.id}`,

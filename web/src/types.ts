@@ -149,9 +149,24 @@ export interface Component {
   fields: Fields;
   /** Kept in the draft but left out of every publication, with everything inside it. */
   hidden?: boolean;
+  /** Who sees it. Missing means everyone who can read the page. */
+  shown_to?: ShownTo;
+  /** The component this is another version of. A visitor gets the first one shown to them. */
+  version_of?: string;
 }
-/** Who may read a page once it is published. */
-export type Audience = "public" | "members";
+/** Who may read a page once it is published. With groups, members of at least one of them. */
+export type Audience = "public" | "members" | { groups: string[] };
+/** Who sees a component. */
+export type ShownTo = "guests" | "members" | { groups: string[] };
+/** A group of members, such as students. The site that signs members in knows who is in one. */
+export interface MemberGroup {
+  id: string;
+  name: string;
+}
+export interface MemberGroups {
+  revision: number;
+  groups: MemberGroup[];
+}
 export interface Page {
   id: string;
   title: string;
@@ -189,6 +204,7 @@ export interface Bootstrap {
   previously_published: string[];
   /** The pages whose live version is for members, whatever their drafts say. */
   live_for_members: string[];
+  member_groups: MemberGroups;
   pages: PageSummary[];
   /** The latest save of each draft, latest first. */
   edits: Edit[];

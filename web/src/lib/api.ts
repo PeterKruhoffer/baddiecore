@@ -14,6 +14,7 @@ import type {
   ItemUses,
   ItemVersion,
   Media,
+  MemberGroups,
   MediaId,
   NewItem,
   MovePlan,
@@ -145,6 +146,11 @@ export const api = {
   searchComponents: (query: string) =>
     request<FoundComponents>(`/api/admin/search?query=${encodeURIComponent(query)}`),
   organization: () => request<Organization>("/api/admin/organization"),
+  saveMemberGroups: (value: MemberGroups) =>
+    request<MemberGroups>("/api/admin/member-groups", {
+      method: "PUT",
+      body: JSON.stringify(value),
+    }),
   saveOrganization: (value: Organization) =>
     request<Organization>("/api/admin/organization", {
       method: "PUT",
@@ -185,7 +191,11 @@ export const api = {
   savePage: (page: Page) =>
     request<Page>(`/api/admin/pages/${page.id}`, {
       method: "PUT",
-      body: JSON.stringify(page),
+      // The server keeps who sees a component when that is missing, so everyone is null.
+      body: JSON.stringify({
+        ...page,
+        components: page.components.map((c) => ({ ...c, shown_to: c.shown_to ?? null })),
+      }),
     }),
   planMove: (id: string, to: string) =>
     request<MovePlan>(

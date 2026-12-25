@@ -1,11 +1,12 @@
 import { createSignal, For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
-import type { Group, Member, Organization, Role } from "../types";
+import type { Group, Member, MemberGroups, Organization, Role } from "../types";
 import { api } from "../lib/api";
 import { createAction, createRequest } from "../lib/resource";
 import { formatTime } from "../lib/time";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
+import { MemberGroupsEditor } from "./MemberGroupsEditor";
 
 const styles = stylex.create({
   card: { marginBottom: 18 },
@@ -31,6 +32,7 @@ const paths = (value: FormDataEntryValue | null) =>
 export function OrganizationEditor(p: {
   passwords: boolean;
   singleSignOn: boolean;
+  memberGroups: MemberGroups;
   onDirty: (value: boolean) => void;
   onRefresh: () => Promise<void>;
 }) {
@@ -350,11 +352,13 @@ export function OrganizationEditor(p: {
             )}
           </For>
           {memberForm()}
-          <h2>Groups</h2>
+          <h2>Editor groups</h2>
           <For each={request.value()?.groups}>{(group) => groupForm(group)}</For>
           {groupForm()}
         </div>
       </Show>
+      <h2>Member groups on your site</h2>
+      <MemberGroupsEditor value={p.memberGroups} onSaved={p.onRefresh} />
     </section>
   );
 }

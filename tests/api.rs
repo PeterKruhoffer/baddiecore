@@ -8633,6 +8633,19 @@ async fn a_visitor_gets_only_their_version_of_a_component() {
         component("retired", json!({"shown_to":{"groups":["retired"]}})),
     ]);
     let all = ["student", "member", "base", "guest", "retired"];
+    let groups = "/api/admin/member-groups";
+    let names = |ids: &[&str]| -> Value {
+        ids.iter()
+            .map(|id| json!({"id":id, "name":format!("{id}!")}))
+            .collect()
+    };
+    admin_call(
+        &app,
+        "PUT",
+        groups,
+        Some(json!({"revision":0, "groups":names(&["students", "retired"])})),
+    )
+    .await;
     let pay = create_id(
         &app,
         "/api/admin/pages",
@@ -8707,6 +8720,30 @@ async fn a_visitor_gets_only_their_version_of_a_component() {
     sees(&body.to_string(), &["member"], "student");
     let (_, body) = app_reads(&app, content).await;
     sees(&body.to_string(), &["base", "guest"], "public");
+
+    // A client that does not say who sees a component changes nothing about it, and null opens it.
+    publish_changed(&app, &pay, |page| {
+        for component in page["components"].as_array_mut().unwrap() {
+            component.as_object_mut().unwrap().remove("shown_to");
+            component.as_object_mut().unwrap().remove("version_of");
+        }
+    })
+    .await;
+    let (_, body) = app_reads(&app, content).await;
+    sees(&body.to_string(), &["base", "guest"], "silent client");
+    // Nobody can name a group that does not exist, or remove one that a page is for.
+    let url = format!("/api/admin/pages/{pay}");
+    for wrong in [json!({"groups":["nobody"]}), json!({"groups":[]})] {
+        let mut page = admin_call(&app, "GET", &url, None).await;
+        page["components"][4]["shown_to"] = wrong;
+        let answer = call(&app.app, "PUT", &url, Some(&app.cookie), Some(&page)).await;
+        assert_eq!(answer.status(), StatusCode::BAD_REQUEST);
+    }
+    let fewer = json!({"revision":1, "groups":names(&["students"])});
+    let answer = call(&app.app, "PUT", groups, Some(&app.cookie), Some(&fewer)).await;
+    assert_eq!(answer.status(), StatusCode::CONFLICT);
+    let refusal: Value = read(answer).await;
+    assert!(refusal["error"].as_str().unwrap().contains("/pay"));
 
     // For a group, the page does not exist for other members, and its versions still differ.
     publish_changed(&app, &pay, |page| {

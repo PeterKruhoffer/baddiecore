@@ -770,7 +770,12 @@ async function compare(review: FullReview, data: Bootstrap): Promise<Comparison>
   const media = (more: Media[]) => [...data.media, ...more];
   if (isItemReview(review)) {
     const live = await api.liveItem(review.id);
-    const names = { media: media(live.media), links, items: data.items };
+    const names = {
+      media: media(live.media),
+      links,
+      items: data.items,
+      groups: data.member_groups.groups,
+    };
     const { fields } = itemChanges(live, review.content, names);
     const name = review.content.item_type.name;
     return {
@@ -1179,7 +1184,8 @@ function AboutContent(p: {
           {(review) => (
             <>
               <p {...stylex.attrs(styles.meta)}>
-                Who can read it: {audienceLabel[review().content.page.audience]}
+                Who can read it:{" "}
+                {audienceLabel(review().content.page.audience, p.data.member_groups.groups)}
               </p>
               <AudienceChange
                 audience={review().content.page.audience}

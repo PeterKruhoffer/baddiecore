@@ -8,11 +8,13 @@ import type {
   Fields,
   Item,
   ItemType,
+  MemberGroup,
   Page,
   PageSummary,
   PageLink,
   RichTextFeature,
   RichTextIcon,
+  ShownTo,
   Template,
 } from "../types";
 import { defaultRichTextFeatures, richTextPlainText } from "./richtext.ts";
@@ -231,19 +233,46 @@ export const pageStatus = (
       ? ({ key: "published", label: "Published" } as const)
       : ({ key: "draft", label: "Draft changes" } as const);
 
-export const audienceLabel: Record<Audience, string> = {
-  public: "Everyone",
-  members: "Members only",
-};
+/** Names of the groups, for a sentence or label. One that is not in the list shows its ID. */
+const groupNames = (ids: string[], groups: MemberGroup[]) =>
+  ids.map((id) => groups.find((group) => group.id === id)?.name ?? id).join(", ");
+
+export const audienceLabel = (audience: Audience, groups: MemberGroup[] = []) =>
+  audience === "public"
+    ? "Everyone"
+    : audience === "members"
+      ? "Members only"
+      : groups.length
+        ? `Only ${groupNames(audience.groups, groups)}`
+        : "Certain members only";
+
+/** Who sees a component. `versions` says that it has other versions, for other visitors. */
+export const shownToLabel = (
+  shown_to: ShownTo | undefined,
+  groups: MemberGroup[],
+  versions = false,
+) =>
+  !shown_to
+    ? versions
+      ? "Everyone else"
+      : "Everyone"
+    : shown_to === "guests"
+      ? "Not signed in"
+      : shown_to === "members"
+        ? "All members"
+        : groupNames(shown_to.groups, groups) || "Nobody yet";
 
 /** Who can read a page. A draft's choice counts once it is published, so until then the live page's does. */
 export function audienceStatus(
   page: Pick<PageSummary, "audience" | "published_revision">,
   liveForMembers: boolean,
 ) {
-  const forMembers = page.audience === "members";
+  const forMembers = page.audience !== "public";
   if (page.published_revision === null || forMembers === liveForMembers)
-    return { key: page.audience, label: audienceLabel[page.audience] };
+    return {
+      key: forMembers ? ("members" as const) : ("public" as const),
+      label: audienceLabel(page.audience),
+    };
   return forMembers
     ? ({ key: "open", label: "Public until published" } as const)
     : ({ key: "members", label: "Members only until published" } as const);
