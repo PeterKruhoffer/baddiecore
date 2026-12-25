@@ -113,18 +113,20 @@ web-typecheck() { pnpm --dir web run typecheck; }
 web-build() { pnpm --dir web run build; }
 # The docs site renders docs/, CONTRACT.md and GLOSSARY.md, and fails on a broken link in them.
 site() { pnpm --dir site install --frozen-lockfile && pnpm --dir site run build; }
-ui-test() {
+find_chrome() {
   # Orbs ship agent-browser's Chrome but not Playwright's.
   local chrome
   for chrome in "$HOME"/.agent-browser/browsers/chrome-*/chrome; do
     [ -z "${PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH:-}" ] && [ -x "$chrome" ] &&
       export PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$chrome"
   done
-  pnpm --dir web run test:ui
 }
+# Needs the packages that web-install and site install.
+site-test() { find_chrome; node tests/site.mjs; }
+ui-test() { find_chrome; pnpm --dir web run test:ui; }
 
 steps=("$@")
-[ ${#steps[@]} -gt 0 ] || steps=(lint fmt clippy rust-test node-test web-install web-check web-typecheck web-build site ui-test)
+[ ${#steps[@]} -gt 0 ] || steps=(lint fmt clippy rust-test node-test web-install web-check web-typecheck web-build site site-test ui-test)
 [ "${CHECK_MYSQL:-}" = docker ] && { start_mysql || exit 1; }
 
 summary=() failed=0
