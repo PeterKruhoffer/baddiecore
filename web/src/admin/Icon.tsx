@@ -5,6 +5,7 @@ const paths = {
   review: "M9 4H5v17h14V4h-4 M9 2h6v5H9z M8 14l3 3 5-6",
   media: "M3 4h18v16H3z M3 17l6-6 5 5 3-3 4 4 M16 8h1v1h-1z",
   file: "M6 2h8l5 5v15H6z M14 2v5h5 M9 13h7 M9 17h7",
+  folder: "M3 5h6l2 3h10v11H3z",
   shared: "M4 8h11v12H4z M9 8V4h11v12h-5",
   people:
     "M2 20v-2a6 5 0 0 1 12 0v2 M8 4a3.5 3.5 0 1 0 .1 0 M16 4a3.5 3.5 0 0 1 0 7 M17 14q5 0 5 6",
@@ -21,14 +22,14 @@ const paths = {
   alert: "M12 2 1 21h22z M12 9v5 M12 17v.5",
 };
 
-export function Icon(p: { name: keyof typeof paths }) {
+export function Icon(p: { name: keyof typeof paths; size?: number; filled?: boolean }) {
   return (
     <svg
-      width="18"
-      height="18"
+      width={p.size ?? 18}
+      height={p.size ?? 18}
       viewBox="0 0 24 24"
       aria-hidden="true"
-      fill="none"
+      fill={p.filled ? "currentColor" : "none"}
       stroke="currentColor"
       stroke-width="1.7"
       stroke-linejoin="round"

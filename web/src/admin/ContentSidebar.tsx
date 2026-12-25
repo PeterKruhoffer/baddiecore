@@ -10,9 +10,9 @@ import type {
   Template,
 } from "../types";
 import { api } from "../lib/api";
-import { createFolderRows } from "./pageTree";
-import { createSections, PageTree } from "./PageTree";
-import { sidebar } from "./sidebar.stylex";
+import { PageTree } from "./PageTree";
+import { sidebar, tree } from "./sidebar.stylex";
+import { Arrow, createFolderRows, createSections } from "./Tree";
 import { searchContent, type ContentSearchResult, type DefinitionKind } from "./contentSearch";
 
 const resultLabels: Record<ContentSearchResult["kind"], string> = {
@@ -47,7 +47,12 @@ export interface ContentSidebarProps {
 }
 
 const styles = stylex.create({
-  nav: { minWidth: 0, fontSize: 13 },
+  nav: {
+    minWidth: 0,
+    fontSize: 13,
+    "--ground": "var(--rail)",
+    "--ground-hover": "var(--rail-hover)",
+  },
   label: { display: "block", color: "var(--muted)", fontSize: 11, marginBottom: 6 },
   search: {
     boxSizing: "border-box",
@@ -72,20 +77,13 @@ const styles = stylex.create({
     textTransform: "uppercase",
     letterSpacing: "0.1em",
   },
-  nested: {
-    paddingLeft: 10,
-    borderLeftWidth: 1,
-    borderLeftStyle: "solid",
-    borderLeftColor: "var(--line)",
-    marginLeft: 8,
-  },
   hint: { padding: "4px 8px", fontSize: 12, color: "var(--muted)", overflowWrap: "anywhere" },
 });
 
 export function ContentSidebar(props: ContentSidebarProps) {
   const [query, setQuery] = createSignal("");
   // Kept here because the tree is hidden during a search and on All pages.
-  const sections = createSections(() => props.pages);
+  const sections = createSections("baddiecore.sections", () => props.pages.length);
   const rows = createFolderRows();
   const [found, setFound] = createSignal<FoundComponents>();
   const [failed, setFailed] = createSignal(false);
@@ -160,19 +158,19 @@ export function ContentSidebar(props: ContentSidebarProps) {
     const [expanded, setExpanded] = createSignal(false);
     return (
       <li>
-        <div {...stylex.attrs(sidebar.row)}>
+        <div {...stylex.attrs(tree.row, definitionSelected(p.kind) && tree.current)}>
           <button
             type="button"
-            {...stylex.attrs(sidebar.button, sidebar.toggle)}
+            {...stylex.attrs(tree.toggle)}
             aria-label={`${expanded() ? "Collapse" : "Expand"} ${p.label}`}
             aria-expanded={expanded() ? "true" : "false"}
             onClick={() => setExpanded(!expanded())}
           >
-            {expanded() ? "▾" : "▸"}
+            <Arrow open={expanded()} />
           </button>
           <button
             type="button"
-            {...stylex.attrs(sidebar.button, definitionSelected(p.kind) && sidebar.active)}
+            {...stylex.attrs(tree.button)}
             aria-current={definitionSelected(p.kind) ? "page" : undefined}
             onClick={() => props.onNavigateDefinition(p.kind)}
           >
@@ -180,21 +178,22 @@ export function ContentSidebar(props: ContentSidebarProps) {
           </button>
         </div>
         <Show when={expanded()}>
-          <ul {...stylex.attrs(sidebar.list, styles.nested)}>
+          <ul {...stylex.attrs(sidebar.list, tree.nested)}>
             <For each={p.items}>
               {(item) => (
                 <li>
-                  <button
-                    type="button"
-                    {...stylex.attrs(
-                      sidebar.button,
-                      definitionSelected(p.kind, item.id) && sidebar.active,
-                    )}
-                    aria-current={definitionSelected(p.kind, item.id) ? "page" : undefined}
-                    onClick={() => props.onNavigateDefinition(p.kind, item.id)}
+                  <div
+                    {...stylex.attrs(tree.row, definitionSelected(p.kind, item.id) && tree.current)}
                   >
-                    {item.name}
-                  </button>
+                    <button
+                      type="button"
+                      {...stylex.attrs(tree.button, tree.leaf)}
+                      aria-current={definitionSelected(p.kind, item.id) ? "page" : undefined}
+                      onClick={() => props.onNavigateDefinition(p.kind, item.id)}
+                    >
+                      {item.name}
+                    </button>
+                  </div>
                 </li>
               )}
             </For>
@@ -245,7 +244,7 @@ export function ContentSidebar(props: ContentSidebarProps) {
             <Show when={props.canManageDefinitions}>
               <section {...stylex.attrs(styles.section)} aria-label="System">
                 <h2 {...stylex.attrs(styles.heading)}>System</h2>
-                <ul {...stylex.attrs(sidebar.list)}>
+                <ul data-tree {...stylex.attrs(sidebar.list, tree.list)}>
                   <Definitions kind="templates" label="Templates" items={props.templates} />
                   <Definitions
                     kind="component-types"

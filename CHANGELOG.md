@@ -8,6 +8,7 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 - Editors pick pages and shared items from a searchable list, newest first. The new field kind `pages` holds several pages in order, and `templates` limits which pages a field offers.
 - **New page** suggests the address from the title, and a field can have a `default`, such as `today`.
 - On a site with more than 100 pages, the sections of the page tree start closed. `newest_first` on a template lists the pages below by date.
+- The page tree shows where you are: the open page, the sections it is in and the pages beside it stand out, and the title of a section stays in view while you scroll through it.
 - Every page, shared item and screen of the admin has its own address, so links, reload and Back work.
 - `GET /api/headless/query` takes `id` up to 100 times and returns those pages in that order.
 - **+ Add component** opens a list with search.

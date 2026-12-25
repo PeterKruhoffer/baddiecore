@@ -56,11 +56,11 @@ import {
 } from "./PageSelection";
 import { ParentField } from "./ParentField";
 import { SitePagesProvider } from "./PagePicker";
+import { createFolderRows } from "./Tree";
 import { createAddress, type Place, placeAt, screenNames } from "./address";
 import type { DefinitionKind } from "./contentSearch";
 import {
   buildPageTree,
-  createFolderRows,
   freeSegment,
   isBelow,
   joinPath,
@@ -123,7 +123,8 @@ const styles = stylex.create({
   sidebar: {
     display: "flex",
     flexDirection: "column",
-    overflowY: "auto",
+    // On a narrow screen the whole window scrolls, and rows that stay in view need its scrolling.
+    overflowY: { default: "auto", "@media (max-width: 720px)": "visible" },
   },
   brand: {
     display: "flex",
@@ -1212,7 +1213,7 @@ function PageHome(p: {
               </div>
               <ul {...stylex.attrs(styles.treeList)} aria-label="Page tree">
                 <For
-                  each={rows.shown({ path: "", name: "", children: listed() })}
+                  each={rows.shown({ path: "", children: listed() })}
                   fallback={
                     <li {...stylex.attrs(styles.moreRow)}>No page matches these filters.</li>
                   }

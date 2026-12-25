@@ -1557,6 +1557,12 @@ test("the page tree is one Tab stop with arrow keys, and opens the sections that
   );
   await page.reload();
   await expect(tree.getByRole("button", { name: "culture 7", exact: true })).toBeVisible();
+  // Far down in a long section, both the open page and the row of its section are in view.
+  await page.getByRole("searchbox", { name: "Search pages and content" }).fill("culture 55");
+  await page.getByRole("button", { name: /^Page culture 55/ }).click();
+  await page.getByRole("searchbox", { name: "Search pages and content" }).fill("");
+  await expect(tree.getByRole("button", { name: "culture 55", exact: true })).toBeInViewport();
+  await expect(tree.getByRole("button", { name: "culture/", exact: true })).toBeInViewport();
   await expect(tree.getByRole("button", { name: /^news \d/ })).toHaveCount(0);
 });
 

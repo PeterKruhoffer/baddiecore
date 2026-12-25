@@ -106,9 +106,9 @@ html #desk .work-grid h2 i {
   border-radius: 0;
   transform: skew(-14deg);
 }
-html #workspace-navigation button[aria-current="page"],
+html #workspace-navigation button[aria-current="page"]:where(:not([data-tree] *)),
 html #canvas [aria-label="Submissions"] button[aria-pressed="true"],
-html #canvas [data-component-id] button[aria-expanded="true"] {
+html #canvas [data-component-id] button[aria-expanded="true"]:where(:not([data-tree] *)) {
   box-shadow: inset 4px 0 0 var(--cut);
 }
 html #canvas .task-tabs button[aria-pressed="true"] {
@@ -131,7 +131,7 @@ html #workspace-navigation :is(button, a, input):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
-html #canvas button:focus-visible {
+html #canvas button:where(:not([data-tree] *)):focus-visible {
   outline-offset: 2px;
 }
 html #canvas :is(.task, .recent button):focus-visible {

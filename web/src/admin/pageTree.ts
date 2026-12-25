@@ -1,4 +1,3 @@
-import { createSignal } from "solid-js";
 import type { PageSummary, Template } from "../types";
 import { firstDate } from "./pageDates.ts";
 
@@ -146,28 +145,4 @@ export function buildPageTree(pages: readonly PageSummary[], templates: readonly
   };
   sort(root);
   return root;
-}
-
-const ROWS = 100;
-
-/**
- * Draws the first rows of each folder, and more on request, because drawing every page of a
- * large site takes seconds. Kept outside the rows, which a reload of the workspace replaces.
- */
-export function createFolderRows() {
-  const [limits, setLimits] = createSignal<Record<string, number>>({});
-  const limit = (folder: PageTreeNode) => limits()[folder.path] ?? ROWS;
-  return {
-    /** The rows to draw, and always the one that is or leads to the page at `open`. */
-    shown: (folder: PageTreeNode, open?: string) =>
-      folder.children.filter(
-        (node, index) =>
-          index < limit(folder) || open === node.path || open?.startsWith(`${node.path}/`),
-      ),
-    /** How many rows the folder has past its limit. */
-    left: (folder: PageTreeNode) => Math.max(0, folder.children.length - limit(folder)),
-    next: (folder: PageTreeNode) => Math.min(ROWS, folder.children.length - limit(folder)),
-    showMore: (folder: PageTreeNode) =>
-      setLimits({ ...limits(), [folder.path]: limit(folder) + ROWS }),
-  };
 }

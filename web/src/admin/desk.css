@@ -70,7 +70,7 @@
 #workspace-navigation input::placeholder {
   color: var(--rail-muted);
 }
-#workspace-navigation :is(button, a) {
+#workspace-navigation :is(button, a):where(:not([data-tree] *)) {
   color: var(--rail-ink);
   background: transparent;
   border: 0;
@@ -78,7 +78,7 @@
   cursor: pointer;
   border-radius: var(--radius);
 }
-#workspace-navigation :is(button, a):hover {
+#workspace-navigation :is(button, a):where(:not([data-tree] *)):hover {
   background: var(--rail-hover);
   color: var(--rail-on-ink);
 }
@@ -102,7 +102,7 @@
   font-size: 11px;
   color: var(--rail-muted);
 }
-#workspace-navigation button[aria-current="page"] {
+#workspace-navigation button[aria-current="page"]:where(:not([data-tree] *)) {
   background: var(--rail-on);
   color: var(--rail-on-ink);
   font-weight: 650;
@@ -115,10 +115,7 @@
   font-size: 10px;
   margin-bottom: 9px;
 }
-#workspace-navigation ul ul {
-  border-color: var(--rail-line);
-}
-#workspace-navigation li button {
+#workspace-navigation li button:where(:not([data-tree] *)) {
   padding-block: 6px;
   font-size: 12px;
 }
@@ -343,7 +340,7 @@
 #canvas details {
   border-radius: var(--radius);
 }
-#canvas button:not(:disabled):hover {
+#canvas button:not(:disabled):where(:not([data-tree] *)):hover {
   filter: brightness(0.94);
   box-shadow: var(--hover-shadow, inset 0 0 0 1px var(--hover-ring));
 }
