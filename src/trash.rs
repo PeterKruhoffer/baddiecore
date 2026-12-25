@@ -207,6 +207,15 @@ pub(crate) async fn list(
         .await
 }
 
+#[derive(Deserialize)]
+pub(crate) struct Restore {
+    #[serde(flatten)]
+    target: Target,
+    /// The `left_out` that the caller has seen. What a restore leaves out is gone for good.
+    #[serde(default)]
+    left_out: Vec<String>,
+}
+
 /// Where a page is restored to.
 #[derive(Deserialize)]
 pub(crate) struct Target {
@@ -292,6 +301,9 @@ fn plan_page(db: &mut impl Queryable, id: &PageId, target: Target) -> Result<Pag
         page.revision += 1;
         page.published_revision = None;
         definitions.leave_out_missing(page, &mut left_out);
+        definitions
+            .validate(page)
+            .map_err(|error| ApiError(error.0, format!("{}: {}", page.title, error.1)))?;
     }
     Ok(PageRestore {
         pages,
@@ -321,12 +333,22 @@ pub(crate) async fn restore_page(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
     AxumPath(id): AxumPath<String>,
-    Json(target): Json<Target>,
+    Json(input): Json<Restore>,
 ) -> Result<Json<PageRestore>> {
     state
         .run_as(editor, move |db, access| {
             access.admin()?;
-            let plan = plan_page(db, &path_id(&id)?, target)?;
+            let plan = plan_page(db, &path_id(&id)?, input.target)?;
+            if plan.left_out != input.left_out {
+                return Err(ApiError::conflict(format!(
+                    "confirm what cannot come back: {}",
+                    if plan.left_out.is_empty() {
+                        "nothing is left out now".into()
+                    } else {
+                        plan.left_out.join("; ")
+                    }
+                )));
+            }
             store::save_pages(db, &plan.pages, Some(&access.id))?;
             for page in &plan.pages {
                 take(db, Kind::Page, page.id.as_str())?;

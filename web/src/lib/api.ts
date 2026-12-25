@@ -334,10 +334,11 @@ export const api = {
     request<PageRestore>(
       `${trashUrl("pages", id)}?${new URLSearchParams({ slug, descendants: String(descendants) })}`,
     ),
-  restorePage: (id: string, slug: string, descendants: boolean) =>
+  /** `left_out` is what the check said and the person saw. The server refuses if it has changed. */
+  restorePage: (id: string, slug: string, descendants: boolean, left_out: string[]) =>
     request<PageRestore>(`${trashUrl("pages", id)}/restore`, {
       method: "POST",
-      body: JSON.stringify({ slug, descendants }),
+      body: JSON.stringify({ slug, descendants, left_out }),
     }),
   purgePage: (id: string) => request<void>(trashUrl("pages", id), { method: "DELETE" }),
   checkItemRestore: (id: string) =>

@@ -1333,6 +1333,7 @@ test("the 404 page is offered until there is one, and visitors see it at a missi
 test("the trash restores to a free path and never deletes on a double Enter", async ({ page }) => {
   await openWorkspace(page);
   const requests: string[] = [];
+  const leftOut = ["About: alias /offer, which is now in use"];
   const deleted = { was_live: true, deleted_by: "admin", deleted_at: 1_790_000_000 };
   const trash = {
     pages: [
@@ -1352,13 +1353,15 @@ test("the trash restores to a free path and never deletes on a double Enter", as
       trash.items = [];
       return route.fulfill({ status: 204 });
     }
-    if (request.method() === "POST") trash.pages = [];
+    if (request.method() === "POST") {
+      if (request.postDataJSON().left_out.length < 2) {
+        leftOut.push("About, Hero “Hello”: the region main no longer allows it");
+        return route.fulfill({ status: 409, json: { error: "confirm what cannot come back" } });
+      }
+      trash.pages = [];
+    }
     return route.fulfill({
-      json: {
-        pages: [],
-        taken: slug === "/about" ? ["/about"] : [],
-        left_out: ["About: alias /offer, which is now in use"],
-      },
+      json: { pages: [], taken: slug === "/about" ? ["/about"] : [], left_out: leftOut },
     });
   });
   await page.getByRole("button", { name: "Trash", exact: true }).click();
@@ -1381,6 +1384,10 @@ test("the trash restores to a free path and never deletes on a double Enter", as
   await dialog.getByLabel("Also restore the deleted page below it").check();
   await dialog.getByLabel("Path").fill("/about-us");
   await page.keyboard.press("Enter");
+  // The template changed meanwhile, so the dialog names what else would be lost first.
+  await expect(dialog.getByText("confirm what cannot come back")).toBeVisible();
+  await expect(dialog.getByRole("listitem")).toHaveText([/alias/, /Hero “Hello”/]);
+  await dialog.getByRole("button", { name: "Restore" }).click();
   await expect(
     page.getByRole("status").filter({ hasText: "Restored About as an unpublished draft." }),
   ).toBeVisible();
@@ -1389,8 +1396,10 @@ test("the trash restores to a free path and never deletes on a double Enter", as
   await page.getByRole("button", { name: "Empty trash" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete permanently" }).click();
   await expect(page.getByText("The trash is empty.")).toBeVisible();
+  const sent = { slug: "/about-us", descendants: true };
   expect(requests).toEqual([
-    'POST /pages/about/restore {"slug":"/about-us","descendants":true}',
+    `POST /pages/about/restore ${JSON.stringify({ ...sent, left_out: leftOut.slice(0, 1) })}`,
+    `POST /pages/about/restore ${JSON.stringify({ ...sent, left_out: leftOut })}`,
     "DELETE /items/mette ",
   ]);
 });

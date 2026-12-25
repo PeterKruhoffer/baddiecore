@@ -2790,7 +2790,14 @@ async fn a_deleted_page_frees_its_address_and_comes_back_as_a_draft_with_its_his
     let restore = format!("{trashed}/restore");
     let (status, _) = ask(&app, "POST", &restore, json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT);
-    let (status, done) = ask(&app, "POST", &restore, json!({"slug":"/winter"})).await;
+    let left_out = &plan["left_out"];
+    let (status, done) = ask(
+        &app,
+        "POST",
+        &restore,
+        json!({"slug":"/winter", "left_out":left_out}),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{done}");
     assert_eq!(
         done["left_out"],
@@ -2866,7 +2873,8 @@ async fn a_section_comes_back_together_and_names_what_is_gone_for_good() {
 
     let (_, alone) = ask(&app, "GET", &trash(&parent.id), Value::Null).await;
     assert_eq!(alone["left_out"].as_array().unwrap().len(), 2);
-    let input = json!({"slug":"/winter", "descendants":true});
+    let input = json!({"slug":"/winter", "descendants":true, "left_out":[
+        "/campaign, Cards, Cards entry 2: Link links to a page that is gone"]});
     let (status, done) = ask(
         &app,
         "POST",
@@ -2889,6 +2897,86 @@ async fn a_section_comes_back_together_and_names_what_is_gone_for_good() {
             .iter()
             .any(|p| p.id == child.id && p.slug == "/winter/terms")
     );
+}
+
+#[tokio::test]
+async fn components_that_no_longer_fit_are_left_out_only_once_they_were_named() {
+    let app = setup().await;
+    let types = "/api/admin/component-types";
+    let columns = json!({"name":"Columns", "description":"", "renderer":"external", "fields":[],
+        "regions":[{"name":"left", "allowed_component_types":["text"], "max_components":9}]});
+    let (_, columns) = ask(&app, "POST", types, columns).await;
+    let region = |name: &str, allowed: Value, max: u32| json!({"name":name, "allowed_component_types":allowed, "max_components":max});
+    let all = json!(["hero", "text", columns["id"]]);
+    let regions = json!([region("main", all.clone(), 9), region("side", all, 9)]);
+    let template = json!({"name":"Article", "description":"", "regions":regions});
+    let (_, mut template) = ask(&app, "POST", "/api/admin/templates", template).await;
+    let template_url = format!("/api/admin/templates/{}", template["id"].as_str().unwrap());
+
+    let new = json!({"title":"Q", "slug":"/q", "template_id":template["id"]});
+    let (_, mut page) = ask(&app, "POST", "/api/admin/pages", new).await;
+    let url = format!("/api/admin/pages/{}", page["id"].as_str().unwrap());
+    let text = |id: &str, region: &str, parent: Value| json!({"id":id, "type_id":"text", "region":region, "parent":parent, "fields":{"title":id, "body":"Words"}});
+    page["components"] = json!([
+        // Listed before the component it is in.
+        text("inside", "left", json!("columns")),
+        {"id":"hero", "type_id":"hero", "region":"main", "fields":{"title":"Hello"}},
+        text("first", "main", Value::Null),
+        text("second", "main", Value::Null),
+        {"id":"columns", "type_id":columns["id"], "region":"main", "fields":{}},
+        text("aside", "side", Value::Null),
+    ]);
+    let (status, saved) = ask(&app, "PUT", &url, page).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(
+        ask(&app, "DELETE", &url, Value::Null).await.0,
+        StatusCode::NO_CONTENT
+    );
+
+    let trashed = url.replace("/admin/pages/", "/admin/trash/pages/");
+    let restore = format!("{trashed}/restore");
+    template["regions"] = json!([
+        region("main", json!(["text"]), 9),
+        region("side", json!(["text"]), 9)
+    ]);
+    let (status, _) = ask(&app, "PUT", &template_url, template.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, seen) = ask(&app, "GET", &trashed, Value::Null).await;
+    assert_eq!(
+        seen["left_out"],
+        json!([
+            "Q, Text “inside Words”: it is inside a component that is left out",
+            "Q, Hero “Hello”: the region main no longer allows it",
+            "Q, Columns: the region main no longer allows it",
+        ])
+    );
+
+    // The template changes again while the dialog is open, so more would be lost than it named.
+    template["regions"] = json!([region("main", json!(["text"]), 1)]);
+    ask(&app, "PUT", &template_url, template).await;
+    for left_out in [json!([]), seen["left_out"].clone()] {
+        let (status, error) = ask(&app, "POST", &restore, json!({"left_out":left_out})).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(error["error"].as_str().unwrap().contains("aside Words"));
+    }
+    let (status, plan) = ask(&app, "GET", &trashed, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    let left_out = plan["left_out"].as_array().unwrap();
+    assert_eq!(left_out.len(), 5);
+    assert_eq!(
+        left_out[2],
+        "Q, Text “second Words”: the region main now takes at most 1"
+    );
+    assert_eq!(
+        left_out[4],
+        "Q, Text “aside Words”: the region side no longer exists"
+    );
+    let (status, done) = ask(&app, "POST", &restore, json!({"left_out":left_out})).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let pages = bootstrap(&app).await.pages;
+    let restored = pages.iter().find(|page| page.slug == "/q").unwrap();
+    let ids: Vec<&str> = restored.components.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, ["first"]);
 }
 
 #[tokio::test]

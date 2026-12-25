@@ -129,8 +129,15 @@ export function Trash(p: {
     run(async () => {
       const entry = restoring();
       if (!entry) return;
-      if (entry.kind === "page") await api.restorePage(entry.draft.id, slug(), descendants());
-      else await api.restoreItem(entry.draft.id);
+      try {
+        if (entry.kind === "page")
+          await api.restorePage(entry.draft.id, slug(), descendants(), plan()?.left_out ?? []);
+        else await api.restoreItem(entry.draft.id);
+      } catch (e) {
+        // Shows what stands in the way now, or what else would be left out.
+        await check(entry, slug(), descendants());
+        throw e;
+      }
       restoreDialog.close();
       setRestored(entry);
       await Promise.all([request.refetch(), p.onRefresh()]);
@@ -304,8 +311,9 @@ export function Trash(p: {
               </Show>
               <Show when={plan()?.left_out.length}>
                 <div {...stylex.attrs(common.notice, common.warning)}>
-                  This will be left out, because what it needs is gone. If that is still in the
-                  trash, restore it first.
+                  This will be left out, and its content is then gone for good. To keep it, cancel
+                  and first bring back what it needs: restore a page or item that is still in the
+                  trash, or let the region take the component again.
                   <ul {...stylex.attrs(styles.leftOut)}>
                     <For each={plan()!.left_out}>{(text) => <li>{text}</li>}</For>
                   </ul>

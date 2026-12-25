@@ -145,7 +145,7 @@ Only administrators delete. **Delete** in the page editor or on a shared item mo
 - **What refers to it.** A page or item cannot be deleted while another draft uses it, so nothing breaks. The message names where. In the page editor, pages below a page must be moved or deleted first. **Delete** in [All pages](#find-and-change-many-pages-at-once) takes them along, and links between them do not stop it.
 - **Schedules, expiry and reviews** end. They do not come back, so a restored page never goes live by itself.
 
-Choose **Restore** to bring it back as an unpublished draft with its history. If another page took its path, choose a new one. When pages below it were deleted too, one checkbox restores the whole section with its links between pages. The dialog says what cannot come back, such as an alias that is in use or a link to a page that is gone. If that page is in the trash too, restore it first.
+Choose **Restore** to bring it back as an unpublished draft with its history. If another page took its path, choose a new one. When pages below it were deleted too, one checkbox restores the whole section with its links between pages. The dialog says what cannot come back, such as an alias that is in use, a link to a page that is gone, or a component that the template no longer allows. That content is gone for good once you restore. To keep it, first restore the page it links to, or let the template allow the component again.
 
 **Delete permanently** and **Empty trash** also delete the history, and cannot be undone. A template, type, image or PDF that something in the trash uses cannot be deleted until you delete that permanently. A push from Git can still delete a template or type; push it again before you restore a page that needs it.
 
