@@ -28,7 +28,7 @@ use uuid::Uuid;
 use crate::{
     ApiError, AppState, ComponentType, ComponentTypeId, Content, FieldKind, Item, ItemType,
     ItemTypeId, Json, Page, Result, SitePath, Template, TemplateId, auth,
-    db::{Locked, db_error, json, load_all, load_matching, parse},
+    db::{Locked, data_of, db_error, json, load_all, load_matching, parse},
     item_admin::ItemReview,
     items::ItemContent,
     richtext, schedule, trash, workflow,
@@ -648,7 +648,8 @@ fn mentioning<T: DeserializeOwned>(
     ids: &HashSet<&MediaId>,
 ) -> Result<Vec<T>> {
     let ids: HashSet<&[u8]> = ids.iter().map(|id| id.as_str().as_bytes()).collect();
-    load_matching(db, &format!("SELECT data FROM {table}"), |raw| {
+    let data = data_of(table);
+    load_matching(db, &format!("SELECT {data} FROM {table}"), |raw| {
         raw.as_bytes()
             .windows(uuid::fmt::Hyphenated::LENGTH)
             .any(|text| text[8] == b'-' && ids.contains(text))
@@ -683,6 +684,7 @@ fn page_users(
         }
     }
     let mut contents: Vec<Content> = mentioning(db, "snapshots", ids)?;
+    contents.extend(mentioning(db, "member_snapshots", ids)?);
     contents.extend(mentioning(db, "scheduled_publications", ids)?);
     contents.extend(
         mentioning::<workflow::Review>(db, "reviews", ids)?

@@ -12,7 +12,7 @@ import type {
   Region,
 } from "../types";
 import { componentsIn } from "./components.ts";
-import { formatDate, isUnset, items, referencedIds, text } from "./fields.ts";
+import { audienceLabel, formatDate, isUnset, items, referencedIds, text } from "./fields.ts";
 import { richTextDocument, richTextPlainText } from "./richtext.ts";
 
 /** A run of words that both versions have, or only one of them. */
@@ -319,6 +319,7 @@ const pageProperties = [
   textField("title", "Page title"),
   textField("slug", "Page path"),
   textField("aliases", "Route aliases", "textarea"),
+  textField("audience", "Who can read it"),
   textField("template", "Template"),
 ];
 const searchProperties = [
@@ -331,6 +332,7 @@ function propertiesOf({ page, template }: Content): Fields {
     title: page.title,
     slug: page.slug,
     aliases: page.aliases.join("\n"),
+    audience: audienceLabel[page.audience],
     template: template.name,
     seo_title: page.seo.title,
     seo_description: page.seo.description,

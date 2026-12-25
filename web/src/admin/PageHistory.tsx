@@ -167,8 +167,8 @@ export function PageHistory(p: Props) {
               </div>
               <div {...stylex.attrs(common.notice)}>
                 Restoring copies this version's title, template, components and search details into
-                the draft. The path and aliases stay as they are. Nothing goes live until you save
-                and publish or submit for review.
+                the draft. The path, the aliases and who can read the page stay as they are. Nothing
+                goes live until you save and publish or submit for review.
               </div>
               <div {...stylex.attrs(styles.actions)}>
                 <button {...stylex.attrs(common.button)} onClick={() => dialog.close()}>

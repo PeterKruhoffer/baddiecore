@@ -186,9 +186,9 @@ fn collect_links(
     found
 }
 
-/// Points each link that names a page at the page's address in `live`. What followed the old
-/// address, such as `#team`, stays. A link to a page that is not live becomes plain text, or
-/// with `keep` stays as it is. `None` when the value names no page.
+/// Points each link that names a page at the page's address in `live`, which is sorted by ID.
+/// What followed the old address, such as `#team`, stays. A link to a page that is not live
+/// becomes plain text, or with `keep` stays as it is. `None` when the value names no page.
 pub(crate) fn follow_pages(value: &str, live: &[PageLink], keep: bool) -> Option<String> {
     fn follow(node: &mut Value, live: &[PageLink], keep: bool) {
         if let Some(Value::Array(marks)) = node.get_mut("marks") {
@@ -196,9 +196,10 @@ pub(crate) fn follow_pages(value: &str, live: &[PageLink], keep: bool) -> Option
                 let Some(id) = mark["attrs"]["page"].as_str() else {
                     return true;
                 };
-                let Some(page) = live.iter().find(|page| page.id.as_str() == id) else {
+                let Ok(at) = live.binary_search_by(|page| page.id.as_str().cmp(id)) else {
                     return keep;
                 };
+                let page = &live[at];
                 let old = mark["attrs"]["href"].as_str().unwrap_or_default();
                 let rest = old.find(['?', '#']).map_or("", |at| &old[at..]);
                 mark["attrs"]["href"] = format!("{}{rest}", page.slug).into();
@@ -219,6 +220,29 @@ pub(crate) fn follow_pages(value: &str, live: &[PageLink], keep: bool) -> Option
     }
     let mut document: Value = serde_json::from_str(value).ok()?;
     follow(&mut document, live, keep);
+    Some(document.to_string())
+}
+
+/// The document without the links whose address `remove` picks, their words kept, or None when
+/// it cannot be read.
+pub(crate) fn without_links(value: &str, remove: &impl Fn(&str) -> bool) -> Option<String> {
+    fn clean(node: &mut Value, remove: &impl Fn(&str) -> bool) {
+        if let Some(marks) = node.get_mut("marks").and_then(Value::as_array_mut) {
+            marks.retain(|mark| {
+                mark["type"] != "link" || !mark["attrs"]["href"].as_str().is_some_and(remove)
+            });
+        }
+        for child in node
+            .get_mut("content")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            clean(child, remove);
+        }
+    }
+    let mut document = serde_json::from_str(value).ok()?;
+    clean(&mut document, remove);
     Some(document.to_string())
 }
 

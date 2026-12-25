@@ -2,6 +2,7 @@ import { createMemo, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type { PageSummary, Template } from "../types";
 import { shortDate } from "../lib/fields";
+import { AudienceMark } from "./Audience";
 import { buildPageTree } from "./pageTree";
 import { sidebar } from "./sidebar.stylex";
 import { Tree, type createFolderRows, type createSections } from "./Tree";
@@ -10,6 +11,8 @@ import { Tree, type createFolderRows, type createSections } from "./Tree";
 export function PageTree(p: {
   pages: readonly PageSummary[];
   templates: readonly Template[];
+  /** The pages whose live version is for members. */
+  liveForMembers: readonly string[];
   /** The page that is open. */
   openId?: string;
   sections: ReturnType<typeof createSections>;
@@ -35,6 +38,13 @@ export function PageTree(p: {
       detail={(node) => (
         <Show when={node.day}>
           {(day) => <span {...stylex.attrs(sidebar.detail)}>{shortDate(day())}</span>}
+        </Show>
+      )}
+      after={(node) => (
+        <Show when={node.page}>
+          {(page) => (
+            <AudienceMark page={page()} liveForMembers={p.liveForMembers.includes(page().id)} />
+          )}
         </Show>
       )}
     />

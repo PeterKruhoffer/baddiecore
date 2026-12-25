@@ -698,6 +698,69 @@ test("search and sharing fields save with the draft", async ({ page }) => {
   });
 });
 
+test("editors choose who can read a page and see what is live until they publish", async ({
+  page,
+}) => {
+  const data = bootstrap();
+  data.pages[0].published_revision = 12;
+  data.pages[1].audience = "members";
+  const { writes } = await openWorkspace(page, data);
+  const team = page.getByRole("button", { name: "Team Members only", exact: true });
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await expect(team).toBeVisible();
+  const field = page.getByLabel("Who can read this page");
+  const badge = page.locator("header [data-audience]");
+  await expect(field).toHaveValue("public");
+  await expect(badge).toHaveCount(0);
+
+  // The choice counts once it is published, so until then the page is still public.
+  await field.selectOption("Members only");
+  await expect(badge).toHaveText("Public until published");
+  await expect(page.getByText("Images and PDFs are not protected")).toBeVisible();
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Publish Home?" });
+  await expect(dialog).toContainText("Once this is published, only members can.");
+  data.live_for_members = ["home"];
+  await dialog.getByRole("button", { name: "Save and publish" }).click();
+  await expect(dialog).toBeHidden();
+  expect(writes.find((w) => w.url === "/api/admin/pages/home")?.body.audience).toBe("members");
+  await expect(badge).toHaveText("Members only");
+
+  // Opening it again says so before it happens.
+  await field.selectOption("Everyone");
+  await expect(badge).toHaveText("Members only until published");
+  await page.getByRole("button", { name: "Submit for review" }).click();
+  await expect(page.getByRole("dialog", { name: "Submit Home for review?" })).toContainText(
+    "Once this is published, everyone can.",
+  );
+});
+
+test("a review and a publication of several pages say who can read them from then on", async ({
+  page,
+}) => {
+  const data = bootstrap();
+  const live = structuredClone(data.reviews[0].content);
+  data.pages[0].audience = "members";
+  data.reviews[0].content.page.audience = "members";
+  data.pages[1].published_revision = 3;
+  data.live_for_members = ["team"];
+  await openWorkspace(page, data);
+  await page.route("**/api/admin/pages/home/live", (route) => route.fulfill({ json: live }));
+  await page.getByRole("button", { name: /Reviews .*pending/ }).click();
+  const panel = page.getByRole("complementary", { name: "Review decision" });
+  await expect(panel).toContainText("Who can read it: Members only");
+  await expect(panel).toContainText("Once this is published, only members can.");
+  await expect(panel.getByRole("region", { name: "Changes" })).toContainText("Who can read it");
+
+  await page.getByRole("button", { name: /^All pages/ }).click();
+  await page.getByRole("checkbox", { name: /^Select all/ }).check();
+  await page.getByRole("button", { name: "Publish…", exact: true }).click();
+  await expect(page.getByRole("dialog").getByRole("listitem")).toHaveText([
+    "Home / · Only members can read it from then on",
+    "Team /about/team · Everyone can read it from then on",
+  ]);
+});
+
 test("alias changes save before publication and survive a rejected save", async ({ page }) => {
   const state = await openWorkspace(page);
   await page.getByRole("button", { name: "Home", exact: true }).click();

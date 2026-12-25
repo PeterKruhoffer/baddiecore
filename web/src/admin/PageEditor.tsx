@@ -26,6 +26,7 @@ import { LinkForm, type Link } from "./LinkForm";
 import { PreviewWidths } from "./PreviewWidths";
 import { AppPreview, type PageAction } from "./AppPreview";
 import { common } from "../common.stylex";
+import { AudienceBadge, AudienceChange, AudienceField } from "./Audience";
 import { ErrorAlert } from "./ErrorAlert";
 import { MovePage } from "./MovePage";
 import { FieldInput } from "./FieldInput";
@@ -37,6 +38,7 @@ import { ApiError } from "../lib/api";
 import { MediaField, MediaPicker } from "./MediaPicker";
 import { Picker } from "./Picker";
 import {
+  audienceLabel,
   emptyFields,
   itemPageFields,
   ownPageFields,
@@ -244,6 +246,8 @@ const styles = stylex.create({
 type Props = {
   page: Page;
   previouslyPublished: boolean;
+  /** Whether the live version is for members. */
+  liveForMembers: boolean;
   initialComponentId?: string;
   pages: PageSummary[];
   templates: Template[];
@@ -462,9 +466,9 @@ export function PageEditor(p: Props) {
       setTo([...to, { item: current }]);
       return applyItem({ ...current, name: before.item.name, fields: before.item.fields });
     }
-    const { title, template_id, components, seo, fields } = before.page;
+    const { title, template_id, components, seo, fields, audience } = before.page;
     setTo([...to, { page: draft() }]);
-    apply({ ...draft(), title, template_id, components, seo, fields });
+    apply({ ...draft(), title, template_id, components, seo, fields, audience });
   }
   const undo = () => step(past(), setPast, future(), setFuture);
   const redo = () => step(future(), setFuture, past(), setPast);
@@ -979,6 +983,14 @@ export function PageEditor(p: Props) {
       }}
     </For>
   );
+  const audienceField = () => (
+    <AudienceField
+      page={draft()}
+      liveForMembers={p.liveForMembers}
+      ownSite={p.appPreview}
+      onChange={(audience) => update({ ...draft(), audience })}
+    />
+  );
   /** The regions of the page, or of one component, with their components and tools. */
   const structure = (parent?: string): JSX.Element => (
     // Rows follow keys, since every edit makes new places.
@@ -1195,6 +1207,7 @@ export function PageEditor(p: Props) {
                   ? "Published"
                   : "Published · Newer draft"}
             </span>
+            <AudienceBadge page={draft()} liveForMembers={p.liveForMembers} />
             <Show
               when={onPage() && !error()}
               fallback={
@@ -1481,6 +1494,7 @@ export function PageEditor(p: Props) {
         inert={!!busy()}
       >
         <aside {...stylex.attrs(styles.side)} hidden={experience()}>
+          {audienceField()}
           <Show when={template()?.fields?.length}>
             <details {...stylex.attrs(styles.settings)} open>
               <summary {...stylex.attrs(styles.summary)}>Page fields</summary>
@@ -1683,17 +1697,20 @@ export function PageEditor(p: Props) {
             <Show
               when={selectedDefinition()}
               fallback={
-                <Show
-                  when={template()?.fields?.length}
-                  fallback={
-                    <p {...stylex.attrs(common.muted)}>
-                      This page's template has no page fields. Click a component to see its
-                      settings.
-                    </p>
-                  }
-                >
-                  {pageFieldInputs()}
-                </Show>
+                <>
+                  {audienceField()}
+                  <Show
+                    when={template()?.fields?.length}
+                    fallback={
+                      <p {...stylex.attrs(common.muted)}>
+                        This page's template has no page fields. Click a component to see its
+                        settings.
+                      </p>
+                    }
+                  >
+                    {pageFieldInputs()}
+                  </Show>
+                </>
               }
             >
               <For each={[selected()!]}>{(id) => componentFields(id)}</For>
@@ -1864,6 +1881,8 @@ export function PageEditor(p: Props) {
         <dl {...stylex.attrs(styles.metadata)}>
           <dt>URL</dt>
           <dd {...stylex.attrs(styles.metadataValue)}>{draft().slug}</dd>
+          <dt>Who can read it</dt>
+          <dd {...stylex.attrs(styles.metadataValue)}>{audienceLabel[draft().audience]}</dd>
           <dt>Template</dt>
           <dd {...stylex.attrs(styles.metadataValue)}>{template()?.name}</dd>
           <dt>Saved draft revision</dt>
@@ -1873,6 +1892,11 @@ export function PageEditor(p: Props) {
             {draft().published_revision ?? "Not published"}
           </dd>
         </dl>
+        <AudienceChange
+          audience={draft().audience}
+          live={draft().published_revision !== null}
+          liveForMembers={p.liveForMembers}
+        />
         <PlaceholderNotice components={draft().components} componentTypes={p.componentTypes} />
         <NotLiveNotice ids={pageItems(draft(), p.templates, p.componentTypes)} items={items()} />
         <Show when={dirty()}>

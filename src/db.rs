@@ -532,6 +532,15 @@ const MIGRATIONS: &[&str] = &[
     // 41: what the hourly check with the provider needs: the token to ask with, and when to
     // ask next (Unix seconds), or NULL for never. See auth::sso.
     "ALTER TABLE accounts ADD COLUMN refresh_token BLOB NULL, ADD COLUMN check_at BIGINT NULL, ADD INDEX(check_at)",
+    // 42-45: pages for members, kept so that a server from before them neither shows nor opens
+    // one. It never writes the column, so its saves keep the setting; it never reads the table;
+    // and `older_server`, which only its publications leave at 'public', makes MySQL refuse
+    // them while the page is set to members. A row of `member_pages` makes MySQL refuse its
+    // deletions, because its trash would forget whom the page is for. See audience.
+    "ALTER TABLE pages ADD COLUMN audience VARCHAR(16) COLLATE utf8mb4_bin NOT NULL DEFAULT 'public', ADD UNIQUE INDEX id_audience(id, audience)",
+    "CREATE TABLE IF NOT EXISTS member_snapshots(page_id VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY, slug VARBINARY(2048) NOT NULL UNIQUE, data LONGTEXT NOT NULL, summary JSON AS (JSON_REMOVE(data, '$.page.components', '$.template.regions', '$.component_types')) STORED, unpublish_at BIGINT NULL, expiry_set_by VARCHAR(255) COLLATE utf8mb4_bin NULL, INDEX(unpublish_at), FOREIGN KEY(page_id) REFERENCES pages(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+    "ALTER TABLE snapshots ADD COLUMN older_server VARCHAR(16) COLLATE utf8mb4_bin NULL DEFAULT 'public', ADD CONSTRAINT snapshots_not_for_members FOREIGN KEY(page_id, older_server) REFERENCES pages(id, audience) ON DELETE CASCADE",
+    "CREATE TABLE IF NOT EXISTS member_pages(page_id VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY, FOREIGN KEY(page_id) REFERENCES pages(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
 ];
 
 /// Migration 28. Renames the keys by their place in the document, because editors may
@@ -687,13 +696,26 @@ pub(crate) fn load_data(db: &mut impl Queryable, content: bool) -> Result<Stored
     })
 }
 
+/// Selects a page draft. A server from before audiences drops the audience from the JSON when
+/// it saves, so the column decides. Every query that loads a whole `Page` must use this.
+pub(crate) const PAGE_DATA: &str =
+    "IF(audience='public', data, JSON_SET(data, '$.audience', audience))";
+
+/// What to select for the JSON of the rows of `table`.
+pub(crate) fn data_of(table: &str) -> &'static str {
+    if table == "pages" { PAGE_DATA } else { "data" }
+}
+
 pub(crate) fn load_all<T: serde::de::DeserializeOwned>(
     db: &mut impl Queryable,
     table: &str,
 ) -> Result<Vec<T>> {
-    load_matching(db, &format!("SELECT data FROM {table} ORDER BY id"), |_| {
-        true
-    })
+    let data = data_of(table);
+    load_matching(
+        db,
+        &format!("SELECT {data} FROM {table} ORDER BY id"),
+        |_| true,
+    )
 }
 
 /// The `data` that `query` selects whose text passes `matches`. Parsing a row costs far more
@@ -724,9 +746,10 @@ pub(crate) fn load_naming<T: serde::de::DeserializeOwned>(
     ids: &HashSet<&str>,
 ) -> Result<Vec<T>> {
     let quoted = ids.iter().map(json).collect::<Result<Vec<_>>>()?;
+    let data = data_of(table);
     load_matching(
         db,
-        &format!("SELECT data FROM {table} ORDER BY id"),
+        &format!("SELECT {data} FROM {table} ORDER BY id"),
         |raw| quoted.iter().any(|id| raw.contains(id)),
     )
 }
@@ -751,8 +774,9 @@ pub(crate) fn load_one<T: serde::de::DeserializeOwned>(
     table: &str,
     id: &str,
 ) -> Result<T> {
+    let data = data_of(table);
     let raw: Option<String> = db
-        .exec_first(format!("SELECT data FROM {table} WHERE id=?"), (id,))
+        .exec_first(format!("SELECT {data} FROM {table} WHERE id=?"), (id,))
         .map_err(db_error)?;
     parse(&raw.ok_or_else(ApiError::not_found)?)
 }

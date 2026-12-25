@@ -140,6 +140,8 @@ export interface Component {
   /** Kept in the draft but left out of every publication, with everything inside it. */
   hidden?: boolean;
 }
+/** Who may read a page once it is published. */
+export type Audience = "public" | "members";
 export interface Page {
   id: string;
   title: string;
@@ -151,6 +153,7 @@ export interface Page {
   seo: Seo;
   /** Values of the template's page fields. */
   fields: Fields;
+  audience: Audience;
   revision: number;
   published_revision: number | null;
 }
@@ -174,6 +177,8 @@ export interface Edit {
 }
 export interface Bootstrap {
   previously_published: string[];
+  /** The pages whose live version is for members, whatever their drafts say. */
+  live_for_members: string[];
   pages: PageSummary[];
   /** The latest save of each draft, latest first. */
   edits: Edit[];
@@ -229,6 +234,7 @@ export interface PageLink {
   id: string;
   slug: string;
   title: string;
+  audience: Audience;
 }
 /** What moving a page would change. Nothing has moved yet. */
 export interface MovePlan {
@@ -361,6 +367,7 @@ interface Trashed {
 export interface TrashedPage extends Trashed {
   title: string;
   slug: string;
+  audience: Audience;
 }
 export interface TrashedItem extends Trashed {
   name: string;

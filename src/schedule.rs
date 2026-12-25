@@ -13,9 +13,11 @@ use mysql::prelude::Queryable;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ApiError, AppState, Content, Json, PageId, Result, auth,
+    ApiError, AppState, Content, Json, PageId, Result,
+    audience::{self, LIVE_TABLES},
+    auth,
     db::Locked,
-    db::{db_error, json, parse, require_page},
+    db::{db_error, json, require_page},
     history::{self, Event, Via},
     pages::{Release, check_published_paths, live_content, publish, take_offline},
     path_id, uses,
@@ -120,7 +122,7 @@ pub(crate) fn content(db: &mut impl Queryable, id: &PageId) -> Result<Option<Con
             (id,),
         )
         .map_err(db_error)?;
-    raw.map(|raw| parse(&raw)).transpose()
+    raw.map(|raw| audience::of_stored(db, &raw)).transpose()
 }
 
 /// Gives the waiting version another address. Its time, expiry and any error stay.
@@ -165,7 +167,8 @@ pub(crate) fn load(db: &mut impl Queryable) -> Result<Vec<Schedule>> {
 /// The expiry of every live page that has one, soonest first.
 pub(crate) fn expiries(db: &mut impl Queryable) -> Result<Vec<Expiry>> {
     let rows: Vec<(String, i64, String)> = db
-        .query("SELECT page_id,unpublish_at,expiry_set_by FROM snapshots WHERE unpublish_at IS NOT NULL ORDER BY unpublish_at")
+        .query("SELECT page_id,unpublish_at,expiry_set_by FROM snapshots WHERE unpublish_at IS NOT NULL \
+             UNION ALL SELECT page_id,unpublish_at,expiry_set_by FROM member_snapshots WHERE unpublish_at IS NOT NULL ORDER BY unpublish_at")
         .map_err(db_error)?;
     rows.into_iter()
         .map(|(page_id, unpublish_at, set_by)| {
@@ -182,8 +185,9 @@ pub(crate) fn expiries(db: &mut impl Queryable) -> Result<Vec<Expiry>> {
 pub(crate) fn expiry(db: &mut impl Queryable, page_id: &PageId) -> Result<Option<Expiry>> {
     let row: Option<(i64, String)> = db
         .exec_first(
-            "SELECT unpublish_at,expiry_set_by FROM snapshots WHERE page_id=? AND unpublish_at IS NOT NULL",
-            (page_id,),
+            "SELECT unpublish_at,expiry_set_by FROM snapshots WHERE page_id=? AND unpublish_at IS NOT NULL \
+             UNION ALL SELECT unpublish_at,expiry_set_by FROM member_snapshots WHERE page_id=? AND unpublish_at IS NOT NULL",
+            (page_id, page_id),
         )
         .map_err(db_error)?;
     Ok(row.map(|(unpublish_at, set_by)| Expiry {
@@ -200,11 +204,13 @@ fn change_expiry(
     unpublish_at: Option<i64>,
     by: &str,
 ) -> Result<()> {
-    db.exec_drop(
-        "UPDATE snapshots SET unpublish_at=?,expiry_set_by=? WHERE page_id=?",
-        (unpublish_at, unpublish_at.map(|_| by), &live.page.id),
-    )
-    .map_err(db_error)?;
+    for table in LIVE_TABLES {
+        db.exec_drop(
+            format!("UPDATE {table} SET unpublish_at=?,expiry_set_by=? WHERE page_id=?"),
+            (unpublish_at, unpublish_at.map(|_| by), &live.page.id),
+        )
+        .map_err(db_error)?;
+    }
     let mut entry = history::Entry::new(live, Event::ExpiryChanged, by);
     entry.unpublish_at = unpublish_at;
     history::record(db, &entry, None)
@@ -343,7 +349,8 @@ fn publish_if_due(db: &mut Locked<'_>, hooks: &Webhooks, page_id: &str, now: i64
                 at,
                 unpublish_at,
             };
-            publish(db, hooks, parse(&data)?, release).map(|_| true)
+            let snapshot = audience::of_stored(db, &data)?;
+            publish(db, hooks, snapshot, release).map(|_| true)
         }
         None => Ok(false),
     }
@@ -382,9 +389,11 @@ impl AppState {
         let due: Vec<String> = self
             .db
             .unlocked(move |db| {
-                db.exec(
-                    "SELECT page_id FROM snapshots WHERE unpublish_at<=? ORDER BY unpublish_at",
-                    (now,),
+                db.exec_map(
+                    "SELECT page_id,unpublish_at FROM snapshots WHERE unpublish_at<=? \
+                     UNION ALL SELECT page_id,unpublish_at FROM member_snapshots WHERE unpublish_at<=? ORDER BY unpublish_at",
+                    (now, now),
+                    |(page_id, _): (String, i64)| page_id,
                 )
                 .map_err(db_error)
             })

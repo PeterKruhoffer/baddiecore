@@ -37,6 +37,7 @@ import { PackageExport, PackageInstall } from "./Packages";
 import { MediaLibrary } from "./MediaLibrary";
 import { Webhooks } from "./Webhooks";
 import { common } from "../common.stylex";
+import { AudienceBadge } from "./Audience";
 import { ErrorAlert } from "./ErrorAlert";
 import { FieldInput } from "./FieldInput";
 import type { SharedContent } from "./ItemField";
@@ -536,6 +537,7 @@ export function AdminApp() {
             {...stylex.attrs(styles.sidebar, !navigationOpen() && styles.navigationClosed)}
           >
             <ContentSidebar
+              liveForMembers={data()?.live_for_members ?? []}
               pages={data()?.pages ?? []}
               componentTypes={data()?.component_types ?? []}
               templates={data()?.templates ?? []}
@@ -892,6 +894,7 @@ export function AdminApp() {
                                         previouslyPublished={d().previously_published.includes(
                                           id(),
                                         )}
+                                        liveForMembers={d().live_for_members.includes(id())}
                                         initialComponentId={componentId()}
                                         pages={d().pages}
                                         templates={d().templates}
@@ -1119,6 +1122,15 @@ function PageHome(p: {
     const last = lastParent();
     return last && sectionPaths(p.pages, p.paths).includes(last) ? last : p.paths[0] || "/";
   };
+  /** The server gives a new page the audience of the nearest page above it, and a copy its original's. */
+  const startsForMembers = () => {
+    const original = source();
+    if (original) return original.audience === "members";
+    for (let path = parent(); ; path = parentPath(path)) {
+      const above = p.pages.find((page) => page.slug === path);
+      if (above || path === "/") return above?.audience === "members";
+    }
+  };
   const openCreate = (path = usualParent()) => {
     setSource(undefined);
     setParent(path);
@@ -1206,6 +1218,7 @@ function PageHome(p: {
                 pages={p.pages}
                 paths={p.paths}
                 reviews={p.list.reviews}
+                liveForMembers={p.list.live_for_members}
                 isAdmin={p.isAdmin}
                 onRefresh={p.onInstalled}
               />
@@ -1227,6 +1240,7 @@ function PageHome(p: {
                       filters={filters}
                       selection={selection}
                       node={node}
+                      liveForMembers={p.list.live_for_members}
                       level={0}
                       isAdmin={p.isAdmin}
                       schedules={p.list.schedules}
@@ -1327,6 +1341,14 @@ function PageHome(p: {
             <p {...stylex.attrs(common.notice)}>
               Once published, visitors see this page at every address that has no page. Menus, lists
               and search engines leave it out.
+            </p>
+          </Show>
+          <Show when={startsForMembers()}>
+            <p {...stylex.attrs(common.muted)}>
+              {source()
+                ? "The original is for members only, so the copy is too."
+                : "The page above is for members only, so this one starts that way too."}{" "}
+              You can change it on the page.
             </p>
           </Show>
           <Show when={!hasHome() && p.paths.includes("/")}>
@@ -1436,6 +1458,8 @@ function PageTreeRows(p: {
   filters: ReturnType<typeof createPageFilters>;
   selection: PageSelection;
   node: PageTreeNode;
+  /** The pages whose live version is for members. */
+  liveForMembers: string[];
   level: number;
   isAdmin: boolean;
   schedules: Schedule[];
@@ -1504,6 +1528,7 @@ function PageTreeRows(p: {
               >
                 {p.filters.status(page()).label}
               </span>
+              <AudienceBadge page={page()} liveForMembers={p.liveForMembers.includes(page().id)} />
               <Show when={p.schedules.find((s) => s.page_id === page().id)}>
                 {(schedule) => (
                   <span

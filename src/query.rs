@@ -11,8 +11,8 @@ use mysql::prelude::Queryable;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ApiError, AppState, Field, FieldValue, Fields, ItemTypeId, Json, PageId, PageLink, Result,
-    SitePath, TemplateId,
+    ApiError, AppState, Audience, Field, FieldValue, Fields, ItemTypeId, Json, PageId, PageLink,
+    Result, SitePath, TemplateId, audience,
     db::{db_error, in_snapshot, json, live_version, parse},
     definitions::visit_values,
     headless::PublishedPage,
@@ -89,11 +89,13 @@ pub(crate) struct Reached {
 }
 
 impl Reached {
-    /// Also returns whether that took any query. Links in the rich text of `returned` then
-    /// lead to where their pages are live.
+    /// Also returns whether that took any query. Links in the rich text of `returned` then lead
+    /// to where their pages are live, and those that `audience` may not see are gone, except in
+    /// an editing preview.
     pub(crate) fn from(
         db: &mut impl Queryable,
         view: &View,
+        audience: Audience,
         returned: &mut [PublishedItem],
     ) -> Result<(Self, bool)> {
         let mut ids = BTreeSet::new();
@@ -101,12 +103,20 @@ impl Reached {
             uses::collect(&item.definitions, &item.fields, &mut ids);
         }
         let mut pages = items::linked_pages(returned);
-        let queried = !ids.is_empty() || !pages.is_empty();
+        let mut queried = !ids.is_empty() || !pages.is_empty();
         let mut related = items::resolve(db, view, ids)?;
         pages.extend(items::linked_pages(&related));
-        let links = published_links(db, &pages)?;
+        let links = published_links(db, audience, &pages)?;
         for item in returned.iter_mut().chain(&mut related) {
             follow_links(&item.definitions, &mut item.fields, &links, view);
+        }
+        if *view == View::Live {
+            let mut values: Vec<_> = returned
+                .iter_mut()
+                .chain(&mut related)
+                .map(|item| &mut item.fields)
+                .collect();
+            queried |= audience::hide_links(db, audience, &mut values)?;
         }
         Ok((Self { related, links }, queried))
     }
@@ -225,6 +235,8 @@ struct Query {
     templates: Vec<TemplateId>,
     /// Any of these item types; empty means every type.
     types: Vec<ItemTypeId>,
+    /// Whom the response is for; pages for members are left out unless it is members.
+    audience: Audience,
     /// An editing-preview token, which lists item drafts.
     token: Option<String>,
     /// Field name to accepted values: a page or item matches any value of each field.
@@ -250,7 +262,7 @@ impl Query {
             let bad = |what: &str| ApiError::bad(format!("{key} must be {what}"));
             let single = matches!(
                 key.as_ref(),
-                "parent" | "under" | "token" | "sort" | "fields" | "limit" | "offset"
+                "parent" | "under" | "audience" | "token" | "sort" | "fields" | "limit" | "offset"
             );
             if single && !seen.insert(key.to_string()) {
                 return Err(ApiError::bad(format!("{key} can appear only once")));
@@ -275,6 +287,13 @@ impl Query {
                     .types
                     .push(value.parse().map_err(|_invalid| bad("an item type ID"))?),
                 "token" if !of_pages => query.token = Some(value.into()),
+                "audience" => {
+                    query.audience = match value.as_ref() {
+                        "public" => Audience::Public,
+                        "members" => Audience::Members,
+                        _ => return Err(bad("public or members")),
+                    }
+                }
                 "limit" => {
                     query.limit = value
                         .parse()
@@ -483,11 +502,20 @@ impl Query {
                 }
             }
         }
+        let selects: Vec<String> = self
+            .audience
+            .sees()
+            .iter()
+            .map(|audience| {
+                let table = audience.live_table();
+                format!(
+                    "SELECT page_id,slug,{title},{template_id},JSON_OBJECT({pairs}) FROM {table} WHERE TRUE{within}"
+                )
+            })
+            .collect();
         db.exec_map(
-            format!(
-                "SELECT page_id,slug,{title},{template_id},JSON_OBJECT({pairs}) FROM snapshots WHERE TRUE{within}"
-            ),
-            params,
+            selects.join(" UNION ALL "),
+            vec![params; selects.len()].concat(),
             |(id, slug, title, template_id, fields): (String, String, String, String, String)| {
                 let fields: BTreeMap<String, Option<FieldValue>> = parse(&fields)?;
                 Ok(Candidate {
@@ -509,19 +537,22 @@ impl Query {
     }
 
     /// The summaries of `chosen` in that order.
-    fn summaries(db: &mut impl Queryable, chosen: &[Candidate]) -> Result<Vec<Snapshot>> {
+    fn summaries(&self, db: &mut impl Queryable, chosen: &[Candidate]) -> Result<Vec<Snapshot>> {
         if chosen.is_empty() {
             return Ok(Vec::new());
         }
         let marks = vec!["?"; chosen.len()].join(",");
-        let mut found: HashMap<String, String> = db
-            .exec(
-                format!("SELECT page_id,summary FROM snapshots WHERE page_id IN ({marks})"),
-                chosen.iter().map(|page| &page.id).collect::<Vec<_>>(),
-            )
-            .map_err(db_error)?
-            .into_iter()
-            .collect();
+        let mut found: HashMap<String, String> = HashMap::new();
+        for audience in self.audience.sees() {
+            let table = audience.live_table();
+            let rows: Vec<(String, String)> = db
+                .exec(
+                    format!("SELECT page_id,summary FROM {table} WHERE page_id IN ({marks})"),
+                    chosen.iter().map(|page| &page.id).collect::<Vec<_>>(),
+                )
+                .map_err(db_error)?;
+            found.extend(rows);
+        }
         chosen
             .iter()
             .filter_map(|page| found.remove(&page.id))
@@ -546,7 +577,8 @@ impl Query {
         let mut media = BTreeMap::new();
         let mut used = BTreeSet::new();
         let mut linked = BTreeSet::new();
-        let mut pages: Vec<_> = Self::summaries(db, &chosen)?
+        let mut pages: Vec<_> = self
+            .summaries(db, &chosen)?
             .into_iter()
             .map(|snapshot| {
                 let mut page = snapshot.page;
@@ -570,13 +602,19 @@ impl Query {
             .collect();
         let mut items = items::resolve(db, &View::Live, used)?;
         linked.extend(items::linked_pages(&items));
-        let links = published_links(db, &linked)?;
+        let links = published_links(db, self.audience, &linked)?;
         for (page, fields) in &mut pages {
             follow_links(fields, &mut page.fields, &links, &View::Live);
         }
         for item in &mut items {
             follow_links(&item.definitions, &mut item.fields, &links, &View::Live);
         }
+        let mut values: Vec<_> = pages
+            .iter_mut()
+            .map(|(page, _)| &mut page.fields)
+            .chain(items.iter_mut().map(|item| &mut item.fields))
+            .collect();
+        audience::hide_links(db, self.audience, &mut values)?;
         Ok(Listing {
             pages: pages.into_iter().map(|(page, _)| page).collect(),
             total,
@@ -602,7 +640,7 @@ impl Query {
             self.keep_requested(&mut item.fields);
         }
         Ok(ItemListing {
-            reached: Reached::from(db, view, &mut items)?.0,
+            reached: Reached::from(db, view, self.audience, &mut items)?.0,
             items,
             total,
             offset: self.offset,
@@ -768,6 +806,8 @@ mod tests {
             "limit=5&limit=6",
             "type=teacher",
             "sort=name",
+            "audience=everyone",
+            "audience=public&audience=members",
         ] {
             assert!(Query::parse(Subject::Pages, bad).is_err(), "{bad}");
         }

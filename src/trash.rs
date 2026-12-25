@@ -13,7 +13,8 @@ use mysql::prelude::Queryable;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ApiError, AppState, Item, ItemId, ItemTypeId, Json, Page, PageId, Result, SitePath, auth,
+    ApiError, AppState, Audience, Item, ItemId, ItemTypeId, Json, Page, PageId, Result, SitePath,
+    auth,
     db::{Locked, db_error, json, parse},
     definitions::{DefinitionKind, Definitions},
     history, item_admin, items, path_id, schedule, store,
@@ -26,10 +27,12 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    fn key(self) -> &'static str {
+    /// The stored kinds: usually the first, and the second for a page for members. A server from
+    /// before audiences would restore such a page for everyone, and it does not know that kind.
+    fn keys(self) -> [&'static str; 2] {
         match self {
-            Self::Page => "page",
-            Self::Item => "item",
+            Self::Page => ["page", "members"],
+            Self::Item => ["item", "item"],
         }
     }
 }
@@ -40,11 +43,23 @@ pub(crate) fn keep(
     kind: Kind,
     id: &str,
     draft: &impl Serialize,
+    audience: Audience,
     by: &str,
 ) -> Result<()> {
+    let [public, members] = kind.keys();
     db.exec_drop(
-        "REPLACE INTO trash(kind,id,data,deleted_by,deleted_at) VALUES(?,?,?,?,?)",
-        (kind.key(), id, json(draft)?, by, schedule::now()),
+        "DELETE FROM trash WHERE kind IN (?,?) AND id=?",
+        (public, members, id),
+    )
+    .map_err(db_error)?;
+    let key = if audience.is_public() {
+        public
+    } else {
+        members
+    };
+    db.exec_drop(
+        "INSERT INTO trash(kind,id,data,deleted_by,deleted_at) VALUES(?,?,?,?,?)",
+        (key, id, json(draft)?, by, schedule::now()),
     )
     .map_err(db_error)
 }
@@ -62,8 +77,8 @@ fn load<T: serde::de::DeserializeOwned>(
 ) -> Result<Vec<Kept<T>>> {
     let rows: Vec<(String, String, i64)> = db
         .exec(
-            "SELECT data,deleted_by,deleted_at FROM trash WHERE kind=? ORDER BY deleted_at DESC,id",
-            (kind.key(),),
+            "SELECT data,deleted_by,deleted_at FROM trash WHERE kind IN (?,?) ORDER BY deleted_at DESC,id",
+            kind.keys().to_vec(),
         )
         .map_err(db_error)?;
     rows.into_iter()
@@ -77,9 +92,22 @@ fn load<T: serde::de::DeserializeOwned>(
         .collect()
 }
 
-fn take(db: &mut Locked<'_>, kind: Kind, id: &str) -> Result<()> {
-    db.exec_drop("DELETE FROM trash WHERE kind=? AND id=?", (kind.key(), id))
+/// The IDs of the pages for members, which a package may bring back without naming the audience.
+pub(crate) fn pages_for_members(db: &mut impl Queryable) -> Result<HashSet<String>> {
+    let [_, members] = Kind::Page.keys();
+    let ids: Vec<String> = db
+        .exec("SELECT id FROM trash WHERE kind=?", (members,))
         .map_err(db_error)?;
+    Ok(ids.into_iter().collect())
+}
+
+fn take(db: &mut Locked<'_>, kind: Kind, id: &str) -> Result<()> {
+    let [public, members] = kind.keys();
+    db.exec_drop(
+        "DELETE FROM trash WHERE kind IN (?,?) AND id=?",
+        (public, members, id),
+    )
+    .map_err(db_error)?;
     if db.affected_rows() == 0 {
         return Err(ApiError::not_found());
     }
@@ -120,7 +148,7 @@ pub(crate) fn users_of_media(db: &mut impl Queryable, id: &str) -> Result<Vec<St
         )
         .map_err(db_error)?;
     for (kind, data) in rows {
-        users.push(if kind == Kind::Page.key() {
+        users.push(if Kind::Page.keys().contains(&kind.as_str()) {
             page_label(&parse::<Page>(&data)?.slug)
         } else {
             item_label(&parse::<Item>(&data)?.name)
@@ -157,6 +185,7 @@ struct TrashedPage {
     id: PageId,
     title: String,
     slug: SitePath,
+    audience: Audience,
     /// Whether it was live when it was deleted.
     was_live: bool,
     deleted_by: String,
@@ -187,6 +216,7 @@ pub(crate) async fn list(
                         id: kept.draft.id,
                         title: kept.draft.title,
                         slug: kept.draft.slug,
+                        audience: kept.draft.audience,
                         was_live: kept.draft.published_revision.is_some(),
                         deleted_by: kept.deleted_by,
                         deleted_at: kept.deleted_at,

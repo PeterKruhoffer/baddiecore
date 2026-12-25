@@ -177,6 +177,8 @@ export function SelectionBar(p: {
   /** The paths that a page can move below. */
   paths: string[];
   reviews: ReviewSummary[];
+  /** The pages whose live version is for members. */
+  liveForMembers: string[];
   isAdmin: boolean;
   onRefresh: () => Promise<void>;
 }) {
@@ -218,6 +220,14 @@ export function SelectionBar(p: {
       (x) => x.published_revision !== x.revision && waiting.get(x.id) !== x.revision,
     );
   }
+  /** How publishing the page changes who can read it. */
+  const opensOrCloses = (page: PageSummary) =>
+    page.published_revision === null ||
+    (page.audience === "members") === p.liveForMembers.includes(page.id)
+      ? undefined
+      : page.audience === "members"
+        ? "Only members can read it from then on"
+        : "Everyone can read it from then on";
   const skipReason: Record<Kind, string> = {
     publish: "already published in this version",
     unpublish: "not online",
@@ -401,6 +411,19 @@ export function SelectionBar(p: {
                         <Show when={now().kind === "move" && parent()}>
                           {" → "}
                           <code>{joinPath(parent(), pathSegment(page.slug))}</code>
+                        </Show>
+                        <Show
+                          when={
+                            (now().kind === "publish" || now().kind === "submit") &&
+                            opensOrCloses(page)
+                          }
+                        >
+                          {(change) => (
+                            <>
+                              {" · "}
+                              <strong>{change()}</strong>
+                            </>
+                          )}
                         </Show>
                       </li>
                     )}

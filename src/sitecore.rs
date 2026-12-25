@@ -24,8 +24,8 @@ use uuid::Uuid;
 use zip::ZipWriter;
 
 use crate::{
-    Component, ComponentType, Field, FieldKind, FieldValue, Fields, ItemType, ItemTypeId, Page,
-    PageId, Region, Renderer, SelectOption, SitePath, Template,
+    Audience, Component, ComponentType, Field, FieldKind, FieldValue, Fields, ItemType, ItemTypeId,
+    Page, PageId, Region, Renderer, SelectOption, SitePath, Template,
     db::StoredData,
     definitions::{MAX_LEVELS, validate_url},
     html::{self, Target},
@@ -107,7 +107,7 @@ impl Report {
         );
         text.push_str("\n## Who could read it in Sitecore\n\n");
         text.push_str(if !self.restricted.is_empty() {
-            "**Baddiecore does not carry over who may read what.** Anyone can read these pages once they are published. Files are public as soon as they are imported, to anyone who has their address.\n"
+            "**These pages are for members only in the package, whatever role they needed.** Your site has to check that a visitor is signed in before it shows one. Baddiecore does not protect anything else: shared items and the content of components show on every page that uses them, and files are public as soon as they are imported, to anyone who has their address.\n"
         } else if self.has_access_rules {
             "No access rule in the export kept visitors from anything in the package. Rules on items that are not in the export, or in your site's own code, do not show here.\n"
         } else {
@@ -463,6 +463,10 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
             components,
             seo,
             fields,
+            audience: match access::readers(self.export, item) {
+                Readers::Everyone => Audience::Public,
+                Readers::SignedIn | Readers::Named(_) => Audience::Members,
+            },
             revision: 1,
             published_revision: None,
         };

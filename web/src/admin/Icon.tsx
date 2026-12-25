@@ -19,6 +19,7 @@ const paths = {
   arrow: "M4 12h16l-6-6 M20 12l-6 6",
   plus: "M12 4v16 M4 12h16",
   trash: "M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7",
+  lock: "M4 11h16v10H4z M7 11V7a5 5 0 0 1 10 0v4",
   alert: "M12 2 1 21h22z M12 9v5 M12 17v.5",
 };
 

@@ -83,6 +83,10 @@ Administrators can move the live pages at once. Other unpublished changes stay i
 
 Under **All pages**, tick the pages and choose what to do with them above the list, such as **Send to review** or **Move**. A window first lists the pages that will change. Use the filters to find the pages, for example everything a colleague edited last week.
 
+## Keep a page for members
+
+If your site has members who sign in, choose **Members only** under **Who can read this page**, and then publish. A lock in the page tree marks such pages. Ask the people who run your site first whether it can show them. Images and PDFs are never protected, not even on these pages.
+
 ## Go back to an earlier version
 
 Open **History** at the bottom of the page editor. It shows who published the page and when.

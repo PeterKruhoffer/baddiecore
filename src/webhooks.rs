@@ -371,9 +371,9 @@ pub(crate) fn paths_of(db: &mut impl Queryable, pages: &BTreeSet<String>) -> Res
     let marks = vec!["?"; pages.len()].join(",");
     db.exec(
         format!(
-            "SELECT slug FROM snapshots WHERE page_id IN ({marks}) UNION ALL SELECT slug FROM route_aliases WHERE page_id IN ({marks})"
+            "SELECT slug FROM snapshots WHERE page_id IN ({marks}) UNION ALL SELECT slug FROM member_snapshots WHERE page_id IN ({marks}) UNION ALL SELECT slug FROM route_aliases WHERE page_id IN ({marks})"
         ),
-        pages.iter().chain(pages).collect::<Vec<_>>(),
+        pages.iter().chain(pages).chain(pages).collect::<Vec<_>>(),
     )
     .map_err(db_error)
 }
@@ -392,8 +392,8 @@ pub struct Payload {
 /// The published slug and aliases that currently serve the page.
 pub(crate) fn live_paths(db: &mut impl Queryable, page_id: &PageId) -> Result<Vec<String>> {
     db.exec(
-        "SELECT slug FROM snapshots WHERE page_id=? UNION ALL SELECT slug FROM route_aliases WHERE page_id=?",
-        (page_id, page_id),
+        "SELECT slug FROM snapshots WHERE page_id=? UNION ALL SELECT slug FROM member_snapshots WHERE page_id=? UNION ALL SELECT slug FROM route_aliases WHERE page_id=?",
+        (page_id, page_id, page_id),
     )
     .map_err(db_error)
 }

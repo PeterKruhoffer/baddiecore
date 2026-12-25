@@ -85,6 +85,7 @@ export function bootstrap(role: Role = "admin"): Workspace {
       aliases: [],
       seo: { title: "", description: "", image: null },
       fields: {},
+      audience: "public",
       template_id: "landing",
       revision: 12,
       published_revision: 11,
@@ -122,6 +123,7 @@ export function bootstrap(role: Role = "admin"): Workspace {
       aliases: [],
       seo: { title: "", description: "", image: null },
       fields: {},
+      audience: "public",
       template_id: "landing",
       revision: 4,
       published_revision: null,
@@ -152,6 +154,7 @@ export function bootstrap(role: Role = "admin"): Workspace {
     site_url: "/",
     has_password: true,
     previously_published: ["home"],
+    live_for_members: [],
     reviews: pages.map((page) => ({
       id: page.id,
       submission_id: `submission-${page.id}`,

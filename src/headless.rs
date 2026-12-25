@@ -1,4 +1,5 @@
 //! Server-to-server published content, draft preview and external component type registration.
+use std::collections::BTreeSet;
 
 use axum::{
     Extension, Router,
@@ -16,16 +17,19 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::{
-    ApiError, AppState, ComponentType, Content, Fields, ItemId, Json, PageId, Renderer, Result,
-    SitePath, TemplateId, auth, cache,
+    ApiError, AppState, Audience, ComponentType, Content, Fields, ItemId, Json, PageId, Renderer,
+    Result, SitePath, TemplateId,
+    audience::{self, each_text},
+    auth, cache,
     db::{db_error, in_snapshot, json, live_version, load_one, parse, require_page},
     definitions::{
         SchemaChange, check_accepted_types, validate_component_type, validate_schema_change,
     },
     items::{self, PublishedItem, View},
-    pages::{content, follow_all_links, live_content, resolve},
+    pages::{follow_all_links, headless_content, live_content, published_links, resolve},
     path_id,
     query::Reached,
+    richtext,
     schedule::now,
     uses,
     workflow::{Review, current_content},
@@ -226,7 +230,7 @@ impl AppState {
 
 pub(crate) fn routes(state: AppState) -> Router<AppState> {
     Router::new()
-        .route("/content", get(content))
+        .route("/content", get(headless_content))
         .route("/pages", get(pages))
         .route("/query", get(crate::query::query))
         .route("/items", get(crate::query::items))
@@ -281,23 +285,68 @@ pub(crate) struct PublishedPage {
     /// Page field values; missing in snapshots from before page fields.
     #[serde(default)]
     pub(crate) fields: Fields,
+    #[serde(default)]
+    pub(crate) audience: Audience,
 }
 
-async fn pages(State(state): State<AppState>) -> Result<Json<Vec<PublishedPage>>> {
-    state
-        .db
-        .read(|db| {
-            // Parses each row as it arrives, so the snapshots are never all in memory.
-            let pages = db
+/// Whom a response is for. Pages for members are left out unless the request names members.
+#[derive(Deserialize)]
+struct For {
+    #[serde(default)]
+    audience: Audience,
+}
+
+async fn pages(
+    State(state): State<AppState>,
+    Query(For { audience }): Query<For>,
+) -> Result<Json<Vec<PublishedPage>>> {
+    /// Also returns whether that took more than one query.
+    fn list(db: &mut impl Queryable, audience: Audience) -> Result<(Vec<PublishedPage>, bool)> {
+        // Parses each row as it arrives, so the snapshots are never all in memory.
+        let mut pages: Vec<PublishedPage> = Vec::new();
+        for audience in audience.sees() {
+            let table = audience.live_table();
+            let found = db
                 .exec_map(
-                    "SELECT JSON_EXTRACT(summary, '$.page') FROM snapshots WHERE slug<>? ORDER BY slug",
+                    format!("SELECT JSON_EXTRACT(summary, '$.page') FROM {table} WHERE slug<>? ORDER BY slug"),
                     (SitePath::NOT_FOUND,),
                     |raw: String| parse(&raw),
                 )
-                .map_err(db_error)?
-                .into_iter()
-                .collect::<Result<Vec<_>>>()?;
-            Ok(Json(pages))
+                .map_err(db_error)?;
+            pages.extend(found.into_iter().collect::<Result<Vec<_>>>()?);
+        }
+        if !audience.is_public() {
+            pages.sort_by(|a, b| a.slug.as_str().cmp(b.slug.as_str()));
+        }
+        let mut values: Vec<_> = pages.iter_mut().map(|page| &mut page.fields).collect();
+        // Rich text that names a page holds the address from when the link was made.
+        let mut linked = BTreeSet::new();
+        for fields in &mut values {
+            each_text(fields, &mut |text| {
+                linked.extend(richtext::linked_pages(text))
+            });
+        }
+        let links = published_links(db, audience, &linked)?;
+        for fields in values.iter_mut().filter(|_| !linked.is_empty()) {
+            each_text(fields, &mut |text| {
+                if let Some(followed) = richtext::follow_pages(text, &links, false) {
+                    *text = followed;
+                }
+            });
+        }
+        let queried = audience::hide_links(db, audience, &mut values)?;
+        let one_query = audience.is_public() && linked.is_empty() && !queried;
+        Ok((pages, !one_query))
+    }
+    state
+        .db
+        .read(move |db| {
+            let version = live_version(db)?;
+            let (pages, queried) = list(db, audience)?;
+            if !queried || live_version(db)? == version {
+                return Ok(Json(pages));
+            }
+            in_snapshot(db, |db| Ok(Json(list(db, audience)?.0)))
         })
         .await
 }
@@ -354,6 +403,9 @@ pub(crate) async fn issue_preview(
 #[derive(Deserialize)]
 struct PreviewQuery {
     token: String,
+    /// Decides only which links the draft has; the token itself grants the page.
+    #[serde(default)]
+    audience: Audience,
 }
 
 /// The version of a page that the token names, as `/content` would send it.
@@ -385,7 +437,7 @@ async fn preview(
             };
             // Page links show what is live now, as in `/api/content`.
             let view = version.items();
-            resolve(db, &view, &mut content)?;
+            resolve(db, &view, query.audience, &mut content)?;
             follow_all_links(&mut content, &view);
             Ok(Json(content))
         })
@@ -395,6 +447,8 @@ async fn preview(
 #[derive(Deserialize)]
 struct ItemQuery {
     token: Option<String>,
+    #[serde(default)]
+    audience: Audience,
 }
 
 #[derive(Serialize)]
@@ -411,9 +465,15 @@ async fn item(
     Path(id): Path<String>,
     Query(query): Query<ItemQuery>,
 ) -> Result<Json<ItemResponse>> {
-    fn read(db: &mut impl Queryable, view: &View, id: &str) -> Result<(Json<ItemResponse>, bool)> {
+    fn read(
+        db: &mut impl Queryable,
+        view: &View,
+        audience: Audience,
+        id: &str,
+    ) -> Result<(Json<ItemResponse>, bool)> {
         let mut item = items::find(db, view, id)?.ok_or_else(ApiError::not_found)?;
-        let (reached, queried) = Reached::from(db, view, std::slice::from_mut(&mut item))?;
+        let (reached, queried) =
+            Reached::from(db, view, audience, std::slice::from_mut(&mut item))?;
         Ok((Json(ItemResponse { item, reached }), queried))
     }
     let view = state.headless.item_view(query.token.as_deref())?;
@@ -423,13 +483,13 @@ async fn item(
             // `live_version` does not follow drafts.
             if view == View::Live {
                 let version = live_version(db)?;
-                let (found, queried) = read(db, &view, &id)?;
+                let (found, queried) = read(db, &view, query.audience, &id)?;
                 // One statement sees one moment, so an item that references nothing is done.
                 if !queried || live_version(db)? == version {
                     return Ok(found);
                 }
             }
-            in_snapshot(db, |db| Ok(read(db, &view, &id)?.0))
+            in_snapshot(db, |db| Ok(read(db, &view, query.audience, &id)?.0))
         })
         .await
 }

@@ -26,6 +26,8 @@ const resultLabels: Record<ContentSearchResult["kind"], string> = {
 
 export interface ContentSidebarProps {
   pages: readonly PageSummary[];
+  /** The pages whose live version is for members. */
+  liveForMembers: readonly string[];
   componentTypes: readonly ComponentType[];
   templates: readonly Template[];
   items: readonly Item[];
@@ -231,6 +233,7 @@ export function ContentSidebar(props: ContentSidebarProps) {
                 <PageTree
                   pages={props.pages}
                   templates={props.templates}
+                  liveForMembers={props.liveForMembers}
                   openId={props.selectedSection === "pages" ? props.selectedPageId : undefined}
                   sections={sections}
                   rows={rows}

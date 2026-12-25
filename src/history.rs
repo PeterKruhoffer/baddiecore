@@ -9,7 +9,7 @@ use mysql::prelude::Queryable;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ApiError, AppState, Content, Json, Page, PageId, Result, SitePath, auth,
+    ApiError, AppState, Audience, Content, Json, Page, PageId, Result, SitePath, auth,
     db::{Locked, db_error, json, parse, require_page},
     items, pages, path_id, schedule,
 };
@@ -167,7 +167,7 @@ pub(super) async fn version(
             access.page(&entry.slug)?;
             // Like public reads, items and page links resolve to today's publications.
             let mut content: Content = parse(&content)?;
-            pages::resolve(db, &items::View::Live, &mut content)?;
+            pages::resolve(db, &items::View::Live, Audience::Members, &mut content)?;
             Ok(Json(Version { entry, content }))
         })
         .await

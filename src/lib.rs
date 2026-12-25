@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize, de};
 use serde_json::value::RawValue;
 use tower_http::{limit::RequestBodyLimitLayer, services::ServeDir};
 
+pub use audience::Audience;
 pub use db::wait_for_mysql;
 use db::{Database, TransactionMode, db_error, load_all, load_data, migrate};
 use definitions::{
@@ -25,12 +26,13 @@ use definitions::{
 };
 pub use ids::{ComponentTypeId, ItemId, ItemTypeId, PageId, SitePath, TemplateId};
 use pages::{
-    content, create_page, delete_page, duplicate_page, publish_page, read_page,
+    create_page, delete_page, duplicate_page, publish_page, read_page, site_content,
     unpublish_component, unpublish_page, update_page,
 };
 use seed::seed;
 
 mod agents;
+mod audience;
 pub mod auth;
 mod batch;
 mod cache;
@@ -264,6 +266,9 @@ pub struct Page<Components = Vec<Component>> {
     /// Values of the template's page fields.
     #[serde(default)]
     pub fields: Fields,
+    /// Who may read the page once it is published. Pages from before audiences are public.
+    #[serde(default)]
+    pub audience: Audience,
     pub revision: i64,
     pub published_revision: Option<i64>,
 }
@@ -282,6 +287,8 @@ pub struct Bootstrap<Components = Vec<Component>, Submitted = Content> {
     pub previously_published: Vec<String>,
     /// The latest save of each draft, latest first.
     pub edits: Vec<Edit>,
+    /// The pages whose live version is for members, whatever their drafts say.
+    pub live_for_members: Vec<String>,
     pub templates: Vec<Template>,
     pub component_types: Vec<ComponentType>,
     pub item_types: Vec<ItemType>,
@@ -333,6 +340,9 @@ pub struct PageLink {
     pub id: PageId,
     pub slug: SitePath,
     pub title: String,
+    /// Whom the published page is for.
+    #[serde(default)]
+    pub audience: Audience,
 }
 
 #[derive(Clone)]
@@ -487,6 +497,7 @@ fn prepare(db: &Pool) -> std::result::Result<(), String> {
         {
             store::backfill_paths(tx)?;
         }
+        audience::drop_replaced(tx)?;
         workflow::initialize(tx)
     })
     .map_err(|e| e.1)?;
@@ -635,7 +646,8 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
             .route("/sitemap.xml", get(seo::sitemap))
             .route(
                 "/api/content",
-                get(content).layer(middleware::from_fn_with_state(state.clone(), cache::serve)),
+                get(site_content)
+                    .layer(middleware::from_fn_with_state(state.clone(), cache::serve)),
             )
     } else {
         Router::new()
@@ -751,7 +763,7 @@ async fn redirect_alias(State(state): State<AppState>, request: Request, next: N
     {
         let target = state
             .db
-            .read(move |db| pages::alias_target(db, &path))
+            .read(move |db| pages::alias_target(db, &path, Audience::Public))
             .await;
         match target {
             Ok(Some(mut target)) => {
@@ -858,6 +870,12 @@ where
                 .into_iter()
                 .filter(|id| visible.contains(id.as_str()))
                 .collect();
+            let live_for_members = db
+                .query::<String, _>("SELECT page_id FROM member_snapshots")
+                .map_err(db_error)?
+                .into_iter()
+                .filter(|id| visible.contains(id.as_str()))
+                .collect();
             let mut definition_revisions = BTreeMap::new();
             for item in &data.templates {
                 let revision = definitions::revision(item)?;
@@ -878,6 +896,7 @@ where
                 pages,
                 previously_published,
                 edits,
+                live_for_members,
                 templates: data.templates,
                 component_types: data.component_types,
                 definition_revisions,

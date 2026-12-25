@@ -122,7 +122,7 @@ const TOOLS: [Tool; 18] = [
         title: "List pages",
         needs: Needs::Read,
         overwrites: false,
-        description: "Lists every page you can edit, with its path, template and status, plus your role and the paths you may edit. Use it to find a page or learn how the site is organised. It leaves out page content; use get_page for one page and search to find text.",
+        description: "Lists every page you can edit, with its path, template, audience and status, plus your role and the paths you may edit. Use it to find a page or learn how the site is organised. It leaves out page content; use get_page for one page and search to find text.",
         properties: || json!({}),
         required: &[],
     },
@@ -204,7 +204,7 @@ const TOOLS: [Tool; 18] = [
         title: "Create page",
         needs: Needs::Write,
         overwrites: false,
-        description: "Creates a draft page without components and returns its ID and revision. Add content with save_page.",
+        description: "Creates a draft page without components and returns its ID and revision. It starts with the audience of the nearest page above it, public or members. Add content with save_page.",
         properties: || {
             json!({
                 "title": {"type": "string"},
@@ -254,6 +254,7 @@ const TOOLS: [Tool; 18] = [
                     }
                 },
                 "fields": {"type": "object", "description": "Page fields. Values as in components."},
+                "audience": {"type": "string", "enum": ["public", "members"], "description": "Who may read the page once it is published. Omit to keep what it has. Change it only when the user asks."},
                 "published_revision": {"type": ["integer", "null"], "description": "Accepted so a page from get_page can be sent back. The server keeps its own value."}
             })
         },
@@ -809,10 +810,10 @@ async fn run(state: &AppState, caller: &Caller, tool: &Tool, arguments: Value) -
             Ok(page_summary(&page))
         }
         "save_page" => {
-            let page: Page = input(arguments)?;
-            let id = Path(page.id.to_string());
+            let update: pages::PageUpdate = input(arguments)?;
+            let id = Path(update.page.id.to_string());
             Ok(page_summary(
-                &pages::update_page(cms, member, id, Json(page)).await?.0,
+                &pages::update_page(cms, member, id, Json(update)).await?.0,
             ))
         }
         "set_fields" => {
@@ -851,7 +852,9 @@ async fn run(state: &AppState, caller: &Caller, tool: &Tool, arguments: Value) -
             page.revision = change.revision;
             let id = Path(page.id.to_string());
             Ok(page_summary(
-                &pages::update_page(cms, member, id, Json(page)).await?.0,
+                &pages::update_page(cms, member, id, Json(page.into()))
+                    .await?
+                    .0,
             ))
         }
         "preview_link" => {
@@ -1003,7 +1006,7 @@ async fn find_page(state: &AppState, caller: &Caller, input: PageArgument) -> Re
 }
 
 fn page_summary(page: &Page) -> Value {
-    json!({"id": page.id, "slug": page.slug, "revision": page.revision})
+    json!({"id": page.id, "slug": page.slug, "audience": page.audience, "revision": page.revision})
 }
 
 fn review_summary(review: &workflow::Review) -> Value {
@@ -1101,6 +1104,10 @@ fn get_site(data: Bootstrap<Omitted, workflow::SubmittedPage>) -> Result<Value> 
                 "title": page.title,
                 "slug": page.slug,
                 "template_id": page.template_id,
+                "audience": page.audience,
+                "live_for_members": page.published_revision.map(|_| {
+                    data.live_for_members.iter().any(|id| page.id == id.as_str())
+                }),
                 "revision": page.revision,
                 "status": status,
                 "review": review.map(|review| &review.status),

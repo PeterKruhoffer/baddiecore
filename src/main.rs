@@ -351,7 +351,7 @@ fn sitecore_cli(args: &[String]) {
             );
             if report.restricted() > 0 {
                 println!(
-                    "WARNING: not every visitor could read {} of the pages, items and files in Sitecore. Here anyone can, files at once and the rest when published.",
+                    "WARNING: not every visitor could read {} of the pages, items and files in Sitecore. Those pages arrive for members only. Files are public at once, and shared items and components show wherever a page uses them.",
                     report.restricted()
                 );
             }

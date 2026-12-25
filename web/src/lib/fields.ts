@@ -1,4 +1,5 @@
 import type {
+  Audience,
   Component,
   ComponentType,
   Field,
@@ -230,9 +231,27 @@ export const pageStatus = (
       ? ({ key: "published", label: "Published" } as const)
       : ({ key: "draft", label: "Draft changes" } as const);
 
+export const audienceLabel: Record<Audience, string> = {
+  public: "Everyone",
+  members: "Members only",
+};
+
+/** Who can read a page. A draft's choice counts once it is published, so until then the live page's does. */
+export function audienceStatus(
+  page: Pick<PageSummary, "audience" | "published_revision">,
+  liveForMembers: boolean,
+) {
+  const forMembers = page.audience === "members";
+  if (page.published_revision === null || forMembers === liveForMembers)
+    return { key: page.audience, label: audienceLabel[page.audience] };
+  return forMembers
+    ? ({ key: "open", label: "Public until published" } as const)
+    : ({ key: "members", label: "Members only until published" } as const);
+}
+
 /** Draft pages as links, for previews in the editor where nothing is published yet. */
 export const draftLinks = (pages: PageSummary[]): PageLink[] =>
-  pages.map(({ id, slug, title }) => ({ id, slug, title }));
+  pages.map(({ id, slug, title, audience }) => ({ id, slug, title, audience }));
 
 /** Formats `YYYY-MM-DD` dates without shifting them across time zones. */
 function dateFormatter(dateStyle: "long" | "medium") {

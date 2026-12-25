@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    ApiError, AppState, Fields, Item, ItemId, ItemTypeId, Json, PageId, PageLink, Result, SitePath,
-    auth,
+    ApiError, AppState, Audience, Fields, Item, ItemId, ItemTypeId, Json, PageId, PageLink, Result,
+    SitePath, auth,
     db::{Locked, db_error, json, load_one, parse, require_page},
     headless::{PreviewLink, PreviewVersion},
     history::{Event, Via},
@@ -246,7 +246,8 @@ pub(crate) async fn delete(
             access.admin()?;
             let id: ItemId = path_id(&id)?;
             let item = items::delete(db, &id)?;
-            trash::keep(db, trash::Kind::Item, id.as_str(), &item, &access.id)?;
+            let kind = trash::Kind::Item;
+            trash::keep(db, kind, id.as_str(), &item, Audience::Public, &access.id)?;
             record_event(db, &item, Event::Deleted, &access.id)?;
             if item.published_revision.is_some() {
                 // No page uses it, but the app may fetch it by ID.
@@ -483,7 +484,7 @@ pub(crate) async fn live_uses(
         .read_as(editor, move |db, access| {
             let item = require_item(db, &path_id(&id)?)?;
             let ids = uses::live_pages(db, &item.id)?;
-            let mut pages = pages::published_links(db, &ids)?;
+            let mut pages = pages::published_links(db, Audience::Members, &ids)?;
             pages.retain(|page| access.allows(&page.slug));
             pages.sort_by(|a: &PageLink, b| SitePath::cmp(&a.slug, &b.slug));
             Ok(Json(LiveUses {

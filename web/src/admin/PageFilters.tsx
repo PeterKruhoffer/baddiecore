@@ -39,7 +39,13 @@ const dayStart = (day: string, after = 0) => {
 
 export type PageListData = Pick<
   Bootstrap,
-  "pages" | "previously_published" | "edits" | "reviews" | "schedules" | "expiries"
+  | "pages"
+  | "previously_published"
+  | "live_for_members"
+  | "edits"
+  | "reviews"
+  | "schedules"
+  | "expiries"
 >;
 
 const storageKey = "baddie-page-filters";

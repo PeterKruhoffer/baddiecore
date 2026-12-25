@@ -100,6 +100,39 @@ Baddiecore has a small built-in site that shows published pages at the CMS's add
 
 An app that reads content without a preview route leaves the built-in site on.
 
+## Show pages to members only
+
+Editors choose under **Who can read this page** whether a page is for everyone or for **Members only**. The CMS has no member accounts. **Your app checks the visitor's sign-in**, and the CMS makes sure that an app which does not check never gets the page.
+
+Without `audience=members` in the request, the headless API answers as if member-only pages were not published: `/content` gives 404, and `/pages`, `/query`, `/items` and every `links` list leave them out. Add `audience=members` to a request only after you have checked that the visitor is a member:
+
+```js
+async function fetchPage(slug, isMember) {
+  const url = new URL("/api/headless/content", process.env.CMS_URL);
+  url.searchParams.set("slug", slug);
+  if (isMember) url.searchParams.set("audience", "members");
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${process.env.BADDIE_CONTENT_API_KEY}` },
+    cache: "no-store",
+  });
+  return response.status === 404 ? null : response.json();
+}
+```
+
+- **Every page says whom it is for.** `page.audience`, and `audience` on each entry of `/pages`, `/query` and `links`, is `"public"` or `"members"`. With `audience=members` you get both kinds, so a menu for members needs one request.
+- **Send what you render for a member with `Cache-Control: private, no-store`.** This also goes for a public page that you fetched with `audience=members`, because it can name member-only pages. If your app caches fetched content, keep the two audiences apart. The addresses differ, so a cache that uses the whole address as its key does so by itself.
+- **To send visitors to your sign-in page** instead of a 404, repeat the request with `audience=members` and look only at `page.audience`. Then a visitor can tell that the address exists.
+- **Search, feeds and your sitemap** are public. Build them without `audience=members`.
+- **Preview** shows a member-only draft to anyone with the preview link, as it does for every draft. Its `links` follow `audience` in the same way.
+- **When a page changes audience**, the CMS sends the `page.published` [webhook](#refresh-your-app-when-content-changes) with its paths. Clear them from your caches.
+
+What the CMS does not protect:
+
+- **Images and PDFs.** `GET /media/{id}` needs no key and may be cached by anyone, also when only member-only pages use the file. The address holds a random ID that public responses never name, but whoever gets it can open the file and pass it on. Keep files that must stay secret in your own app, behind your sign-in.
+- **What editors write on public pages.** Without `audience=members`, links that were typed as a path to a member-only page, such as `/members/offers`, lose their address and keep their words. A URL field becomes empty. The words themselves stay, and so does a full address such as `https://example.com/members/offers`. A page field keeps the ID of the page it names, as it does for an unpublished page.
+- **Shared items.** They have no audience. `/items` lists every live item, also one that only member-only pages use.
+- **Copies made while the page was public**, in browsers, search engines and caches outside the CMS.
+
 ## List pages by their page fields
 
 Templates can define page fields: fields on the page itself rather than in a component, such as a teaser, date, category, nav title, sort order or hide-in-navigation flag. Administrators add them under System → Templates, and editors fill them in under **Page fields** in the page editor. They use the same field kinds and value shapes as component fields, and appear as `page.fields` in Content.

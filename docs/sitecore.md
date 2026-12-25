@@ -136,14 +136,14 @@ These never carry over:
 
 ### Member-only pages
 
-**Baddiecore does not carry over who may read what.** A page that was for members arrives as an ordinary draft, and anyone can read it once it is published. Images and PDFs are public as soon as they are imported, to anyone who has their address.
+**A page that not every visitor could read arrives [for members only](editing.md#pages-for-members-only), whatever role it needed.** Your site has to check that a visitor is signed in before it shows one. Nothing else is protected: shared items and the content of components show on every page that uses them. Images and PDFs are public as soon as they are imported, to anyone who has their address.
 
 `convert` therefore warns when the export's access rules kept visitors out, and the report lists each page, shared item, file and component:
 
 - **Only for visitors who signed in**: a rule denies reading to Anonymous or Everyone, or stops the rights they had from above.
-- **With rules for certain roles or users**: a rule names a role such as `extranet\Member`. The export does not say who is in it, so check who could read the page.
+- **With rules for certain roles or users**: a rule names a role such as `extranet\Member`. The export does not say who is in it, so check who could read the page, and choose **Everyone** on it in the editor if anyone could.
 
-The converter sees only rules on items in the export. Include the site's top item, because rules there apply to everything below it. It cannot see rules in your site's own code, or a field of your own such as "Members only". Until you have checked the list, leave those pages unpublished, and set `skip: true` for templates that hold only member content.
+The converter sees only rules on items in the export. Include the site's top item, because rules there apply to everything below it. It cannot see rules in your site's own code, or a field of your own such as "Members only". Check for those before you publish, and set `skip: true` for templates whose shared items or files were for members.
 
 ## Import
 

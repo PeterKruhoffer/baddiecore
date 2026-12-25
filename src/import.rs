@@ -195,6 +195,8 @@ fn install(
     bytes: &HashMap<MediaId, Bytes>,
     force: bool,
 ) -> crate::Result<Outcome> {
+    let data = load_data(tx, true)?;
+    items.settle_audiences(tx, &data.pages)?;
     let entries = items.entries()?;
     let incoming: Hashes = entries
         .iter()
@@ -215,7 +217,7 @@ fn install(
         }
     }
     // Only what the package holds; the rest of the site is not this import's business.
-    let stored: Hashes = Items::stored(load_data(tx, true)?, library)
+    let stored: Hashes = Items::stored(data, library)
         .entries()?
         .into_iter()
         .filter(|e| incoming.contains_key(&e.path))

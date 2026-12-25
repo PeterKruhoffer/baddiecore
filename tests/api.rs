@@ -2319,10 +2319,12 @@ async fn opening_an_older_database_indexes_existing_draft_aliases() {
         .get_conn()
         .unwrap();
     conn.query_drop(
-        "DROP TABLE page_paths, scheduled_publications, media, page_history, item_history, webhook_deliveries",
+        "DROP TABLE page_paths, scheduled_publications, media, page_history, item_history, webhook_deliveries, member_pages, member_snapshots",
     )
     .unwrap();
-    conn.query_drop("ALTER TABLE snapshots DROP COLUMN summary, DROP COLUMN unpublish_at, DROP COLUMN expiry_set_by")
+    conn.query_drop("ALTER TABLE snapshots DROP FOREIGN KEY snapshots_not_for_members, DROP COLUMN older_server, DROP COLUMN summary, DROP COLUMN unpublish_at, DROP COLUMN expiry_set_by")
+        .unwrap();
+    conn.query_drop("ALTER TABLE pages DROP INDEX id_audience, DROP COLUMN audience")
         .unwrap();
     conn.query_drop("ALTER TABLE draft_edits DROP COLUMN edited_by")
         .unwrap();
@@ -4865,7 +4867,7 @@ async fn headless_external_component_types_are_editor_definitions_and_delivery_i
         read(key_call(&app.app, "GET", "/api/headless/pages", CONTENT_KEY, None).await).await;
     assert_eq!(
         listing,
-        json!([{"id":"home", "title":"Home", "slug":"/", "template_id":"homepage", "revision":2, "fields":{}}])
+        json!([{"id":"home", "title":"Home", "slug":"/", "template_id":"homepage", "revision":2, "fields":{}, "audience":"public"}])
     );
     assert_eq!(
         key_call(
@@ -7746,7 +7748,7 @@ async fn structured_fields_validate_on_every_write_path_and_page_links_follow_mo
         publish(about.id.to_string(), about.revision).await,
         StatusCode::OK
     );
-    let link = |slug: &str| json!([{"id":about.id.as_str(), "slug":slug, "title":"/about"}]);
+    let link = |slug: &str| json!([{"id":about.id.as_str(), "slug":slug, "title":"/about", "audience":"public"}]);
     assert_eq!(links(None).await, link("/about"));
     // Moving and republishing the target updates the link without republishing home.
     let mut moved = bootstrap(&app)
@@ -8007,6 +8009,620 @@ async fn pages_of_your_own_app_are_not_also_published_on_the_cms() {
         .unwrap();
     let response = app.app.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+}
+
+/// The status, address and body that a visitor gets for `uri`.
+async fn visitor_gets(app: &TestApp, uri: &str) -> (StatusCode, String) {
+    let response = call(&app.app, "GET", uri, None, None::<&Value>).await;
+    let status = response.status();
+    let location = response.headers().get(header::LOCATION);
+    let location = location.map_or("", |l| l.to_str().unwrap()).to_owned();
+    let body = String::from_utf8(body_bytes(response).await).unwrap();
+    (status, location + &body)
+}
+
+/// What an app gets for `uri` with its content key.
+async fn app_reads(app: &TestApp, uri: &str) -> (StatusCode, Value) {
+    let response = key_call(&app.app, "GET", uri, CONTENT_KEY, None).await;
+    (response.status(), read(response).await)
+}
+
+/// Saves the page as `change` leaves it and publishes it.
+async fn publish_changed(app: &TestApp, id: &str, change: impl FnOnce(&mut Value)) {
+    let url = format!("/api/admin/pages/{id}");
+    let mut page = admin_call(app, "GET", &url, None).await;
+    change(&mut page);
+    let saved = admin_call(app, "PUT", &url, Some(page)).await;
+    let revision = json!({"revision": saved["revision"]});
+    admin_call(app, "POST", &format!("{url}/publish"), Some(revision)).await;
+}
+
+#[tokio::test]
+async fn a_page_for_members_is_missing_from_everything_that_does_not_ask_for_it() {
+    let app = headless_setup().await;
+    std::fs::write(
+        app._dir.path().join("index.html"),
+        "<html lang=\"en\"><head><title>Baddiecore</title></head></html>",
+    )
+    .unwrap();
+    let image: Value = read(upload(&app.app, &app.cookie, "secret.png", PNG.to_vec()).await).await;
+    let links = json!([
+        {"name":"related", "label":"Related", "kind":"page", "required":false},
+        {"name":"link", "label":"Link", "kind":"url", "required":false},
+        {"name":"body", "label":"Body", "kind":"richtext", "required":false},
+        {"name":"rows", "label":"Rows", "kind":"group", "required":false, "fields":[
+            {"name":"link", "label":"Link", "kind":"url", "required":false}]},
+    ]);
+    create_id(
+        &app,
+        "/api/admin/item-types",
+        json!({"name":"Promo", "description":"", "fields":links}),
+    )
+    .await;
+    let mut fields = links.clone();
+    fields.as_array_mut().unwrap().push(json!(
+        {"name":"promo", "label":"Promo", "kind":"item", "required":false, "item_types":["promo"]}));
+    let template = create_id(
+        &app,
+        "/api/admin/templates",
+        json!({"name":"Article", "description":"", "fields":fields,
+            "regions":[{"name":"main", "allowed_component_types":["text"], "max_components":5}]}),
+    )
+    .await;
+    let new = |title: &str, slug: &str| json!({"title":title, "slug":slug, "template_id":template});
+    let secret = create_id(&app, "/api/admin/pages", new("Secret", "/inside/secret")).await;
+    let news = create_id(&app, "/api/admin/pages", new("News", "/news")).await;
+    let rich = |href: &str| {
+        json!({"type":"doc", "content":[{"type":"paragraph", "content":[
+            {"type":"text", "text":"Read more", "marks":[{"type":"bold"}, {"type":"link", "attrs":{"href":href}}]},
+            {"type":"text", "text":"Contact", "marks":[{"type":"link", "attrs":{"href":"/contact"}}]}]}]})
+        .to_string()
+    };
+    // Every way that a page or a shared item can point at another page, the old address included.
+    let pointing = json!({"related":secret, "link":"/inside/secret?from=news#top",
+        "body":rich("/old-secret"), "rows":[{"link":"/inside/secret"}, {"link":"/contact"}]});
+    let promo = create_id(
+        &app,
+        "/api/admin/items",
+        json!({"type_id":"promo", "name":"Promo", "fields":pointing}),
+    )
+    .await;
+    let publish_item = format!("/api/admin/items/{promo}/publish");
+    admin_call(&app, "POST", &publish_item, Some(json!({"revision":1}))).await;
+    publish_changed(&app, &secret, |page| {
+        page["aliases"] = json!(["/old-secret"]);
+        page["seo"] = json!({"title":"Secret offer", "description":"", "image":image["id"]});
+        page["components"] = json!([{"id":"t", "type_id":"text", "region":"main",
+            "fields":{"title":"Secret text", "body":""}}]);
+    })
+    .await;
+    publish_changed(&app, &news, |page| {
+        page["fields"] = pointing.clone();
+        page["fields"]["promo"] = json!(promo);
+        page["components"] = json!([{"id":"t", "type_id":"text", "region":"main",
+            "fields":{"title":"Text", "body":rich("/inside/secret")}}]);
+    })
+    .await;
+
+    let hidden = [
+        "/inside/secret",
+        "/old-secret",
+        "/api/content?slug=/inside/secret",
+        "/api/content?slug=/inside/secret&audience=members",
+    ];
+    let public = ["/sitemap.xml", "/news", "/api/content?slug=/news"];
+    let item = format!("/api/headless/items/{promo}");
+    let headless = [
+        "/api/headless/pages",
+        "/api/headless/query",
+        "/api/headless/query?sort=title&under=/",
+        "/api/headless/content?slug=/news",
+        "/api/headless/items",
+        &item,
+    ];
+    let names_it = |body: &str| body.to_lowercase().contains("secret");
+    // While the page is public, everything but the head of /news names it. These answers are
+    // now in the server's memory too.
+    for uri in hidden.iter().chain(&public).filter(|uri| **uri != "/news") {
+        assert!(names_it(&visitor_gets(&app, uri).await.1), "{uri}");
+    }
+    for uri in headless {
+        assert!(names_it(&app_reads(&app, uri).await.1.to_string()), "{uri}");
+    }
+
+    // A saved draft changes nothing yet, and the admin can tell.
+    let url = format!("/api/admin/pages/{secret}");
+    let mut page = admin_call(&app, "GET", &url, None).await;
+    assert_eq!(page["audience"], "public");
+    page["audience"] = json!("members");
+    admin_call(&app, "PUT", &url, Some(page)).await;
+    assert_eq!(visitor_gets(&app, "/inside/secret").await.0, StatusCode::OK);
+    assert!(bootstrap(&app).await.live_for_members.is_empty());
+    publish_changed(&app, &secret, |_| {}).await;
+    assert_eq!(
+        bootstrap(&app).await.live_for_members,
+        std::slice::from_ref(&secret)
+    );
+
+    // An app that asks for members first must not leave the page in what others get.
+    let with = |uri: &str| {
+        let mark = if uri.contains('?') { '&' } else { '?' };
+        format!("{uri}{mark}audience=members")
+    };
+    for uri in headless {
+        let (status, body) = app_reads(&app, &with(uri)).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert!(names_it(&body.to_string()), "{uri}: {body}");
+        // The app can see whom each page and link is for.
+        assert!(
+            body.to_string().contains(r#""audience":"members""#),
+            "{uri}: {body}"
+        );
+    }
+    let (status, body) = app_reads(
+        &app,
+        "/api/headless/content?slug=/inside/secret&audience=members",
+    )
+    .await;
+    assert_eq!(
+        (status, &body["page"]["audience"]),
+        (StatusCode::OK, &json!("members"))
+    );
+
+    for _ in 0..2 {
+        for uri in hidden {
+            // The same answer as for a page that never existed.
+            let unknown = uri.replace("secret", "unknown");
+            let answer = visitor_gets(&app, uri).await;
+            assert_eq!(answer, visitor_gets(&app, &unknown).await, "{uri}");
+            assert_eq!(answer.0, StatusCode::NOT_FOUND, "{uri}");
+        }
+        for uri in public {
+            let (status, body) = visitor_gets(&app, uri).await;
+            assert_eq!(status, StatusCode::OK, "{uri}");
+            assert!(!names_it(&body), "{uri}: {body}");
+        }
+        for uri in headless {
+            for uri in [uri.to_owned(), with(uri).replace("=members", "=public")] {
+                let (status, body) = app_reads(&app, &uri).await;
+                assert_eq!(status, StatusCode::OK, "{uri}");
+                assert!(!names_it(&body.to_string()), "{uri}: {body}");
+            }
+        }
+        let (status, body) = app_reads(&app, "/api/headless/content?slug=/inside/secret").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(body["error"].as_str().unwrap().contains("audience=members"));
+    }
+    // Only the links are gone: their words, other formatting and other links stay.
+    let (_, body) = visitor_gets(&app, "/api/content?slug=/news").await;
+    let content: Value = serde_json::from_str(&body).unwrap();
+    for text in [
+        &content["page"]["fields"]["body"],
+        &content["page"]["components"][0]["fields"]["body"],
+        &content["items"][0]["fields"]["body"],
+    ] {
+        let text: Value = serde_json::from_str(text.as_str().unwrap()).unwrap();
+        let words = &text["content"][0]["content"];
+        assert_eq!(words[0]["text"], "Read more");
+        assert_eq!(words[0]["marks"], json!([{"type":"bold"}]));
+        assert_eq!(words[1]["marks"][0]["attrs"]["href"], "/contact");
+    }
+    assert_eq!(content["page"]["fields"]["link"], "");
+    assert_eq!(
+        content["page"]["fields"]["rows"],
+        json!([{"link":""}, {"link":"/contact"}])
+    );
+    // The file itself has no audience. Anyone who knows its address can open it.
+    let file = format!("/media/{}", image["id"].as_str().unwrap());
+    let response = call(&app.app, "GET", &file, None, None::<&Value>).await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // An editing preview keeps typed links, because the app sends the text back to be saved.
+    let preview = format!("/api/admin/pages/{news}/preview?edit=true");
+    let link = admin_call(&app, "POST", &preview, None).await;
+    let uri = format!(
+        "/api/headless/preview?token={}",
+        link["token"].as_str().unwrap()
+    );
+    let (_, draft) = app_reads(&app, &uri).await;
+    assert_eq!(draft["page"]["fields"]["link"], pointing["link"]);
+    assert_eq!(draft["links"], json!([]));
+
+    // Public again: the page is back everywhere.
+    publish_changed(&app, &secret, |page| page["audience"] = json!("public")).await;
+    for uri in hidden.iter().chain(&public).filter(|uri| **uri != "/news") {
+        assert!(names_it(&visitor_gets(&app, uri).await.1), "{uri}");
+    }
+}
+
+/// Moves, copies, the trash and actions on many pages write live versions and addresses too.
+#[tokio::test]
+async fn a_page_for_members_stays_hidden_through_moves_copies_and_the_trash() {
+    let app = headless_setup().await;
+    let template = create_id(
+        &app,
+        "/api/admin/templates",
+        json!({"name":"Note", "description":"", "regions":[],
+            "fields":[{"name":"body", "label":"Body", "kind":"richtext", "required":false}]}),
+    )
+    .await;
+    let new = |title: &str, slug: &str| json!({"title":title, "slug":slug, "template_id":template});
+    let club = create_id(&app, "/api/admin/pages", new("Secret club", "/club")).await;
+    let url = format!("/api/admin/pages/{club}");
+    let mut page = admin_call(&app, "GET", &url, None).await;
+    page["audience"] = json!("members");
+    admin_call(&app, "PUT", &url, Some(page)).await;
+    let deal = create_id(&app, "/api/admin/pages", new("Secret deal", "/club/deal")).await;
+    let about = create_id(&app, "/api/admin/pages", new("About", "/about")).await;
+    // The link names the page, so it keeps an address of long ago in the stored text.
+    publish_changed(&app, &about, |page| {
+        page["fields"]["body"] = json!({"type":"doc", "content":[{"type":"paragraph", "content":[
+            {"type":"text", "text":"Read more", "marks":[
+                {"type":"link", "attrs":{"href":"/long-ago/club", "page":deal}}]}]}]})
+        .to_string()
+        .into();
+    })
+    .await;
+
+    let ids = format!("/api/headless/query?id={club}&id={deal}");
+    let hidden = async |after: &str, addresses: &[&str]| {
+        for address in addresses {
+            for uri in ["/api/content", "/api/headless/content"] {
+                let uri = format!("{uri}?slug={address}");
+                let (status, body) = app_reads(&app, &uri).await;
+                assert_eq!(status, StatusCode::NOT_FOUND, "{after}: {uri}");
+                assert_eq!(body["moved_to"], Value::Null, "{after}: {uri}");
+            }
+            let (status, body) = visitor_gets(&app, address).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{after}: {address}: {body}");
+        }
+        for uri in [
+            "/sitemap.xml",
+            "/api/content?slug=/about",
+            "/api/headless/content?slug=/about",
+            "/api/headless/pages",
+            "/api/headless/query",
+            &ids,
+        ] {
+            let response = key_call(&app.app, "GET", uri, CONTENT_KEY, None).await;
+            assert_eq!(response.status(), StatusCode::OK, "{after}: {uri}");
+            let body = String::from_utf8(body_bytes(response).await).unwrap();
+            let body = body.to_lowercase();
+            assert!(
+                !body.contains("secret") && !body.contains("club"),
+                "{after}: {uri}: {body}"
+            );
+        }
+    };
+    let member_page = async |address: &str| {
+        let uri = format!("/api/headless/content?slug={address}&audience=members");
+        app_reads(&app, &uri).await.1
+    };
+    let publish_both = async |ids: [&str; 2]| {
+        let pages = [find_page(&app, ids[0]).await, find_page(&app, ids[1]).await];
+        for page in &pages {
+            assert_eq!(json!(page.audience), "members", "{}", page.slug);
+        }
+        let (status, body) =
+            batch(&app, json!({"action":"publish"}), &[&pages[0], &pages[1]]).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    };
+
+    publish_both([&club, &deal]).await;
+    hidden("published together", &["/club", "/club/deal"]).await;
+    assert_eq!(
+        member_page("/club/deal").await["page"]["title"],
+        "Secret deal"
+    );
+    let (_, found) = app_reads(&app, &format!("{ids}&audience=members")).await;
+    assert_eq!(found["total"], 2);
+
+    // A move that goes live at once. Only an app that asks for members hears the new address.
+    let section = find_page(&app, &club).await;
+    let (status, body) = move_section(&app, &section, "/inner/club", true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut addresses = vec!["/club", "/club/deal", "/inner/club", "/inner/club/deal"];
+    hidden("moved live", &addresses).await;
+    assert_eq!(
+        member_page("/club/deal").await["moved_to"],
+        "/inner/club/deal"
+    );
+
+    // A move of the drafts keeps the live address as an alias for when they are published.
+    let section = find_page(&app, &club).await;
+    let (status, body) = batch(
+        &app,
+        json!({"action":"move", "parent":"/vault"}),
+        &[&section],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    addresses.extend(["/vault/club", "/vault/club/deal"]);
+    hidden("moved drafts", &addresses).await;
+    publish_both([&club, &deal]).await;
+    hidden("published the move", &addresses).await;
+    assert_eq!(
+        member_page("/inner/club/deal").await["moved_to"],
+        "/vault/club/deal"
+    );
+
+    // Another page that names it still counts as one that points at it.
+    let club_link = create_id(&app, "/api/admin/pages", new("Secret list", "/vault/list")).await;
+    publish_changed(&app, &club_link, |page| {
+        assert_eq!(page["audience"], "public", "nothing is above /vault/list");
+        page["audience"] = json!("members");
+        page["fields"]["body"] = json!({"type":"doc", "content":[{"type":"paragraph", "content":[
+            {"type":"text", "text":"Deal", "marks":[
+                {"type":"link", "attrs":{"href":"/vault/club/deal"}}]}]}]})
+        .to_string()
+        .into();
+    })
+    .await;
+    let list_url = format!("/api/admin/pages/{club_link}");
+    let mut draft = admin_call(&app, "GET", &list_url, None).await;
+    draft["fields"] = json!({});
+    admin_call(&app, "PUT", &list_url, Some(draft)).await;
+    let plan = format!("/api/admin/pages/{club}/move?to=/elsewhere");
+    let plan = admin_call(&app, "GET", &plan, None).await;
+    let pointing: Vec<_> = plan["dependents"].as_array().unwrap().iter().collect();
+    assert!(
+        pointing.iter().any(|page| page["id"] == club_link),
+        "{plan}"
+    );
+
+    // Copies are for members too.
+    let input = json!({"title":"Secret copy", "slug":"/copy", "descendants":true});
+    let copy = create_id(&app, &format!("/api/admin/pages/{club}/duplicate"), input).await;
+    let pages = bootstrap(&app).await.pages;
+    let below = pages.iter().find(|page| page.slug == "/copy/deal").unwrap();
+    publish_both([&copy, below.id.as_str()]).await;
+    addresses.extend(["/copy", "/copy/deal"]);
+    hidden("copied", &addresses).await;
+
+    // Deleted, listed in the trash with its audience, and back as a draft for members.
+    let section = find_page(&app, &club).await;
+    let (status, body) = batch(&app, json!({"action":"delete"}), &[&section]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    hidden("deleted", &addresses).await;
+    assert_eq!(member_page("/vault/club").await["page"], Value::Null);
+    let trash = admin_call(&app, "GET", "/api/admin/trash", None).await;
+    let trashed = trash["pages"].as_array().unwrap();
+    assert_eq!(trashed.len(), 2);
+    assert!(trashed.iter().all(|page| page["audience"] == "members"));
+    let restore = format!("/api/admin/trash/pages/{club}/restore");
+    let (status, body) = ask(&app, "POST", &restore, json!({"descendants":true})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    publish_both([&club, &deal]).await;
+    hidden("restored", &addresses).await;
+    assert_eq!(
+        member_page("/vault/club").await["page"]["title"],
+        "Secret club"
+    );
+}
+
+#[tokio::test]
+async fn no_client_makes_a_page_for_members_public_without_saying_so() {
+    let app = mcp_setup().await;
+    let club = create_test_page(&app, "/club").await;
+    let url = format!("/api/admin/pages/{}", club.id);
+    let mut page = json!(club);
+    page["audience"] = json!("members");
+    page = admin_call(&app, "PUT", &url, Some(page)).await;
+    // A client from before audiences sends the page back without one.
+    page.as_object_mut().unwrap().remove("audience");
+    page = admin_call(&app, "PUT", &url, Some(page)).await;
+    assert_eq!(page["audience"], "members");
+    let token = agent_token(&app, &app.cookie, true).await;
+    page.as_object_mut().unwrap().remove("audience");
+    let saved = tool(&app, &token, "save_page", page.clone()).await.unwrap();
+    assert_eq!(saved["audience"], "members");
+    page["audience"] = json!("everyone");
+    assert_eq!(
+        send(&app, "PUT", &url, Some(&page)).await,
+        StatusCode::BAD_REQUEST
+    );
+
+    // A new page starts with the audience of the nearest page above it.
+    for (slug, audience) in [
+        ("/club/offers", "members"),
+        ("/club/2027/january", "members"),
+        ("/clubs", "public"),
+    ] {
+        assert_eq!(
+            json!(create_test_page(&app, slug).await.audience),
+            audience,
+            "{slug}"
+        );
+    }
+
+    // The audience travels in a package.
+    let package = export_package(&app, "/club").await;
+    let other = setup().await;
+    let response = raw_call(
+        &other.app,
+        "POST",
+        "/api/admin/package",
+        &other.cookie,
+        package,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        json!(find_page(&other, club.id.as_str()).await.audience),
+        "members"
+    );
+
+    // Without one, as in a package from before audiences, a page keeps what it has, and a new
+    // page starts as one made in the editor does.
+    let new_id = "0b9e6a6e-6f0c-4c58-9d0e-3f7a7f0b6d11";
+    let stripped = repack(&export_package(&app, "/").await, |files| {
+        let mut new_page = None;
+        for (name, file) in files
+            .iter_mut()
+            .filter(|(name, _)| name.starts_with("pages/"))
+        {
+            let audience = file["data"].as_object_mut().unwrap().remove("audience");
+            assert!(audience.is_some(), "{name} does not say whom it is for");
+            if file["data"]["slug"] == "/club" {
+                let mut copy = file.clone();
+                copy["data"]["id"] = json!(new_id);
+                copy["data"]["slug"] = json!("/club/new");
+                new_page = Some(copy);
+                file["data"]["title"] = json!("Club, renamed");
+            }
+        }
+        files.insert(format!("pages/{new_id}.yaml"), new_page.unwrap());
+    });
+    for target in [&app, &other, &setup().await] {
+        let uri = "/api/admin/package";
+        let response = raw_call(&target.app, "POST", uri, &target.cookie, stripped.clone()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    for (target, id, audience) in [
+        (&app, club.id.as_str(), "members"),
+        (&app, new_id, "members"),
+        (&app, "home", "public"),
+        (&other, club.id.as_str(), "members"),
+        (&other, new_id, "members"),
+    ] {
+        let page = find_page(target, id).await;
+        assert_eq!(json!(page.audience), audience, "{}", page.slug);
+    }
+    assert_eq!(
+        find_page(&app, club.id.as_str()).await.title,
+        "Club, renamed"
+    );
+
+    // Nor does a page that comes back from such a package while it is in the trash.
+    let page = find_page(&app, new_id).await;
+    let (status, body) = batch(&app, json!({"action":"move", "parent":"/"}), &[&page]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let moved = export_package(&app, "/new").await;
+    let moved = repack(&moved, |files| {
+        for file in files.values_mut() {
+            file["data"].as_object_mut().unwrap().remove("audience");
+        }
+    });
+    let url = format!("/api/admin/pages/{new_id}");
+    assert_eq!(
+        send(&app, "DELETE", &url, None).await,
+        StatusCode::NO_CONTENT
+    );
+    let response = raw_call(&app.app, "POST", "/api/admin/package", &app.cookie, moved).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let back = find_page(&app, new_id).await;
+    assert_eq!(
+        (back.slug.as_str(), json!(back.audience)),
+        ("/new", json!("members"))
+    );
+}
+
+/// The statements are those of a server from before audiences.
+#[tokio::test]
+async fn an_older_server_can_neither_show_nor_open_a_page_for_members() {
+    let app = headless_setup().await;
+    let secret = create_test_page(&app, "/secret").await.id.to_string();
+    let publish = format!("/api/admin/pages/{secret}/publish");
+    publish_changed(&app, &secret, |_| {}).await;
+    publish_changed(&app, &secret, |page| page["audience"] = json!("members")).await;
+    let mut old_server = Pool::new(Opts::from_url(&app.db.url).unwrap())
+        .unwrap()
+        .get_conn()
+        .unwrap();
+
+    // It finds no live page, whether by path, in the sitemap or by an old address.
+    let live: Option<i64> = old_server
+        .exec_first("SELECT 1 FROM snapshots WHERE page_id=?", (&secret,))
+        .unwrap();
+    assert_eq!(live, None);
+
+    // It writes back a page without its audience. The setting stays.
+    let without = "UPDATE pages SET slug=slug,data=JSON_REMOVE(data,'$.audience') WHERE id=?";
+    old_server.exec_drop(without, (&secret,)).unwrap();
+    let stored = find_page(&app, &secret).await;
+    assert_eq!(json!(stored.audience), "members");
+
+    // It cannot publish the page, by hand or on schedule.
+    let mut content: Value = {
+        let uri = "/api/headless/content?slug=/secret&audience=members";
+        app_reads(&app, uri).await.1
+    };
+    content["page"].as_object_mut().unwrap().remove("audience");
+    let insert = "INSERT INTO snapshots(page_id,slug,data,unpublish_at,expiry_set_by) VALUES(?,'/secret',?,NULL,NULL)";
+    let refused = old_server.exec_drop(insert, (&secret, content.to_string()));
+    assert!(refused.unwrap_err().to_string().contains("not_for_members"));
+
+    // Its trash would forget the audience, so it cannot delete the page. It does not see one
+    // that this version deleted.
+    let refused = old_server.exec_drop("DELETE FROM pages WHERE id=?", (&secret,));
+    assert!(refused.unwrap_err().to_string().contains("member_pages"));
+    let gone = create_test_page(&app, "/secret/gone").await;
+    let gone_url = format!("/api/admin/pages/{}", gone.id);
+    assert_eq!(
+        send(&app, "DELETE", &gone_url, None).await,
+        StatusCode::NO_CONTENT
+    );
+    let listed: Option<i64> = old_server
+        .query_first("SELECT 1 FROM trash WHERE kind='page'")
+        .unwrap();
+    assert_eq!(listed, None);
+
+    // What it scheduled goes live for members once this version runs again.
+    old_server
+        .exec_drop(
+            "REPLACE INTO scheduled_publications(page_id,publish_at,unpublish_at,revision,scheduled_by,error,data) VALUES(?,1,NULL,?,'admin',NULL,?)",
+            (&secret, stored.revision, content.to_string()),
+        )
+        .unwrap();
+    let state = AppState::open(&app.db.url, None, false, memory()).unwrap();
+    assert_eq!(state.publish_due().await, Ok(1));
+    assert_eq!(
+        bootstrap(&app).await.live_for_members,
+        std::slice::from_ref(&secret)
+    );
+    assert_eq!(
+        visitor_gets(&app, "/api/content?slug=/secret").await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    // A draft that is for everyone again is open to it. Its publication replaces the one for
+    // members when this version starts.
+    let url = format!("/api/admin/pages/{secret}");
+    let mut page = admin_call(&app, "GET", &url, None).await;
+    page["audience"] = json!("public");
+    let page = admin_call(&app, "PUT", &url, Some(page)).await;
+    old_server
+        .exec_drop(insert, (&secret, content.to_string()))
+        .unwrap();
+    drop(AppState::open(&app.db.url, None, false, memory()).unwrap());
+    let (_, listed) = app_reads(&app, "/api/headless/pages?audience=members").await;
+    let listed: Vec<&Value> = listed.as_array().unwrap().iter().collect();
+    let found: Vec<_> = listed
+        .iter()
+        .filter(|page| page["slug"] == "/secret")
+        .collect();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["audience"], "public");
+
+    // This version can close a page that the older one published, and publish it later.
+    let mut page = page;
+    page["audience"] = json!("members");
+    let page = admin_call(&app, "PUT", &url, Some(page)).await;
+    assert_eq!(
+        visitor_gets(&app, "/api/content?slug=/secret").await.0,
+        StatusCode::OK
+    );
+    admin_call(
+        &app,
+        "POST",
+        &publish,
+        Some(json!({"revision": page["revision"]})),
+    )
+    .await;
+    assert_eq!(
+        visitor_gets(&app, "/api/content?slug=/secret").await.0,
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[tokio::test]
@@ -8335,7 +8951,7 @@ async fn history_versions_keep_typed_fields_and_seo_resolve_links_now_and_read_l
     // Links resolve to where the target is published now, as on the live site.
     assert_eq!(
         version["content"]["links"],
-        json!([{"id": about.id.as_str(), "slug": "/about-us", "title": "/about"}])
+        json!([{"id": about.id.as_str(), "slug": "/about-us", "title": "/about", "audience": "public"}])
     );
 
     // Restoring the old title, template, components and SEO saves as a valid draft.
@@ -9010,7 +9626,7 @@ async fn preview_tokens_let_the_app_read_one_current_draft() {
     assert_eq!(preview["page"]["seo"]["title"], "Draft SEO title");
     assert_eq!(
         preview["links"],
-        json!([{"id":about.id.as_str(), "slug":"/about", "title":"/about"}])
+        json!([{"id":about.id.as_str(), "slug":"/about", "title":"/about", "audience":"public"}])
     );
     admin_call(
         &app,
@@ -9283,7 +9899,7 @@ async fn page_fields_drive_headless_listings() {
     );
     assert_eq!(
         second["links"],
-        json!([{"id":ids["/news/a"], "slug":"/news/a", "title":"Title /news/a"}])
+        json!([{"id":ids["/news/a"], "slug":"/news/a", "title":"Title /news/a", "audience":"public"}])
     );
     let visible = query("under=/news&field.hide_in_nav=false&field.date.gte=2026-01-01").await;
     assert_eq!(slugs(&visible), ["/news/a", "/news/b"]);
@@ -10609,7 +11225,7 @@ async fn apps_list_shared_items_and_only_the_editing_preview_shows_their_drafts(
             .status()
         }
     };
-    let about_link = json!([{"id":about, "slug":"/about", "title":"About"}]);
+    let about_link = json!([{"id":about, "slug":"/about", "title":"About", "audience":"public"}]);
 
     // A page listing filters on any entry of an items field, and brings only
     // the items that the returned fields of the returned pages reach.
@@ -11732,6 +12348,12 @@ async fn a_sitecore_export_becomes_pages_items_and_media_and_can_come_again() {
     );
     assert_eq!(home["seo"]["description"], "Nyt om løn & ledelse");
     assert_eq!(at("/loen-og-karriere")["aliases"], json!(["/loen"]));
+    // Its rules kept out visitors who had not signed in.
+    let kept_out = at("/loen-og-karriere/artikel-3-hoejere-loen");
+    assert_eq!(
+        (&home["audience"], &kept_out["audience"]),
+        (&json!("public"), &json!("members"))
+    );
     let article = at("/loen-og-karriere/artikel-1-bedre-ledelse");
     assert_eq!(home["fields"]["tophistorie"], article["id"]);
     assert_eq!(article["title"], "Artikel 1: Højere løn & bedre ledelse");

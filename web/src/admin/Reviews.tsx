@@ -6,11 +6,12 @@ import { api } from "../lib/api";
 import { itemChanges, type Names, pageChanges } from "../lib/changes";
 import { formatTime } from "../lib/time";
 import { common } from "../common.stylex";
+import { AudienceChange } from "./Audience";
 import { type ChangeEntry, ChangeList } from "./ChangeList";
 import { ErrorAlert } from "./ErrorAlert";
 import { FieldList, Labelled } from "./FieldList";
 import { Components, Value } from "../components/Renderer";
-import { draftLinks, pageItems, usedItems } from "../lib/fields";
+import { audienceLabel, draftLinks, pageItems, usedItems } from "../lib/fields";
 import {
   allReviews,
   type AnyReview,
@@ -1179,10 +1180,20 @@ function AboutContent(p: {
       <div {...stylex.attrs(styles.notice)}>
         <Show when={!isItemReview(p.review) && p.review}>
           {(review) => (
-            <PlaceholderNotice
-              components={review().content.page.components}
-              componentTypes={review().content.component_types}
-            />
+            <>
+              <p {...stylex.attrs(styles.meta)}>
+                Who can read it: {audienceLabel[review().content.page.audience]}
+              </p>
+              <AudienceChange
+                audience={review().content.page.audience}
+                live={review().status === "submitted" && isLive(review(), p.data)}
+                liveForMembers={p.data.live_for_members.includes(review().id)}
+              />
+              <PlaceholderNotice
+                components={review().content.page.components}
+                componentTypes={review().content.component_types}
+              />
+            </>
           )}
         </Show>
         <NotLiveNotice ids={used()} items={p.data.items} />

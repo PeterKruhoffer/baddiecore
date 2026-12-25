@@ -10,7 +10,7 @@ use crate::{
     ApiError, ComponentType, ComponentTypeId, Item, ItemType, ItemTypeId, Page, PageId, Result,
     SitePath, Template, TemplateId, cache,
     db::Locked,
-    db::{constraint_error, db_error, json, load_all, load_naming, parse, require_page},
+    db::{PAGE_DATA, constraint_error, db_error, json, load_all, load_naming, parse, require_page},
     definitions::{Definitions, page_ids, visit_page, visit_values},
     pages::Failures,
     uses::{self, Source, State},
@@ -43,12 +43,32 @@ pub(crate) fn save_pages(db: &mut Locked<'_>, pages: &[Page], by: Option<&str>) 
     }
     for (page, slug) in pages.iter().zip(&stored) {
         let statement = if slug.is_some() {
-            "UPDATE pages SET slug=?,data=? WHERE id=?"
+            "UPDATE pages SET slug=?,data=?,audience=? WHERE id=?"
         } else {
-            "INSERT INTO pages(slug,data,id) VALUES(?,?,?)"
+            "INSERT INTO pages(slug,data,audience,id) VALUES(?,?,?,?)"
         };
-        db.exec_drop(statement, (&page.slug, json(page)?, &page.id))
-            .map_err(constraint_error)?;
+        if !page.audience.is_public() {
+            // A version that an older server published stays live until the next publication.
+            db.exec_drop(
+                "UPDATE snapshots SET older_server=NULL WHERE page_id=?",
+                (&page.id,),
+            )
+            .map_err(db_error)?;
+        }
+        db.exec_drop(
+            statement,
+            (&page.slug, json(page)?, page.audience.as_str(), &page.id),
+        )
+        .map_err(constraint_error)?;
+        db.exec_drop(
+            if page.audience.is_public() {
+                "DELETE FROM member_pages WHERE page_id=?"
+            } else {
+                "INSERT IGNORE INTO member_pages(page_id) VALUES(?)"
+            },
+            (&page.id,),
+        )
+        .map_err(db_error)?;
         db.exec_drop(
             "REPLACE INTO draft_edits(page_id,edited_at,edited_by) VALUES(?,UNIX_TIMESTAMP(),?)",
             (&page.id, by),
@@ -67,7 +87,7 @@ pub(crate) fn save_pages(db: &mut Locked<'_>, pages: &[Page], by: Option<&str>) 
 /// The drafts whose path is below `path`, sorted by path.
 pub(crate) fn pages_below(db: &mut impl Queryable, path: &SitePath) -> Result<Vec<Page>> {
     db.exec_map(
-        "SELECT data FROM pages WHERE slug>? AND slug<? ORDER BY slug",
+        format!("SELECT {PAGE_DATA} FROM pages WHERE slug>? AND slug<? ORDER BY slug"),
         path.below(),
         |raw: String| parse(&raw),
     )
@@ -117,6 +137,8 @@ pub(crate) fn delete_pages(db: &mut Locked<'_>, pages: &[Page]) -> Result<()> {
     failures.finish()?;
     for page in pages {
         uses::clear_all(db, Source::Page(&page.id))?;
+        db.exec_drop("DELETE FROM member_pages WHERE page_id=?", (&page.id,))
+            .map_err(db_error)?;
         db.exec_drop("DELETE FROM pages WHERE id=?", (&page.id,))
             .map_err(db_error)?;
         if db.affected_rows() == 0 {
@@ -187,7 +209,10 @@ pub(crate) fn path_is_free(db: &mut impl Queryable, path: &SitePath) -> Result<b
 /// have moved away from it and still be live there.
 pub(crate) fn alias_is_free(db: &mut impl Queryable, path: &SitePath) -> Result<bool> {
     let live: Option<i64> = db
-        .exec_first("SELECT 1 FROM snapshots WHERE slug=?", (path,))
+        .exec_first(
+            "SELECT 1 FROM snapshots WHERE slug=? UNION ALL SELECT 1 FROM member_snapshots WHERE slug=?",
+            (path, path),
+        )
         .map_err(db_error)?;
     Ok(live.is_none() && path_is_free(db, path)?)
 }
@@ -232,7 +257,10 @@ fn claim_paths(db: &mut Locked<'_>, pages: &[Page]) -> Result<()> {
         }
         for path in &page.aliases {
             let owner: Option<String> = db
-                .exec_first("SELECT page_id FROM snapshots WHERE slug=?", (path,))
+                .exec_first(
+                    "SELECT page_id FROM snapshots WHERE slug=? UNION ALL SELECT page_id FROM member_snapshots WHERE slug=?",
+                    (path, path),
+                )
                 .map_err(db_error)?;
             if owner.is_some_and(|owner| page.id != owner.as_str()) {
                 return Err(ApiError::conflict(

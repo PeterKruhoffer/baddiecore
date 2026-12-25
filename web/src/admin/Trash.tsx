@@ -5,6 +5,7 @@ import { api } from "../lib/api";
 import { createRequest } from "../lib/resource";
 import { formatTime } from "../lib/time";
 import { common } from "../common.stylex";
+import { AudienceMark } from "./Audience";
 import { ErrorAlert } from "./ErrorAlert";
 import { isBelow } from "./pageTree";
 
@@ -217,7 +218,13 @@ export function Trash(p: {
                 <span {...stylex.attrs(styles.name)}>
                   <strong>{nameOf(entry)}</strong>{" "}
                   {entry.kind === "page" ? (
-                    <code>{entry.draft.slug}</code>
+                    <>
+                      <code>{entry.draft.slug}</code>
+                      <AudienceMark
+                        page={{ audience: entry.draft.audience, published_revision: null }}
+                        liveForMembers={false}
+                      />
+                    </>
                   ) : (
                     <span>
                       ·{" "}

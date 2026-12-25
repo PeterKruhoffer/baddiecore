@@ -129,7 +129,7 @@ Administrators choose whether **the live pages move now**. Then every live page 
 
 **Old addresses keep working.** Each live page gets its old address as a [route alias](#route-aliases) when it moves, so visitors are redirected. Lists, page links and links in text that pick a page follow it. Typed addresses stay as they are and redirect. To undo a move, move the section back; the addresses it had in between then redirect to the old ones. Another page can use an old address once you remove the alias and publish. Pages waiting for review must be submitted again after a move.
 
-Paths use ASCII letters, numbers, hyphens, underscores, and slash-separated segments, up to 2048 bytes. Paths are case-sensitive. `/admin`, `/api`, `/health`, `/assets`, and `/media` are reserved. Rules in this version govern placement, counts, required fields, and field types, not audience targeting or personalization.
+Paths use ASCII letters, numbers, hyphens, underscores, and slash-separated segments, up to 2048 bytes. Paths are case-sensitive. `/admin`, `/api`, `/health`, `/assets`, and `/media` are reserved. Rules in this version govern placement, counts, required fields, and field types, not personalization.
 
 ## Duplicate a page
 
@@ -175,7 +175,23 @@ Alias edits stay private until publication. Moving and republishing a page updat
 
 Open Search and sharing in the page editor to set the SEO title, meta description and social image. The social image comes from the media library, and its alt text becomes the preview's image description. An empty SEO title uses the page title. Like content, these fields go live only when the page is published, and they go through review.
 
-The server writes them into the page's HTML head, with a canonical link to the published path, so search engines and link previews see them without running scripts. Pages that are not published answer with a real 404. `/sitemap.xml` lists every published page and `/robots.txt` points to it. Set `BADDIE_ORIGIN` so these absolute links use your public domain. All of this is for the built-in site; [your own app](headless.md#keep-pages-off-the-cmss-own-address) writes its own head and sitemap.
+The server writes them into the page's HTML head, with a canonical link to the published path, so search engines and link previews see them without running scripts. Pages that are not published answer with a real 404. `/sitemap.xml` lists every published page that is for everyone, and `/robots.txt` points to it. Set `BADDIE_ORIGIN` so these absolute links use your public domain. All of this is for the built-in site; [your own app](headless.md#keep-pages-off-the-cmss-own-address) writes its own head and sitemap.
+
+## Pages for members only
+
+A page is for everyone unless you choose otherwise. To keep one for signed-in members, set **Who can read this page** to **Members only** at the top of the page editor, then publish or submit for review. Like all content, the choice counts once it is published. Until then the badge says **Public until published**.
+
+- **Where you see it.** A lock marks the page in the page tree once visitors cannot read it, and **Members only** shows in the page list, the editor and the review.
+- **New pages below it** start as members only too. Existing pages keep their own setting, so check each page below when you close a whole section. Moving a page does not change it either. A copy has the setting of its original, and a page that comes back from the trash has the one it had.
+- **Opening it again** is the same choice the other way. The publish dialog and the review warn that everyone will be able to read the page.
+- **Your own site does the sign-in.** Baddiecore gives the page only to a site that asks for member content. See [Show pages to members only](headless.md#show-pages-to-members-only). The built-in site has no sign-in for members, so there the page does not exist for anyone.
+- **Images and PDFs are not protected.** Anyone who has a file's address can open it, so do not put secrets in a file.
+
+The page is gone from the site's address, its old addresses, the sitemap, listings and links from other pages. Links to it on public pages show as plain text to everyone else. That includes links typed as a path, but not a full `https://` address or the words that you write.
+
+If you go back to an older version of Baddiecore, which does not know this setting, these pages stay closed: that version cannot find them on the site, and it fails with an error when someone or a schedule tries to publish one. Its edits keep the setting, and the pages work again after you upgrade. It cannot delete such a page, and does not list one that is in the trash. Two cases are different. A copy that someone makes there is an unpublished draft for everyone. If you have set a page to **Everyone** but not published that yet, the older version treats the page as public, so a publication there, also one that was scheduled for members, is for everyone.
+
+A content package says whom each page is for. If a package does not say it, because it was made before this setting or by hand, a page that you already have, also one in the trash, keeps its setting, and a new page gets the setting of the nearest page above it. An older version refuses packages that name an audience.
 
 ## Membership and review
 
@@ -234,7 +250,7 @@ If a submission asks for an expiry that passes before anyone approves it, it can
 
 Open **History** at the bottom of the page editor to see what happened to the page, newest first: every publication, whether published directly, on schedule or on approval, every submission, approval and request for changes, every time the page went offline, and every change to its expiry, each with the member and time. A page that expired shows the member who set the expiry. Requests for changes show their feedback.
 
-Choose **View** on a publication to preview exactly what went live, with the template and component types of that time. Links to other pages point where those pages are published today, as on the live site. **Restore into draft** copies that version's title, template, components and search details (SEO title, description and image) into the editor. The page path and aliases stay as they are. Nothing changes until you save: then publish, schedule or submit for review as usual, under your normal permissions. Saving checks the restored components against today's definitions, so a version that used a since-removed component type, field or image must be adjusted first. History does not keep images from being deleted. Components that were hidden at the time were not published, so they are not part of the version.
+Choose **View** on a publication to preview exactly what went live, with the template and component types of that time. Links to other pages point where those pages are published today, as on the live site. **Restore into draft** copies that version's title, template, components and search details (SEO title, description and image) into the editor. The page path, the aliases and who can read the page stay as they are. Nothing changes until you save: then publish, schedule or submit for review as usual, under your normal permissions. Saving checks the restored components against today's definitions, so a version that used a since-removed component type, field or image must be adjusted first. History does not keep images from being deleted. Components that were hidden at the time were not published, so they are not part of the version.
 
 The history keeps every entry for as long as the page exists, also in the trash. Deleting it permanently deletes its history. Hiding a component is not recorded. Members see entries only for paths they can access, so an editor whose page moved into their grants does not see publications from paths outside them.
 

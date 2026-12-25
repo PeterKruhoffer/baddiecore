@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 use crate::{
-    ApiError, Component, ComponentType, ComponentTypeId, Fields, Item, ItemId, ItemType,
+    ApiError, Audience, Component, ComponentType, ComponentTypeId, Fields, Item, ItemId, ItemType,
     ItemTypeId, Page, PageId, SitePath, Template, TemplateId,
     db::{Locked, TransactionMode, transaction},
     db::{StoredData, json, load_data, parse},
@@ -33,7 +33,7 @@ use crate::{
     items,
     media::{LibraryItem, MediaDraft},
     seo::Seo,
-    uses,
+    trash, uses,
 };
 
 /// Version 2 renamed blocks to components, and components to component types.
@@ -108,6 +108,10 @@ struct PageDraft {
     seo: Seo,
     #[serde(default, skip_serializing_if = "Fields::is_empty")]
     fields: Fields,
+    /// Always exported. Missing in packages from before audiences and in hand-written ones,
+    /// where it means "leave it as it is"; see `merge`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    audience: Option<Audience>,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -145,12 +149,13 @@ impl From<&Page> for PageDraft {
                 .collect(),
             seo: page.seo.clone(),
             fields: page.fields.clone(),
+            audience: Some(page.audience),
         }
     }
 }
 
 impl PageDraft {
-    fn page(self, revision: i64, published_revision: Option<i64>) -> Page {
+    fn page(self, audience: Audience, revision: i64, published_revision: Option<i64>) -> Page {
         Page {
             id: self.id,
             title: self.title,
@@ -171,6 +176,7 @@ impl PageDraft {
                 .collect(),
             seo: self.seo,
             fields: self.fields,
+            audience,
             revision,
             published_revision,
         }
@@ -717,6 +723,52 @@ pub(crate) struct Items {
     seen: HashSet<String>,
 }
 
+/// A page that names no audience keeps the one it has, also in the trash. A new page starts with
+/// that of the nearest page above it, as in the editor.
+fn settle_audiences(
+    tx: &mut Locked<'_>,
+    drafts: &mut [PageDraft],
+    stored: &[Page],
+) -> crate::Result<()> {
+    // Parents first, because a page may take its audience from one above it in the package.
+    drafts.sort_by(|a, b| a.slug.as_str().cmp(b.slug.as_str()));
+    let trashed_for_members = trash::pages_for_members(tx)?;
+    let known: HashMap<&str, Audience> = stored
+        .iter()
+        .map(|page| (page.id.as_str(), page.audience))
+        .collect();
+    let imported: HashSet<String> = drafts.iter().map(|draft| draft.id.to_string()).collect();
+    let mut by_path: HashMap<String, Audience> = stored
+        .iter()
+        .filter(|page| !imported.contains(page.id.as_str()))
+        .map(|page| (page.slug.to_string(), page.audience))
+        .collect();
+    for draft in drafts {
+        let id = draft.id.as_str();
+        let audience = match (draft.audience, known.get(id)) {
+            (Some(audience), _) | (None, Some(&audience)) => audience,
+            (None, None) if trashed_for_members.contains(id) => Audience::Members,
+            (None, None) => nearest_above(&by_path, draft.slug.as_str()),
+        };
+        draft.audience = Some(audience);
+        by_path.insert(draft.slug.to_string(), audience);
+    }
+    Ok(())
+}
+
+fn nearest_above(by_path: &HashMap<String, Audience>, mut path: &str) -> Audience {
+    while path != "/" {
+        path = match path.rfind('/') {
+            None | Some(0) => "/",
+            Some(end) => &path[..end],
+        };
+        if let Some(audience) = by_path.get(path) {
+            return *audience;
+        }
+    }
+    Audience::Public
+}
+
 /// What one export path holds, for comparing a package with the database.
 pub(crate) struct Entry {
     pub(crate) path: String,
@@ -750,6 +802,16 @@ impl Items {
             media: library.iter().map(MediaDraft::from).collect(),
             ..Self::new()
         }
+    }
+
+    /// Gives each page that does not say whom it is for an audience. `stored` is every draft
+    /// of the database.
+    pub(crate) fn settle_audiences(
+        &mut self,
+        tx: &mut Locked<'_>,
+        stored: &[Page],
+    ) -> crate::Result<()> {
+        settle_audiences(tx, &mut self.drafts, stored)
     }
 
     pub(crate) fn entries(&self) -> crate::Result<Vec<Entry>> {
@@ -788,7 +850,13 @@ impl Items {
         }
         for page in &self.drafts {
             let label = format!("page {}", page.slug);
-            entries.push(entry("pages", page.id(), label, page)?);
+            // Without the usual audience, a page still has the hash that a server from before
+            // audiences stored for it.
+            let page = PageDraft {
+                audience: page.audience.filter(|audience| !audience.is_public()),
+                ..page.clone()
+            };
+            entries.push(entry("pages", page.id(), label, &page)?);
         }
         Ok(entries)
     }
@@ -894,7 +962,7 @@ fn merge(
         component_types,
         templates,
         shared,
-        drafts,
+        mut drafts,
         deleted,
         media: _,
         seen: _,
@@ -952,8 +1020,9 @@ fn merge(
     }
     let old: Vec<Page> = crate::db::load_all(tx, "pages")?;
     let old_by_id: HashMap<_, _> = old.iter().map(|p| (p.id.as_str(), p)).collect();
-    let mut desired = Vec::new();
+    let mut desired: Vec<Page> = Vec::new();
     let mut slugs = HashSet::new();
+    settle_audiences(tx, &mut drafts, &old)?;
     for draft in drafts {
         if !slugs.insert(draft.slug.clone()) {
             return Err(ApiError::bad(format!(
@@ -961,18 +1030,20 @@ fn merge(
                 draft.slug
             )));
         }
-        let page = match old_by_id.get(draft.id.as_str()) {
+        let old = old_by_id.get(draft.id.as_str());
+        let audience = draft.audience.unwrap_or_default();
+        let page = match old {
             Some(old) if PageDraft::from(*old) == draft => {
                 merged.unchanged.push(draft.slug.to_string());
                 (*old).clone()
             }
             Some(old) => {
                 merged.updated.push(draft.slug.to_string());
-                draft.page(old.revision + 1, old.published_revision)
+                draft.page(audience, old.revision + 1, old.published_revision)
             }
             None => {
                 merged.created.push(draft.slug.to_string());
-                draft.page(1, None)
+                draft.page(audience, 1, None)
             }
         };
         desired.push(page);
@@ -1317,6 +1388,7 @@ mod tests {
             }],
             seo: Seo::default(),
             fields: BTreeMap::new(),
+            audience: Some(Audience::Public),
         };
         let text = String::from_utf8(yaml("page", &draft).unwrap()).unwrap();
         assert!(text.find("a: '2'").unwrap() < text.find("z: '1'").unwrap());

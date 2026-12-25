@@ -28,8 +28,10 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 - The work queue separates what you have to do from what waits for a reviewer and from drafts by others, and the menu shows how much there is to do. Editors no longer see **Review** on submissions that they cannot decide on.
 - Editors can write a message to the reviewer when they submit.
 - Reviews show each submission as it will look on your site, list what changed since the live version, and take keys for every step. Published pages, editing and previews keep working with the kit you have. Update it when it suits you, to mark the changes on the page and use the keys after a click on it. Preview links shared before this update stop working.
-- Move a site from Sitecore: `baddiecore sitecore map` and `convert` turn its exported items into pages, shared items and media, with a report of everything they leave out and of pages that were for members only. See [Move from Sitecore](docs/sitecore.md).
+- Move a site from Sitecore: `baddiecore sitecore map` and `convert` turn its exported items into pages, shared items and media, with a report of everything they leave out. Pages that were not for every visitor arrive for members only. See [Move from Sitecore](docs/sitecore.md).
 - Move large branches of pages with their images and PDFs through `baddiecore export` and `baddiecore import`.
+- `/api/headless/pages` points links in rich text that name a page at where that page is live now, and leaves out those to pages that are not live, as the other responses do.
+- Keep a page for members only. The built-in site and the headless API leave it out, unless your app asks with `audience=members` after it has checked the visitor's sign-in. Images and PDFs stay public. An older version on the same database cannot show or publish such a page. Versions from before this one refuse content packages made by this one, because the packages say whom each page is for. See [Pages for members only](docs/editing.md#pages-for-members-only).
 
 ## 0.1.0
 

@@ -7,7 +7,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Lists every page you can edit, with its path, template and status, plus your role and the paths you may edit. Use it to find a page or learn how the site is organised. It leaves out page content; use get_page for one page and search to find text.",
+      "description": "Lists every page you can edit, with its path, template, audience and status, plus your role and the paths you may edit. Use it to find a page or learn how the site is organised. It leaves out page content; use get_page for one page and search to find text.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
@@ -190,7 +190,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Creates a draft page without components and returns its ID and revision. Add content with save_page.",
+      "description": "Creates a draft page without components and returns its ID and revision. It starts with the audience of the nearest page above it, public or members. Add content with save_page.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -236,6 +236,14 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "audience": {
+            "description": "Who may read the page once it is published. Omit to keep what it has. Change it only when the user asks.",
+            "enum": [
+              "public",
+              "members"
+            ],
+            "type": "string"
           },
           "components": {
             "description": "All components in one flat list, in display order within each region. One inside another component names it in parent.",

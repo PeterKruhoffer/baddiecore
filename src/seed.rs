@@ -151,6 +151,7 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
             components,
             seo: Default::default(),
             fields: Default::default(),
+            audience: Default::default(),
             revision: 1,
             published_revision: None,
         };
