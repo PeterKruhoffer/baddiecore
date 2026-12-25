@@ -17,8 +17,10 @@ umask 077
 docker compose exec -T mysql sh -c \
   'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqldump -ubaddiecore --single-transaction --no-tablespaces --set-gtid-purged=OFF baddiecore' \
   > "$folder/database.sql"
+# tar exits with 1 when someone uploads or deletes a file meanwhile. Files never change after
+# their upload, so what it copied is complete. A name with # is an upload still under way.
 docker compose run --rm --no-deps -T cms sh -c \
-  'test -n "${BADDIE_MEDIA_STORE:-}" || exec tar -c -C /app/media .' \
+  'test -n "${BADDIE_MEDIA_STORE:-}" || tar -c --exclude="*#*" -C /app/media . || test $? = 1' \
   > "$folder/media.tar"
 if [ ! -s "$folder/media.tar" ]; then
   rm "$folder/media.tar"

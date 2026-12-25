@@ -18,11 +18,10 @@ If you set `BADDIE_MEDIA_STORE` to a bucket, the files are not in the backup. [P
 
 ## Back up every night
 
-On a Linux server, run `sudo crontab -e` and add these lines, with the path to your installation. They make a backup at 3:00 and delete backups older than two weeks.
+On a Linux server, run `sudo crontab -e` and add this line, with the path to your installation. It makes a backup at 3:00 and then, only if that worked, deletes backups older than two weeks.
 
 ```cron
-0 3 * * * /home/ubuntu/baddiecore/scripts/backup
-30 3 * * * find /home/ubuntu/baddiecore/backups -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -r {} +
+0 3 * * * /home/ubuntu/baddiecore/scripts/backup && find /home/ubuntu/baddiecore/backups -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -r {} +
 ```
 
 **Copy the backups to another machine**, for example with `rsync` or `rclone`. A backup on the same disk does not help when the disk or the server is lost.

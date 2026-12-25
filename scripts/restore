@@ -10,6 +10,8 @@ cd "$(dirname "$0")/.."
 # mysqldump writes this line last, so a dump without it was cut short.
 tail -n 1 "$folder/database.sql" | grep -q '^-- Dump completed' ||
   { echo "$folder/database.sql is incomplete" >&2; exit 1; }
+[ ! -e "$folder/media.tar" ] || tar -t -f "$folder/media.tar" > /dev/null ||
+  { echo "$folder/media.tar is incomplete" >&2; exit 1; }
 
 docker compose up -d --wait mysql
 docker compose stop cms
