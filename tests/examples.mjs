@@ -53,9 +53,9 @@ const component = (type_id, fields, place = { region: "main" }) => ({ id: type_i
 const field = (name, kind, more) => ({ name, label: name, kind, required: false, ...more });
 
 const publish = (page) => admin("POST", `admin/pages/${page.id}/publish`, { revision: page.revision });
-/** Creates and publishes a page. `more` holds aliases and seo. */
+/** Creates and publishes a page. `more` holds aliases, seo and another template. */
 async function createPage(title, slug, fields = {}, more = {}) {
-  const page = await admin("POST", "admin/pages", { title, slug, template_id: "homepage", fields });
+  const page = await admin("POST", "admin/pages", { title, slug, template_id: "homepage", fields, ...more });
   return publish(await admin("PUT", `admin/pages/${page.id}`, { ...page, ...more }));
 }
 
@@ -109,6 +109,13 @@ async function createSite() {
   template.fields = [field("nav_title", "text"), field("nav_order", "number"), field("hide_in_nav", "boolean")];
   await admin("PUT", `admin/templates/${template.id}`, template);
 
+  const { id: _, ...copy } = template;
+  const article = await admin("POST", "admin/templates", {
+    ...copy,
+    name: "Article",
+    fields: [...template.fields, field("summary", "textarea"), field("picture", "media")],
+  });
+
   let mette = await admin("POST", "admin/items", {
     type_id: teacher.id,
     name: "Mette Holm",
@@ -116,7 +123,10 @@ async function createSite() {
   });
   mette = await admin("POST", `admin/items/${mette.id}/publish`, { revision: mette.revision });
 
-  const about = await createPage("About us", "/about", { nav_order: 2 }, { aliases: ["/about-old"] });
+  const about = await createPage("About us", "/about", { nav_order: 2, summary: "Page summary", picture: image.id }, {
+    aliases: ["/about-old"],
+    template_id: article.id,
+  });
   await createPage("Courses & prices", "/courses", { nav_title: "Courses", nav_order: 1 });
   await createPage("Team", "/about/team");
   await createPage("Thank you", "/thanks", { hide_in_nav: true });
@@ -222,6 +232,9 @@ async function checkSite(open, site, title) {
   expect("a second page's title", about.html.match(/<title[^>]*>([^<]*)/)?.[1], "About us");
   expect("a second page's canonical address", canonical(about.html), `${SITE_URL}/about`);
   expect("a page without a description has one", /name="description"/.test(about.html), false);
+  for (const text of ["About us</h1>", "Page summary"])
+    expect(`a page with a summary does not show ${text}`, unescape(about.html).includes(text));
+  expect("a page's picture", tags(about.html, "img").map(({ src }) => src), [`${CMS_URL}/media/${site.image.id}`]);
   expect("a page two levels down", (await open("/about/team")).status, 200);
 
   const moved = await open("/about-old?utm_source=mail");

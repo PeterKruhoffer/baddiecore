@@ -8,11 +8,6 @@ import { joinPath, parentPath, pathSegment } from "./pageTree";
 import type { MovePlan, Page, PageSummary } from "../types";
 
 const styles = stylex.create({
-  choices: {
-    display: "grid",
-    gridTemplateColumns: { default: "1fr 1fr", "@media (max-width: 720px)": "1fr" },
-    columnGap: 12,
-  },
   path: { fontFamily: "monospace", fontSize: 12, overflowWrap: "anywhere" },
   heading: { fontSize: 14, fontWeight: 650, margin: "18px 0 6px" },
   list: {
@@ -171,7 +166,7 @@ export function MovePage(p: {
         <h2 id="move-heading" {...stylex.attrs(common.heading)}>
           Move {p.page.title}
         </h2>
-        <div {...stylex.attrs(styles.choices)}>
+        <div>
           <ParentField
             pages={p.pages}
             paths={p.paths}

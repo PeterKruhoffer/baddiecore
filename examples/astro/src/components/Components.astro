@@ -8,7 +8,7 @@ import Region from "@baddiecore/kit/Region.astro";
 import RichText from "@baddiecore/kit/RichText.astro";
 import SharedItem from "@baddiecore/kit/SharedItem.astro";
 import Text from "@baddiecore/kit/Text.astro";
-import { groupEntries, href, sharedItems } from "@baddiecore/kit/fields";
+import { groupEntries, href, pageSource, sharedItems } from "@baddiecore/kit/fields";
 import type { Component, Content } from "@baddiecore/kit/server";
 
 interface Props {
@@ -33,13 +33,25 @@ type KnownComponent = Hero | TextComponent | Callout | Cards | Teachers | Accord
 
 const { content, cmsUrl, region, parent } = Astro.props;
 const { links, media } = content;
+// A page whose template has a `summary` and `picture` of its own, such as an article, shows them on top.
+const article = pageSource<{ summary?: string; picture?: string }>(content);
+const isArticle = content.template.fields?.some(({ name }) => name === "summary");
 ---
 
 {
   region === undefined ? (
-    content.template.regions.map(({ name }) => (
-      <Astro.self content={content} cmsUrl={cmsUrl} region={name} />
-    ))
+    <>
+      {isArticle && (
+        <header>
+          <Text as="h1" source={article} field="title" />
+          <Text as="p" source={article} field="summary" />
+          <Image source={article} field="picture" media={media} cmsUrl={cmsUrl} />
+        </header>
+      )}
+      {content.template.regions.map(({ name }) => (
+        <Astro.self content={content} cmsUrl={cmsUrl} region={name} />
+      ))}
+    </>
   ) : (
     <Region content={content} name={region} parent={parent}>
       {(component: KnownComponent) => (

@@ -1,4 +1,4 @@
-import { groupEntries, href, sharedItems } from "@baddiecore/kit/fields";
+import { groupEntries, href, pageSource, sharedItems } from "@baddiecore/kit/fields";
 import { BaddieComponent, File, Image, Region, RichText, SharedItem, Text } from "@baddiecore/kit/react";
 import type { Component, Content } from "@baddiecore/kit/server";
 
@@ -132,9 +132,25 @@ function Components<Names extends string = string>({
   );
 }
 
+/** The top of a page whose template has a `summary` and `picture` of its own, such as an article. */
+type Article = { summary?: string; picture?: string };
+
 /** Renders a page region by region, live or as a draft. */
 export function Page(page: Props) {
-  return page.content.template.regions.map(({ name }) => (
-    <Components key={name} region={name} {...page} />
-  ));
+  const { content, cmsUrl } = page;
+  const article = pageSource<Article>(content);
+  return (
+    <>
+      {content.template.fields?.some(({ name }) => name === "summary") && (
+        <header>
+          <Text as="h1" source={article} field="title" />
+          <Text as="p" source={article} field="summary" />
+          <Image source={article} field="picture" media={content.media} cmsUrl={cmsUrl} />
+        </header>
+      )}
+      {content.template.regions.map(({ name }) => (
+        <Components key={name} region={name} {...page} />
+      ))}
+    </>
+  );
 }
