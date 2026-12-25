@@ -1,9 +1,11 @@
 import type { Component, Content, Media, PageLink, RegionNames, SharedItem } from "./server.js";
 
-/** What a field is read from: a component, a group entry or a shared item. */
+/** What a field is read from: a component, a group entry, a shared item or the page itself. */
 export interface FieldSource<Fields extends object = Component["fields"]> {
   fields: Fields;
   path?: string;
+  /** Set when the fields belong to the page itself. */
+  page?: true;
 }
 /**
  * The names of the fields that hold a `Value`. With `Component<{title: string}>`, a
@@ -28,6 +30,7 @@ type Entry<Fields, Name> = string extends keyof Fields
 /** Spread these on the element that shows the field. */
 export interface FieldAttributes {
   "data-baddie-field": string;
+  "data-baddie-page"?: "";
   hidden?: true;
 }
 export interface RichTextOptions {
@@ -100,6 +103,16 @@ export function href<Fields extends object>(
     cmsUrl: string;
   },
 ): string | undefined;
+
+/**
+ * The page's own fields, such as its summary and top picture, to pass to the functions here as
+ * you would a component. The field `title` is the page title, unless the template has such a
+ * field. Name the template's fields to have them checked, as in
+ * `pageSource<{summary: string}>(content)`.
+ */
+export function pageSource<Fields extends object = Component["fields"]>(
+  content: Pick<Content, "page">,
+): FieldSource<Fields & { title: string }>;
 /** The entries of a group field. Pass each one to the functions above as you would a component. */
 export function groupEntries<Fields extends object, Name extends GroupField<Fields>>(
   source: FieldSource<Fields>,

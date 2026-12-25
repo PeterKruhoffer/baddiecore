@@ -23,13 +23,18 @@
 // inside it belong to that item, whose name is the field "name", instead of the component.
 // It works anywhere on the page, such as in a footer outside every component.
 //
+// Mark an element that shows a field of the page itself, such as its headline, with
+// data-baddie-page beside data-baddie-field. The field "title" is the page title.
+//
 // The bridge never saves. It reports what the editor did, and the CMS answers
 // with a fresh render of your page. Messages are {source: "baddiecore", type, …}:
-//   to the CMS    ready {items, reviews} | select {component?, item?} | edit {component | item, field, value}
+//   to the CMS    ready {items, reviews} | select {component?, item? | page, field} | edit {component | item | page, field, value}
 //                 move {component, target, after} | move {component, region} | editing {on} | scroll {y}
-//                 act {action, component? | item? | region?, field?} | key {key}
-//   from the CMS  page {components, regions, items, selected?, item?, scroll, reveal} | select {component?}
+//                 act {action, component? | item? | page? | region?, field?, link?, halves?} | key {key}
+//   from the CMS  page {components, regions, items, page {fields, selected?}, selected?, item?, scroll, reveal, asksLinks}
+//                 select {component?} | link {link?}, the answer to act link: null removes the link
 //                 review {changed, items} | show {component | item} | turn {pages}
+//                 focus {}, when this page replaces one that had the keyboard
 // The CMS answers "ready" with "page" to edit, or with "review" for a reviewer, who only reads.
 // In them, a region is a key that the CMS makes, since two components can each have a region
 // of the same name.
@@ -46,6 +51,7 @@ ${levelColors.map((color, i) => `[data-baddie-level="${i + 1}"] { --baddie-color
 [data-baddie-component][data-baddie-selected] { outline: 2px solid var(--baddie-color); outline-offset: -2px; }
 [data-baddie-item]:hover { outline: 2px dashed #6b4000; outline-offset: -2px; }
 [data-baddie-item][data-baddie-selected] { outline: 2px solid #6b4000; outline-offset: -2px; }
+[data-baddie-page][data-baddie-field][data-baddie-selected] { outline: 2px solid var(--baddie-color); outline-offset: 3px; }
 [data-baddie-text] { cursor: text; }
 [data-baddie-text]:hover { background: color-mix(in srgb, var(--baddie-color) 8%, transparent); }
 [data-baddie-text][contenteditable] { outline: 2px solid var(--baddie-color); outline-offset: 3px; white-space: pre-wrap; }
@@ -65,7 +71,7 @@ const reviewStyle = `
 [data-baddie-shown] { outline-width: 4px; }
 `;
 const toolStyle = `
-.bar { position: fixed; display: flex; align-items: center; z-index: 2147483647; max-width: 100vw;
+.bar { position: fixed; display: flex; flex-wrap: wrap; align-items: center; z-index: 2147483647; width: max-content; max-width: 100vw;
   background: #171313; color: #fffdfa; font: 600 12px/1 system-ui, sans-serif; box-shadow: 0 4px 16px #0004; }
 .bar[hidden] { display: none; }
 b { padding: 0 10px; line-height: 32px; white-space: nowrap; user-select: none; }
@@ -75,7 +81,7 @@ b.handle { cursor: grab; touch-action: none; }
 .line { position: fixed; z-index: 2147483646; background: var(--baddie-color); pointer-events: none; }
 .line[hidden] { display: none; }
 .line.into { background: color-mix(in srgb, var(--baddie-color) 20%, transparent); outline: 2px solid var(--baddie-color); outline-offset: -2px; }
-.shared { background: #ffe9ad; color: #3d2500; flex-wrap: wrap; }
+.shared { background: #ffe9ad; color: #3d2500; }
 .shared span { padding: 8px 10px 8px 0; font-weight: 400; }
 .shared button:hover { color: #fffdfa; }
 button { all: unset; box-sizing: border-box; min-width: 32px; height: 32px; padding: 0 10px; text-align: center;
@@ -83,8 +89,6 @@ button { all: unset; box-sizing: border-box; min-width: 32px; height: 32px; padd
 button:hover, button[aria-pressed="true"] { background: #d4006f; }
 button:focus-visible { outline: 2px solid #ff5c9e; outline-offset: -2px; }
 button:disabled { opacity: .35; pointer-events: none; }
-input { width: 220px; height: 24px; margin: 4px; border: 0; padding: 0 8px; font: 13px system-ui, sans-serif; }
-input[aria-invalid="true"] { outline: 2px solid #ff9a62; }
 `;
 /** The kinds of field that hold something from the media library, with their button's text and action. */
 const libraryKinds = { media: ["Image", "image"], file: ["File", "file"] };
@@ -108,8 +112,7 @@ export function startBridge({ cmsOrigin }) {
   if (window.parent === window) return () => {};
   const origin = new URL(cmsOrigin).origin;
   const stopped = new AbortController();
-  const send = (message) =>
-    window.parent.postMessage({ source: "baddiecore", ...message }, origin);
+  const send = (message) => window.parent.postMessage({ source: "baddiecore", ...message }, origin);
   const listen = (target, type, handler, options) =>
     target.addEventListener(type, handler, { ...options, signal: stopped.signal });
 
@@ -128,20 +131,26 @@ export function startBridge({ cmsOrigin }) {
   const line = root.querySelector(".line");
   document.body.append(host);
 
-  /** What the CMS says about each component: {id, name, parent?, region, regions, up, down, fields}. */
+  /** What the CMS says about each component: {id, name, parent?, region, regions, up, down, split, fields}. */
   let components = new Map();
   /** The regions without a component that could hold one: {key, name, parent?, element}. */
   let emptyRegions = [];
   /** The shared items on the page: {id, name, type, live, fields}. */
   let items = new Map();
+  /** The fields of the page itself, by name. */
+  let pageFields = {};
   let selected;
   /** The element of the shared item the editor clicked last. An item may show more than once. */
   let itemElement;
+  /** The element of the page's own field that the editor clicked last. */
+  let pageElement;
   /** The image or file the editor clicked last; the toolbar's button changes it. */
   let chosen;
   let reviewing = false;
-  /** The text being typed: {element, stop, rich?}. */
+  /** The text being typed: {element, owner, name, stop, rich?, linking?}. */
   let editing;
+  /** Whether the CMS has a form for links. One from before it does not say so. */
+  let asksLinks = false;
   /** Stops the drag that is going on. */
   let stopDrag;
 
@@ -196,11 +205,15 @@ export function startBridge({ cmsOrigin }) {
   }
   function fieldAt(target) {
     const element = target.closest("[data-baddie-field]");
+    const name = element?.dataset.baddieField;
+    if (element?.hasAttribute("data-baddie-page")) {
+      const field = pageFields[name];
+      return field && { element, owner: { page: true }, name, field };
+    }
     const holder = element?.closest("[data-baddie-item], [data-baddie-component]");
     const { baddieItem: item, baddieComponent: component } = holder?.dataset ?? {};
-    const name = element?.dataset.baddieField;
     const field = (item ? items.get(item) : components.get(component))?.fields[name];
-    // Messages about the field name its owner, which is an item or a component.
+    // Messages about the field name its owner: an item, a component or the page.
     return field && { element, owner: item ? { item } : { component }, name, field };
   }
 
@@ -238,9 +251,10 @@ export function startBridge({ cmsOrigin }) {
 
   function showComponentBar() {
     const component = components.get(selected);
-    componentBar.hidden = !component;
-    if (!component) return;
-    const act = (action, field) => () => send({ type: "act", action, component: component.id, field });
+    componentBar.hidden = !component && !pageElement;
+    if (!component) return showPageTools();
+    const act = (action, field) => () =>
+      send({ type: "act", action, component: component.id, field });
     const name = document.createElement("b");
     name.textContent = component.name;
     if (dropPlaces(component).length) {
@@ -274,6 +288,20 @@ export function startBridge({ cmsOrigin }) {
       button(`${component.name} settings`, "Settings", act("settings")),
       button(`Add a component below ${component.name}`, "+ Add", act("add")),
       button(`Remove ${component.name}`, "Remove", act("remove")),
+    );
+    place();
+  }
+
+  /** The tools for a field of the page itself take the place of the component's. */
+  function showPageTools() {
+    if (!pageElement) return;
+    const act = (action, field) => () => send({ type: "act", action, page: true, field });
+    const name = document.createElement("b");
+    name.textContent = "Page";
+    componentBar.replaceChildren(
+      name,
+      ...libraryButtons(pageFields, act),
+      button("Page settings", "Settings", act("settings")),
     );
     place();
   }
@@ -329,8 +357,7 @@ export function startBridge({ cmsOrigin }) {
         element.contains(near.element) &&
         Math.min(y - box.top, box.bottom - y) < 10,
     );
-    const place =
-      around.find((a) => around.every((b) => a.element.contains(b.element))) ?? near;
+    const place = around.find((a) => around.every((b) => a.element.contains(b.element))) ?? near;
     // Components that share a row are dropped to the left or right of each other.
     const row = shown.some(
       ({ id, region, box }) =>
@@ -466,34 +493,33 @@ export function startBridge({ cmsOrigin }) {
         tool.setAttribute("aria-pressed", String(rich.active(feature)));
         return tool;
       });
-    if (editing.field.features.includes("link")) {
-      const tool = button("Link", "Link", showLinkInput);
+    if (asksLinks && editing.field.features.includes("link")) {
+      const tool = button("Link", "Link", askLink);
       tool.setAttribute("aria-pressed", String(rich.active("link")));
       tool.disabled = !rich.canLink();
+      tools.push(tool);
+    }
+    // A group entry, a shared item and the page have no component to put beside them.
+    const component = components.get(editing.owner.component);
+    if (component?.split && !editing.name.includes("/")) {
+      const halves = rich.split();
+      const tool = button("Split here, to put something in between", "Split", () => {
+        const { owner, name } = editing;
+        stopText();
+        send({ type: "act", action: "split", ...owner, field: name, halves });
+      });
+      tool.disabled = !halves;
       tools.push(tool);
     }
     textBar.replaceChildren(...tools);
     place();
   }
-  function showLinkInput() {
-    const { rich } = editing;
-    const input = document.createElement("input");
-    input.setAttribute("aria-label", "Link address");
-    input.placeholder = "/page or https://…";
-    input.value = rich.href();
-    input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") {
-        if (rich.link(input.value.trim())) showTextBar();
-        else input.setAttribute("aria-invalid", "true");
-      }
-      if (event.key === "Escape") {
-        showTextBar();
-        rich.focus();
-      }
-      event.stopPropagation();
-    });
-    textBar.replaceChildren(input);
-    input.focus();
+  /** Asks the CMS where the link leads. It has the list of pages, and answers with a link message. */
+  function askLink() {
+    const { rich, owner, name } = editing;
+    if (!asksLinks || !rich?.canLink()) return;
+    editing.linking = true;
+    send({ type: "act", action: "link", ...owner, field: name, link: rich.link() });
   }
 
   /** Keeps the toolbars at their component and text while the page scrolls or grows. */
@@ -509,7 +535,7 @@ export function startBridge({ cmsOrigin }) {
       bar.style.left = `${Math.max(0, Math.min(x, innerWidth - bar.offsetWidth))}px`;
       bar.style.top = `${above >= 0 ? above : Math.max(0, right ? Math.min(box.top, box.bottom) : below)}px`;
     };
-    at(componentBar, componentElement(selected), true);
+    at(componentBar, componentElement(selected) ?? pageElement, true);
     // Below the item, where neither the component's tools nor the text's are.
     if (!itemBar.hidden && itemElement) {
       const box = itemElement.getBoundingClientRect();
@@ -520,28 +546,36 @@ export function startBridge({ cmsOrigin }) {
     at(textBar, editing?.element, false);
   }
 
-  function select(id, item) {
-    if (selected !== id || itemElement !== item) chosen = undefined;
+  function select(id, item, ofPage) {
+    if (selected !== id || itemElement !== item || pageElement !== ofPage) chosen = undefined;
     selected = id;
     itemElement = item;
+    pageElement = ofPage;
     for (const mark of ["data-baddie-selected", "data-baddie-pointed"])
       for (const element of document.querySelectorAll(`[${mark}]`)) element.removeAttribute(mark);
     // Inside a component, only the item is outlined, so it is clear what is being changed.
     if (id !== undefined) reveal(id);
-    (item ?? componentElement(id))?.setAttribute("data-baddie-selected", "");
+    (ofPage ?? item ?? componentElement(id))?.setAttribute("data-baddie-selected", "");
     showComponentBar();
     showItemBar();
   }
 
+  /** Edits a text on the page: where the pointer went down, or from the end by keyboard. */
   function startText({ element, owner, name, field }, event) {
     if (editing?.element === element) return;
     stopText();
     // Rich text replaces what was pressed, so the browser may send no click to select the component.
-    const component = componentAt(element);
+    const component = owner.page ? undefined : componentAt(element);
     const item = owner.item ? element.closest("[data-baddie-item]") : undefined;
-    if (selected !== component || itemElement !== item) {
-      select(component, item);
-      send({ type: "select", component, item: owner.item });
+    const ofPage = owner.page ? element : undefined;
+    if (selected !== component || itemElement !== item || pageElement !== ofPage) {
+      select(component, item, ofPage);
+      send({
+        type: "select",
+        component,
+        item: owner.item,
+        ...(owner.page && { page: true, field: name }),
+      });
     }
     const change = (value) => {
       field.value = value;
@@ -550,9 +584,9 @@ export function startBridge({ cmsOrigin }) {
     };
     send({ type: "editing", on: true });
     if (field.kind === "richtext") {
-      const current = { element, field, stop: () => current.rich?.stop() };
+      const current = { element, owner, name, field, stop: () => current.rich?.stop() };
       editing = current;
-      const at = { x: event.clientX, y: event.clientY };
+      const at = event && { x: event.clientX, y: event.clientY };
       import("./rich-text-editor.js")
         .then(({ editRichText }) => {
           if (editing !== current) return;
@@ -564,6 +598,7 @@ export function startBridge({ cmsOrigin }) {
             onSelection: () => {
               if (current.rich) showTextBar();
             },
+            onLink: askLink,
           });
           showTextBar();
         })
@@ -591,8 +626,18 @@ export function startBridge({ cmsOrigin }) {
       change(read());
     };
     element.addEventListener("input", onInput);
+    // A new component's required text is its label, for the editor to replace by typing.
+    const starter = field.value === field.label;
+    if (!event) {
+      element.focus();
+      getSelection().selectAllChildren(element);
+      if (!starter) getSelection().collapseToEnd();
+    } else if (starter)
+      element.addEventListener("pointerup", () => getSelection().selectAllChildren(element), { once: true });
     editing = {
       element,
+      owner,
+      name,
       field,
       stop: () => {
         element.removeEventListener("input", onInput);
@@ -610,6 +655,182 @@ export function startBridge({ cmsOrigin }) {
     showTextBar();
     send({ type: "editing", on: false });
   }
+
+  /** Selects what an element on the page shows: a component, a shared item or a field. */
+  function selectAt(element) {
+    const hit = fieldAt(element);
+    if (hit?.owner.page) {
+      select(undefined, undefined, hit.element);
+      chosen = hit.name;
+      showComponentBar();
+      return send({ type: "select", page: true, field: hit.name });
+    }
+    const id = componentAt(element);
+    const item = element.closest("[data-baddie-item]");
+    select(id, items.has(item?.dataset.baddieItem) ? item : undefined);
+    if (libraryKinds[hit?.field.kind]) {
+      chosen = hit.name;
+      showComponentBar();
+      showItemBar();
+    }
+    send({ type: "select", component: id, item: itemElement?.dataset.baddieItem });
+  }
+
+  // By keyboard, Tab goes from component to component, and between fields while one is edited.
+  // Enter edits. The page's own links are no stops, since they are not followed here.
+  const controls = "a[href], button, input, select, textarea, summary";
+  /** What Tab stops at, in the order of the page. */
+  function stops() {
+    const marks =
+      "[data-baddie-component], [data-baddie-item], [data-baddie-page], [data-baddie-empty]";
+    const seen = new Set();
+    return [...document.querySelectorAll(`${marks}, [data-baddie-interactive]`)].flatMap(
+      (element) => {
+        if (!isShown(element)) return [];
+        const { baddieComponent: component, baddieItem: item } = element.dataset;
+        if (element.hasAttribute("data-baddie-interactive"))
+          return element.matches(controls)
+            ? [element]
+            : [...element.querySelectorAll(controls)].filter(isShown);
+        if (component === undefined && item === undefined)
+          return element.hasAttribute("data-baddie-page") && !fieldAt(element) ? [] : [element];
+        const key = component === undefined ? `item ${item}` : `component ${component}`;
+        // A tab's label and its panel are both marked as the tab; the first one stands for it.
+        if (seen.has(key) || !(components.has(component) || items.has(item))) return [];
+        seen.add(key);
+        return [element];
+      },
+    );
+  }
+  const shownFields = () =>
+    [...document.querySelectorAll("[data-baddie-field]")].filter((e) => isShown(e) && fieldAt(e));
+  /** What the keys act on: the focused element, or after a click what was selected. */
+  function focused() {
+    const marks = ["component", "item", "field", "empty"].map((mark) => `[data-baddie-${mark}]`);
+    const active = document.activeElement;
+    if (active.matches(marks.join()) || active.closest("[data-baddie-interactive]")) return active;
+    return pageElement ?? itemElement ?? componentElement(selected);
+  }
+  function focusOn(element) {
+    if (!element) return;
+    if (!element.matches(controls)) element.tabIndex = -1;
+    element.focus();
+  }
+  /** Focuses what a field belongs to. A field of the page itself stands for itself. */
+  const focusOwner = (element, owner) =>
+    focusOn(
+      owner.page
+        ? element
+        : element.closest(owner.item ? "[data-baddie-item]" : "[data-baddie-component]"),
+    );
+  function goTo(element) {
+    focusOn(element);
+    if (element.closest("[data-baddie-interactive]")) return;
+    if (emptyRegions.some((region) => region.element === element)) select();
+    else selectAt(element);
+  }
+  function moveFocus(event) {
+    const inText = editing;
+    // In a list, Tab moves the item in or out.
+    if (inText?.rich && ["bullet_list", "ordered_list"].some(inText.rich.active)) return;
+    const from = inText?.element ?? focused();
+    const byField =
+      inText || (from && fieldAt(from)?.element === from && !from.hasAttribute("data-baddie-page"));
+    const list = byField ? shownFields() : stops();
+    const at = list.indexOf(from);
+    const next =
+      at < 0 ? (event.shiftKey ? list.at(-1) : list[0]) : list[at + (event.shiftKey ? -1 : 1)];
+    event.stopPropagation();
+    stopText();
+    if (!next) {
+      // From here the browser goes on to what comes after the page in the CMS, or before it.
+      leaving = true;
+      (event.shiftKey ? before : after).focus();
+      leaving = false;
+      return;
+    }
+    event.preventDefault();
+    const hit = byField && fieldAt(next);
+    if (hit && !libraryKinds[hit.field.kind]) startText(hit);
+    else goTo(next);
+  }
+  /** Edits what is focused: its first text, else its picture or file, else its settings. */
+  function open(element) {
+    const own = fieldAt(element);
+    const holder = own?.element === element ? undefined : element;
+    const hits = holder
+      ? shownFields()
+          .filter((e) => holder.contains(e))
+          .map(fieldAt)
+          .filter(({ owner }) =>
+            holder === itemElement
+              ? owner.item === itemElement.dataset.baddieItem
+              : owner.component === selected,
+          )
+      : [own];
+    const text = hits.find(({ field }) => !libraryKinds[field.kind]);
+    if (text) return startText(text);
+    const owner = itemElement ? { item: itemElement.dataset.baddieItem } : { component: selected };
+    if (!hits.length) return send({ type: "act", action: "settings", ...owner });
+    const [{ owner: of, name, field }] = hits;
+    send({ type: "act", action: libraryKinds[field.kind][1], ...of, field: name });
+  }
+  function useKey(event) {
+    const element = focused();
+    if (!element) return;
+    const empty = emptyRegions.find((region) => region.element === element);
+    const component = itemElement ? undefined : components.get(selected);
+    const act = (action) => component && send({ type: "act", action, component: component.id });
+    const bar = itemBar.hidden ? componentBar : itemBar;
+    const keys = {
+      Enter: () =>
+        empty ? send({ type: "act", action: "add", region: empty.key }) : open(element),
+      Escape: () => {
+        const field = fieldAt(element);
+        if (field?.element === element && !field.owner.page) focusOwner(element, field.owner);
+        else goTo(componentElement(component?.parent) ?? element);
+      },
+      "Alt+ArrowUp": () => component?.up && act("up"),
+      "Alt+ArrowDown": () => component?.down && act("down"),
+      "+": () => act("add"),
+      Delete: () => act("remove"),
+      Backspace: () => act("remove"),
+      "Alt+F10": () => bar.querySelector("button:not(:disabled)")?.focus(),
+    };
+    const key = `${event.altKey ? "Alt+" : ""}${event.key}`;
+    if (!Object.hasOwn(keys, key) || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    keys[key]();
+  }
+  // Tab into the page lands on one of these first, and goes on to what was selected.
+  let leaving = false;
+  const [before, after] = [0, 1].map((last) => {
+    const edge = document.createElement("div");
+    edge.tabIndex = 0;
+    edge.style.cssText =
+      "position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none;";
+    listen(edge, "focus", () => {
+      if (leaving) return;
+      const list = stops();
+      const current = pageElement ?? itemElement ?? componentElement(selected);
+      const next = list.includes(current) ? current : list.at(last ? -1 : 0);
+      if (next) goTo(next);
+    });
+    return edge;
+  });
+  document.body.prepend(before);
+  document.body.append(after);
+  // Escape in the tools goes back to what they belong to.
+  listen(root, "keydown", (event) => {
+    if (
+      event.key !== "Escape" ||
+      !(componentBar.contains(event.target) || itemBar.contains(event.target))
+    )
+      return;
+    event.stopPropagation();
+    focusOn(pageElement ?? itemElement ?? componentElement(selected));
+  });
 
   // Capture events before the page's own handlers, so links and buttons inside
   // components are edited instead of followed. Editing starts before the browser
@@ -643,18 +864,9 @@ export function startBridge({ cmsOrigin }) {
       if (event.target.closest("[data-baddie-interactive]")) return;
       event.preventDefault();
       event.stopPropagation();
-      const id = componentAt(event.target);
       const empty = emptyRegions.find(({ element }) => element === event.target);
       if (empty) return send({ type: "act", action: "add", region: empty.key });
-      const item = event.target.closest("[data-baddie-item]");
-      select(id, items.has(item?.dataset.baddieItem) ? item : undefined);
-      const hit = fieldAt(event.target);
-      if (libraryKinds[hit?.field.kind]) {
-        chosen = hit.name;
-        showComponentBar();
-        showItemBar();
-      }
-      send({ type: "select", component: id, item: itemElement?.dataset.baddieItem });
+      selectAt(event.target);
     },
     { capture: true },
   );
@@ -670,6 +882,8 @@ export function startBridge({ cmsOrigin }) {
           send({ type: "key", key: event.key });
         return;
       }
+      if (event.key === "Tab" && !event.altKey && !event.ctrlKey && !event.metaKey)
+        return moveFocus(event);
       if (editing) {
         if (
           event.key !== "Escape" &&
@@ -677,17 +891,19 @@ export function startBridge({ cmsOrigin }) {
         )
           return;
         event.preventDefault();
+        const { element, owner } = editing;
         stopText();
+        focusOwner(element, owner);
       } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
         event.preventDefault();
         send({ type: "act", action: event.shiftKey ? "redo" : "undo" });
-      }
+      } else if (!event.target.closest("[data-baddie-interactive]")) useKey(event);
     },
     { capture: true },
   );
   listen(window, "blur", () => {
-    // Focus moved to the CMS around the frame.
-    if (!document.hasFocus()) stopText();
+    // Focus moved to the CMS around the frame, and not to its form for this text's link.
+    if (!document.hasFocus() && !editing?.linking) stopText();
   });
   listen(window, "resize", place);
   listen(
@@ -709,6 +925,8 @@ export function startBridge({ cmsOrigin }) {
     if (data.type === "page") {
       components = new Map(data.components.map((component) => [component.id, component]));
       items = new Map(data.items.map((item) => [item.id, item]));
+      asksLinks = data.asksLinks === true;
+      pageFields = data.page?.fields ?? {}; // a CMS from before editable page fields sends none
       for (const element of document.querySelectorAll("[data-baddie-component]"))
         element.setAttribute("data-baddie-level", levelOf(componentAt(element)));
       markEmptyRegions(data.regions ?? []); // a CMS from before nested components sends none
@@ -716,22 +934,28 @@ export function startBridge({ cmsOrigin }) {
         const field = fieldAt(element)?.field;
         if (!field) continue;
         element.hidden = false;
-        element.setAttribute(
-          `data-baddie-${libraryKinds[field.kind]?.[1] ?? "text"}`,
-          field.label,
-        );
+        element.setAttribute(`data-baddie-${libraryKinds[field.kind]?.[1] ?? "text"}`, field.label);
       }
       select(
         data.selected,
         [...document.querySelectorAll("[data-baddie-item]")].find(
           (e) => e.dataset.baddieItem === data.item,
         ),
+        [...document.querySelectorAll("[data-baddie-page]")].find(
+          (e) => e.dataset.baddieField === data.page?.selected,
+        ),
       );
+      for (const [id, { name }] of components) {
+        const element = componentElement(id);
+        if (!element || element.matches("[role], [aria-label]")) continue;
+        element.setAttribute("role", "group");
+        element.setAttribute("aria-label", name);
+      }
       if (data.scroll) scrollTo({ top: data.scroll, behavior: "instant" });
       if (data.reveal)
         componentElement(selected)?.scrollIntoView({ block: "nearest", behavior: "instant" });
       if (
-        [...data.components, ...data.items].some((owner) =>
+        [...data.components, ...data.items, { fields: pageFields }].some((owner) =>
           Object.values(owner.fields).some((f) => f.kind === "richtext"),
         )
       )
@@ -753,6 +977,13 @@ export function startBridge({ cmsOrigin }) {
       element?.scrollIntoView({ block: "center", behavior: "instant" });
     }
     if (data.type === "turn") scrollBy({ top: innerHeight * data.pages });
+    if (data.type === "focus" && !editing) focusOn(pageElement ?? itemElement ?? componentElement(selected));
+    if (data.type === "link" && editing?.linking) {
+      editing.linking = false;
+      window.focus();
+      editing.rich.setLink(data.link);
+      showTextBar();
+    }
     if (data.type === "select" && data.component !== selected) {
       select(data.component);
       componentElement(data.component)?.scrollIntoView({ block: "nearest" });
@@ -770,6 +1001,8 @@ export function startBridge({ cmsOrigin }) {
     stopped.abort();
     resized.disconnect();
     sheet.remove();
+    before.remove();
+    after.remove();
     host.remove();
   };
 }

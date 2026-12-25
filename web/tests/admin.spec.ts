@@ -1635,6 +1635,13 @@ test("rich text preserves legacy copy, formatting, links, icons and undo across 
       .getByRole("group", { name: "Body formatting" })
       .locator("..")
       .screenshot({ path: `${process.env.UI_SCREENSHOTS_DIR}/richtext-link-error.png` });
+  await page.getByRole("textbox", { name: "Link URL", exact: true }).fill("mette@example.com");
+  await page.getByRole("button", { name: "Apply link", exact: true }).click();
+  await expect(body.getByRole("link", { name: "A CMS you own." })).toHaveAttribute(
+    "href",
+    "mailto:mette@example.com",
+  );
+  await page.getByRole("button", { name: "Link", exact: true }).click();
   await page.getByRole("radio", { name: "Site link", exact: true }).check();
   await page.getByRole("combobox", { name: "Site page", exact: true }).selectOption("custom");
   await page.getByRole("textbox", { name: "Link URL", exact: true }).fill("/about");
@@ -1690,13 +1697,127 @@ test("rich text preserves legacy copy, formatting, links, icons and undo across 
   await expect(body.locator("strong")).toHaveText("A CMS you own.");
 });
 
+test("a pasted table keeps its cells apart", async ({ page }) => {
+  const data = bootstrap();
+  data.component_types[0].fields[2].kind = "richtext";
+  await openWorkspace(page, data);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  const body = page.getByRole("textbox", { name: "Body", exact: true });
+  const paste = async (html: string) => {
+    await body.press("ControlOrMeta+a");
+    await body.evaluate((element, html) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/html", html);
+      element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true }));
+    }, html);
+  };
+  // Excel puts text in the cells, Word a paragraph.
+  await paste(`<p>Before</p><table><caption>Meetings</caption>
+    <tr><th>Week</th><th>Held</th><th>Note</th></tr>
+    <tr><td>Uge 1</td><td><p><b>31</b> møder</p></td><td></td></tr><tr><td></td></tr></table><p>After</p>`);
+  await expect(body.locator("p")).toHaveText([
+    "Before",
+    "Meetings",
+    "Week | Held | Note",
+    /^Uge 1 \| 31 møder \|\s*$/,
+    "After",
+  ]);
+  await expect(body.locator("strong")).toHaveText("31");
+  // A table around whole articles, as in a newsletter, leaves them as they are.
+  await paste(`<table><tr><td><h2>News</h2><p>One</p><table><tr><td>1</td><td>2</td></tr></table></td>
+    <td><ul><li>Two</li></ul></td></tr></table><p>End</p>`);
+  await expect(body.locator("h2")).toHaveText("News");
+  await expect(body.locator("p")).toHaveText(["One", "1 | 2", "Two", "End"]);
+  await expect(body.locator("li")).toHaveText("Two");
+});
+
+test("text from Word and Google Docs keeps its headings and lists", async ({ page }) => {
+  const data = bootstrap();
+  data.component_types[0].fields[2].kind = "richtext";
+  await openWorkspace(page, data);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  const body = page.getByRole("textbox", { name: "Body", exact: true });
+  const paste = async (html: string) => {
+    await body.press("ControlOrMeta+a");
+    await body.evaluate((element, html) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/html", html);
+      element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true }));
+    }, html);
+  };
+  const shape = () =>
+    body.evaluate((element) =>
+      element.innerHTML.replace(/<(\w+)([^>]*)>/g, (_, tag, rest) => {
+        const start = / start="\d+"/.exec(rest)?.[0] ?? "";
+        return `<${tag}${start}>`;
+      }),
+    );
+  const item = (marker: string, text: string, level = 1, list = 0) =>
+    `<p class=MsoListParagraph style='text-indent:-18.0pt;mso-list:l${list} level${level} lfo1'><![if !supportLists]><span><span style='mso-list:Ignore'>${marker}<span>&nbsp;&nbsp; </span></span></span><![endif]>${text}<o:p></o:p></p>\n`;
+  await paste(
+    `<html><head><style>p {margin:0}</style></head><body><h1>Top</h1><p class=MsoNormal><o:p>&nbsp;</o:p></p><h2>Under</h2>` +
+      item("1.", "One") +
+      item("o", "Inner", 2) +
+      item("2.", "Two") +
+      `<p>Between</p>` +
+      item("3.", "Three") +
+      item("·", "Dot", 1, 1) +
+      `<p>End</p></body></html>`,
+  );
+  await expect
+    .poll(shape)
+    .toBe(
+      "<h2>Top</h2><h3>Under</h3><ol><li><p>One</p><ul><li><p>Inner</p></li></ul></li><li><p>Two</p></li></ol>" +
+        '<p>Between</p><ol start="3"><li><p>Three</p></li></ol><ul><li><p>Dot</p></li></ul><p>End</p>',
+    );
+  // Google Docs puts a line break between blocks for an empty line. One inside a text stays.
+  await paste(
+    `<meta charset='utf-8'><b style="font-weight:normal"><h2>Kept</h2><br><p>A<br>B</p><br><p>C</p></b>`,
+  );
+  await expect.poll(shape).toBe("<h2>Kept</h2><p>A<br>B</p><p>C</p>");
+  // An editor who left a line empty here, and copies it, gets it back.
+  await paste(`<p data-pm-slice="1 1 []">D</p><p></p><p>E</p>`);
+  await expect(body.locator("p")).toHaveText(["D", "", "E"]);
+});
+
+test("a text can be split in two components, and what is added next lands in between", async ({
+  page,
+}) => {
+  const data = bootstrap();
+  data.component_types[0].fields[2].kind = "richtext";
+  data.pages[0].components[0].fields.body = "Before the picture.\nAfter it.";
+  const state = await openWorkspace(page, data);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  const body = page.getByRole("textbox", { name: "Body", exact: true });
+  const split = page.getByRole("button", { name: "Split", exact: true });
+  await body.press("ControlOrMeta+End");
+  await expect(split).toBeDisabled();
+  await body.getByText("After it.").click();
+  await body.press("Home");
+  await split.click();
+  await expect(body.locator("p")).toHaveText(["Before the picture."]);
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect.poll(() => state.writes.length).toBe(1);
+  const [before, after, ...rest] = state.writes[0].body.components as Component[];
+  expect(before.id).toBe("intro");
+  expect(before.fields.title).toBe("A home for your next idea.");
+  expect([after.type_id, after.region]).toEqual([before.type_id, before.region]);
+  expect(after.fields.eyebrow).toBe("");
+  const texts = [before, after].map(({ fields }) => JSON.parse(fields.body as string).content);
+  expect(texts.map((nodes) => nodes.map((n: any) => n.content[0].text))).toEqual([
+    ["Before the picture."],
+    ["After it."],
+  ]);
+  expect(rest.map(({ id }) => id)).toEqual(["copy", "note"]);
+});
+
 test("editors can pick a site page, add an external link, and edit or remove links without changing other text", async ({
   page,
 }) => {
   const data = bootstrap("editor");
   data.component_types[0].fields[2].kind = "richtext";
   data.pages[0].components[0].fields.body = "Meet our team. Read the guide.";
-  await openWorkspace(page, data);
+  const state = await openWorkspace(page, data);
   await page.getByRole("button", { name: "Home", exact: true }).click();
   const body = page.getByRole("textbox", { name: "Body", exact: true });
   await expect(body).toHaveText("Meet our team. Read the guide.");
@@ -1735,11 +1856,19 @@ test("editors can pick a site page, add an external link, and edit or remove lin
   await page
     .getByRole("textbox", { name: "Link URL", exact: true })
     .fill(" https://example.org/guide?topic=cms#editing ");
+  await page.getByRole("checkbox", { name: "Open in a new tab" }).check();
   await page.getByRole("button", { name: "Apply link", exact: true }).click();
   await expect(body.getByRole("link", { name: "the guide", exact: true })).toHaveAttribute(
     "href",
     "https://example.org/guide?topic=cms#editing",
   );
+  await showPreview(page);
+  const preview = page.getByRole("main");
+  await expect(preview.getByRole("link", { name: "the guide" })).toHaveAttribute(
+    "target",
+    "_blank",
+  );
+  await expect(preview.getByRole("link", { name: "our team" })).not.toHaveAttribute("target");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByText("Saved draft · Revision 13", { exact: true })).toBeVisible();
   await page.reload();
@@ -1752,9 +1881,14 @@ test("editors can pick a site page, add an external link, and edit or remove lin
     "href",
     "https://example.org/guide?topic=cms#editing",
   );
+  // The link names the page, so it still leads there after the page moves.
+  expect(state.writes[0].body.components[0].fields.body).toContain('"page":"team"');
+  data.pages.find((page) => page.slug === "/about/team")!.slug = "/people";
+  await page.reload();
+  await page.getByRole("button", { name: "Home", exact: true }).click();
   await body.getByRole("link", { name: "our team", exact: true }).click();
   await page.getByRole("button", { name: "Link", exact: true }).click();
-  await expect(picker).toHaveValue("/about/team");
+  await expect(picker).toHaveValue("/people");
   await picker.selectOption("/");
   await page.getByRole("button", { name: "Apply link", exact: true }).click();
   await expect(body.getByRole("link", { name: "our team", exact: true })).toHaveAttribute(
@@ -1764,6 +1898,7 @@ test("editors can pick a site page, add an external link, and edit or remove lin
   await body.getByRole("link", { name: "the guide", exact: true }).click();
   await page.getByRole("button", { name: "Link", exact: true }).click();
   await expect(page.getByRole("radio", { name: "External link", exact: true })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Open in a new tab" })).toBeChecked();
   await expect(page.getByRole("textbox", { name: "Link URL", exact: true })).toHaveValue(
     "https://example.org/guide?topic=cms#editing",
   );
@@ -1985,6 +2120,18 @@ test("admins schedule a saved revision for later and can cancel it", async ({ pa
   });
   await expect(page.getByText("Scheduled to publish", { exact: true })).toBeVisible();
   await capture(page, "schedule-notice");
+  const strip = page.getByRole("status").filter({ hasText: "Scheduled to publish" });
+  await expect(strip).toContainText("Changes from now on are not included.");
+  await page.getByLabel("Page title").fill("Later title");
+  await expect(strip).toContainText("Later changes are not included until you schedule again.");
+  // The set time is what the dialog starts at, so one click too few does not publish early.
+  await strip.getByRole("button", { name: "Change time" }).click();
+  await expect(when).toHaveValue("2099-03-10T09:30");
+  await expect(dialog).toContainText("Now set to go live");
+  await expect(dialog.getByRole("button", { name: "Save and schedule" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.getByLabel("Page title").fill("Home");
+  await page.getByRole("button", { name: "Save draft" }).click();
   await page.getByRole("button", { name: /^All pages/ }).click();
   await expect(page.getByRole("list", { name: "Page tree" })).toContainText(
     `Scheduled ${new Date(expected * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`,
@@ -2462,6 +2609,10 @@ test("editors change the app's own page by working on it, and each change saves 
   page,
 }) => {
   const data = { ...bootstrap(), app_preview: true, site_url: "https://app.example" };
+  data.pages[0].published_revision = data.pages[0].revision;
+  data.templates[0].fields = [
+    { name: "summary", label: "Summary", kind: "textarea", required: false },
+  ];
   const state = await openWorkspace(page, data);
   await expect(page.getByRole("link", { name: "View site" })).toHaveAttribute(
     "href",
@@ -2488,7 +2639,10 @@ test("editors change the app's own page by working on it, and each change saves 
     );
     return route.fulfill({
       contentType: "text/html",
-      body: `<!doctype html><title>App</title>${components.join("")}
+      body: `<!doctype html><title>App</title>
+        <h1 data-baddie-field="title" data-baddie-page>${data.pages[0].title}</h1>
+        <p data-baddie-field="summary" data-baddie-page>${data.pages[0].fields?.summary ?? ""}</p>
+        ${components.join("")}
         <section data-baddie-component="unknown"><h2>Not on this page</h2></section>
         <button onclick="this.textContent = 'Bought'">Buy</button>
         <div data-baddie-interactive><button onclick="this.textContent = 'Dark'">Light</button></div>
@@ -2512,6 +2666,7 @@ test("editors change the app's own page by working on it, and each change saves 
 
   // The page opens on the app. A link's text is edited instead of followed.
   await app.getByRole("link", { name: "A home for your next idea." }).click();
+  const canvas = await page.locator("iframe").boundingBox();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("Typed on the page");
   await page.keyboard.press("Enter");
@@ -2519,7 +2674,29 @@ test("editors change the app's own page by working on it, and each change saves 
   await expect(page.getByText("Draft saved")).toBeVisible();
   await expect.poll(() => tokens).toBe(2);
   await expect(app.getByRole("link", { name: "Typed on the page" })).toBeVisible();
+  // The bar above now says more, but the page the editor types on has not moved.
+  await expect(page.getByText("Published · Newer draft")).toBeVisible();
+  expect(await page.locator("iframe").boundingBox()).toEqual(canvas);
   await capture(page, "edit-on-page");
+
+  // The page's own headline and summary are edited in the same way.
+  await app.locator("h1").click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Front page");
+  await expect(page.getByLabel("Page title")).toHaveValue("Front page");
+  await app.locator("p").click();
+  await page.keyboard.type("What we do");
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(() => state.writes.at(-1)?.body)
+    .toMatchObject({ title: "Front page", fields: { summary: "What we do" } });
+  await expect(tools.getByRole("button")).toHaveText(["Settings"]);
+  await tools.getByRole("button", { name: "Page settings" }).click();
+  await expect(page.getByRole("textbox", { name: "Summary" })).toHaveValue("What we do");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(app.locator("p")).toHaveText("What we do");
+  await app.getByRole("link", { name: "Typed on the page" }).click();
+  await page.keyboard.press("Escape");
 
   // Components move within their region, and undo puts them back.
   await tools.getByRole("button", { name: "Move Hero down" }).click();
@@ -2564,6 +2741,52 @@ test("editors change the app's own page by working on it, and each change saves 
     "",
   );
 
+  // The same by keyboard: Tab goes from component to component, and Enter edits the text. The
+  // page keeps the keyboard when it shows again after a save.
+  const component = (id: string) => app.locator(`[data-baddie-component="${id}"]`);
+  await expect(page.getByText("Draft saved")).toBeVisible();
+  await expect(page.locator("iframe")).toHaveCount(1);
+  await expect(component("intro")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(component("copy")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.type(" by keyboard");
+  await page.keyboard.press("Escape");
+  await expect.poll(() => saved()[1].fields.title).toMatch(/ by keyboard$/);
+  await expect(page.locator("iframe")).toHaveCount(1);
+  await expect(component("copy")).toBeFocused();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect.poll(() => saved().map((b) => b.id)).toEqual(["copy", "intro", "note"]);
+  await expect(component("copy")).toBeFocused();
+  await page.keyboard.press("Alt+F10");
+  await expect(tools.getByRole("button", { name: "Move Text down" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Delete");
+  await expect.poll(() => saved().map((b) => b.id)).toEqual(["intro", "note"]);
+  await expect(component("intro")).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(() => saved().length).toBe(3);
+  // The dialog starts at its first component, and the page has the keyboard again after it.
+  await expect(page.getByText("Draft saved")).toBeVisible();
+  await expect(page.locator("iframe")).toHaveCount(1);
+  const addList = page.getByRole("dialog", { name: "Add a component" });
+  await page.keyboard.press("+");
+  await expect(addList.getByRole("button").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(component("intro")).toBeFocused();
+  await page.keyboard.press("+");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => saved().length).toBe(4);
+  await expect(component(saved()[2].id)).toBeFocused();
+  // Typing replaces the label that a new component has as its text.
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("New here");
+  await page.keyboard.press("Escape");
+  await expect.poll(() => Object.values(saved()[2].fields)).toContain("New here");
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(() => saved().length).toBe(3);
+
   // Fields the page does not have, unknown components and other windows change nothing.
   await expect(page.getByText("Draft saved")).toBeVisible();
   const settled = state.writes.length;
@@ -2581,6 +2804,63 @@ test("editors change the app's own page by working on it, and each change saves 
   }, edit);
   await page.waitForTimeout(800); // longer than the autosave delay
   expect(state.writes.length).toBe(settled);
+});
+
+test("a site that does not load says why, and loads again when it is fixed", async ({ page }) => {
+  const state = await openWorkspace(page, { ...bootstrap(), app_preview: true });
+  let broken = true;
+  await page.route("**/api/admin/pages/home/preview/check", (route) =>
+    route.fulfill({
+      json: {
+        status: 404,
+        error: null,
+        redirect: null,
+        x_frame_options: null,
+        content_security_policy: null,
+      },
+    }),
+  );
+  await page.route("**/api/admin/pages/home/preview?edit=true", (route) =>
+    route.fulfill({
+      json: { token: "t", expires_at: 1_900_000_000, url: "https://app.example/preview?token=t" },
+    }),
+  );
+  await page.route("https://app.example/**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.startsWith("/kit/"))
+      return route.fulfill({ path: `..${url.pathname}`, contentType: "text/javascript" });
+    if (broken) return route.fulfill({ status: 404, contentType: "text/html", body: "No page" });
+    return route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><h2 data-baddie-component="copy"><b data-baddie-field="title">Copy</b></h2>
+        <script type="module">
+          import { startBridge } from "/kit/bridge.js";
+          startBridge({ cmsOrigin: "http://127.0.0.1:5173/admin" });
+        </script>`,
+    });
+  });
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  const problem = page.getByRole("region", { name: "Preview problem" });
+  const app = page.frameLocator('iframe[title="Your app\'s preview of this draft"]');
+  await expect(problem.getByRole("alert")).toHaveText(/no preview for this page \(404\)/);
+  await expect(problem).toContainText("https://app.example/preview is the site's preview route");
+  await expect(page.locator("iframe")).toHaveCount(0);
+  await capture(page, "preview-problem");
+
+  broken = false;
+  await problem.getByRole("button", { name: "Try again" }).click();
+  await app.getByText("Copy").click();
+  await expect(problem).toHaveCount(0);
+
+  // A page that breaks later leaves the last working one in place, and the edit is saved.
+  broken = true;
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Typed before it broke");
+  await page.keyboard.press("Enter");
+  await expect(problem).toContainText("the page from before your last change, which is saved");
+  await expect(app.getByText("Typed before it broke")).toBeVisible();
+  const saved = state.writes.at(-1)!.body.components as Component[];
+  expect(saved.find((c) => c.id === "copy")!.fields.title).toBe("Typed before it broke");
 });
 
 /** An accordion with two closed, empty sections after the hero, and nothing in the aside. */
@@ -2947,6 +3227,50 @@ test("shared text edited on a page saves to the item, not the page, and can be u
   await expect(app.getByText("Adviser")).toBeVisible();
   // The page itself never changed.
   expect(state.writes.filter((w) => w.url.endsWith("/pages/home"))).toEqual([]);
+});
+
+test("after publishing, the editor says whether the connected site has heard about it", async ({
+  page,
+}) => {
+  const state = await openWorkspace(page, { ...bootstrap(), site_url: "https://app.example" });
+  let delivery = {
+    attempts: 0,
+    next_attempt_at: 1 as number | null,
+    delivered_at: null as number | null,
+    error: null as string | null,
+  };
+  await page.route("**/api/admin/pages/home/delivery", (route) =>
+    route.fulfill({
+      json: { enabled: true, delivery: { payload: { page_id: "home" }, ...delivery } },
+    }),
+  );
+  // An answered webhook from before is no news.
+  delivery = { attempts: 1, next_attempt_at: null, delivered_at: 1_800_000_000, error: null };
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Page title" })).toBeVisible();
+  const site = page.getByText(/your site/i);
+  await expect(site).toHaveCount(0);
+
+  const publish = async () => {
+    await page.getByRole("button", { name: "Publish", exact: true }).click();
+    await page.getByRole("button", { name: "Publish page" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  };
+  delivery = { attempts: 0, next_attempt_at: 1, delivered_at: null, error: null };
+  await publish();
+  await expect(site).toHaveText("On its way: telling your site…");
+  // The CMS cannot see the site rebuild, so it never says that the change is live there.
+  delivery = { attempts: 1, next_attempt_at: null, delivered_at: 1_800_000_000, error: null };
+  await expect(site).toHaveText(/your site was told at .* may still be rebuilding/);
+
+  delivery = { attempts: 10, next_attempt_at: null, delivered_at: null, error: "HTTP 503" };
+  await publish();
+  const problem = page.getByRole("status").filter({ hasText: "does not know about" });
+  await expect(problem).toContainText("The webhook failed: HTTP 503. The CMS has stopped trying.");
+  await capture(page, "site-not-told");
+  await problem.getByRole("button", { name: "Open webhooks" }).click();
+  await expect(page.getByRole("heading", { name: "Webhooks" })).toBeVisible();
+  expect(state.writes.filter((w) => w.url.endsWith("/publish"))).toHaveLength(2);
 });
 
 test("admins see recent webhook deliveries and which ones are failing", async ({ page }) => {

@@ -1,5 +1,5 @@
-import { createEffect, createSignal, createUniqueId, For, Show, untrack } from "solid-js";
-import { Editor, Node } from "@tiptap/core";
+import { createEffect, createSignal, For, Show, untrack } from "solid-js";
+import { Editor, Extension, Node, type JSONContent } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import * as stylex from "@stylexjs/stylex";
 import type { Field, Media, PageSummary, RichTextFeature } from "../types";
@@ -8,12 +8,59 @@ import {
   richTextDocument,
   richTextFeatures,
   safeHref,
+  safeSrc,
+  pastedHtml,
 } from "../lib/richtext";
 import { richTextStyles } from "../components/RichText";
 import { common } from "../common.stylex";
-import { ErrorAlert } from "./ErrorAlert";
-import { fileUrl } from "../lib/api";
-import { MediaPicker } from "./MediaLibrary";
+import { LinkForm, type Link } from "./LinkForm";
+
+/** What a stored link holds besides Tiptap's own attributes. The kit's editor has a copy. */
+const linkAttributes = Extension.create({
+  name: "linkAttributes",
+  addGlobalAttributes: () => [
+    {
+      types: ["link"],
+      attributes: {
+        // Tiptap marks every link target="_blank" by itself, so `target` cannot say what an
+        // editor chose.
+        new_tab: {
+          default: false,
+          parseHTML: (link) => link.hasAttribute("data-new-tab"),
+          renderHTML: ({ new_tab }) => (new_tab ? { "data-new-tab": "" } : {}),
+        },
+        // The page a link leads to, so the link follows the page when it moves.
+        page: {
+          default: null,
+          parseHTML: (link) => link.getAttribute("data-page"),
+          renderHTML: ({ page }) => (page ? { "data-page": page } : {}),
+        },
+      },
+    },
+  ],
+});
+
+/**
+ * The document of `editor` in two at the cursor, without the empty lines that leaves at the cut.
+ * Undefined when that would leave one side empty.
+ */
+function splitAtCursor(editor: Editor): [string, string] | undefined {
+  const { doc, selection } = editor.state;
+  const holds = (node: JSONContent): boolean =>
+    node.type === "text" || node.type === "icon" || (node.content ?? []).some(holds);
+  const trim = (node: JSONContent, end: 0 | -1) => {
+    const content = node.content ?? [];
+    while (content.length && !holds(content.at(end)!)) content.splice(end, 1);
+    if (content.length) trim(content.at(end)!, end);
+  };
+  const [before, after] = [doc.cut(0, selection.from), doc.cut(selection.from)].map(
+    (half) => half.toJSON() as JSONContent,
+  );
+  if (!holds(before) || !holds(after)) return;
+  trim(before, -1);
+  trim(after, 0);
+  return [JSON.stringify(before), JSON.stringify(after)];
+}
 
 const styles = stylex.create({
   frame: {
@@ -62,6 +109,7 @@ const styles = stylex.create({
     opacity: { default: 1, ":disabled": 0.35 },
     cursor: { default: "pointer", ":disabled": "default" },
   },
+  wordButton: { width: "auto", padding: "0 8px", fontSize: 12 },
   active: { backgroundColor: "var(--wash)", color: "var(--accent)" },
   glyph: { fontWeight: 700 },
   italic: { fontFamily: "Georgia, serif", fontStyle: "italic" },
@@ -94,12 +142,6 @@ const styles = stylex.create({
     fontWeight: 400,
   },
   toolbarWrap: { position: "relative" },
-  linkTitle: { margin: "0 0 12px", fontSize: 14, fontWeight: 600 },
-  linkChoices: { display: "flex", gap: 16 },
-  choice: { display: "flex", alignItems: "center", gap: 6 },
-  hint: { color: "var(--muted)", fontSize: 12, overflowWrap: "anywhere" },
-  actions: { display: "flex", flexWrap: "wrap", gap: 6, marginTop: 14 },
-  action: { padding: "7px 10px", fontSize: 12 },
   select: {
     width: "auto",
     maxWidth: "100%",
@@ -144,20 +186,19 @@ export function RichTextEditor(p: {
   onMediaUploaded: () => Promise<void>;
   value: string;
   onChange: (value: string) => void;
+  /** Splits the text in two components, when there is room for one more. */
+  onSplit?: (halves: [string, string]) => void;
 }) {
   let host!: HTMLDivElement;
   const [editor, setEditor] = createSignal<Editor>();
   const [version, setVersion] = createSignal(0);
   const [showLink, setShowLink] = createSignal(false);
-  const [linkKind, setLinkKind] = createSignal<"internal" | "file" | "external">("internal");
-  const [sitePage, setSitePage] = createSignal("");
-  const [href, setHref] = createSignal("");
-  const [error, setError] = createSignal("");
-  const [choosingFile, setChoosingFile] = createSignal(false);
-  /** The library item that the link in the form points to. */
-  const linkedFile = () => p.media.find((item) => href().startsWith(`/media/${item.id}`));
+  /** The link under the cursor. */
+  const link = (): Link | undefined => {
+    const { href, page, new_tab } = editor()?.getAttributes("link") ?? {};
+    return href ? { href, page: page ?? null, new_tab: new_tab === true } : undefined;
+  };
   let linkPanel!: HTMLDivElement;
-  const linkGroup = createUniqueId();
   const glyphs: Partial<Record<RichTextFeature, string>> = {
     bold: "B",
     italic: "I",
@@ -192,7 +233,7 @@ export function RichTextEditor(p: {
             "img",
             {
               "data-site-icon": icon?.id,
-              src: safeHref(icon?.src),
+              src: safeSrc(icon?.src),
               alt: icon?.label ?? "",
               ...stylex.attrs(richTextStyles.icon),
             },
@@ -219,16 +260,30 @@ export function RichTextEditor(p: {
               ? { HTMLAttributes: stylex.attrs(richTextStyles.quote) }
               : false,
             link: enabled("link")
-              ? { openOnClick: false, isAllowedUri: (url) => !!safeHref(url) }
+              ? {
+                  openOnClick: false,
+                  isAllowedUri: (url) => !!safeHref(url),
+                  HTMLAttributes: { target: null, rel: null },
+                }
               : false,
             code: false,
             codeBlock: false,
             horizontalRule: false,
           }),
+          ...(enabled("link")
+            ? [
+                linkAttributes,
+                Extension.create({
+                  name: "linkShortcut",
+                  addKeyboardShortcuts: () => ({ "Mod-k": () => (toggle("link"), true) }),
+                }),
+              ]
+            : []),
           ...(icons().length ? [icon] : []),
         ],
         content: untrack(() => richTextDocument(p.value)),
         editorProps: {
+          transformPastedHTML: pastedHtml,
           attributes: {
             ...stylex.attrs(richTextStyles.content, styles.input),
             role: "textbox",
@@ -291,19 +346,6 @@ export function RichTextEditor(p: {
         chain.toggleBlockquote().run();
         break;
       case "link":
-        const current = editor()?.getAttributes("link").href ?? "";
-        setHref(current);
-        setLinkKind(
-          current.startsWith("/media/")
-            ? "file"
-            : current && !current.startsWith("/")
-              ? "external"
-              : "internal",
-        );
-        setSitePage(
-          p.pages.some((page) => page.slug === current) ? current : current ? "custom" : "",
-        );
-        setError("");
         setShowLink(!showLink());
         if (showLink())
           queueMicrotask(() => linkPanel.querySelector<HTMLInputElement>("input:checked")?.focus());
@@ -313,25 +355,6 @@ export function RichTextEditor(p: {
   function closeLink() {
     setShowLink(false);
     editor()?.commands.focus();
-  }
-  function applyLink() {
-    // A file's address copied from this admin is stored as its path, so the file counts as used.
-    const value = href().trim().replace(`${location.origin}/media/`, "/media/");
-    if (linkKind() === "file" && !value) return setError("Choose a PDF.");
-    if (
-      !safeHref(value) ||
-      (linkKind() === "internal" && !value.startsWith("/")) ||
-      (linkKind() === "external" && !/^(https?:\/\/|\/media\/)/i.test(value))
-    ) {
-      setError(
-        linkKind() === "internal"
-          ? "Choose a page or enter a site path starting with /."
-          : "Enter a full http:// or https:// URL.",
-      );
-      return;
-    }
-    editor()?.chain().focus().extendMarkRange("link").setLink({ href: value }).run();
-    setShowLink(false);
   }
   const tool = (feature: { id: RichTextFeature; label: string }) => (
     <button
@@ -445,6 +468,29 @@ export function RichTextEditor(p: {
               </select>
             </div>
           </Show>
+          <Show when={p.onSplit}>
+            {(onSplit) => {
+              const halves = () => {
+                version();
+                const instance = editor();
+                return instance && splitAtCursor(instance);
+              };
+              return (
+                <div {...stylex.attrs(styles.group)}>
+                  <button
+                    type="button"
+                    {...stylex.attrs(common.button, styles.button, styles.wordButton)}
+                    title="Split here, to put something in between"
+                    disabled={!halves()}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => onSplit()(halves()!)}
+                  >
+                    Split
+                  </button>
+                </div>
+              );
+            }}
+          </Show>
           <div {...stylex.attrs(styles.group, styles.history)}>
             <button
               type="button"
@@ -484,149 +530,24 @@ export function RichTextEditor(p: {
                 e.stopPropagation();
                 closeLink();
               }
-              if (
-                e.key === "Enter" &&
-                e.target instanceof HTMLInputElement &&
-                e.target.type !== "radio"
-              ) {
-                e.preventDefault();
-                applyLink();
-              }
             }}
           >
-            <p {...stylex.attrs(styles.linkTitle)}>Link destination</p>
-            <div {...stylex.attrs(styles.linkChoices)}>
-              <For
-                each={[
-                  { id: "internal" as const, label: "Site link" },
-                  { id: "file" as const, label: "PDF" },
-                  { id: "external" as const, label: "External link" },
-                ]}
-              >
-                {(kind) => (
-                  <label {...stylex.attrs(styles.choice)}>
-                    <input
-                      type="radio"
-                      name={linkGroup}
-                      checked={linkKind() === kind.id}
-                      onChange={() => {
-                        setLinkKind(kind.id);
-                        setHref("");
-                        setSitePage("");
-                        setError("");
-                      }}
-                    />
-                    {kind.label}
-                  </label>
-                )}
-              </For>
-            </div>
-            <Show when={linkKind() === "internal"}>
-              <label {...stylex.attrs(common.label)}>
-                Site page
-                <select
-                  {...stylex.attrs(common.control)}
-                  value={sitePage()}
-                  onChange={(e) => {
-                    setSitePage(e.currentTarget.value);
-                    setHref(e.currentTarget.value === "custom" ? "" : e.currentTarget.value);
-                    setError("");
-                  }}
-                >
-                  <option value="">Choose a page…</option>
-                  <For each={[...p.pages].sort((a, b) => a.title.localeCompare(b.title))}>
-                    {(page) => (
-                      <option value={page.slug}>
-                        {page.title} · {page.slug}
-                        {page.published_revision === null ? " (unpublished)" : ""}
-                      </option>
-                    )}
-                  </For>
-                  <option value="custom">Custom site path…</option>
-                </select>
-              </label>
-              <Show when={sitePage() && sitePage() !== "custom"}>
-                <p {...stylex.attrs(styles.hint)}>
-                  {href()}
-                  <Show
-                    when={
-                      p.pages.find((page) => page.slug === sitePage())?.published_revision === null
-                    }
-                  >
-                    <br />
-                    Publish this page before readers can visit it.
-                  </Show>
-                </p>
-              </Show>
-            </Show>
-            <Show when={linkKind() === "file"}>
-              <p {...stylex.attrs(styles.hint)}>
-                {linkedFile()?.filename ?? (href() || "No PDF selected")}
-              </p>
-              <button
-                type="button"
-                {...stylex.attrs(common.button, styles.action)}
-                onClick={() => setChoosingFile(true)}
-              >
-                Choose file
-              </button>
-            </Show>
-            <Show when={linkKind() === "external" || sitePage() === "custom"}>
-              <label {...stylex.attrs(common.label)}>
-                Link URL
-                <input
-                  {...stylex.attrs(common.control)}
-                  value={href()}
-                  onInput={(e) => setHref(e.currentTarget.value)}
-                  placeholder={linkKind() === "internal" ? "/about#team" : "https://example.com"}
-                />
-              </label>
-            </Show>
-            <div {...stylex.attrs(styles.actions)}>
-              <button
-                type="button"
-                {...stylex.attrs(common.button, common.primary, styles.action)}
-                onClick={applyLink}
-              >
-                Apply link
-              </button>
-              <Show when={active("link")}>
-                <button
-                  type="button"
-                  {...stylex.attrs(common.button, common.danger, styles.action)}
-                  onClick={() => {
-                    editor()?.chain().focus().extendMarkRange("link").unsetLink().run();
-                    setShowLink(false);
-                  }}
-                >
-                  Remove link
-                </button>
-              </Show>
-              <button
-                type="button"
-                {...stylex.attrs(common.button, styles.action)}
-                onClick={closeLink}
-              >
-                Cancel
-              </button>
-            </div>
-            <Show when={error()}>
-              <ErrorAlert message={error()} screen="Rich text editor" />
-            </Show>
+            <LinkForm
+              link={link()}
+              pages={p.pages}
+              media={p.media}
+              onMediaUploaded={p.onMediaUploaded}
+              onApply={(link) => {
+                editor()?.chain().focus().extendMarkRange("link").setMark("link", link).run();
+                setShowLink(false);
+              }}
+              onRemove={() => {
+                editor()?.chain().focus().extendMarkRange("link").unsetLink().run();
+                setShowLink(false);
+              }}
+              onCancel={closeLink}
+            />
           </div>
-          <MediaPicker
-            label="File"
-            kind="file"
-            value={linkedFile()?.id ?? ""}
-            media={p.media}
-            open={choosingFile()}
-            onClose={() => setChoosingFile(false)}
-            onChoose={(item) => {
-              setHref(fileUrl(item));
-              setError("");
-            }}
-            onUploaded={p.onMediaUploaded}
-          />
         </Show>
       </div>
       <div

@@ -8,11 +8,12 @@ use mysql::prelude::Queryable;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ApiError, Field, FieldKind, Fields, Item, ItemId, ItemType, ItemTypeId, Page, Result, cache,
+    ApiError, Field, Fields, Item, ItemId, ItemType, ItemTypeId, Page, Result, cache,
     db::{Locked, db_error, json, load_all, load_one, parse},
     definitions::{Definitions, visit_values},
     item_admin::ItemReview,
     media,
+    pages::linked_in,
     uses::{self, Source, State},
 };
 
@@ -376,16 +377,12 @@ pub(crate) fn resolve(
     Ok(found.into_values().collect())
 }
 
-/// The page IDs that `items` link to in their page fields.
+/// The page IDs that `items` link to in their page fields and rich text.
 pub(crate) fn linked_pages(items: &[PublishedItem]) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     for item in items {
         visit_values(&item.definitions, &item.fields, &mut |field, value| {
-            if field.kind == FieldKind::Page
-                && let Some(id) = value.as_str().filter(|id| !id.is_empty())
-            {
-                found.insert(id.to_owned());
-            }
+            found.extend(linked_in(field, value));
         });
     }
     found

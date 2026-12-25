@@ -959,30 +959,21 @@ fn relink_values(fields: &[Field], values: &mut Fields, ids: &HashMap<String, Pa
     }
 }
 
-/// The string values of `kind` fields in `page`'s page fields, defined by
-/// `page_fields`, and in its components under `component_types`, group entries included.
-/// Components of unknown component types are skipped.
-pub(crate) fn values_of_kind<'v>(
+/// Calls `visit` with each value in `page`'s page fields, defined by `page_fields`, and in its
+/// components under `component_types`, group entries included. Components of unknown component
+/// types are skipped.
+pub(crate) fn visit_page<'v>(
     page: &'v Page,
     page_fields: &[Field],
     component_types: &HashMap<ComponentTypeId, ComponentType>,
-    kind: FieldKind,
-) -> Vec<&'v str> {
-    let mut found = Vec::new();
-    let mut collect = |field: &Field, value: &'v FieldValue| {
-        if field.kind == kind
-            && let Some(text) = value.as_str()
-        {
-            found.push(text);
-        }
-    };
-    visit_values(page_fields, &page.fields, &mut collect);
+    mut visit: impl FnMut(&Field, &'v FieldValue),
+) {
+    visit_values(page_fields, &page.fields, &mut visit);
     for component in &page.components {
         if let Some(component_type) = component_types.get(&component.type_id) {
-            visit_values(&component_type.fields, &component.fields, &mut collect);
+            visit_values(&component_type.fields, &component.fields, &mut visit);
         }
     }
-    found
 }
 
 fn validate_component(
@@ -1074,7 +1065,7 @@ fn validate_text(field: &Field, name: &str, text: &str, definitions: &Definition
     }
     let valid = match field.kind {
         FieldKind::Url => {
-            validate_url(value)?;
+            validate_link(value)?;
             return check_links().map(|()| true);
         }
         FieldKind::Media => uploaded().is_some_and(media::Media::is_image),
@@ -1244,6 +1235,25 @@ fn is_page_field_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Where a link may point: what `validate_url` takes, or an email address or phone number.
+pub(crate) fn validate_link(value: &str) -> Result<()> {
+    let written = value.bytes().all(|b| !b.is_ascii_control())
+        && !value.contains(|c: char| c.is_whitespace() || c == '\\');
+    let known = value.split_once(':').is_some_and(|(scheme, rest)| {
+        // `mailto:?subject=…` lets the reader choose who gets the message.
+        (scheme.eq_ignore_ascii_case("mailto") && (rest.starts_with('?') || rest.contains('@')))
+            || (scheme.eq_ignore_ascii_case("tel") && rest.contains(|c: char| c.is_ascii_digit()))
+    });
+    if written && known {
+        return Ok(());
+    }
+    validate_url(value).map_err(|_not_a_url| {
+        ApiError::bad(
+            "a link must be a relative path, an http/https URL, or a mailto: or tel: address",
+        )
+    })
 }
 
 pub(crate) fn validate_url(value: &str) -> Result<()> {

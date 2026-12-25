@@ -23,7 +23,7 @@ use crate::{
         SchemaChange, check_accepted_types, validate_component_type, validate_schema_change,
     },
     items::{self, PublishedItem, View},
-    pages::{content, live_content, resolve},
+    pages::{content, follow_all_links, live_content, resolve},
     path_id,
     query::Reached,
     schedule::now,
@@ -308,7 +308,7 @@ pub(crate) struct PreviewLink {
     /// Unix seconds.
     expires_at: i64,
     /// The app's preview route with `token` and `slug`, when configured.
-    url: Option<String>,
+    pub(crate) url: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -316,10 +316,10 @@ pub(crate) struct PreviewOptions {
     /// Shows item drafts too, for the admin's own editing canvas. Links that
     /// people share leave it out, so they never reveal another draft.
     #[serde(default)]
-    edit: bool,
+    pub(crate) edit: bool,
     /// Shows what readers see now instead of the draft.
     #[serde(default)]
-    live: bool,
+    pub(crate) live: bool,
 }
 
 /// Issues a preview token for a page draft, or its live version, that the editor can read.
@@ -384,7 +384,9 @@ async fn preview(
                 }
             };
             // Page links show what is live now, as in `/api/content`.
-            resolve(db, &version.items(), &mut content)?;
+            let view = version.items();
+            resolve(db, &view, &mut content)?;
+            follow_all_links(&mut content, &view);
             Ok(Json(content))
         })
         .await
@@ -410,8 +412,8 @@ async fn item(
     Query(query): Query<ItemQuery>,
 ) -> Result<Json<ItemResponse>> {
     fn read(db: &mut impl Queryable, view: &View, id: &str) -> Result<(Json<ItemResponse>, bool)> {
-        let item = items::find(db, view, id)?.ok_or_else(ApiError::not_found)?;
-        let (reached, queried) = Reached::from(db, view, std::slice::from_ref(&item))?;
+        let mut item = items::find(db, view, id)?.ok_or_else(ApiError::not_found)?;
+        let (reached, queried) = Reached::from(db, view, std::slice::from_mut(&mut item))?;
         Ok((Json(ItemResponse { item, reached }), queried))
     }
     let view = state.headless.item_view(query.token.as_deref())?;

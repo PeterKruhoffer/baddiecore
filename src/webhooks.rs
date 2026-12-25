@@ -6,7 +6,11 @@
 //! 30 days as the admin's delivery log.
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
-use axum::{Extension, extract::State, http::header};
+use axum::{
+    Extension,
+    extract::{Path, State},
+    http::header,
+};
 use hmac::{Hmac, Mac};
 use mysql::prelude::Queryable;
 use serde::{Deserialize, Serialize};
@@ -15,8 +19,8 @@ use tokio::sync::Notify;
 
 use crate::{
     AppState, ItemId, Json, PageId, Result, auth, cache,
-    db::{Locked, db_error, json, parse},
-    history,
+    db::{Locked, db_error, json, parse, require_page},
+    history, path_id,
     schedule::now,
     workflow::member_name,
 };
@@ -98,14 +102,7 @@ impl Webhooks {
                 "BADDIE_WEBHOOK_SECRET must contain at least 32 non-whitespace ASCII bytes".into(),
             );
         }
-        // The client takes TLS from the process-wide provider. Install ring here,
-        // not only with a cloud media store, so it exists before delivery starts.
-        // An error means a provider is already installed, which is fine.
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let client = reqwest::Client::builder()
-            .timeout(TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
+        let client = http_client(reqwest::redirect::Policy::none())
             .map_err(|e| format!("could not create the webhook client: {e}"))?;
         let target = |url| {
             Arc::new(Target {
@@ -151,6 +148,31 @@ impl Webhooks {
 
     fn is_on(&self) -> bool {
         self.site.is_some() || self.reviews.is_some()
+    }
+}
+
+/// A client for requests to the connected site, which has to answer within `TIMEOUT`.
+pub(crate) fn http_client(
+    redirects: reqwest::redirect::Policy,
+) -> reqwest::Result<reqwest::Client> {
+    // The client takes TLS from the process-wide provider. Install ring here,
+    // not only with a cloud media store, so it exists before the first request.
+    // An error means a provider is already installed, which is fine.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    reqwest::Client::builder()
+        .timeout(TIMEOUT)
+        .redirect(redirects)
+        .build()
+}
+
+/// Why the site gave no answer, without its URL, which may hold credentials.
+pub(crate) fn no_answer(error: reqwest::Error) -> String {
+    if error.is_timeout() {
+        "timed out".to_owned()
+    } else if error.is_connect() {
+        "could not connect".to_owned()
+    } else {
+        format!("request failed: {}", error.without_url())
     }
 }
 
@@ -398,6 +420,53 @@ pub struct DeliveryLog {
     pub deliveries: Vec<Delivery>,
 }
 
+type DeliveryRow = (String, i64, Option<i64>, Option<i64>, Option<String>);
+
+impl Delivery {
+    fn from_row(
+        (body, attempts, next_attempt_at, delivered_at, error): DeliveryRow,
+    ) -> Result<Self> {
+        Ok(Self {
+            payload: parse(&body)?,
+            attempts,
+            next_attempt_at,
+            delivered_at,
+            error,
+        })
+    }
+}
+
+/// Whether the connected site has heard about a page's latest live change.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PageDelivery {
+    /// Whether webhooks are on. Without them the CMS tells the site nothing.
+    pub enabled: bool,
+    pub delivery: Option<Delivery>,
+}
+
+/// The latest delivery about one page, for every member who can edit it.
+pub(crate) async fn of_page(
+    State(state): State<AppState>,
+    Extension(editor): Extension<auth::Editor>,
+    Path(id): Path<String>,
+) -> Result<Json<PageDelivery>> {
+    let enabled = state.webhooks.site.is_some();
+    state
+        .read_as(editor, move |db, access| {
+            let page = require_page(db, &path_id(&id)?)?;
+            access.page(&page.slug)?;
+            let row: Option<DeliveryRow> = db
+                .exec_first(
+                    "SELECT body,attempts,next_attempt_at,delivered_at,error FROM webhook_deliveries WHERE page_id=? AND NOT review ORDER BY seq DESC LIMIT 1",
+                    (&page.id,),
+                )
+                .map_err(db_error)?;
+            let delivery = row.map(Delivery::from_row).transpose()?;
+            Ok(Json(PageDelivery { enabled, delivery }))
+        })
+        .await
+}
+
 pub(crate) async fn log(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
@@ -409,21 +478,12 @@ pub(crate) async fn log(
     state
         .read_as(editor, move |db, access| {
             access.admin()?;
-            type Row = (String, i64, Option<i64>, Option<i64>, Option<String>);
-            let rows: Vec<Row> = db
+            let rows: Vec<DeliveryRow> = db
                 .query("SELECT body,attempts,next_attempt_at,delivered_at,error FROM webhook_deliveries ORDER BY seq DESC LIMIT 50")
                 .map_err(db_error)?;
             let deliveries = rows
                 .into_iter()
-                .map(|(body, attempts, next_attempt_at, delivered_at, error)| {
-                    Ok(Delivery {
-                        payload: parse(&body)?,
-                        attempts,
-                        next_attempt_at,
-                        delivered_at,
-                        error,
-                    })
-                })
+                .map(Delivery::from_row)
                 .collect::<Result<_>>()?;
             Ok(Json(DeliveryLog {
                 url,
@@ -457,20 +517,7 @@ impl Target {
                 .collect();
             request = request.header("x-baddiecore-signature", format!("sha256={signature}"));
         }
-        let response = request
-            .body(body)
-            .send()
-            .await
-            // The URL may hold credentials, so describe the failure without it.
-            .map_err(|error| {
-                if error.is_timeout() {
-                    "timed out".to_owned()
-                } else if error.is_connect() {
-                    "could not connect".to_owned()
-                } else {
-                    format!("request failed: {}", error.without_url())
-                }
-            })?;
+        let response = request.body(body).send().await.map_err(no_answer)?;
         let status = response.status();
         if status.is_success() {
             Ok(())

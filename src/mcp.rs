@@ -1235,8 +1235,8 @@ fn get_schema(mut data: StoredData, query: SchemaQuery) -> Result<Value> {
         "item_types": with_revision(&data.item_types)?,
         "values": {
             "text": "String. textarea may hold line breaks.",
-            "url": "String: a path such as /about, the path of a file from list_media, or an http(s) URL.",
-            "richtext": "A Tiptap document, such as {\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Hello\",\"marks\":[{\"type\":\"bold\"}]}]}]}. Nodes: paragraph, heading (attrs.level 2 or 3), bulletList, orderedList, listItem, blockquote, hardBreak. Marks: bold, italic, underline, strike, link (attrs.href, which takes what a url field takes). A field's richtext.features limits these. get_page returns the document as a string.",
+            "url": "String: a path such as /about, the path of a file from list_media, an http(s) URL, or a mailto: or tel: address.",
+            "richtext": "A Tiptap document, such as {\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Hello\",\"marks\":[{\"type\":\"bold\"}]}]}]}. Nodes: paragraph, heading (attrs.level 2 or 3), bulletList, orderedList, listItem, blockquote, hardBreak. Marks: bold, italic, underline, strike, link (attrs.href, which takes what a url field takes, attrs.new_tab, true to open it in a new tab, and attrs.page, the ID of the page it leads to, so the link follows the page when it moves). A field's richtext.features limits these. get_page returns the document as a string.",
             "media": "String: an image id from list_media.",
             "file": "String: a PDF id from list_media.",
             "boolean": "true or false.",

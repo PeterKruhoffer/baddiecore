@@ -51,6 +51,8 @@ type Props = {
   onMediaUploaded: () => Promise<void>;
   /** `undefined` removes the value, as an empty number field does. */
   onChange: (value: FieldValue | undefined) => void;
+  /** Splits rich text in two components, when there is room for one more. */
+  onSplit?: (halves: [string, string]) => void;
 };
 /** The editor input for one field of any kind. Group entries repeat it for their own fields. */
 export function FieldInput(p: Props) {
@@ -99,6 +101,7 @@ function FieldControl(p: Props) {
             onMediaUploaded={p.onMediaUploaded}
             value={text(p.value)}
             onChange={p.onChange}
+            onSplit={p.onSplit}
           />
         </div>
       );

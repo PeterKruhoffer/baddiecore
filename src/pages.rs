@@ -13,14 +13,15 @@ use mysql::prelude::Queryable;
 use serde::Deserialize;
 
 use crate::{
-    ApiError, AppState, Component, ComponentType, ComponentTypeId, Content, FieldKind, Fields,
-    Json, Page, PageId, PageLink, Result, SitePath, TemplateId, auth, cache,
+    ApiError, AppState, Component, ComponentType, ComponentTypeId, Content, Field, FieldKind,
+    FieldValue, Fields, Json, Page, PageId, PageLink, Result, SitePath, TemplateId, auth, cache,
     db::{
         Locked, constraint_error, db_error, in_snapshot, json, live_version, parse, require_page,
     },
     definitions::{self, Definitions},
     history::{self, Via},
-    items, media, path_id, schedule, store, trash, uses,
+    items::{self, View},
+    media, path_id, richtext, schedule, store, trash, uses,
     webhooks::{Event, Webhooks, live_paths},
     workflow::{self, Access},
 };
@@ -134,7 +135,7 @@ pub(crate) async fn read_live(
             access.page(&page.slug)?;
             let mut live = live_content(db, &page.id)?.ok_or_else(ApiError::not_found)?;
             access.page(&live.page.slug)?;
-            resolve(db, &items::View::Live, &mut live)?;
+            resolve(db, &View::Live, &mut live)?;
             Ok(Json(live))
         })
         .await
@@ -838,7 +839,8 @@ fn content_at(db: &mut impl Queryable, slug: &SitePath) -> Result<Option<(Conten
     };
     let mut content = parse(&raw)?;
     // One statement sees one moment, so a page that references nothing needs no check.
-    let queried = resolve(db, &items::View::Live, &mut content)?;
+    let queried = resolve(db, &View::Live, &mut content)?;
+    follow_all_links(&mut content, &View::Live);
     let one_moment = !queried || live_version(db)? == version;
     Ok(Some((content, one_moment)))
 }
@@ -857,18 +859,18 @@ impl References {
             .map(|c| (c.id.clone(), c.clone()))
             .collect();
         let page_fields = &content.template.fields;
+        let mut pages = BTreeSet::new();
+        definitions::visit_page(
+            &content.page,
+            page_fields,
+            &component_types,
+            |field, value| {
+                pages.extend(linked_in(field, value));
+            },
+        );
         Self {
             items: uses::of_page(&content.page, page_fields, &component_types),
-            pages: definitions::values_of_kind(
-                &content.page,
-                page_fields,
-                &component_types,
-                FieldKind::Page,
-            )
-            .into_iter()
-            .filter(|id| !id.is_empty()) // an unset page field
-            .map(String::from)
-            .collect(),
+            pages,
         }
     }
 }
@@ -876,11 +878,7 @@ impl References {
 /// Fills in what is looked up on every read and never stored: the items that
 /// `content` reaches, as `view` shows them, and the live pages that it or those
 /// items link to. Returns whether that took any query.
-pub(crate) fn resolve(
-    db: &mut impl Queryable,
-    view: &items::View,
-    content: &mut Content,
-) -> Result<bool> {
+pub(crate) fn resolve(db: &mut impl Queryable, view: &View, content: &mut Content) -> Result<bool> {
     let References { items, mut pages } = References::of(content);
     let queried = !items.is_empty() || !pages.is_empty();
     let items = items::resolve(db, view, items)?;
@@ -888,6 +886,62 @@ pub(crate) fn resolve(
     content.links = published_links(db, &pages)?;
     content.items = items;
     Ok(queried)
+}
+
+/// Page IDs that one value links to: what a page field holds, and the pages that links in
+/// rich text name.
+pub(crate) fn linked_in(field: &Field, value: &FieldValue) -> Vec<String> {
+    match (field.kind, value.as_str()) {
+        (FieldKind::Page, Some(id)) if !id.is_empty() => vec![id.to_owned()],
+        (FieldKind::Richtext, Some(text)) => richtext::linked_pages(text),
+        _ => Vec::new(),
+    }
+}
+
+/// Points the links in rich text that name a page at where the page is live now, in the values
+/// that a reader gets. Readers get links to other pages as plain text; the editing preview
+/// keeps them, so a link does not vanish while an editor works on both pages.
+pub(crate) fn follow_links(fields: &[Field], values: &mut Fields, live: &[PageLink], view: &View) {
+    for field in fields {
+        match values.get_mut(&field.name) {
+            Some(FieldValue::Text(text)) if field.kind == FieldKind::Richtext => {
+                if let Some(followed) = richtext::follow_pages(text, live, *view == View::Draft) {
+                    *text = followed;
+                }
+            }
+            Some(FieldValue::Items(entries)) => {
+                for entry in entries {
+                    follow_links(&field.fields, entry, live, view);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `follow_links` in everything that `content` holds. History leaves it out, because a restored
+/// version must keep the links that lead to no live page today.
+pub(crate) fn follow_all_links(content: &mut Content, view: &View) {
+    let Content {
+        page,
+        template,
+        component_types,
+        links,
+        items,
+        ..
+    } = content;
+    follow_links(&template.fields, &mut page.fields, links, view);
+    for component in &mut page.components {
+        if let Some(kind) = component_types
+            .iter()
+            .find(|kind| kind.id == component.type_id)
+        {
+            follow_links(&kind.fields, &mut component.fields, links, view);
+        }
+    }
+    for item in items {
+        follow_links(&item.definitions, &mut item.fields, links, view);
+    }
 }
 
 /// The current publication of each page in `ids`, sorted by ID. Unpublished

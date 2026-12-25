@@ -30,7 +30,8 @@ export function valueIssues(
         path,
         label,
         component,
-        message: "Use a path starting with / or an HTTP or HTTPS URL.",
+        message:
+          "Use a path starting with /, an http:// or https:// URL, or a mailto: or tel: address.",
       });
     if (field.kind === "group")
       items(value).forEach((item, index) =>

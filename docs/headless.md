@@ -177,6 +177,7 @@ When `BADDIE_PREVIEW_URL` is set, the page editor opens on your app's own render
 - They drag a component by its name in the toolbar on the component. A line shows where it lands. It can go to any region that allows it and has room, empty or not, also inside another component.
 - They click the box in an empty region to add a component there.
 - They change an image or a PDF, move a component up or down, add or remove one, and open its settings from the same toolbar. Settings hold the fields that are not text on the page, such as a color choice stored in a select field.
+- Without a mouse, Tab goes from component to component and Enter edits the text, where Tab goes on to the next field. Escape goes back to the component, and then to the one around it. Alt+↑ and Alt+↓ move a component, + adds one below it, Delete removes it, and Alt+F10 goes to its toolbar.
 - Every edit saves to the draft by itself, about half a second after the last change. Visitors see nothing until someone publishes. While a required field is empty the draft is not saved, and the editor says which field is missing.
 
 Reviewers see submissions the same way: **Reviews** opens your preview route with a token for the version that was submitted, or for a live page with a submitted shared item on it. They only read, so links do nothing, while tabs and menus work. Your app needs nothing more for this than the marks below and the kit of the same version as the CMS.
@@ -186,7 +187,9 @@ After each save the CMS loads your page again in a hidden frame and swaps it in 
 Your app needs two things, whatever framework it uses:
 
 1. A **preview route**, such as `/cms-preview`, set as `BADDIE_PREVIEW_URL`. On the server it reads the `token` query parameter, fetches the draft as above, and renders the page with your usual components. Its response must let the CMS frame it, with `Content-Security-Policy: frame-ancestors <CMS origin>`, and stay out of caches. The route keeps the token in its own URL, so it works even when the CMS and your app are on different sites and browsers block cookies in frames.
-2. **Marks on what you render**, and the bridge script started once on the preview route. The kit's components write the marks for you; see [Show fields with the kit](#show-fields-with-the-kit). To write them yourself, `data-baddie-component="<component id>"` goes on each component's root element, and `data-baddie-field="<field name>"` on each element that shows a text, textarea, rich-text, media or file field. `data-baddie-region="<region name>"` goes on the element that holds a region's components; without it editors cannot drop into that region while it is empty. An element marked with a field must hold that field and nothing else. For a field of a group entry, use `<group>/<index>/<field>`, such as `cards/0/title`. Components without marked fields still work; editors change those fields in the component's settings.
+2. **Marks on what you render**, and the bridge script started once on the preview route. The kit's components write the marks for you; see [Show fields with the kit](#show-fields-with-the-kit). To write them yourself, `data-baddie-component="<component id>"` goes on each component's root element, and `data-baddie-field="<field name>"` on each element that shows a text, textarea, rich-text, media or file field. `data-baddie-region="<region name>"` goes on the element that holds a region's components; without it editors cannot drop into that region while it is empty. An element marked with a field must hold that field and nothing else. Add `data-baddie-page` to an element that shows a field of the page itself. For a field of a group entry, use `<group>/<index>/<field>`, such as `cards/0/title`. Components without marked fields still work; editors change those fields in the component's settings.
+
+When the page does not show, the editor says why. The CMS server opens your preview route itself and tells a site that is down from a missing route, a sign-in wall, an error, a refused frame and a page without a working bridge. The server has to reach your app for that; when only the browser can, as with an app on your own computer, the message says so.
 
 The bridge is browser JavaScript built on `postMessage`. It talks only to the CMS origin you give it and ignores other windows. It never saves anything: the CMS checks each change and saves it as the signed-in editor. Links and buttons inside the preview are edited instead of followed.
 
@@ -198,7 +201,7 @@ The [`kit`](../kit) folder holds the bridge and thin adapters. Install it into y
 | --- | --- |
 | `@baddiecore/kit/server` | [Reads published content](#read-published-content-with-the-kit). `fetchPreview({cmsUrl, key, token})` returns a draft, or null for an invalid or expired token. `previewHeaders(cmsUrl)` returns the framing and cache headers. Server code only. |
 | `@baddiecore/kit/rich-text` | `richTextHtml(value, {icons, cmsUrl})` turns a rich-text field into HTML with all text escaped. |
-| `@baddiecore/kit/fields` | `text`, `richText`, `image`, `file`, `href`, `groupEntries`, `region` and `componentAttributes`: plain functions to build your own components with, in any framework. `seo` for a page's `<head>`. |
+| `@baddiecore/kit/fields` | `text`, `richText`, `image`, `file`, `href`, `groupEntries`, `pageSource`, `region` and `componentAttributes`: plain functions to build your own components with, in any framework. `seo` for a page's `<head>`. |
 | `@baddiecore/kit/react` | `<BaddieComponent>`, `<Region>`, `<BaddieBridge>`, `<SharedItem>`, `<Text>`, `<RichText>`, `<Image>` and `<File>` for Next.js and TanStack Start. |
 | `@baddiecore/kit/<name>.astro` | The same eight components for Astro, one file each, such as `@baddiecore/kit/Text.astro`. |
 | `@baddiecore/kit/bridge` | `startBridge({cmsOrigin})` for any other framework. Bundle it with your app: it loads the rich-text editor (Tiptap) as a separate file, and only on preview pages. |
@@ -216,7 +219,7 @@ Copy `.env.example` to `.env` to run one, and set `BADDIE_PREVIEW_URL=http://loc
 
 ## Show fields with the kit
 
-`Text`, `RichText`, `Image` and `File` show one field each and let editors change it on the page. `source` is what the field belongs to: a component, a group entry or a shared item. They work the same on published pages, where the marks do nothing:
+`Text`, `RichText`, `Image` and `File` show one field each and let editors change it on the page. `source` is what the field belongs to: a component, a group entry, a shared item or the page itself. They work the same on published pages, where the marks do nothing:
 
 ```jsx
 import { BaddieComponent, File, Image, RichText, Text } from "@baddiecore/kit/react";
@@ -262,6 +265,18 @@ groupEntries(component, "cards").map((card) => (
     <Text as="h3" source={card} field="title" />
   </li>
 ))
+```
+
+For the page's own fields, such as an article's headline, summary and top picture, `pageSource` makes a `source` of the page. `title` is the page title:
+
+```jsx
+import { pageSource } from "@baddiecore/kit/fields";
+
+const article = pageSource(content);
+
+<Text as="h1" source={article} field="title" />
+<Text as="p" source={article} field="summary" />
+<Image source={article} field="picture" media={content.media} cmsUrl={cmsUrl} />
 ```
 
 In TypeScript, name your component's fields and a misspelled one, or one that does not hold text, is a type error. A plain `Component` accepts any name.
@@ -337,6 +352,7 @@ The components above are thin wrappers around the functions in `@baddiecore/kit/
 | `file(source, field, {media, cmsUrl})` | `{href, filename, size, attributes}`, with `size` in bytes; `href` is undefined while no PDF is chosen |
 | `href(source, field, {links, cmsUrl})` | The address that a `url` or `page` field leads to, or undefined |
 | `groupEntries(source, field)` | A group's entries, each usable as a `source` above |
+| `pageSource(content)` | The page's own fields, usable as a `source` above |
 | `region(content, name, parent)` | `{components, attributes}`: the components in a region of the page, or of the component `parent`, instead of `Region`'s `div` |
 | `componentAttributes(component)` | The attributes for a component's root element, instead of `BaddieComponent`'s `div` |
 | `sharedItems(source, field, content.items)` | The live shared items a field names, each usable as a `source` above, with `id` and `media` |
@@ -378,9 +394,9 @@ The editor opens your preview route with a token that shows item drafts, marked 
 
 ## Rich text
 
-A rich-text field holds a JSON document, or plain text if it was last saved before the field was rich text. Do not print the value as it is. `RichText` and `richText` above handle both and accept only site paths and http(s) links. For rich text outside a component, such as a page field, call `richTextHtml(value, {cmsUrl})` from `@baddiecore/kit/rich-text`.
+A rich-text field holds a JSON document, or plain text if it was last saved before the field was rich text. Do not print the value as it is. `RichText` and `richText` above handle both and accept only site paths and http(s), `mailto:` and `tel:` links. For rich text that editors do not change on the page, call `richTextHtml(value, {cmsUrl})` from `@baddiecore/kit/rich-text`.
 
-Links to files in the media library are stored as CMS paths, such as `/media/<id>/price-list.pdf`. The kit puts `cmsUrl` before them. If you render rich text yourself, or show a URL field that may hold such a path, do the same.
+Links to files in the media library are stored as CMS paths, such as `/media/<id>/price-list.pdf`. The kit puts `cmsUrl` before them. If you render rich text yourself, or show a URL field that may hold such a path, do the same. A link opens in a new tab only when its `new_tab` attribute is true. Ignore `target`, which the editor writes on links by itself. A link to a page of the site already has the page's current published address in `href`, and is left out while the page is not live.
 
 See [rich-text configuration](editing.md#configure-rich-text) for the document format, if you want to render it yourself.
 
@@ -562,7 +578,7 @@ export async function POST(request) {
 }
 ```
 
-Answer with any 2xx status within 10 seconds; do slow work such as a full rebuild after responding. Redirects count as failures. Failed deliveries retry for three days, at most ten minutes apart, keeping the same `id`. Deliveries can repeat, arrive late, or arrive out of order after a retry, so treat each one as a signal to refetch the listed paths from the API, and use `id` to skip duplicates. Administrators see the latest 50 deliveries, with failures and the next retry, under **Webhooks** in `/admin`; the server log also records each failed attempt. Sending never holds up editors: the CMS records each event with its change and sends it afterwards, from whichever server instance claims it first.
+Answer with any 2xx status within 10 seconds; do slow work such as a full rebuild after responding. Redirects count as failures. Failed deliveries retry for three days, at most ten minutes apart, keeping the same `id`. Deliveries can repeat, arrive late, or arrive out of order after a retry, so treat each one as a signal to refetch the listed paths from the API, and use `id` to skip duplicates. Administrators see the latest 50 deliveries, with failures and the next retry, under **Webhooks** in `/admin`, and the page editor says when your app has not heard about that page's latest change; the server log also records each failed attempt. Sending never holds up editors: the CMS records each event with its change and sends it afterwards, from whichever server instance claims it first.
 
 ### Tell a chat about reviews
 

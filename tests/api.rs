@@ -2,6 +2,7 @@ use axum::{
     Router,
     body::Body,
     http::{Request, StatusCode, header},
+    response::IntoResponse,
 };
 use baddiecore::{
     AppState, Bootstrap, ComponentType, Content, Field, FieldKind, Page, SitePath, router,
@@ -2364,14 +2365,12 @@ async fn opening_an_older_database_indexes_existing_draft_aliases() {
         .get_conn()
         .unwrap();
     conn.query_drop(
-        "DROP TABLE page_paths, scheduled_publications, media, page_history, item_history",
+        "DROP TABLE page_paths, scheduled_publications, media, page_history, item_history, webhook_deliveries",
     )
     .unwrap();
     conn.query_drop("ALTER TABLE snapshots DROP COLUMN summary, DROP COLUMN unpublish_at, DROP COLUMN expiry_set_by")
         .unwrap();
     conn.query_drop("ALTER TABLE draft_edits DROP COLUMN edited_by")
-        .unwrap();
-    conn.query_drop("ALTER TABLE webhook_deliveries DROP COLUMN review")
         .unwrap();
     conn.query_drop("RENAME TABLE component_types TO components")
         .unwrap();
@@ -8569,6 +8568,15 @@ async fn webhooks_sign_each_live_change_and_deliver_without_blocking_editors() {
             .iter()
             .all(|d| d.delivered_at.is_some() && d.error.is_none() && d.next_attempt_at.is_none())
     );
+    // The page's own editor learns the same, and other pages' deliveries stay theirs.
+    let news_delivery = format!("/api/admin/pages/{}/delivery", news.id);
+    let known = admin_call(&app, "GET", &news_delivery, None).await;
+    assert_eq!(known["enabled"], true);
+    assert_eq!(known["delivery"]["error"], "HTTP 500");
+    assert_eq!(known["delivery"]["payload"]["revision"], moved.revision);
+    let other = admin_call(&app, "GET", "/api/admin/pages/home/delivery", None).await;
+    assert_eq!(other["delivery"]["payload"]["page_id"], "home");
+    assert!(other["delivery"]["delivered_at"].is_i64());
     // Not due yet, so nothing is sent.
     assert_eq!(worker.deliver_due_webhooks().await, Ok(0));
     assert!(receiver.take().is_empty());
@@ -8612,15 +8620,18 @@ async fn webhooks_sign_each_live_change_and_deliver_without_blocking_editors() {
     );
 
     members(&app).await;
-    let response = call(
-        &member_app(&app),
-        "GET",
-        "/api/admin/webhooks",
-        Some("editor"),
-        None::<&Value>,
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    // Neither the log nor a page outside their paths is open to an editor.
+    for uri in ["/api/admin/webhooks", "/api/admin/pages/home/delivery"] {
+        let response = call(
+            &member_app(&app),
+            "GET",
+            uri,
+            Some("editor"),
+            None::<&Value>,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{uri}");
+    }
 }
 
 #[tokio::test]
@@ -8638,6 +8649,8 @@ async fn webhooks_are_off_without_configuration() {
         log,
         json!({"url": null, "review_url": null, "deliveries": []})
     );
+    let page = admin_call(&app, "GET", "/api/admin/pages/home/delivery", None).await;
+    assert_eq!(page, json!({"enabled": false, "delivery": null}));
 }
 
 #[tokio::test]
@@ -8784,6 +8797,13 @@ async fn people_hear_about_reviews_at_their_own_address_while_the_site_is_down()
     let log: baddiecore::webhooks::DeliveryLog =
         serde_json::from_value(admin_call(&app, "GET", "/api/admin/webhooks", None).await).unwrap();
     assert_eq!(log.deliveries.len(), 7);
+    // The page editor asks whether the site knows, which news of a review says nothing about.
+    let uri = format!("/api/admin/pages/{}/delivery", page.id);
+    let latest = admin_call(&app, "GET", &uri, None).await;
+    assert_eq!(
+        latest["delivery"]["payload"]["event"], "page.published",
+        "{latest}"
+    );
 }
 
 #[tokio::test]
@@ -8946,6 +8966,77 @@ async fn preview_tokens_let_the_app_read_one_current_draft() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+/// The editor explains a preview that does not show from what the site answers the server.
+#[tokio::test]
+async fn a_preview_check_reports_what_the_connected_site_answers() {
+    use axum::http::Uri;
+    let site = |uri: Uri| async move {
+        let refuse = [
+            (header::X_FRAME_OPTIONS, "DENY"),
+            (header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none'"),
+        ];
+        let to = |path: &'static str| [(header::LOCATION, path)];
+        assert!(uri.query().unwrap_or_default().contains("token=") || uri.path() == "/moved-here");
+        match uri.path() {
+            "/framed" => (StatusCode::OK, refuse).into_response(),
+            "/moved" => (StatusCode::FOUND, to("/moved-here")).into_response(),
+            "/login" => (StatusCode::FOUND, to("https://login.example/sso?next=x")).into_response(),
+            "/moved-here" => StatusCode::OK.into_response(),
+            _ => StatusCode::NOT_FOUND.into_response(),
+        }
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let serving = tokio::spawn(async move {
+        axum::serve(listener, Router::new().fallback(site))
+            .await
+            .unwrap()
+    });
+    let db = TestDatabase::new();
+    let check = |path: &'static str| {
+        let keys = baddiecore::headless::ApiKeys::new(Some(CONTENT_KEY.into()), None)
+            .unwrap()
+            .with_preview_url(Some(format!("{origin}{path}")))
+            .unwrap();
+        let state = AppState::open(&db.url, Some(PASSWORD.into()), false, memory()).unwrap();
+        let app = router(state.with_headless_keys(keys), std::env::temp_dir());
+        async move {
+            let login = json!({"username":"admin","password":PASSWORD});
+            let response = call(&app, "POST", "/api/login", None, Some(&login)).await;
+            let cookie = response.headers()[header::SET_COOKIE]
+                .to_str()
+                .unwrap()
+                .to_owned();
+            let cookie = cookie.split(';').next();
+            let uri = "/api/admin/pages/home/preview/check";
+            let response = call(&app, "POST", uri, cookie, None::<&Value>).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            read::<Value>(response).await
+        }
+    };
+    let answer = |status: u16| {
+        json!({"status":status, "error":null, "redirect":null,
+            "x_frame_options":null, "content_security_policy":null})
+    };
+    assert_eq!(check("/missing").await, answer(404));
+    // A browser follows a redirect within the site, and the editor cannot work on another one.
+    assert_eq!(check("/moved").await, answer(200));
+    let mut login = answer(302);
+    login["redirect"] = json!("https://login.example");
+    assert_eq!(check("/login").await, login);
+    let mut framed = answer(200);
+    framed["x_frame_options"] = json!("DENY");
+    framed["content_security_policy"] = json!("frame-ancestors 'none'");
+    assert_eq!(check("/framed").await, framed);
+    serving.abort();
+    let _ = serving.await;
+    let down = check("/missing").await;
+    assert_eq!(
+        (&down["status"], &down["error"]),
+        (&Value::Null, &json!("could not connect"))
+    );
 }
 
 #[tokio::test]
@@ -11632,4 +11723,132 @@ fn examples_show_a_site_from_this_server() {
         .status()
         .unwrap();
     assert!(status.success());
+}
+
+#[tokio::test]
+async fn links_in_rich_text_follow_their_page_everywhere_readers_see_them() {
+    let app = headless_setup().await;
+    let link = |href: &str, page: &str| {
+        json!({"type":"doc", "content":[{"type":"paragraph", "content":[
+            {"type":"text", "text":"Read more", "marks":[{"type":"link", "attrs":{"href":href, "page":page}}]}
+        ]}]})
+        .to_string()
+    };
+    let about = create_test_page(&app, "/about").await;
+    let team = link("/about?from=home#team", about.id.as_str());
+    let text = json!([{"name":"text", "label":"Text", "kind":"richtext", "required":false}]);
+    admin_call(
+        &app,
+        "POST",
+        "/api/admin/item-types",
+        Some(json!({"id":"note", "name":"Note", "description":"", "fields":text})),
+    )
+    .await;
+    let note = create_id(
+        &app,
+        "/api/admin/items",
+        json!({"type_id":"note", "name":"Note", "fields":{"text":team}}),
+    )
+    .await;
+    let publish = |uri: String, revision: i64| {
+        let app = &app;
+        async move {
+            let body = json!({"revision": revision});
+            admin_call(app, "POST", &format!("{uri}/publish"), Some(body)).await
+        }
+    };
+    publish(format!("/api/admin/items/{note}"), 1).await;
+    let mut home = find_page(&app, "home").await;
+    home.components[0]
+        .fields
+        .insert("body".into(), team.clone().into());
+    let home: Page = serde_json::from_value(
+        admin_call(&app, "PUT", "/api/admin/pages/home", Some(json!(home))).await,
+    )
+    .unwrap();
+    publish("/api/admin/pages/home".into(), home.revision).await;
+
+    // The address of the one link in a value, or None when it is plain text.
+    let href = |value: &Value| -> Option<String> {
+        let document: Value = serde_json::from_str(value.as_str().unwrap()).unwrap();
+        let mark = &document["content"][0]["content"][0]["marks"][0]["attrs"]["href"];
+        mark.as_str().map(String::from)
+    };
+    let get = |uri: String| {
+        let app = app.app.clone();
+        async move {
+            let response = key_call(&app, "GET", &uri, CONTENT_KEY, None).await;
+            assert_eq!(response.status(), StatusCode::OK, "{uri}");
+            read::<Value>(response).await
+        }
+    };
+    let on_home = |content: Value| href(&content["page"]["components"][0]["fields"]["body"]);
+    let seen = || async {
+        let public = call(&app.app, "GET", "/api/content?slug=/", None, None::<&Value>).await;
+        let item = get(format!("/api/headless/items/{note}")).await;
+        let items = get("/api/headless/items?type=note".into()).await;
+        [
+            on_home(read(public).await),
+            on_home(get("/api/headless/content?slug=/".into()).await),
+            href(&item["item"]["fields"]["text"]),
+            href(&items["items"][0]["fields"]["text"]),
+        ]
+    };
+    let all = |href: &Option<String>| std::array::from_fn::<_, 4, _>(|_| href.clone());
+    let previews = || async {
+        let mut found = Vec::new();
+        for query in ["", "?edit=true"] {
+            let uri = format!("/api/admin/pages/home/preview{query}");
+            let token = admin_call(&app, "POST", &uri, None).await["token"].clone();
+            let uri = format!("/api/headless/preview?token={}", token.as_str().unwrap());
+            found.push(on_home(get(uri).await));
+        }
+        found
+    };
+
+    // Readers get plain text while the page is not live. Editors keep seeing the link they made.
+    assert_eq!(seen().await, all(&None));
+    let written = Some("/about?from=home#team".to_owned());
+    assert_eq!(previews().await, [None, written.clone()]);
+
+    publish(format!("/api/admin/pages/{}", about.id), about.revision).await;
+    assert_eq!(seen().await, all(&written));
+
+    // The plan for a move knows that these links follow the page, so nobody has to mend them.
+    let plan = format!("/api/admin/pages/{}/move?to=/om-os", about.id);
+    let plan = admin_call(&app, "GET", &plan, None).await;
+    let dependents = plan["dependents"].as_array().unwrap();
+    assert_eq!(dependents.len(), 2, "{plan}");
+    for dependent in dependents {
+        assert_eq!(dependent["picks_page"], true, "{dependent}");
+        assert_eq!(dependent["names_path"], false, "{dependent}");
+    }
+
+    // Only the page that moves is published again.
+    let mut moved = about.clone();
+    moved.slug = path("/om-os");
+    let uri = format!("/api/admin/pages/{}", about.id);
+    let moved: Page =
+        serde_json::from_value(admin_call(&app, "PUT", &uri, Some(json!(moved))).await).unwrap();
+    assert_eq!(seen().await, all(&written));
+    publish(uri, moved.revision).await;
+    let now = Some("/om-os?from=home#team".to_owned());
+    assert_eq!(seen().await, all(&now));
+    assert_eq!(previews().await, [now.clone(), now]);
+
+    // What editors saved, and what a restore brings back, is untouched.
+    assert_eq!(
+        find_page(&app, "home").await.components[0].fields["body"],
+        team
+    );
+    let history = admin_call(&app, "GET", "/api/admin/pages/home/history", None).await;
+    let entry = &history[0]["id"];
+    let version = admin_call(
+        &app,
+        "GET",
+        &format!("/api/admin/pages/home/history/{entry}"),
+        None,
+    )
+    .await;
+    assert_eq!(on_home(version["content"].clone()), written);
 }

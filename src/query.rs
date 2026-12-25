@@ -11,14 +11,14 @@ use mysql::prelude::Queryable;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ApiError, AppState, Field, FieldKind, FieldValue, Fields, ItemTypeId, Json, PageLink, Result,
-    SitePath, TemplateId,
+    ApiError, AppState, Field, FieldValue, Fields, ItemTypeId, Json, PageLink, Result, SitePath,
+    TemplateId,
     db::{db_error, in_snapshot, json, live_version, parse},
     definitions::visit_values,
     headless::PublishedPage,
     items::{self, PublishedItem, View},
     media::{Media, in_value},
-    pages::published_links,
+    pages::{follow_links, linked_in, published_links},
     uses,
 };
 
@@ -89,21 +89,25 @@ pub(crate) struct Reached {
 }
 
 impl Reached {
-    /// Also returns whether that took any query.
+    /// Also returns whether that took any query. Links in the rich text of `returned` then
+    /// lead to where their pages are live.
     pub(crate) fn from(
         db: &mut impl Queryable,
         view: &View,
-        returned: &[PublishedItem],
+        returned: &mut [PublishedItem],
     ) -> Result<(Self, bool)> {
         let mut ids = BTreeSet::new();
-        for item in returned {
+        for item in &*returned {
             uses::collect(&item.definitions, &item.fields, &mut ids);
         }
         let mut pages = items::linked_pages(returned);
         let queried = !ids.is_empty() || !pages.is_empty();
-        let related = items::resolve(db, view, ids)?;
+        let mut related = items::resolve(db, view, ids)?;
         pages.extend(items::linked_pages(&related));
         let links = published_links(db, &pages)?;
+        for item in returned.iter_mut().chain(&mut related) {
+            follow_links(&item.definitions, &mut item.fields, &links, view);
+        }
         Ok((Self { related, links }, queried))
     }
 }
@@ -518,7 +522,7 @@ impl Query {
         let mut media = BTreeMap::new();
         let mut used = BTreeSet::new();
         let mut linked = BTreeSet::new();
-        let pages = Self::summaries(db, &chosen)?
+        let mut pages: Vec<_> = Self::summaries(db, &chosen)?
             .into_iter()
             .map(|snapshot| {
                 let mut page = snapshot.page;
@@ -528,10 +532,8 @@ impl Query {
                     &snapshot.template.fields,
                     &page.fields,
                     &mut |field, value| {
+                        linked.extend(linked_in(field, value));
                         let Some(value) = value.as_str() else { return };
-                        if field.kind == FieldKind::Page {
-                            linked.insert(value.to_owned());
-                        }
                         for id in in_value(field, value) {
                             if let Some(item) = snapshot.media.iter().find(|m| m.id == id) {
                                 media.insert(id, item.clone());
@@ -539,18 +541,25 @@ impl Query {
                         }
                     },
                 );
-                page
+                (page, snapshot.template.fields)
             })
             .collect();
-        let items = items::resolve(db, &View::Live, used)?;
+        let mut items = items::resolve(db, &View::Live, used)?;
         linked.extend(items::linked_pages(&items));
+        let links = published_links(db, &linked)?;
+        for (page, fields) in &mut pages {
+            follow_links(fields, &mut page.fields, &links, &View::Live);
+        }
+        for item in &mut items {
+            follow_links(&item.definitions, &mut item.fields, &links, &View::Live);
+        }
         Ok(Listing {
-            pages,
+            pages: pages.into_iter().map(|(page, _)| page).collect(),
             total,
             offset: self.offset,
             limit: self.limit,
             media: media.into_values().collect(),
-            links: published_links(db, &linked)?,
+            links,
             items,
         })
     }
@@ -569,7 +578,7 @@ impl Query {
             self.keep_requested(&mut item.fields);
         }
         Ok(ItemListing {
-            reached: Reached::from(db, view, &items)?.0,
+            reached: Reached::from(db, view, &mut items)?.0,
             items,
             total,
             offset: self.offset,

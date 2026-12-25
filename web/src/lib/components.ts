@@ -74,3 +74,16 @@ export function placesFor(component: Component, components: Component[], places:
         componentsIn(components, region.name, parent).length < region.max_components),
   );
 }
+
+/** Whether one more component fits beside `component`. */
+export const hasRoom = (
+  component: Component | undefined,
+  components: Component[],
+  places: Place[],
+) => {
+  const place = component && places.find(({ key }) => key === placeKey(component));
+  return (
+    !!place &&
+    componentsIn(components, place.region.name, place.parent).length < place.region.max_components
+  );
+};

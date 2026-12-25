@@ -81,6 +81,19 @@ export const placeholders = (components: Component[], types: ComponentType[]) =>
   });
 };
 
+/**
+ * Values for the component that takes the second part of a text that is split. Choices, such as a
+ * color, and what must be filled in carry over; other text and pictures stay with the first part.
+ */
+export function secondHalf(fields: Field[], values: Fields, split: string, after: string): Fields {
+  const second = { ...starterFields(fields), [split]: after };
+  for (const { name, kind, required } of fields) {
+    const carried = ["select", "boolean", "number"].includes(kind) || (required && !second[name]);
+    if (name !== split && carried && values[name] !== undefined) second[name] = values[name];
+  }
+  return second;
+}
+
 export interface PageField {
   kind: FieldKind;
   label: string;
@@ -145,6 +158,23 @@ export const setItemField = (item: Item, type: ItemType, path: string, value: st
   path === "name" && !type.fields.some((f) => f.name === "name")
     ? { ...item, name: value }
     : { ...item, fields: setField(item.fields, path, value) };
+
+/** The page's own fields that an app can edit on the page, and its title as `title`. */
+export const ownPageFields = (page: Page, template?: Template): Record<string, PageField> => ({
+  title: { kind: "text", label: "Page title", value: page.title, features: [], icons: [] },
+  ...pageFields(template?.fields ?? [], page.fields ?? {}),
+});
+
+/** `page` with its own field at `path` changed; `title` is its title unless the template has such a field. */
+export const setPageField = (
+  page: Page,
+  template: Template | undefined,
+  path: string,
+  value: string,
+): Page =>
+  path === "title" && !template?.fields?.some((f) => f.name === "title")
+    ? { ...page, title: value }
+    : { ...page, fields: setField(page.fields ?? {}, path, value) };
 
 /** The shared items that `values` name directly, group entries included. */
 export const usedItems = (fields: Field[], values: Fields): string[] =>

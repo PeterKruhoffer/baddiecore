@@ -4,6 +4,13 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 
 ## Unreleased
 
+- To edit without a mouse, to edit a page's own headline, summary and picture on the page, and to paste, split and link there as described below, copy the new `kit/` into your app. Mark the page's own fields with `pageSource`, as [the headless guide](docs/headless.md) shows.
+- The page editor says why your site does not show, and what to do about it.
+- After publishing, the page editor says when your site was told about the change, or that the webhook failed.
+- A scheduled page says so above the page, with **Change time** beside it.
+- Links can open an email or a phone number, open in a new tab, and follow a page that moves. A link made earlier follows its page once you choose **Apply link** on it again.
+- **Split** divides a text at the cursor, so that another component can go in between.
+- Text pasted from Word and Google Docs keeps its headings and lists, and a pasted table keeps its cells apart.
 - Read published pages, listings and shared items through the kit, with types. Each example is now a whole site, and [a guide](docs/first-site.md) takes you from nothing to a site of your own.
 - The headless API lists each page's aliases, and answers an alias with the address the page moved to in `moved_to`.
 - Submitting, reviewing and publishing a page warn about placeholder text that nobody has replaced.

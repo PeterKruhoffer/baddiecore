@@ -12,6 +12,7 @@ const string = (source, field) => {
 // An empty field is hidden from visitors. The bridge shows it to editors, so they can fill it.
 const mark = (source, field, empty) => ({
   "data-baddie-field": (source.path ?? "") + field,
+  ...(source.page && { "data-baddie-page": "" }),
   ...(empty && { hidden: true }),
 });
 
@@ -43,6 +44,15 @@ export function richText(source, field, options) {
   const empty = !/<img|[^\s<>](?![^<]*>)/.test(html);
   return { html: empty ? "" : html, attributes: mark(source, field, empty) };
 }
+
+/**
+ * The page's own fields, such as its summary and top picture, to pass to the functions here as
+ * you would a component. The field `title` is the page title, unless the template has such a field.
+ */
+export const pageSource = (content) => ({
+  fields: { title: content.page.title, ...content.page.fields },
+  page: true,
+});
 
 const isPdf = (item) => item.content_type === "application/pdf";
 
@@ -84,6 +94,7 @@ export function groupEntries(source, field) {
   return (Array.isArray(value) ? value : []).map((fields, index) => ({
     fields,
     path: `${field}/${index}/`,
+    ...(source.page && { page: true }),
   }));
 }
 

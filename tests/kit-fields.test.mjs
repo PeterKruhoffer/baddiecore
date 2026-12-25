@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { file, groupEntries, href, image, region, richText, seo, sharedItems, text } from "../kit/fields.js";
+import { file, groupEntries, href, image, pageSource, region, richText, seo, sharedItems, text } from "../kit/fields.js";
+import { richTextHtml } from "../kit/rich-text.js";
 
 const component = {
   id: "intro",
@@ -42,6 +43,19 @@ test("a field comes with the name the editor saves it under", () => {
     src: "https://cms.example/media/m2",
     alt: "Two",
     attributes: { "data-baddie-field": "photo" },
+  });
+});
+
+test("a page's own fields say that they belong to the page, also in a group entry", () => {
+  const fields = { summary: "In short", facts: [{ fact: "One" }] };
+  const page = pageSource({ page: { title: "Headline", fields } });
+  assert.deepEqual(text(page, "title"), {
+    value: "Headline",
+    attributes: { "data-baddie-field": "title", "data-baddie-page": "" },
+  });
+  assert.deepEqual(text(groupEntries(page, "facts")[0], "fact").attributes, {
+    "data-baddie-field": "facts/0/fact",
+    "data-baddie-page": "",
   });
 });
 
@@ -133,4 +147,29 @@ test("a page's head falls back to its title and leaves out what is empty", () =>
   assert.equal(written.title, "Who we are");
   assert.equal(written.description, "Us");
   assert.deepEqual(written.image, { src: "https://cms.example/media/m2", alt: "Two" });
+});
+
+test("rich text links to email addresses and phone numbers, but not to scripts", () => {
+  const link = (href, attrs) =>
+    richTextHtml(
+      JSON.stringify({
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [{ type: "text", text: "Go", marks: [{ type: "link", attrs: { href, ...attrs } }] }],
+          },
+        ],
+      }),
+    );
+  for (const href of ["mailto:mette@example.com?subject=Hi", "mailto:?subject=Hi", "tel:+4533123456"])
+    assert.equal(link(href), `<p><a href="${href}">Go</a></p>`);
+  for (const href of ["mailto:nobody", "tel:me", "javascript:alert('a@b.dk')", "//evil.test"])
+    assert.equal(link(href), "<p>Go</p>");
+  // The editor writes target="_blank" on every link; only new_tab is the choice of a person.
+  assert.equal(link("/a", { target: "_blank" }), '<p><a href="/a">Go</a></p>');
+  assert.equal(
+    link("/a", { new_tab: true }),
+    '<p><a href="/a" target="_blank" rel="noopener">Go</a></p>',
+  );
 });

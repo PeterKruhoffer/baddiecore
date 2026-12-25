@@ -524,6 +524,8 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE draft_edits ADD COLUMN edited_by VARCHAR(255) COLLATE utf8mb4_bin NULL",
     // 38: news of a review goes to its own address, apart from changes to live content. See webhooks.
     "ALTER TABLE webhook_deliveries ADD COLUMN review BOOLEAN NOT NULL DEFAULT FALSE",
+    // 39: the page each webhook is about, so its editor finds the latest one. Item events have none.
+    "ALTER TABLE webhook_deliveries ADD COLUMN page_id VARCHAR(255) COLLATE utf8mb4_bin AS (JSON_UNQUOTE(JSON_EXTRACT(body, '$.page_id'))) STORED, ADD INDEX(page_id, seq)",
 ];
 
 /// Migration 28. Renames the keys by their place in the document, because editors may

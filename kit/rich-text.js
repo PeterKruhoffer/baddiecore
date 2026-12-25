@@ -8,9 +8,14 @@ const escape = (text) =>
     (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[character],
   );
 
-/** The CMS accepts site paths and http(s) URLs; check again before writing HTML. */
-export const safeHref = (href) =>
-  typeof href === "string" && /^(\/(?!\/)|https?:\/\/)[^\s\\]*$/i.test(href) ? href : undefined;
+const matching = (pattern) => (value) =>
+  typeof value === "string" && pattern.test(value) ? value : undefined;
+/** The CMS accepts site paths and http(s) URLs for images; check again before writing HTML. */
+export const safeSrc = matching(/^(\/(?!\/)|https?:\/\/)[^\s\\]*$/i);
+/** Links can also be email addresses and phone numbers. */
+export const safeHref = matching(
+  /^(\/(?!\/)|https?:\/\/|mailto:(\?|[^\s\\]*@)|tel:[^\s\\]*\d)[^\s\\]*$/i,
+);
 
 /** An address without its closing slash, to put before a path. */
 export const base = (url) => url.replace(/\/$/, "");
@@ -64,13 +69,14 @@ export function richTextHtml(value, { icons = [], cmsUrl } = {}) {
     }
     if (node.type === "text" || node.type === "icon") {
       const icon = node.type === "icon" && icons.find((icon) => icon.id === node.attrs?.id);
-      if (node.type === "icon" && !safeHref(icon?.src)) return "";
+      if (node.type === "icon" && !safeSrc(icon?.src)) return "";
       let inline = icon
         ? `<img data-site-icon="${escape(icon.id)}" src="${escape(icon.src)}" alt="${escape(icon.label)}">`
         : escape(node.text);
       for (const { type, attrs } of node.marks ?? []) {
         const href = type === "link" && publicHref(attrs?.href, cmsUrl);
-        if (href) inline = `<a href="${escape(href)}">${inline}</a>`;
+        const newTab = attrs?.new_tab === true ? ' target="_blank" rel="noopener"' : "";
+        if (href) inline = `<a href="${escape(href)}"${newTab}>${inline}</a>`;
         else if (Object.hasOwn(marks, type)) inline = `<${marks[type]}>${inline}</${marks[type]}>`;
       }
       return inline;

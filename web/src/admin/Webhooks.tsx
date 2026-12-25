@@ -3,6 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import { api } from "../lib/api";
 import { createRequest } from "../lib/resource";
 import { formatTime } from "../lib/time";
+import { outcome } from "../lib/webhooks";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import type { WebhookDelivery } from "../types";
@@ -58,15 +59,9 @@ const styles = stylex.create({
   },
 });
 
-function outcome(d: WebhookDelivery) {
-  if (d.delivered_at !== null) return "Delivered";
-  if (!d.attempts) return "Waiting";
-  return d.next_attempt_at === null ? "Failed" : "Retrying";
-}
-
 function status(d: WebhookDelivery) {
   if (d.delivered_at !== null) return `Delivered ${formatTime(d.delivered_at)}`;
-  if (d.attempts === 0) return "Waiting to send";
+  if (d.error === null) return "Waiting for an answer";
   const tries = `${d.attempts} attempt${d.attempts === 1 ? "" : "s"}`;
   if (d.next_attempt_at === null) return `Failed after ${tries}: ${d.error}. Not retried.`;
   return `${d.error} after ${tries}. Retrying ${formatTime(d.next_attempt_at)}.`;

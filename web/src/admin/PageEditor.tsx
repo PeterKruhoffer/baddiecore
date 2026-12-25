@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
+import { createMemo, createSignal, flush, For, onCleanup, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import type {
@@ -12,6 +12,8 @@ import type {
   Page,
   PageSummary,
   ReviewSummary,
+  PageDelivery,
+  PreviewCheck,
   PreviewLink,
   Schedule,
   Expiry,
@@ -20,6 +22,7 @@ import type {
 import { formatTime, localInputSeconds, localInputValue, timeZone } from "../lib/time";
 import { chosenSeconds, daysAhead, WhenField } from "./WhenField";
 import { PagePreview } from "./PagePreview";
+import { LinkForm, type Link } from "./LinkForm";
 import { PreviewWidths } from "./PreviewWidths";
 import { AppPreview, type PageAction } from "./AppPreview";
 import { common } from "../common.stylex";
@@ -35,14 +38,18 @@ import { MediaField, MediaPicker } from "./MediaLibrary";
 import {
   emptyFields,
   itemPageFields,
+  ownPageFields,
   pageFields,
   pageItems,
   setField,
   setItemField,
+  setPageField,
+  secondHalf,
   starterFields,
 } from "../lib/fields";
 import {
   componentsIn,
+  hasRoom,
   placeKey,
   placesFor,
   placesOf,
@@ -50,6 +57,7 @@ import {
   type Place,
 } from "../lib/components";
 import { PageHistory } from "./PageHistory";
+import { createSiteDelivery, SiteDeliveryLine, SiteDeliveryProblem } from "./SiteDelivery";
 const styles = stylex.create({
   editor: {
     height: { default: "100%", "@media (max-width: 1050px)": "auto" },
@@ -57,18 +65,21 @@ const styles = stylex.create({
     display: "flex",
     flexDirection: "column",
   },
+  // Neither row may wrap in a wide window: what they say changes while an editor types on the
+  // page below, and a second line would push that page down.
   head: {
-    minHeight: 83,
     backgroundColor: "var(--paper)",
-    borderBottomWidth: 1,
-    borderBottomStyle: "solid",
-    borderBottomColor: "var(--line)",
+    display: "grid",
+    gap: 4,
+    padding: "10px 22px 8px",
+  },
+  headRow: {
     display: "flex",
     justifyContent: "space-between",
     alignItems: "center",
-    padding: "12px 20px",
+    gap: 16,
+    minWidth: 0,
     flexWrap: { default: null, "@media (max-width: 1050px)": "wrap" },
-    gap: { default: null, "@media (max-width: 720px)": 10 },
   },
   bareInput: {
     borderWidth: 0,
@@ -76,8 +87,21 @@ const styles = stylex.create({
     padding: 0,
     boxShadow: { default: "none", ":focus": "none" },
   },
-  title: { fontSize: 24, fontWeight: 650, width: "min(320px, 100%)" },
-  slug: { fontSize: 12, color: "var(--muted)", display: "block", overflowWrap: "anywhere" },
+  titleBox: { flex: "1 1 320px", minWidth: 0 },
+  title: { height: 36, fontSize: 24, fontWeight: 650, textOverflow: "ellipsis" },
+  // A headline that is still too long to fit is read in the title's tooltip.
+  longTitle: { fontSize: 18 },
+  longerTitle: { fontSize: 15 },
+  where: { display: "flex", gap: 12, alignItems: "baseline", flex: "1 1 0", minWidth: 0 },
+  slug: {
+    fontSize: 12,
+    color: "var(--muted)",
+    flex: "0 0.2 auto",
+    minWidth: 0,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
   previewNotice: {
     margin: "12px 20px 0",
     display: "flex",
@@ -144,11 +168,15 @@ const styles = stylex.create({
   summary: { cursor: "pointer", fontWeight: 600 },
   tabs: {
     display: "flex",
-    flexWrap: "wrap",
+    flexWrap: { default: null, "@media (max-width: 1050px)": "wrap" },
     alignItems: "center",
     gap: 6,
     backgroundColor: "var(--paper)",
-    padding: "8px 20px",
+    padding: "0 22px 10px",
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: "var(--line)",
+    flexShrink: 0,
   },
   footer: {
     display: "flex",
@@ -182,12 +210,19 @@ const styles = stylex.create({
   componentStatus: { display: "flex", alignItems: "center", gap: 6, padding: "6px 8px" },
   pathHelp: { fontSize: 12, lineHeight: 1.45, color: "var(--muted)" },
   pathPreview: { overflowWrap: "anywhere", color: "var(--accent)" },
-  scheduleNotice: { marginBottom: 16 },
   besidePanel: { gridTemplateColumns: "minmax(0, 1fr) min(380px, 45%)" },
   // As wide as the text it replaces, so the page below stays put while someone types.
   notSaved: { padding: "9px 6px", color: "var(--danger)", borderColor: "var(--danger)" },
   saveState: { fontSize: 12, color: "var(--muted)", minWidth: 84, textAlign: "right" },
-  tools: { display: "flex", gap: 6, marginLeft: 12 },
+  tools: { display: "flex", gap: 6, marginLeft: 12, minWidth: 0 },
+  // The label names the selected component, so its length changes with every click.
+  settingsButton: {
+    minWidth: 0,
+    maxWidth: 220,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
   panel: {
     overflow: "auto",
     padding: "16px 20px",
@@ -230,8 +265,16 @@ type Props = {
   onSubmit: (p: Page, message: string, publishAt?: number, unpublishAt?: number) => Promise<Page>;
   /** With `edit`, the link shows drafts of shared items too, for the canvas only. */
   onPreview: (p: Page, edit?: boolean) => Promise<PreviewLink>;
+  /** Finds out why the app's preview does not show. */
+  onCheckPreview: (p: Page) => Promise<PreviewCheck>;
   /** Edit on the app's own page in a frame instead of the built-in renderer's preview. */
   appPreview: boolean;
+  /** Whether readers see the page on a site of the customer's own. */
+  connected: boolean;
+  /** The latest webhook about this page. */
+  onDelivery: () => Promise<PageDelivery>;
+  /** Opens the webhook log, for administrators. */
+  onWebhooks?: () => void;
   onDelete: (p: Page) => Promise<void>;
   /** Follows a move that has already happened, of this page and those below it. */
   onMoved: (p: Page) => Promise<void>;
@@ -275,6 +318,8 @@ export function PageEditor(p: Props) {
     value: string;
     kind: FieldKind;
   }>();
+  /** The link on the page that the link form is open for. */
+  const [linking, setLinking] = createSignal<{ link?: Link }>();
   const [saving, setSaving] = createSignal(false);
   const [past, setPast] = createSignal<Step[]>([]);
   const [future, setFuture] = createSignal<Step[]>([]);
@@ -283,20 +328,34 @@ export function PageEditor(p: Props) {
   const [itemSaves, setItemSaves] = createSignal(0);
   const items = createMemo(() => p.shared.items.map((item) => itemEdits()[item.id] ?? item));
   const typeOf = (item: Item) => p.shared.types.find((type) => type.id === item.type_id);
+  const site = untrack(() => createSiteDelivery(() => p.onDelivery(), p.previouslyPublished));
   const unsaved = () => dirty() || Object.keys(itemEdits()).length > 0;
   let publishDialog!: HTMLDialogElement;
   let addDialog!: HTMLDialogElement;
+  let linkDialog!: HTMLDialogElement;
+  /** What the link form ended with; closing it otherwise leaves the text as it was. */
+  let linkAnswer: Link | null | undefined;
+  let answerLink!: (link?: Link | null) => void;
   let unpublishDialog!: HTMLDialogElement;
+  /** The schedule that is still to come. */
+  const planned = () =>
+    p.schedule && !p.schedule.error && p.schedule.publish_at * 1000 > Date.now()
+      ? p.schedule
+      : undefined;
+  const changedSince = (schedule: Schedule) => dirty() || schedule.revision !== draft().revision;
+  const inputTime = (seconds?: number | null) =>
+    seconds ? localInputValue(new Date(seconds * 1000)) : undefined;
   function openDialog(value: "publish" | "submit") {
     setMode(value);
-    setPublishAt(undefined);
-    setUnpublishAt(undefined);
+    // A schedule keeps its time unless someone chooses another, so nothing goes live early.
+    const { publish_at, unpublish_at } = (value === "publish" && planned()) || {};
+    setPublishAt(inputTime(publish_at));
+    setUnpublishAt(inputTime(unpublish_at));
     setError("");
     publishDialog.showModal();
   }
   function openUnpublish() {
-    const expiry = p.expiry?.unpublish_at;
-    setUnpublishAt(expiry === undefined ? undefined : localInputValue(new Date(expiry * 1000)));
+    setUnpublishAt(inputTime(p.expiry?.unpublish_at));
     setError("");
     unpublishDialog.showModal();
   }
@@ -509,9 +568,35 @@ export function PageEditor(p: Props) {
     setSelected(component.id);
     setError("");
   }
+  /** Puts the second part of a component's rich text in a component of its own below it. */
+  function split(id: string, field: string, [before, after]: [string, string]) {
+    const component = draft().components.find((b) => b.id === id);
+    const def = p.componentTypes.find((c) => c.id === component?.type_id);
+    if (!component || !def || !hasRoom(component, draft().components, places())) return;
+    lastEdit = 0; // its own step to undo
+    update({
+      ...draft(),
+      components: draft().components.flatMap((b) =>
+        b !== component
+          ? [b]
+          : [
+              { ...b, fields: { ...b.fields, [field]: before } },
+              {
+                ...b,
+                id: crypto.randomUUID(),
+                fields: secondHalf(def.fields, b.fields, field, after),
+              },
+            ],
+      ),
+    });
+    // The upper one stays selected, so what is added next lands in between.
+    setSelected(id);
+    setError("");
+  }
   /** Asks what to add: below a component or inside it, in one region, or anywhere on the page. */
   function openAdd(to: { place?: string; after?: string }) {
     setAdding(to);
+    flush(); // The dialog focuses the first component only when the list is there.
     addDialog.showModal();
   }
   /** The places that the add dialog offers. */
@@ -525,10 +610,24 @@ export function PageEditor(p: Props) {
     return places().filter(({ key, parent }) => key === own || parent === after.id);
   });
   /** Runs a tool the editor used on the page. */
-  function actOnPage({ action, component, item, region, field }: PageAction) {
+  function actOnPage({ action, component, item, page, region, field, link, halves }: PageAction) {
     lastEdit = 0; // each tool is its own step to undo
     if (action === "undo") return undo();
     if (action === "redo") return redo();
+    if (action === "link") {
+      setLinking({ link });
+      return linkDialog.showModal();
+    }
+    if (page) {
+      if (action === "settings") {
+        setSelected(undefined);
+        return setPanel(true);
+      }
+      const target = field && ownPageFields(draft(), template())[field];
+      if ((action === "image" || action === "file") && target)
+        setChoosing({ field, value: target.value, kind: target.kind });
+      return;
+    }
     if (item) {
       const shown = items().find((i) => i.id === item);
       const type = shown && typeOf(shown);
@@ -553,6 +652,8 @@ export function PageEditor(p: Props) {
         return openAdd({ after: component });
       case "settings":
         return setPanel(true);
+      case "split":
+        return field && halves && split(component, field, halves);
       case "image":
       case "file": {
         const values = draft().components.find((b) => b.id === component);
@@ -622,8 +723,16 @@ export function PageEditor(p: Props) {
     );
   }
   function remove(id: string) {
+    const component = draft().components.find((b) => b.id === id);
+    const beside = component
+      ? componentsIn(draft().components, component.region, component.parent)
+      : [];
+    const at = beside.findIndex((b) => b.id === id);
     update({ ...draft(), components: without(draft().components, (b) => b.id === id) });
-    setSelected(undefined);
+    // On the page, the next one is selected, so work goes on from there by keyboard.
+    setSelected(
+      onPage() ? ((beside[at + 1] ?? beside[at - 1])?.id ?? component?.parent) : undefined,
+    );
   }
   async function act(name: string, fn: () => Promise<Page>) {
     await settle();
@@ -669,6 +778,7 @@ export function PageEditor(p: Props) {
               : p.onPublish(saved, expiry)),
         ),
       );
+      if (!submit && at === undefined) site.changed();
       publishDialog.close();
       setToReviewer("");
     } catch (e) {
@@ -691,6 +801,17 @@ export function PageEditor(p: Props) {
       setPreview(await p.onPreview(draft()));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Request failed");
+    } finally {
+      setBusy("");
+    }
+  }
+  async function cancelSchedule() {
+    setBusy("cancel");
+    setError("");
+    try {
+      await p.onCancelSchedule(draft());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not cancel schedule");
     } finally {
       setBusy("");
     }
@@ -722,6 +843,7 @@ export function PageEditor(p: Props) {
       const result = await p.onUnpublish(draft());
       // Unpublishing never changes draft content, so unsaved edits stay in place.
       setDraft({ ...draft(), published_revision: result.published_revision });
+      site.changed();
       unpublishDialog.close();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Request failed");
@@ -757,6 +879,9 @@ export function PageEditor(p: Props) {
     else fields[name] = value;
     update({ ...draft(), fields });
   }
+  /** Changes a page field, a field in one of its entries, or the title from the page itself. */
+  const changeOnPage = (path: string, value: string) =>
+    update(setPageField(draft(), template(), path, value));
   function changeTemplate(id: string) {
     // Values of page fields the new template lacks would fail validation on save.
     const names = new Set(p.templates.find((t) => t.id === id)?.fields?.map((f) => f.name));
@@ -792,6 +917,15 @@ export function PageEditor(p: Props) {
           shared={p.shared}
           onMediaUploaded={p.onMediaUploaded}
           onChange={(value) => changeField(id, field.name, value)}
+          onSplit={
+            hasRoom(
+              draft().components.find((b) => b.id === id),
+              draft().components,
+              places(),
+            )
+              ? (halves) => split(id, field.name, halves)
+              : undefined
+          }
         />
       )}
     </For>
@@ -927,7 +1061,11 @@ export function PageEditor(p: Props) {
                           title={dirty() ? "Save the draft first" : undefined}
                           aria-label={`Unpublish ${def?.name}`}
                           onClick={() =>
-                            act("unpublish-component", () => p.onUnpublishComponent(draft(), id))
+                            act("unpublish-component", async () => {
+                              const saved = await p.onUnpublishComponent(draft(), id);
+                              site.changed();
+                              return saved;
+                            })
                           }
                         >
                           Unpublish component
@@ -994,116 +1132,135 @@ export function PageEditor(p: Props) {
   return (
     <section {...stylex.attrs(styles.editor)}>
       <header {...stylex.attrs(styles.head)}>
-        <div>
-          <p {...stylex.attrs(common.eyebrow)}>Site / Page editor</p>
-          <input
-            {...stylex.attrs(common.control, styles.bareInput, styles.title)}
-            aria-label="Page title"
-            data-field-path="title"
-            aria-invalid={message("title") ? "true" : "false"}
-            disabled={!!busy()}
-            value={draft().title}
-            onInput={(e) => update({ ...draft(), title: e.currentTarget.value })}
-          />
-          <Show when={message("title")}>
-            {(text) => <small class="field-error">{text()}</small>}
-          </Show>
-          <code {...stylex.attrs(styles.slug)}>{draft().slug}</code>
-        </div>
-        <div {...stylex.attrs(styles.actions)}>
-          <span
-            {...stylex.attrs(common.badge, draft().published_revision !== null && common.live)}
-            data-status={
-              draft().published_revision !== null
-                ? draft().published_revision === draft().revision
-                  ? "published"
-                  : "newer"
-                : p.previouslyPublished
-                  ? "unpublished"
-                  : "never"
-            }
-          >
-            {draft().published_revision === null
-              ? p.previouslyPublished
-                ? "Unpublished"
-                : "Never published"
-              : draft().published_revision === draft().revision
-                ? "Published"
-                : "Published · Newer draft"}
-          </span>
-          <Show
-            when={onPage() && !error()}
-            fallback={
-              <>
-                <Show when={dirty()}>
-                  <span {...stylex.attrs(common.badge)} role="status" data-status="unsaved">
-                    Unsaved changes
-                  </span>
-                </Show>
-                <button
-                  {...stylex.attrs(common.button)}
-                  disabled={!!busy()}
-                  onClick={() => act("save", saveDraft)}
-                >
-                  {busy() === "save" ? "Saving…" : "Save draft"}
-                </button>
-              </>
-            }
-          >
-            <span {...stylex.attrs(styles.saveState)} role="status">
-              <Show
-                when={blocked()}
-                fallback={saving() || unsaved() ? "Saving draft…" : "Draft saved"}
-              >
-                {(issue) => (
-                  <button
-                    {...stylex.attrs(common.button, styles.notSaved)}
-                    aria-label={`Not saved. ${issue().label}: ${issue().message}`}
-                    onClick={() => showField(issue())}
-                  >
-                    Not saved
-                  </button>
-                )}
-              </Show>
+        <div {...stylex.attrs(styles.headRow)}>
+          <div {...stylex.attrs(styles.titleBox)}>
+            <input
+              {...stylex.attrs(
+                common.control,
+                styles.bareInput,
+                styles.title,
+                draft().title.length > 50 && styles.longTitle,
+                draft().title.length > 75 && styles.longerTitle,
+              )}
+              aria-label="Page title"
+              title={draft().title}
+              data-field-path="title"
+              aria-invalid={message("title") ? "true" : "false"}
+              disabled={!!busy()}
+              value={draft().title}
+              onInput={(e) => update({ ...draft(), title: e.currentTarget.value })}
+            />
+            <Show when={message("title")}>
+              {(text) => <small class="field-error">{text()}</small>}
+            </Show>
+          </div>
+          <div {...stylex.attrs(styles.actions)}>
+            <span
+              {...stylex.attrs(common.badge, draft().published_revision !== null && common.live)}
+              data-status={
+                draft().published_revision !== null
+                  ? draft().published_revision === draft().revision
+                    ? "published"
+                    : "newer"
+                  : p.previouslyPublished
+                    ? "unpublished"
+                    : "never"
+              }
+            >
+              {draft().published_revision === null
+                ? p.previouslyPublished
+                  ? "Unpublished"
+                  : "Never published"
+                : draft().published_revision === draft().revision
+                  ? "Published"
+                  : "Published · Newer draft"}
             </span>
-          </Show>
-          <button
-            {...stylex.attrs(common.button)}
-            disabled={!!busy()}
-            title="Let your app show this draft before it goes live"
-            onClick={() => void openPreview()}
-          >
-            {busy() === "preview" ? "Preparing…" : "Preview in app"}
-          </button>
-          <button
-            {...stylex.attrs(common.button, !p.isAdmin && common.primary)}
-            disabled={!!busy()}
-            onClick={() => openDialog("submit")}
-          >
-            {busy() === "submit" ? "Submitting…" : "Submit for review"}
-          </button>
-          <Show when={draft().published_revision != null}>
-            <button {...stylex.attrs(common.button)} disabled={!!busy()} onClick={openUnpublish}>
-              {busy() === "unpublish" ? "Unpublishing…" : "Unpublish"}
-            </button>
-          </Show>
-          <Show when={p.isAdmin}>
-            <button
-              {...stylex.attrs(common.button, common.primary)}
-              disabled={!!busy()}
-              onClick={() => openDialog("publish")}
+            <Show
+              when={onPage() && !error()}
+              fallback={
+                <>
+                  <Show when={dirty()}>
+                    <span {...stylex.attrs(common.badge)} role="status" data-status="unsaved">
+                      Unsaved changes
+                    </span>
+                  </Show>
+                </>
+              }
             >
-              {busy() === "publish" ? "Publishing…" : "Publish"}
+              <span {...stylex.attrs(styles.saveState)} role="status">
+                <Show
+                  when={blocked()}
+                  fallback={saving() || unsaved() ? "Saving draft…" : "Draft saved"}
+                >
+                  {(issue) => (
+                    <button
+                      {...stylex.attrs(common.button, styles.notSaved)}
+                      aria-label={`Not saved. ${issue().label}: ${issue().message}`}
+                      onClick={() => showField(issue())}
+                    >
+                      Not saved
+                    </button>
+                  )}
+                </Show>
+              </span>
+            </Show>
+          </div>
+        </div>
+        <div {...stylex.attrs(styles.headRow)}>
+          <div {...stylex.attrs(styles.where)}>
+            <code {...stylex.attrs(styles.slug)} title={draft().slug}>
+              {draft().slug}
+            </code>
+            <SiteDeliveryLine site={site} connected={p.connected} />
+          </div>
+          <div {...stylex.attrs(styles.actions)}>
+            <Show when={!onPage() || error()}>
+              <button
+                {...stylex.attrs(common.button)}
+                disabled={!!busy()}
+                onClick={() => act("save", saveDraft)}
+              >
+                {busy() === "save" ? "Saving…" : "Save draft"}
+              </button>
+            </Show>
+            <button
+              {...stylex.attrs(common.button)}
+              disabled={!!busy()}
+              title="Let your app show this draft before it goes live"
+              onClick={() => void openPreview()}
+            >
+              {busy() === "preview" ? "Preparing…" : "Preview in app"}
             </button>
             <button
-              {...stylex.attrs(common.button, common.danger)}
-              aria-label="Delete page"
+              {...stylex.attrs(common.button, !p.isAdmin && common.primary)}
               disabled={!!busy()}
-              onClick={deletePage}
+              onClick={() => openDialog("submit")}
             >
-              Delete
+              {busy() === "submit" ? "Submitting…" : "Submit for review"}
             </button>
-          </Show>
+            <Show when={draft().published_revision != null}>
+              <button {...stylex.attrs(common.button)} disabled={!!busy()} onClick={openUnpublish}>
+                {busy() === "unpublish" ? "Unpublishing…" : "Unpublish"}
+              </button>
+            </Show>
+            <Show when={p.isAdmin}>
+              <button
+                {...stylex.attrs(common.button, common.primary)}
+                disabled={!!busy()}
+                onClick={() => openDialog("publish")}
+              >
+                {busy() === "publish" ? "Publishing…" : "Publish"}
+              </button>
+              <button
+                {...stylex.attrs(common.button, common.danger)}
+                aria-label="Delete page"
+                disabled={!!busy()}
+                onClick={deletePage}
+              >
+                Delete
+              </button>
+            </Show>
+          </div>
         </div>
       </header>
       <div {...stylex.attrs(styles.tabs)} role="group" aria-label="Editing mode">
@@ -1136,7 +1293,8 @@ export function PageEditor(p: Props) {
               + Add component
             </button>
             <button
-              {...stylex.attrs(common.button, panel() && common.selected)}
+              {...stylex.attrs(common.button, styles.settingsButton, panel() && common.selected)}
+              title={`${selectedDefinition()?.name ?? "Page"} settings`}
               aria-expanded={panel() ? "true" : "false"}
               onClick={() => setPanel(!panel())}
             >
@@ -1173,6 +1331,52 @@ export function PageEditor(p: Props) {
           </div>
         )}
       </Show>
+      <Show when={p.schedule}>
+        {(schedule) => (
+          <div
+            class="review-strip"
+            data-status={schedule().error || changedSince(schedule()) ? "failed" : undefined}
+            role="status"
+          >
+            <strong>
+              {schedule().error ? "Scheduled publication failed" : "Scheduled to publish"}
+            </strong>
+            <span>
+              Revision {schedule().revision} goes live {formatTime(schedule().publish_at)}
+              {schedule().unpublish_at
+                ? ` and expires ${formatTime(schedule().unpublish_at!)}`
+                : ""}
+              .
+            </span>
+            {/* One of the two always shows, so the page does not move down with the first edit. */}
+            <span>
+              {schedule().error
+                ? `${schedule().error} Schedule again or publish when it is resolved.`
+                : changedSince(schedule())
+                  ? "Later changes are not included until you schedule again."
+                  : "Changes from now on are not included."}
+            </span>
+            <Show when={p.isAdmin}>
+              <button
+                {...stylex.attrs(common.button)}
+                disabled={!!busy()}
+                onClick={() => openDialog("publish")}
+              >
+                Change time
+              </button>
+            </Show>
+            <Show when={p.canCancelSchedule}>
+              <button
+                {...stylex.attrs(common.button)}
+                disabled={!!busy()}
+                onClick={() => void cancelSchedule()}
+              >
+                {schedule().error ? "Dismiss" : "Cancel schedule"}
+              </button>
+            </Show>
+          </div>
+        )}
+      </Show>
       <Show when={p.expiry}>
         {(expiry) => (
           <div class="review-strip" role="status">
@@ -1193,6 +1397,7 @@ export function PageEditor(p: Props) {
           </div>
         )}
       </Show>
+      <SiteDeliveryProblem site={site} onWebhooks={p.onWebhooks} />
       {error() && <ErrorAlert message={error()} screen="Page editor" />}
       <Show when={issues().length}>
         <div class="issue-links" aria-label="Fields to correct" role="group">
@@ -1253,54 +1458,6 @@ export function PageEditor(p: Props) {
         inert={!!busy()}
       >
         <aside {...stylex.attrs(styles.side)} hidden={experience()}>
-          <Show when={p.schedule}>
-            {(schedule) => (
-              <div
-                {...stylex.attrs(
-                  common.notice,
-                  !!schedule().error && common.warning,
-                  styles.scheduleNotice,
-                )}
-                role="status"
-              >
-                <strong>
-                  {schedule().error ? "Scheduled publication failed" : "Scheduled to publish"}
-                </strong>
-                <p>
-                  Revision {schedule().revision} goes live {formatTime(schedule().publish_at)}
-                  {schedule().unpublish_at
-                    ? ` and expires ${formatTime(schedule().unpublish_at!)}`
-                    : ""}
-                  .
-                </p>
-                <Show when={schedule().error}>
-                  <p>{schedule().error} Schedule again or publish when it is resolved.</p>
-                </Show>
-                <Show when={!schedule().error && schedule().revision !== draft().revision}>
-                  <p>Later draft changes are not included. Schedule again to include them.</p>
-                </Show>
-                <Show when={p.canCancelSchedule}>
-                  <button
-                    {...stylex.attrs(common.button)}
-                    disabled={!!busy()}
-                    onClick={async () => {
-                      setBusy("cancel");
-                      setError("");
-                      try {
-                        await p.onCancelSchedule(draft());
-                      } catch (e) {
-                        setError(e instanceof Error ? e.message : "Could not cancel schedule");
-                      } finally {
-                        setBusy("");
-                      }
-                    }}
-                  >
-                    {schedule().error ? "Dismiss" : "Cancel schedule"}
-                  </button>
-                </Show>
-              </div>
-            )}
-          </Show>
           <Show when={template()?.fields?.length}>
             <details {...stylex.attrs(styles.settings)} open>
               <summary {...stylex.attrs(styles.summary)}>Page fields</summary>
@@ -1468,14 +1625,19 @@ export function PageEditor(p: Props) {
             itemSaves={itemSaves()}
             dirty={unsaved()}
             componentTypes={p.componentTypes}
+            template={template()}
             selected={selected()}
             onSelect={setSelected}
             onEdit={changeField}
             onEditItem={changeItem}
+            onEditPage={changeOnPage}
             onAction={actOnPage}
             onMove={drop}
             places={places()}
             onPreview={(page) => p.onPreview(page, true)}
+            onCheck={p.onCheckPreview}
+            onForm={() => setExperience(false)}
+            onLinkAnswer={(answer) => (answerLink = answer)}
             visible={experience()}
           />
         </Show>
@@ -1557,9 +1719,42 @@ export function PageEditor(p: Props) {
           const target = choosing();
           if (target?.item) changeItem(target.item, target.field, id);
           else if (target?.component) changeField(target.component, target.field, id);
+          else if (target) changeOnPage(target.field, id);
         }}
         onUploaded={p.onMediaUploaded}
       />
+      <dialog
+        ref={(element) => {
+          linkDialog = element;
+        }}
+        {...stylex.attrs(common.dialog)}
+        aria-label="Edit link"
+        onClose={() => {
+          setLinking();
+          answerLink(linkAnswer);
+          linkAnswer = undefined;
+        }}
+      >
+        <Show when={linking()}>
+          {(open) => {
+            const close = (answer?: Link | null) => {
+              linkAnswer = answer;
+              linkDialog.close();
+            };
+            return (
+              <LinkForm
+                link={open().link}
+                pages={p.pages}
+                media={p.media}
+                onMediaUploaded={p.onMediaUploaded}
+                onApply={close}
+                onRemove={() => close(null)}
+                onCancel={() => close()}
+              />
+            );
+          }}
+        </Show>
+      </dialog>
       <dialog
         ref={(element) => {
           addDialog = element;
@@ -1625,6 +1820,16 @@ export function PageEditor(p: Props) {
         </h2>
         <Show when={mode() === "submit"}>
           <MessageField value={toReviewer()} disabled={!!busy()} onChange={setToReviewer} />
+        </Show>
+        <Show when={mode() === "publish" && planned()}>
+          {(schedule) => (
+            <p {...stylex.attrs(common.notice)} role="status">
+              Now set to go live {formatTime(schedule().publish_at)}.{" "}
+              {publishAt() === undefined
+                ? "Publishing now replaces that."
+                : "Scheduling again uses the page as it is now, with all changes."}
+            </p>
+          )}
         </Show>
         <WhenField
           name="publish-at"

@@ -784,7 +784,15 @@ export function AdminApp() {
                                         return value;
                                       }}
                                       onPreview={(value, edit) => api.preview(value.id, edit)}
+                                      onCheckPreview={(value) => api.checkPreview(value.id)}
                                       appPreview={d().app_preview}
+                                      connected={d().site_url !== "/"}
+                                      onDelivery={() => api.pageDelivery(id())}
+                                      onWebhooks={
+                                        d().access.role === "admin"
+                                          ? () => changeSection("webhooks")
+                                          : undefined
+                                      }
                                       onDirty={setDirty}
                                       onMoved={async (value) => {
                                         setOpened(value);

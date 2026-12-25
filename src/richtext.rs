@@ -4,7 +4,10 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{ApiError, Result, definitions::validate_url};
+use crate::{
+    ApiError, PageLink, Result,
+    definitions::{validate_link, validate_url},
+};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
@@ -129,25 +132,94 @@ pub(crate) fn validate(value: &str, config: Option<&Config>) -> Result<bool> {
 
 /// Every link address in a stored value. Plain text and malformed documents have none.
 pub(crate) fn links(value: &str) -> Vec<String> {
-    fn collect(node: Node, found: &mut Vec<String>) {
+    link_values(value, "href")
+}
+
+/// The ID of each page that a link in a stored value names.
+pub(crate) fn linked_pages(value: &str) -> Vec<String> {
+    // Every read of a page asks this, and few values have such a link, so look before parsing.
+    if !value.contains("\"page\"") {
+        return Vec::new();
+    }
+    link_values(value, "page")
+}
+
+/// The address of each link in a stored value that names no page, so a person typed it.
+pub(crate) fn typed_links(value: &str) -> Vec<String> {
+    collect_links(value, |attrs| match attrs.get("page") {
+        Some(Value::String(_)) => None,
+        _ => attrs.remove("href"),
+    })
+}
+
+/// The string that each link in a stored value has under `name`.
+fn link_values(value: &str, name: &str) -> Vec<String> {
+    collect_links(value, |attrs| attrs.remove(name))
+}
+
+fn collect_links(
+    value: &str,
+    read: impl Fn(&mut Map<String, Value>) -> Option<Value>,
+) -> Vec<String> {
+    fn collect(
+        node: Node,
+        read: &impl Fn(&mut Map<String, Value>) -> Option<Value>,
+        found: &mut Vec<String>,
+    ) {
         for mut mark in node.marks {
             if mark.kind == "link"
-                && let Some(Value::String(href)) = mark.attrs.remove("href")
+                && let Some(Value::String(value)) = read(&mut mark.attrs)
             {
-                found.push(href);
+                found.push(value);
             }
         }
         for child in node.content {
-            collect(child, found);
+            collect(child, read, found);
         }
     }
     let mut found = Vec::new();
     if value.trim_start().starts_with('{')
         && let Ok(document) = serde_json::from_str(value)
     {
-        collect(document, &mut found);
+        collect(document, &read, &mut found);
     }
     found
+}
+
+/// Points each link that names a page at the page's address in `live`. What followed the old
+/// address, such as `#team`, stays. A link to a page that is not live becomes plain text, or
+/// with `keep` stays as it is. `None` when the value names no page.
+pub(crate) fn follow_pages(value: &str, live: &[PageLink], keep: bool) -> Option<String> {
+    fn follow(node: &mut Value, live: &[PageLink], keep: bool) {
+        if let Some(Value::Array(marks)) = node.get_mut("marks") {
+            marks.retain_mut(|mark| {
+                let Some(id) = mark["attrs"]["page"].as_str() else {
+                    return true;
+                };
+                let Some(page) = live.iter().find(|page| page.id.as_str() == id) else {
+                    return keep;
+                };
+                let old = mark["attrs"]["href"].as_str().unwrap_or_default();
+                let rest = old.find(['?', '#']).map_or("", |at| &old[at..]);
+                mark["attrs"]["href"] = format!("{}{rest}", page.slug).into();
+                true
+            });
+        }
+        for child in node
+            .get_mut("content")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            follow(child, live, keep);
+        }
+    }
+    if linked_pages(value).is_empty() {
+        return None;
+    }
+    let mut document: Value = serde_json::from_str(value).ok()?;
+    follow(&mut document, live, keep);
+    Some(document.to_string())
 }
 
 fn validate_node(node: &Node, config: &Config, depth: usize) -> Result<bool> {
@@ -234,15 +306,17 @@ fn validate_node(node: &Node, config: &Config, depth: usize) -> Result<bool> {
             return Err(invalid());
         }
         if feature == Link {
-            if !mark
-                .attrs
-                .keys()
-                .all(|k| matches!(k.as_str(), "href" | "target" | "rel" | "class" | "title"))
-                || mark.attrs.values().any(|v| !v.is_null() && !v.is_string())
-            {
+            if !mark.attrs.iter().all(|(name, value)| match name.as_str() {
+                "href" | "target" | "rel" | "class" | "title" => {
+                    value.is_null() || value.is_string()
+                }
+                "new_tab" => value.is_boolean(),
+                "page" => value.is_null() || value.as_str().is_some_and(|id| !id.is_empty()),
+                _ => false,
+            }) {
                 return Err(invalid());
             }
-            validate_url(
+            validate_link(
                 mark.attrs
                     .get("href")
                     .and_then(Value::as_str)
@@ -312,6 +386,8 @@ mod tests {
         );
         config.icons[0].src = "javascript:alert(1)".into();
         assert!(config.validate().is_err());
+        config.icons[0].src = "mailto:mette@example.com".into();
+        assert!(config.validate().is_err());
         config.icons[0].src = "//evil.test/icon.svg".into();
         assert!(config.validate().is_err());
         config.icons[0].src = "/assets/star.svg".into();
@@ -323,20 +399,31 @@ mod tests {
     fn rejects_unsafe_links_unknown_nodes_attributes_and_wrong_structure() {
         for href in [
             "javascript:alert(1)",
+            "mailto:nobody",
+            "tel:call-me",
+            "mailto:a b@example.com",
             "//evil.test",
             "https://good.test\\@evil.test",
             "java\nscript:alert(1)",
         ] {
             assert!(validate(&document(json!({"type":"text","text":"Link","marks":[{"type":"link","attrs":{"href":href}}]})), None).is_err());
         }
-        for href in ["/about", "https://example.com/path?q=1"] {
-            assert!(validate(&document(json!({"type":"text","text":"Link","marks":[{"type":"link","attrs":{"href":href,"target":"_blank","rel":"noopener noreferrer","class":null}}]})), None).unwrap());
+        for href in [
+            "/about",
+            "https://example.com/path?q=1",
+            "mailto:mette@example.com?subject=Hello",
+            "mailto:?subject=Read%20this",
+            "tel:+4533123456",
+        ] {
+            assert!(validate(&document(json!({"type":"text","text":"Link","marks":[{"type":"link","attrs":{"href":href,"target":"_blank","rel":"noopener noreferrer","class":null,"new_tab":true}}]})), None).unwrap());
         }
         for node in [
             json!({"type":"script","text":"alert(1)"}),
             json!({"type":"text","text":"Copy","attrs":{"onclick":"evil"}}),
             json!({"type":"paragraph"}),
             json!({"type":"text","text":"Copy","marks":[{"type":"code"}]}),
+            json!({"type":"text","text":"Copy","marks":[{"type":"link","attrs":{"href":"/","new_tab":"yes"}}]}),
+            json!({"type":"text","text":"Copy","marks":[{"type":"link","attrs":{"href":"/","page":""}}]}),
         ] {
             assert!(validate(&document(node), None).is_err());
         }

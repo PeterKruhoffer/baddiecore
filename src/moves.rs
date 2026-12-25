@@ -433,7 +433,10 @@ impl Reference {
             match field.kind {
                 FieldKind::Page => self.picks_page |= targets.ids.contains(value),
                 FieldKind::Richtext => {
-                    self.names_path |= richtext::links(value).iter().any(|href| targets.at(href));
+                    let pages = richtext::linked_pages(value);
+                    self.picks_page |= pages.iter().any(|id| targets.ids.contains(id));
+                    let typed = richtext::typed_links(value);
+                    self.names_path |= typed.iter().any(|href| targets.at(href));
                 }
                 FieldKind::Text | FieldKind::Url => self.names_path |= targets.at(value),
                 _ => {}

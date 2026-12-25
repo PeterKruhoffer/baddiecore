@@ -5,6 +5,27 @@ import { common } from "../common.stylex";
 const storageKey = "baddiecore.previewWidths";
 const presets = [0, 768, 390];
 const styles = stylex.create({
+  widths: {
+    // Zoomed in to 200%, a window is short, and the page needs that room more.
+    display: {
+      default: "flex",
+      "@media (max-width: 1050px) and (max-height: 600px)": "none",
+    },
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 6,
+    flexShrink: 0,
+    marginLeft: { default: "auto", "@media (max-width: 1050px)": 0 },
+    // Always on its own row in a narrow window, so the row above can't push it there.
+    width: { default: null, "@media (max-width: 1050px)": "100%" },
+    flexWrap: { default: null, "@media (max-width: 1050px)": "wrap" },
+  },
+  // A window without room for them keeps the three standard widths.
+  custom: {
+    display: { default: "flex", "@media (min-width: 1051px) and (max-width: 1320px)": "none" },
+    alignItems: "center",
+    gap: 6,
+  },
   select: { width: "auto", padding: "7px 8px" },
   input: { width: 82, padding: "7px 8px" },
 });
@@ -29,7 +50,7 @@ export function PreviewWidths(p: { width: number; onChange: (width: number) => v
     }
   }
   return (
-    <div class="preview-widths" role="group" aria-label="Preview width">
+    <div {...stylex.attrs(styles.widths)} role="group" aria-label="Preview width">
       <For each={presets}>
         {(width, index) => (
           <button
@@ -54,6 +75,7 @@ export function PreviewWidths(p: { width: number; onChange: (width: number) => v
         </select>
       </Show>
       <form
+        {...stylex.attrs(styles.custom)}
         onSubmit={(e) => {
           e.preventDefault();
           const width = Number(new FormData(e.currentTarget).get("width"));

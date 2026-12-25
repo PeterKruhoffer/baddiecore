@@ -3,7 +3,7 @@ import type { JSX } from "@solidjs/web";
 import type { JSONContent } from "@tiptap/core";
 import * as stylex from "@stylexjs/stylex";
 import type { RichTextConfig } from "../types";
-import { richTextDocument, safeHref } from "../lib/richtext";
+import { richTextDocument, safeHref, safeSrc } from "../lib/richtext";
 
 export const richTextStyles = stylex.create({
   content: { lineHeight: 1.65, overflowWrap: "anywhere", fontWeight: 400 },
@@ -64,7 +64,11 @@ export function RichTextNode(p: {
           const href = safeHref(mark.attrs?.href);
           if (href)
             value = (
-              <a {...stylex.attrs(richTextStyles.link)} href={href}>
+              <a
+                {...stylex.attrs(richTextStyles.link)}
+                href={href}
+                {...(mark.attrs?.new_tab === true && { target: "_blank", rel: "noopener" })}
+              >
                 {previous}
               </a>
             );
@@ -83,7 +87,7 @@ export function RichTextNode(p: {
       return <br />;
     case "icon": {
       const icon = untrack(() => p.config?.icons?.find((icon) => icon.id === p.node.attrs?.id));
-      const src = safeHref(icon?.src);
+      const src = safeSrc(icon?.src);
       return icon && src
         ? marked(<img {...stylex.attrs(richTextStyles.icon)} src={src} alt={icon.label} />)
         : null;

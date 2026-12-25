@@ -385,6 +385,17 @@ export interface PreviewLink {
   /** The app's preview route with `token` and `slug`, when the server sets one. */
   url: string | null;
 }
+/** What the CMS server got when it opened the app's preview route itself. */
+export interface PreviewCheck {
+  /** Null when the site gave no answer. */
+  status: number | null;
+  /** Why there was no answer, such as `timed out`. */
+  error: string | null;
+  /** The other origin that the site redirects to. */
+  redirect: string | null;
+  x_frame_options: string | null;
+  content_security_policy: string | null;
+}
 export interface WebhookDelivery {
   payload: {
     id: string;
@@ -413,6 +424,12 @@ export interface WebhookDelivery {
   next_attempt_at: number | null;
   delivered_at: number | null;
   error: string | null;
+}
+/** Whether the connected site has heard about a page's latest live change. */
+export interface PageDelivery {
+  /** Whether webhooks are on. Without them the CMS tells the site nothing. */
+  enabled: boolean;
+  delivery: WebhookDelivery | null;
 }
 /** An agent signed in to /mcp. It acts as one member. */
 export interface Agent {

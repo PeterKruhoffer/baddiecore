@@ -21,6 +21,8 @@ import type {
   PackageResult,
   Page,
   PageRestore,
+  PageDelivery,
+  PreviewCheck,
   PreviewLink,
   Review,
   ReviewSummary,
@@ -244,6 +246,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ submission_id: review.submission_id, page_id }),
     }),
+  /** Has the CMS open the app's preview itself, to find out why it does not show. */
+  checkPreview: (id: string) =>
+    request<PreviewCheck>(`/api/admin/pages/${encodeURIComponent(id)}/preview/check`, {
+      method: "POST",
+    }),
   createItem: (value: NewItem) =>
     request<Item>("/api/admin/items", { method: "POST", body: JSON.stringify(value) }),
   saveItem: (item: Item) =>
@@ -285,6 +292,8 @@ export const api = {
   deleteItemType: (id: string) =>
     request<void>(`/api/admin/item-types/${encodeURIComponent(id)}`, { method: "DELETE" }),
   webhooks: () => request<WebhookLog>("/api/admin/webhooks"),
+  pageDelivery: (id: string) =>
+    request<PageDelivery>(`/api/admin/pages/${encodeURIComponent(id)}/delivery`),
   agents: () => request<Agents>("/api/admin/agents"),
   createAgentToken: (value: { name: string; write: boolean; days: number }) =>
     request<{ id: string; token: string; expires_at: number }>("/api/admin/agents", {

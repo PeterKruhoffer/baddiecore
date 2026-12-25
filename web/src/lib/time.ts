@@ -6,6 +6,10 @@ export function formatTime(seconds: number) {
   });
 }
 
+/** The time of day alone, for something that just happened. */
+export const formatClock = (seconds: number) =>
+  new Date(seconds * 1000).toLocaleTimeString(undefined, { timeStyle: "short" });
+
 /**
  * Converts a `datetime-local` value, read in the viewer's time zone, to Unix seconds.
  * Returns undefined for invalid values and for times skipped by a daylight-saving

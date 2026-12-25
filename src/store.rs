@@ -11,7 +11,7 @@ use crate::{
     Result, SitePath, Template, TemplateId, cache,
     db::Locked,
     db::{constraint_error, db_error, json, load_all, load_naming, parse, require_page},
-    definitions::{Definitions, values_of_kind, visit_values},
+    definitions::{Definitions, visit_page, visit_values},
     pages::Failures,
     uses::{self, Source, State},
 };
@@ -155,8 +155,12 @@ fn links_to(db: &mut impl Queryable, ids: &HashSet<&str>) -> Result<HashMap<Stri
         let page_fields = templates
             .get(&page.template_id)
             .map_or(&[][..], |t| &t.fields);
-        let values = values_of_kind(&page, page_fields, &component_types, FieldKind::Page);
-        let linked = values.into_iter().filter(|id| ids.contains(id)).collect();
+        let mut linked = BTreeSet::new();
+        visit_page(&page, page_fields, &component_types, |field, value| {
+            if field.kind == FieldKind::Page {
+                linked.extend(value.as_str().and_then(|id| ids.get(id)));
+            }
+        });
         add(linked, page.slug.to_string());
     }
     for item in load_naming::<Item>(db, "items", ids)? {
