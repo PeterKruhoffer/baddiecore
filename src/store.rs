@@ -7,11 +7,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use mysql::prelude::Queryable;
 
 use crate::{
-    ApiError, ComponentType, ComponentTypeId, FieldKind, Item, ItemType, ItemTypeId, Page, PageId,
-    Result, SitePath, Template, TemplateId, cache,
+    ApiError, ComponentType, ComponentTypeId, Item, ItemType, ItemTypeId, Page, PageId, Result,
+    SitePath, Template, TemplateId, cache,
     db::Locked,
     db::{constraint_error, db_error, json, load_all, load_naming, parse, require_page},
-    definitions::{Definitions, visit_page, visit_values},
+    definitions::{Definitions, page_ids, visit_page, visit_values},
     pages::Failures,
     uses::{self, Source, State},
 };
@@ -157,9 +157,7 @@ fn links_to(db: &mut impl Queryable, ids: &HashSet<&str>) -> Result<HashMap<Stri
             .map_or(&[][..], |t| &t.fields);
         let mut linked = BTreeSet::new();
         visit_page(&page, page_fields, &component_types, |field, value| {
-            if field.kind == FieldKind::Page {
-                linked.extend(value.as_str().and_then(|id| ids.get(id)));
-            }
+            linked.extend(page_ids(field, value).filter_map(|id| ids.get(id)));
         });
         add(linked, page.slug.to_string());
     }
@@ -167,9 +165,7 @@ fn links_to(db: &mut impl Queryable, ids: &HashSet<&str>) -> Result<HashMap<Stri
         let fields = types.get(&item.type_id).map_or(&[][..], |t| &t.fields);
         let mut linked = BTreeSet::new();
         visit_values(fields, &item.fields, &mut |field, value| {
-            if field.kind == FieldKind::Page {
-                linked.extend(value.as_str().and_then(|id| ids.get(id)));
-            }
+            linked.extend(page_ids(field, value).filter_map(|id| ids.get(id)));
         });
         add(linked, format!("item {}", item.name));
     }

@@ -5,6 +5,7 @@ import type {
   ComponentType,
   Field,
   FieldKind,
+  FieldValue,
   ItemType,
   Region,
   RendererName,
@@ -286,6 +287,7 @@ export function DefinitionEditor(p: Props) {
                     <FieldList
                       fields={(draft() as ItemType).fields}
                       itemTypes={p.itemTypes}
+                      templates={p.templates}
                       onChange={(fields) => change({ ...(draft() as ItemType), fields })}
                     />
                   </fieldset>
@@ -295,6 +297,7 @@ export function DefinitionEditor(p: Props) {
                   value={draft() as ComponentType}
                   componentTypes={p.componentTypes}
                   itemTypes={p.itemTypes}
+                  templates={p.templates}
                   onChange={change}
                 />
               </Show>
@@ -314,9 +317,24 @@ export function DefinitionEditor(p: Props) {
               <FieldList
                 fields={(draft() as Template).fields ?? []}
                 itemTypes={p.itemTypes}
+                templates={p.templates}
                 onChange={(fields) => change({ ...(draft() as Template), fields })}
               />
             </fieldset>
+            <label {...stylex.attrs(common.label, styles.check)}>
+              <input
+                {...stylex.attrs(common.control, styles.autoWidth)}
+                type="checkbox"
+                checked={!!(draft() as Template).newest_first}
+                onChange={(e) =>
+                  change({
+                    ...(draft() as Template),
+                    newest_first: e.currentTarget.checked || undefined,
+                  })
+                }
+              />
+              List the pages below by date in the page tree, newest first
+            </label>
           </Show>
           {error() && <ErrorAlert message={error()} screen="Definition editor" />}
           <footer {...stylex.attrs(styles.footer)}>
@@ -540,6 +558,7 @@ function ComponentTypeFields(p: {
   value: ComponentType;
   componentTypes: ComponentType[];
   itemTypes: ItemType[];
+  templates: Template[];
   onChange: (v: ComponentType) => void;
 }) {
   function set(fields: Field[]) {
@@ -573,7 +592,12 @@ function ComponentTypeFields(p: {
       </Show>
       <fieldset {...stylex.attrs(styles.fieldset)}>
         <legend {...stylex.attrs(styles.legend)}>Fields</legend>
-        <FieldList fields={p.value.fields} itemTypes={p.itemTypes} onChange={set} />
+        <FieldList
+          fields={p.value.fields}
+          itemTypes={p.itemTypes}
+          templates={p.templates}
+          onChange={set}
+        />
       </fieldset>
       <RegionList
         regions={p.value.regions ?? []}
@@ -600,11 +624,15 @@ const fieldKinds: { kind: FieldKind; label: string }[] = [
   { kind: "date", label: "Date" },
   { kind: "select", label: "Select" },
   { kind: "page", label: "Page link" },
+  { kind: "pages", label: "Page links" },
   { kind: "item", label: "Shared item" },
   { kind: "items", label: "Shared items" },
   { kind: "group", label: "Group" },
 ];
 const holdsItems = (kind: FieldKind) => kind === "item" || kind === "items";
+/** The kinds whose fields can have a default. */
+const startKinds: FieldKind[] = ["text", "textarea", "url", "boolean", "number", "date", "select"];
+const holdsPages = (kind: FieldKind) => kind === "page" || kind === "pages";
 // Saved definitions are cloned, so only newly added fields follow their label.
 const automaticKeys = new WeakSet<Field>();
 function newField(label = ""): Field {
@@ -617,6 +645,7 @@ function newField(label = ""): Field {
 function FieldList(p: {
   fields: Field[];
   itemTypes: ItemType[];
+  templates: Template[];
   onChange: (fields: Field[]) => void;
   inGroup?: boolean;
 }) {
@@ -688,6 +717,8 @@ function FieldList(p: {
                         item_types: holdsItems(kind)
                           ? (f.item_types ?? [p.itemTypes[0].id])
                           : undefined,
+                        templates: holdsPages(kind) ? f.templates : undefined,
+                        default: undefined,
                       });
                     }}
                   >
@@ -729,6 +760,15 @@ function FieldList(p: {
                   />
                 </label>
               </details>
+              <Show when={startKinds.includes(field().kind)}>
+                <details class="field-key">
+                  <summary>{startSummary(field())}</summary>
+                  <FieldStart
+                    field={field()}
+                    onChange={(value) => edit(index, { default: value })}
+                  />
+                </details>
+              </Show>
               <Show when={field().kind === "richtext"}>
                 <RichTextOptions
                   field={field()}
@@ -738,7 +778,14 @@ function FieldList(p: {
               <Show when={field().kind === "select"}>
                 <SelectOptions
                   options={field().options ?? []}
-                  onChange={(options) => edit(index, { options })}
+                  onChange={(options) =>
+                    edit(index, {
+                      options,
+                      default: options.some((option) => option.value === field().default)
+                        ? field().default
+                        : undefined,
+                    })
+                  }
                 />
               </Show>
               <Show when={holdsItems(field().kind)}>
@@ -777,12 +824,43 @@ function FieldList(p: {
                   </div>
                 </fieldset>
               </Show>
+              <Show when={holdsPages(field().kind)}>
+                <fieldset {...stylex.attrs(styles.fieldset)}>
+                  <legend {...stylex.attrs(styles.small)}>
+                    Templates editors can choose pages of. None offers every page
+                  </legend>
+                  <div {...stylex.attrs(styles.checks)}>
+                    <For each={p.templates}>
+                      {(template) => {
+                        const accepted = () => field().templates ?? [];
+                        return (
+                          <label {...stylex.attrs(common.label, styles.check)}>
+                            <input
+                              {...stylex.attrs(common.control, styles.autoWidth)}
+                              type="checkbox"
+                              checked={accepted().includes(template.id)}
+                              onChange={(e) => {
+                                const next = e.currentTarget.checked
+                                  ? [...accepted(), template.id]
+                                  : accepted().filter((id) => id !== template.id);
+                                edit(index, { templates: next.length ? next : undefined });
+                              }}
+                            />
+                            {template.name}
+                          </label>
+                        );
+                      }}
+                    </For>
+                  </div>
+                </fieldset>
+              </Show>
               <Show when={field().kind === "group"}>
                 <fieldset class="nested-fields">
                   <legend>Fields in each {field().label || "group"} entry</legend>
                   <FieldList
                     fields={field().fields ?? []}
                     itemTypes={p.itemTypes}
+                    templates={p.templates}
                     inGroup
                     onChange={(fields) => edit(index, { fields })}
                   />
@@ -800,6 +878,70 @@ function FieldList(p: {
         {p.inGroup ? "Add entry field" : "Add field"}
       </button>
     </>
+  );
+}
+/** Says what a field starts with, such as "Starts as Nyhed". */
+function startSummary(field: Field) {
+  if (field.kind === "boolean") return `Starts as ${field.default ? "yes" : "no"}`;
+  if (field.default === undefined) return "Starts empty";
+  if (field.kind === "date") return "Starts as the day it is created";
+  const option = field.options?.find((option) => option.value === field.default);
+  return `Starts as ${option?.label ?? field.default}`;
+}
+/** Chooses what a field starts with when an editor creates a page, component, shared item or entry. */
+function FieldStart(p: { field: Field; onChange: (value: FieldValue | undefined) => void }) {
+  const checkbox = () => p.field.kind === "date" || p.field.kind === "boolean";
+  return (
+    <Show
+      when={checkbox()}
+      fallback={
+        <label {...stylex.attrs(common.label)}>
+          Starts as
+          <Show
+            when={p.field.kind === "select"}
+            fallback={
+              <input
+                {...stylex.attrs(common.control)}
+                type={p.field.kind === "number" ? "number" : "text"}
+                step="any"
+                value={String(p.field.default ?? "")}
+                onChange={(e) => {
+                  const value = e.currentTarget.value.trim();
+                  p.onChange(
+                    value ? (p.field.kind === "number" ? Number(value) : value) : undefined,
+                  );
+                }}
+              />
+            }
+          >
+            <select
+              {...stylex.attrs(common.control)}
+              value={String(p.field.default ?? "")}
+              onChange={(e) => p.onChange(e.currentTarget.value || undefined)}
+            >
+              <option value="">Nothing chosen</option>
+              <For each={p.field.options}>
+                {(option) => <option value={option.value}>{option.label}</option>}
+              </For>
+            </select>
+          </Show>
+        </label>
+      }
+    >
+      <label {...stylex.attrs(common.label, styles.check)}>
+        <input
+          {...stylex.attrs(common.control, styles.autoWidth)}
+          type="checkbox"
+          checked={!!p.field.default}
+          onChange={(e) =>
+            p.onChange(
+              e.currentTarget.checked ? (p.field.kind === "date" ? "today" : true) : undefined,
+            )
+          }
+        />
+        {p.field.kind === "date" ? "Start as the day it is created" : "Start as yes"}
+      </label>
+    </Show>
   );
 }
 function SelectOptions(p: {

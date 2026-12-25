@@ -15,6 +15,7 @@ import type {
   Template,
 } from "../types";
 import { defaultRichTextFeatures, richTextPlainText } from "./richtext.ts";
+import { localDay } from "./time.ts";
 
 /** The string of a text-like field, or "" for a missing or differently shaped value. */
 export const text = (value: FieldValue | undefined) => (typeof value === "string" ? value : "");
@@ -23,8 +24,8 @@ export const text = (value: FieldValue | undefined) => (typeof value === "string
 export const items = (value: FieldValue | undefined): Fields[] =>
   Array.isArray(value) ? value.filter((item) => typeof item !== "string") : [];
 
-/** The shared items that an item or items field names, in order. */
-export function itemIds(value: FieldValue | undefined): string[] {
+/** The IDs in a page, pages, item or items field, in order. */
+export function referencedIds(value: FieldValue | undefined): string[] {
   if (Array.isArray(value)) return value.filter((item) => typeof item === "string");
   return typeof value === "string" && value ? [value] : [];
 }
@@ -37,15 +38,24 @@ export const isUnset = (field: Field, value: FieldValue | undefined) =>
   (typeof value === "string" &&
     !(field.kind === "richtext" ? richTextPlainText(value, field.richtext) : value).trim());
 
-/** Starting values for a new component, shared item or group entry: empty strings, false and empty lists. */
+/** The values of the fields that have a default, with `today` as the viewer's date. */
+export const defaultFields = (fields: Field[]): Fields =>
+  Object.fromEntries(
+    fields.flatMap((field) => {
+      if (field.default === undefined) return [];
+      return [[field.name, field.kind === "date" ? localDay(new Date()) : field.default]];
+    }),
+  );
+
+/** Starting values for a new component, shared item or group entry: its defaults, and otherwise empty strings, false and empty lists. */
 export function emptyFields(fields: Field[]): Fields {
   const values: Fields = {};
   for (const field of fields) {
     if (field.kind === "boolean") values[field.name] = false;
-    else if (field.kind === "group" || field.kind === "items") values[field.name] = [];
+    else if (["group", "pages", "items"].includes(field.kind)) values[field.name] = [];
     else if (field.kind !== "number") values[field.name] = "";
   }
-  return values;
+  return { ...values, ...defaultFields(fields) };
 }
 
 /** Whether a new component shows the field's label as its text, so that it is visible at once. */
@@ -56,7 +66,7 @@ const startsWithLabel = (field: Field) =>
 export function starterFields(fields: Field[]): Fields {
   const values = emptyFields(fields);
   for (const field of fields) {
-    if (!field.required) continue;
+    if (!field.required || field.default !== undefined) continue;
     if (startsWithLabel(field)) values[field.name] = field.label;
     if (field.kind === "select") values[field.name] = field.options?.[0]?.value ?? "";
   }
@@ -180,7 +190,7 @@ export const setPageField = (
 export const usedItems = (fields: Field[], values: Fields): string[] =>
   fields.flatMap((field) => {
     const value = values[field.name];
-    if (field.kind === "item" || field.kind === "items") return itemIds(value);
+    if (field.kind === "item" || field.kind === "items") return referencedIds(value);
     if (field.kind === "group")
       return items(value).flatMap((item) => usedItems(field.fields ?? [], item));
     return [];
@@ -224,11 +234,17 @@ export const pageStatus = (
 export const draftLinks = (pages: PageSummary[]): PageLink[] =>
   pages.map(({ id, slug, title }) => ({ id, slug, title }));
 
-/** Formats a `YYYY-MM-DD` date for readers, without shifting it across time zones. */
-export function formatDate(value: string) {
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return Number.isNaN(date.getTime())
-    ? value
-    : new Intl.DateTimeFormat(undefined, { dateStyle: "long", timeZone: "UTC" }).format(date);
+/** Formats `YYYY-MM-DD` dates without shifting them across time zones. */
+function dateFormatter(dateStyle: "long" | "medium") {
+  // Making a formatter takes longer than using it, which shows in a list of thousands.
+  const format = new Intl.DateTimeFormat(undefined, { dateStyle, timeZone: "UTC" });
+  return (value: string) => {
+    const [year, month, day] = value.split("-").map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return Number.isNaN(date.getTime()) ? value : format.format(date);
+  };
 }
+/** A date as readers see it, such as December 24, 2026. */
+export const formatDate = dateFormatter("long");
+/** A date in the admin's lists, such as Dec 24, 2026. */
+export const shortDate = dateFormatter("medium");

@@ -29,6 +29,7 @@ Use the first column in the admin, the docs and conversation.
 | Media | An image or PDF in the media library | `Media` | A media item |
 | Media field | A field that holds an image | Field kind `media` | An Image field |
 | File field | A field that holds a PDF | Field kind `file` | A File field |
+| Page links field | A field that holds several pages in a chosen order | Field kind `pages` | A Multilist or Treelist field |
 | 404 page | The page at `/404`, which visitors see at an address without a page | `slug` `/404` | An error page set in config |
 | Route alias | A second path that redirects to the page with a 301 | `aliases` | An alias, which shows the page without redirecting |
 

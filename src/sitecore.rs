@@ -1382,6 +1382,7 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
                     description,
                     regions,
                     fields,
+                    newest_first: false,
                 }),
                 "item-types" => data.item_types.push(ItemType {
                     id: id.parse().map_err(invalid)?,
@@ -1449,6 +1450,8 @@ fn new_field(name: &str, label: &str, kind: FieldKind) -> Field {
         options: Vec::new(),
         fields: Vec::new(),
         item_types: Vec::new(),
+        templates: Vec::new(),
+        default: None,
     }
 }
 

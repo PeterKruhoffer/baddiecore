@@ -4,6 +4,12 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 
 ## Unreleased
 
+- Editors pick pages and shared items from a searchable list, newest first. The new field kind `pages` holds several pages in order, and `templates` limits which pages a field offers.
+- **New page** suggests the address from the title, and a field can have a `default`, such as `today`.
+- On a site with more than 100 pages, the sections of the page tree start closed. `newest_first` on a template lists the pages below by date.
+- Every page, shared item and screen of the admin has its own address, so links, reload and Back work.
+- `GET /api/headless/query` takes `id` up to 100 times and returns those pages in that order.
+- **+ Add component** opens a list with search.
 - To edit without a mouse, to edit a page's own headline, summary and picture on the page, and to paste, split and link there as described below, copy the new `kit/` into your app. Mark the page's own fields with `pageSource`, as [the headless guide](docs/headless.md) shows.
 - The page editor says why your site does not show, and what to do about it.
 - After publishing, the page editor says when your site was told about the change, or that the webhook failed.

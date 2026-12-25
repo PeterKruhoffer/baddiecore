@@ -1,4 +1,4 @@
-import { type Page as BrowserPage } from "@playwright/test";
+import { type Locator, type Page as BrowserPage } from "@playwright/test";
 import { bootstrap, expect, test, type Workspace } from "./admin-fixture";
 import type { Component, ComponentType, Item, Media, Page, Schedule, Template } from "../src/types";
 
@@ -7,6 +7,18 @@ const organization = {
   members: [{ id: "admin", name: "Admin", role: "admin", paths: [], groups: [] }],
   groups: [],
 };
+
+async function addComponent(within: Locator, region: string, name: string) {
+  await within
+    .getByRole("button", { name: `Add component to ${region}`, exact: true })
+    .first()
+    .click();
+  await within
+    .page()
+    .getByRole("dialog", { name: "Add a component" })
+    .getByRole("option", { name: new RegExp(`^${name}`) })
+    .click();
+}
 
 async function openWorkspace(page: BrowserPage, data: Workspace = bootstrap()) {
   const writes: { url: string; body: Record<string, any> }[] = [];
@@ -356,13 +368,19 @@ test("preview selection, reordering and removal preserve component identity and 
   await page.getByRole("main").getByRole("heading", { name: "Built around your content." }).click();
   await page.getByRole("textbox", { name: "Title", exact: true }).fill("Reordered copy");
   await page.getByRole("button", { name: "Move Hero down", exact: true }).click();
-  const aside = page.getByRole("combobox", { name: "Add to aside", exact: true });
-  await expect(aside.locator("option")).toHaveText(["+ Add component", "Text", "Callout"]);
-  await aside.selectOption("callout");
-  await aside.selectOption("callout");
+  const aside = page.getByRole("button", { name: "Add component to aside", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Add a component" });
+  await aside.click();
+  await expect(dialog.getByRole("option")).toHaveText([/^Text/, /^Callout/]);
+  // The search takes the first match with Enter.
+  await page.keyboard.type("call");
+  await expect(dialog.getByRole("option")).toHaveText([/^Callout/]);
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+  await addComponent(page.locator("body"), "aside", "Callout");
   await expect(page.getByRole("alert")).toContainText("aside allows up to 2 components");
   await page.getByRole("button", { name: "Remove component", exact: true }).click();
-  await aside.selectOption("text");
+  await addComponent(page.locator("body"), "aside", "Text");
   await page.getByRole("textbox", { name: "Title", exact: true }).fill("New aside copy");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByText("Saved draft · Revision 13", { exact: true })).toBeVisible();
@@ -889,7 +907,7 @@ test("news of reviews arrives while an editor writes, and loses nothing that is 
     await lookAgain(page);
     await expect(news).toContainText("carla asked for changes to “Home”.", { timeout: 500 });
   }).toPass();
-  await expect(page).toHaveTitle("(1) Baddiecore");
+  await expect(page).toHaveTitle("(1) Home · Baddiecore");
   await expect(page.getByText("Shorter, please")).toBeVisible();
   const title = page.getByRole("textbox", { name: "Title *", exact: true });
   await expect(title).toHaveValue("Half a senten");
@@ -903,7 +921,7 @@ test("news of reviews arrives while an editor writes, and loses nothing that is 
   await expect(title).toHaveValue("Half a sentence");
   await news.getByRole("button", { name: "Dismiss" }).click();
   await expect(news).toBeEmpty();
-  await expect(page).toHaveTitle("Baddiecore");
+  await expect(page).toHaveTitle("Home · Baddiecore");
 });
 
 test("the submission that a reviewer reads stays while others submit and decide", async ({
@@ -1069,7 +1087,7 @@ test("a large folder draws its first pages, more on request, and always the open
     "page",
   );
 
-  // The menu of parents still offers every page, also the ones not drawn.
+  // The menu of parents has the page that was asked for, and a search reaches the rest.
   await page.getByRole("button", { name: /^All pages/ }).click();
   await table
     .getByRole("listitem")
@@ -1079,7 +1097,11 @@ test("a large folder draws its first pages, more on request, and always the open
     .click();
   const parent = page.getByRole("dialog", { name: "New page" }).getByLabel("Parent");
   await expect(parent).toHaveValue("/about/team");
-  await parent.selectOption("/news/n229");
+  await expect(parent.getByRole("option", { name: /News \d/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Another page" }).click();
+  await page.getByRole("combobox", { name: "Search titles and paths" }).fill("n229");
+  await page.keyboard.press("Enter");
+  await expect(parent).toHaveValue("/news/n229");
   await expect(page.getByText("/news/n229/", { exact: true })).toBeVisible();
 });
 
@@ -1228,6 +1250,14 @@ test("thousands of pages publish in steps that can be stopped or tried again", a
 
   await page.getByRole("button", { name: "Move…" }).click();
   const dialog = page.getByRole("dialog");
+  // Pages cannot go below themselves, so the search leaves them out.
+  await dialog.getByRole("button", { name: "Another page" }).click();
+  const search = page.getByRole("combobox", { name: "Search titles and paths" });
+  await search.fill("/news");
+  await expect(page.getByText("0 found")).toBeVisible();
+  await search.fill("/about/team");
+  await search.press("Enter");
+  await expect(dialog.getByLabel("Parent")).toHaveValue("/about/team");
   await expect(dialog.getByRole("alert")).toHaveText("Choose at most 200 pages at a time.");
   await expect(dialog.getByRole("button", { name: "Move 650 pages" })).toBeDisabled();
   await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -1362,6 +1392,120 @@ test("the trash restores to a free path and never deletes on a double Enter", as
     'POST /pages/about/restore {"slug":"/about-us","descendants":true}',
     "DELETE /items/mette ",
   ]);
+});
+
+test("the page tree is one Tab stop with arrow keys, and opens the sections that are used", async ({
+  page,
+}) => {
+  const data = bootstrap();
+  data.pages.push(
+    ...["news", "culture"].flatMap((section) =>
+      Array.from({ length: 60 }, (_, n) => ({
+        ...data.pages[1],
+        id: `${section}${n}`,
+        title: `${section} ${n}`,
+        slug: `/${section}/n${String(n).padStart(2, "0")}`,
+      })),
+    ),
+  );
+  await openWorkspace(page, data);
+  // All pages has a tree of its own and hides this one.
+  await page.getByRole("button", { name: "Work queue" }).click();
+  const tree = page.getByRole("region", { name: "Site" });
+  await expect(tree).toBeVisible();
+  // A large site starts with its sections closed.
+  await expect(tree.getByRole("button", { name: /^(news|culture) \d/ })).toHaveCount(0);
+  await expect(tree.locator("button[tabindex='0']")).toHaveCount(1);
+  await tree.getByRole("button", { name: "Home", exact: true }).focus();
+  const press = async (...keys: string[]) => {
+    for (const key of keys) await page.keyboard.press(key);
+  };
+  const news = tree.getByRole("button", { name: "news/", exact: true });
+  await press("End");
+  await expect(news).toBeFocused();
+  await press("ArrowRight", "ArrowRight", "ArrowDown");
+  await expect(tree.getByRole("button", { name: "news 1", exact: true })).toBeFocused();
+  await expect(tree.locator("button[tabindex='0']")).toHaveCount(1);
+  // One key press leaves the whole tree, and one comes back to the same row.
+  await press("Tab");
+  expect(await tree.evaluate((element) => element.contains(document.activeElement))).toBe(false);
+  await press("Shift+Tab");
+  await expect(tree.getByRole("button", { name: "news 1", exact: true })).toBeFocused();
+  await press("ArrowLeft");
+  await expect(news).toBeFocused();
+  await press("ArrowLeft");
+  await expect(news).toHaveAttribute("aria-expanded", "false");
+
+  const skip = page.getByRole("link", { name: "Skip to content" });
+  await skip.focus();
+  await expect(skip).toBeInViewport();
+  await press("Enter", "Tab");
+  expect(await page.evaluate(() => document.activeElement?.closest("#canvas") !== null)).toBe(true);
+
+  // Opening a page opens its section, also after a reload, and leaves the others closed.
+  await page.getByRole("searchbox", { name: "Search pages and content" }).fill("culture 7");
+  await page.getByRole("button", { name: /^Page culture 7/ }).click();
+  await page.getByRole("searchbox", { name: "Search pages and content" }).fill("");
+  await expect(tree.getByRole("button", { name: "culture 7", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await page.reload();
+  await expect(tree.getByRole("button", { name: "culture 7", exact: true })).toBeVisible();
+  await expect(tree.getByRole("button", { name: /^news \d/ })).toHaveCount(0);
+});
+
+test("pages and screens have addresses, and Back keeps unsaved changes when asked", async ({
+  page,
+}) => {
+  await openWorkspace(page);
+  await expect(page).toHaveURL(/\/admin\/pages$/);
+  await page.getByRole("button", { name: /^Team/ }).first().click();
+  await expect(page).toHaveURL(/\/admin\/pages\/team$/);
+  await expect(page).toHaveTitle("Team · Baddiecore");
+  await page.reload();
+  const title = page.getByLabel("Page title");
+  await expect(title).toHaveValue("Team");
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await expect(page).toHaveTitle("Home · Baddiecore");
+  await page.goBack();
+  await expect(title).toHaveValue("Team");
+
+  // Keeping the changes leaves the page, its address and the way forward as they were.
+  await title.fill("Our team");
+  let answer = false;
+  page.on("dialog", (dialog) => (answer ? dialog.accept() : dialog.dismiss()));
+  await page.goBack();
+  await expect(page).toHaveURL(/\/admin\/pages\/team$/);
+  await expect(title).toHaveValue("Our team");
+  await page.goForward();
+  await expect(page).toHaveURL(/\/admin\/pages\/team$/);
+  await expect(title).toHaveValue("Our team");
+  answer = true;
+  await page.goForward();
+  await expect(page).toHaveURL(/\/admin\/pages\/home$/);
+  await expect(title).toHaveValue("Home");
+  await page.goBack();
+  await expect(title).toHaveValue("Team");
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Pages", exact: true })).toBeVisible();
+});
+
+test("a link to something without access says the same as one to nothing", async ({ page }) => {
+  const data = bootstrap("editor");
+  await openWorkspace(page, data);
+  const texts: string[] = [];
+  // An editor's workspace leaves out other sections, so the first two are the same to the admin.
+  for (const path of ["pages/secret", "items/secret", "templates/landing", "organization"]) {
+    await page.goto(`/admin/${path}`);
+    await expect(page.getByRole("heading", { name: "Nothing to open here" })).toBeVisible();
+    await expect(page).toHaveTitle("Not found · Baddiecore");
+    texts.push(await page.locator("#canvas").innerText());
+  }
+  expect(new Set(texts).size).toBe(1);
+  expect(texts[0]).not.toContain("secret");
+  await page.getByRole("button", { name: "Go to Work queue" }).click();
+  await expect(page).toHaveURL(/\/admin$/);
 });
 
 test("a page that cannot be opened can be tried again", async ({ page }) => {
@@ -1643,7 +1787,7 @@ test("rich text preserves legacy copy, formatting, links, icons and undo across 
   );
   await page.getByRole("button", { name: "Link", exact: true }).click();
   await page.getByRole("radio", { name: "Site link", exact: true }).check();
-  await page.getByRole("combobox", { name: "Site page", exact: true }).selectOption("custom");
+  await page.getByRole("button", { name: "Type a path", exact: true }).click();
   await page.getByRole("textbox", { name: "Link URL", exact: true }).fill("/about");
   await page.getByRole("button", { name: "Apply link", exact: true }).click();
   await expect(body.getByRole("link", { name: "A CMS you own." })).toHaveAttribute(
@@ -1842,8 +1986,13 @@ test("editors can pick a site page, add an external link, and edit or remove lin
   };
   await selectText("our team");
   await page.getByRole("button", { name: "Link", exact: true }).click();
-  const picker = page.getByRole("combobox", { name: "Site page", exact: true });
-  await picker.selectOption("/about/team");
+  await page.getByRole("button", { name: "Choose page", exact: true }).click();
+  const search = page.getByRole("combobox", { name: "Search titles and paths" });
+  await search.press("Escape");
+  await expect(search).toBeHidden();
+  await page.getByRole("button", { name: "Choose page", exact: true }).click();
+  await search.fill("/about/team");
+  await search.press("Enter");
   await expect(page.getByText("Publish this page before readers can visit it.")).toBeVisible();
   await page.getByRole("button", { name: "Apply link", exact: true }).click();
   await expect(body.getByRole("link", { name: "our team", exact: true })).toHaveAttribute(
@@ -1888,8 +2037,10 @@ test("editors can pick a site page, add an external link, and edit or remove lin
   await page.getByRole("button", { name: "Home", exact: true }).click();
   await body.getByRole("link", { name: "our team", exact: true }).click();
   await page.getByRole("button", { name: "Link", exact: true }).click();
-  await expect(picker).toHaveValue("/people");
-  await picker.selectOption("/");
+  await expect(page.getByRole("group", { name: "Site page" })).toContainText("/people");
+  await page.getByRole("button", { name: "Change page", exact: true }).click();
+  await search.fill("home");
+  await search.press("Enter");
   await page.getByRole("button", { name: "Apply link", exact: true }).click();
   await expect(body.getByRole("link", { name: "our team", exact: true })).toHaveAttribute(
     "href",
@@ -2464,7 +2615,8 @@ test("editors add, fill, reorder and remove group entries with typed fields, and
   ];
   const state = await openWorkspace(page, data);
   await page.getByRole("button", { name: "Home", exact: true }).click();
-  await page.getByLabel("Add to main").selectOption("cards");
+  await addComponent(page.locator("body"), "main", "Cards");
+  await expect(page.getByLabel("Title *").first()).toBeFocused();
   await page.getByLabel("Title *").first().fill("Vores tilbud");
   await page.getByLabel("Featured").check();
   await page.getByLabel("Columns").fill("3");
@@ -2476,7 +2628,11 @@ test("editors add, fill, reorder and remove group entries with typed fields, and
   const second = group.getByRole("group", { name: "Entry 2" });
   await first.getByLabel("Title *").fill("Rådgivning");
   await first.getByLabel("Tone").selectOption("warm");
-  await first.getByLabel("Link").selectOption("team");
+  await first
+    .getByRole("group", { name: "Link" })
+    .getByRole("button", { name: "Choose page" })
+    .click();
+  await page.getByRole("dialog").getByRole("option", { name: /Team/ }).click();
   await second.getByLabel("Title *").fill("Workshops");
   await second.getByLabel("Date").fill("2027-01-15");
   await first.getByRole("button", { name: "Move entry 1 down" }).click();
@@ -2511,6 +2667,65 @@ test("editors add, fill, reorder and remove group entries with typed fields, and
   await expect(group.getByRole("group", { name: "Entry 1" }).getByLabel("Title *")).toHaveValue(
     "Rådgivning",
   );
+});
+
+test("pages are searched, picked and ordered with the keyboard, newest first", async ({ page }) => {
+  const data = bootstrap("editor");
+  const article = { ...data.templates[0], id: "article", name: "Article" };
+  article.fields = [{ name: "date", label: "Date", kind: "date", required: false }];
+  data.templates.push(article);
+  data.templates[0].fields = [
+    { name: "lead", label: "Lead", kind: "page", required: false, templates: ["article"] },
+    { name: "teasers", label: "Teasers", kind: "pages", required: false, templates: ["article"] },
+  ];
+  // More than the picker draws at first, one a day, so the last is the newest.
+  data.pages.push(
+    ...Array.from({ length: 200 }, (_, index) => ({
+      ...data.pages[1],
+      id: `a${index}`,
+      title: `Article ${index}`,
+      slug: `/about/news/a-${index}`,
+      template_id: "article",
+      fields: { date: new Date(Date.UTC(2026, 0, 1 + index)).toISOString().slice(0, 10) },
+    })),
+  );
+  const state = await openWorkspace(page, data);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  const press = async (...keys: string[]) => {
+    for (const key of keys) await page.keyboard.press(key);
+  };
+
+  const teasers = page.getByRole("group", { name: "Teasers" });
+  await teasers.getByRole("button", { name: "Choose pages" }).focus();
+  await press("Enter");
+  const picker = page.getByRole("dialog", { name: "Choose teasers" });
+  // Only articles, not the pages of the other template.
+  await expect(picker.getByRole("status")).toHaveText("200 found");
+  await expect(picker.getByRole("option").first()).toContainText("Article 199");
+  // The two newest, then one found by its title, moved first.
+  await press("Enter", "ArrowDown", "Enter");
+  await page.keyboard.type("news/a-42");
+  await expect(picker.getByRole("status")).toHaveText("1 found");
+  await press("Enter", "Alt+ArrowUp", "Alt+ArrowUp");
+  await expect(picker.getByRole("region", { name: "Chosen" }).getByRole("listitem")).toHaveText([
+    /1\. Article 42/,
+    /2\. Article 199/,
+    /3\. Article 198/,
+  ]);
+  await press("ControlOrMeta+Enter");
+  await expect(picker).toBeHidden();
+  await expect(teasers.getByRole("listitem")).toHaveCount(3);
+  // Focus is back on the button, which now changes the choice.
+  await expect(teasers.getByRole("button", { name: "Change", exact: true })).toBeFocused();
+
+  const lead = page.getByRole("group", { name: "Lead" });
+  await lead.getByRole("button", { name: "Choose page" }).focus();
+  await press("Enter", ...Array<string>(8).fill("PageDown"), "Enter");
+  await expect(lead.getByRole("listitem")).toContainText("Article 119");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect
+    .poll(() => state.writes.at(-1)?.body.fields)
+    .toEqual({ lead: "a119", teasers: ["a42", "a199", "a198"] });
 });
 
 test("an error copies diagnostics without passwords or file names", async ({ page }) => {
@@ -2766,12 +2981,12 @@ test("editors change the app's own page by working on it, and each change saves 
   await expect(component("intro")).toBeFocused();
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(() => saved().length).toBe(3);
-  // The dialog starts at its first component, and the page has the keyboard again after it.
+  // The dialog starts in its search, with the first component chosen, and the page has the keyboard again after it.
   await expect(page.getByText("Draft saved")).toBeVisible();
   await expect(page.locator("iframe")).toHaveCount(1);
   const addList = page.getByRole("dialog", { name: "Add a component" });
   await page.keyboard.press("+");
-  await expect(addList.getByRole("button").first()).toBeFocused();
+  await expect(addList.getByRole("combobox")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(component("intro")).toBeFocused();
   await page.keyboard.press("+");
@@ -2968,8 +3183,8 @@ test("components go into, between and out of the regions of other components on 
   await app.getByText("Prices").click();
   await box("Section · content").first().click();
   const dialog = page.getByRole("dialog", { name: "Add a component" });
-  await expect(dialog.getByRole("button")).toHaveText([/^Text/, /^Callout/, "Cancel"]);
-  await dialog.getByRole("button", { name: /^Text/ }).click();
+  await expect(dialog.getByRole("option")).toHaveText([/^Text/, /^Callout/]);
+  await dialog.getByRole("option", { name: /^Text/ }).click();
   const added = () =>
     (state.writes.at(-1)?.body.components as Component[] | undefined)?.find(
       (c) => c.parent === "one",
@@ -3034,7 +3249,7 @@ test("the form shows components inside their parents, and a definition can gain 
   const sections = region("Accordion · sections");
   await expect(sections.getByText("2/2")).toBeVisible();
   const contents = sections.getByRole("group", { name: "Section · content" });
-  await contents.nth(1).getByLabel("Add to Section · content").selectOption("text");
+  await addComponent(contents.nth(1), "Section · content", "Text");
   await contents.nth(1).getByLabel("Title").fill("Open all week");
   await expect(contents.nth(0).getByText("0/2")).toBeVisible();
   // A region that is empty takes a drop, and one that does not allow the component says so.
@@ -3159,13 +3374,11 @@ test("editors choose, order and create shared items on a page, and learn which a
   await serveItems(page, data);
   await page.getByRole("button", { name: "Home", exact: true }).click();
   const field = page.getByRole("group", { name: "Teachers" });
-  for (const name of ["Mette Holm", "Jonas Friis"]) {
-    await field.getByRole("button", { name: "Add existing" }).click();
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: new RegExp(name) })
-      .click();
-  }
+  await field.getByRole("button", { name: "Choose existing" }).click();
+  const picker = page.getByRole("dialog", { name: "Choose teachers" });
+  for (const name of [/Mette Holm/, /Jonas Friis/])
+    await picker.getByRole("option", { name }).click();
+  await picker.getByRole("button", { name: "Use 2 shared items" }).click();
   await field.getByRole("button", { name: "Create new" }).click();
   const dialog = page.getByRole("dialog", { name: "New teacher" });
   await dialog.getByLabel("Name").fill("Sara Lind");
@@ -3288,6 +3501,61 @@ test("admins see recent webhook deliveries and which ones are failing", async ({
   await expect(rows).toHaveCount(1);
   await page.getByLabel("Event type").selectOption("page.published");
   await expect(rows).toHaveText(["No matching deliveries."]);
+});
+
+test("a new page takes its address from the title, and its template and values from its section", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime("2026-12-24T23:30:00");
+  const data = bootstrap("editor");
+  data.templates.push({
+    ...data.templates[0],
+    id: "article",
+    name: "Article",
+    fields: [
+      { name: "date", label: "Date", kind: "date", required: true, default: "today" },
+      { name: "genre", label: "Genre", kind: "text", required: false, default: "News" },
+      { name: "teaser", label: "Teaser", kind: "textarea", required: false },
+    ],
+  });
+  data.access.paths = ["/about"];
+  const team = data.pages.find((p) => p.slug === "/about/team")!;
+  const article = { ...team, template_id: "article" };
+  data.pages.push(
+    { ...article, id: "a1", title: "One", slug: "/about/team/one" },
+    { ...article, id: "a2", title: "Two", slug: "/about/team/loen" },
+  );
+  const state = await openWorkspace(page, data);
+  await page.getByRole("button", { name: "New page", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New page" });
+  const segment = dialog.getByRole("textbox", { name: "URL segment" });
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Løn");
+  await expect(segment).toHaveValue("loen");
+  await dialog.getByLabel("Parent").selectOption("/about/team");
+  await expect(dialog.getByLabel("Parent")).toHaveValue("/about/team");
+  // The section has a page there already, and holds articles.
+  await expect(segment).toHaveValue("loen-2");
+  await expect(dialog.getByLabel("Template")).toHaveValue("article");
+  await expect(dialog.getByLabel("Date *")).toHaveValue("2026-12-24");
+  // A typed address stays when the title changes, until it is emptied.
+  await segment.fill("pay");
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Løn på vej");
+  await expect(segment).toHaveValue("pay");
+  await segment.fill("");
+  await segment.blur();
+  await expect(segment).toHaveValue("loen-paa-vej");
+  await dialog.getByRole("button", { name: "Create page", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(state.writes.find((w) => w.url === "/api/admin/pages")?.body).toEqual({
+    title: "Løn på vej",
+    slug: "/about/team/loen-paa-vej",
+    template_id: "article",
+    fields: { date: "2026-12-24", genre: "News" },
+  });
+  // The next page starts in the same section.
+  await page.getByRole("button", { name: "Work queue" }).click();
+  await page.getByRole("button", { name: "New page", exact: true }).click();
+  await expect(dialog.getByLabel("Parent")).toHaveValue("/about/team");
 });
 
 test("templates define page fields that editors fill in and save with the draft", async ({

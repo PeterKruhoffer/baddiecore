@@ -16,7 +16,7 @@ import { RichText, RichTextNode } from "./RichText";
 import { richTextDocument, safeHref } from "../lib/richtext";
 import { common } from "../common.stylex";
 import { fileUrl, findMedia, mediaUrl } from "../lib/api";
-import { formatDate, itemIds, items, text } from "../lib/fields";
+import { formatDate, referencedIds, items, text } from "../lib/fields";
 const styles = stylex.create({
   render: { padding: "70px clamp(30px, 8vw, 90px)" },
   heading: {
@@ -158,10 +158,26 @@ export function Value(
     }
     if (field?.kind === "item" || field?.kind === "items")
       return (
-        itemIds(value)
+        referencedIds(value)
           .flatMap((id) => p.items?.find((item) => item.id === id)?.name ?? [])
           .join(", ") || p.fallback
       );
+    if (field?.kind === "pages") {
+      const ids = referencedIds(value);
+      return ids.length ? (
+        <ul>
+          <For each={ids}>
+            {(id) => (
+              <li>
+                <PageLinkValue id={id} links={p.links} />
+              </li>
+            )}
+          </For>
+        </ul>
+      ) : (
+        p.fallback
+      );
+    }
     const raw = text(value);
     if (!raw) return p.fallback;
     switch (field?.kind) {

@@ -7,11 +7,13 @@ import { fileUrl } from "../lib/api";
 import { linkAddress, pageAt, safeHref, typedHref } from "../lib/richtext";
 import { ErrorAlert } from "./ErrorAlert";
 import { MediaPicker } from "./MediaLibrary";
+import { PagePicker } from "./PagePicker";
 
 const styles = stylex.create({
   linkTitle: { margin: "0 0 12px", fontSize: 14, fontWeight: 600 },
   linkChoices: { display: "flex", gap: 16 },
   choice: { display: "flex", alignItems: "center", gap: 6 },
+  pageChoices: { display: "flex", flexWrap: "wrap", gap: 6 },
   hint: { color: "var(--muted)", fontSize: 12, overflowWrap: "anywhere" },
   newTab: { marginTop: 14 },
   actions: { display: "flex", flexWrap: "wrap", gap: 6, marginTop: 14 },
@@ -51,9 +53,11 @@ export function LinkForm(p: {
   const [href, setHref] = createSignal(opened);
   const [newTab, setNewTab] = createSignal(untrack(() => p.link?.new_tab === true));
   const [error, setError] = createSignal("");
+  const [choosingPage, setChoosingPage] = createSignal(false);
   const [choosingFile, setChoosingFile] = createSignal(false);
   /** The library item that the link in the form points to. */
   const linkedFile = () => p.media.find((item) => href().startsWith(`/media/${item.id}`));
+  const chosenPage = () => p.pages.find((page) => page.slug === sitePage());
   const linkGroup = createUniqueId();
   function apply() {
     // A file's address copied from this admin is stored as its path, so the file counts as used.
@@ -80,6 +84,7 @@ export function LinkForm(p: {
       onKeyDown={(e) => {
         if (
           e.key === "Enter" &&
+          !e.defaultPrevented &&
           e.target instanceof HTMLInputElement &&
           e.target.type !== "radio"
         ) {
@@ -116,39 +121,39 @@ export function LinkForm(p: {
         </For>
       </div>
       <Show when={linkKind() === "internal"}>
-        <label {...stylex.attrs(common.label)}>
-          Site page
-          <select
-            {...stylex.attrs(common.control)}
-            value={sitePage()}
-            onChange={(e) => {
-              setSitePage(e.currentTarget.value);
-              setHref(e.currentTarget.value === "custom" ? "" : e.currentTarget.value);
-              setError("");
-            }}
-          >
-            <option value="">Choose a page…</option>
-            <For each={[...p.pages].sort((a, b) => a.title.localeCompare(b.title))}>
-              {(page) => (
-                <option value={page.slug}>
-                  {page.title} · {page.slug}
-                  {page.published_revision === null ? " (unpublished)" : ""}
-                </option>
-              )}
-            </For>
-            <option value="custom">Custom site path…</option>
-          </select>
-        </label>
-        <Show when={sitePage() && sitePage() !== "custom"}>
-          <p {...stylex.attrs(styles.hint)}>
-            {href()}
-            <Show
-              when={p.pages.find((page) => page.slug === sitePage())?.published_revision === null}
+        <div {...stylex.attrs(common.label)} role="group" aria-label="Site page">
+          <span>Site page</span>
+          <Show when={chosenPage()}>
+            {(page) => (
+              <strong>
+                {page().title} · {page().slug}
+              </strong>
+            )}
+          </Show>
+          <span {...stylex.attrs(styles.pageChoices)}>
+            <button
+              type="button"
+              {...stylex.attrs(common.button, styles.action)}
+              onClick={() => setChoosingPage(true)}
             >
-              <br />
-              Publish this page before readers can visit it.
+              {chosenPage() ? "Change page" : "Choose page"}
+            </button>
+            <Show when={sitePage() !== "custom"}>
+              <button
+                type="button"
+                {...stylex.attrs(common.button, styles.action)}
+                onClick={() => {
+                  setSitePage("custom");
+                  setError("");
+                }}
+              >
+                Type a path
+              </button>
             </Show>
-          </p>
+          </span>
+        </div>
+        <Show when={chosenPage()?.published_revision === null}>
+          <p {...stylex.attrs(styles.hint)}>Publish this page before readers can visit it.</p>
         </Show>
       </Show>
       <Show when={linkKind() === "file"}>
@@ -212,6 +217,18 @@ export function LinkForm(p: {
       <Show when={error()}>
         <ErrorAlert message={error()} screen="Rich text editor" />
       </Show>
+      <PagePicker
+        title="Choose the page to link to"
+        value={chosenPage()?.id}
+        open={choosingPage()}
+        onClose={() => setChoosingPage(false)}
+        onChoose={(id) => {
+          const slug = p.pages.find((page) => page.id === id)?.slug ?? "";
+          setSitePage(slug);
+          setHref(slug);
+          setError("");
+        }}
+      />
       <MediaPicker
         label="File"
         kind="file"

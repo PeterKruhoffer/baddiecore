@@ -104,6 +104,7 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
                 max_components: 20,
             }],
             fields: vec![],
+            newest_first: false,
         };
         tx.exec_drop(
             "INSERT INTO templates(id,data) VALUES(?,?)",
@@ -176,6 +177,8 @@ fn field(name: &str, required: bool, kind: FieldKind) -> Field {
         options: Vec::new(),
         fields: Vec::new(),
         item_types: Vec::new(),
+        templates: Vec::new(),
+        default: None,
     }
 }
 

@@ -82,28 +82,11 @@ pub(crate) fn select(mut data: StoredData, path: &SitePath) -> Result<StoredData
     if data.pages.is_empty() {
         return Err(ApiError::bad("no pages at or below this path"));
     }
-    let templates: HashSet<&str> = data
-        .pages
-        .iter()
-        .map(|page| page.template_id.as_str())
-        .collect();
-    data.templates.retain(|t| templates.contains(t.id.as_str()));
-    let placed = data.pages.iter().flat_map(|p| &p.components);
-    let component_types = definitions::with_nested_types(
-        data.templates
-            .iter()
-            .flat_map(|t| &t.regions)
-            .flat_map(|r| &r.allowed_component_types)
-            .chain(placed.map(|b| &b.type_id)),
-        &data.component_types,
-    );
-    data.component_types
-        .retain(|c| component_types.contains(&c.id));
     // Items that no page references, such as a footer, belong to the whole site.
     if *path != SitePath::root() {
         keep_reached_items(&mut data);
     }
-    keep_used_types(&mut data);
+    keep_used_definitions(&mut data);
     Ok(data)
 }
 
@@ -135,30 +118,49 @@ fn keep_reached_items(data: &mut StoredData) {
     data.items.retain(|item| reached.contains(item.id.as_str()));
 }
 
-/// Drops item types that no item in `data` has and no definition in it accepts.
-fn keep_used_types(data: &mut StoredData) {
-    fn accepted(fields: &[Field]) -> impl Iterator<Item = String> {
-        fields
+/// Drops the definitions that nothing in `data` uses: no page or item directly, and no field
+/// or region of a definition that is used.
+fn keep_used_definitions(data: &mut StoredData) {
+    let mut templates: HashSet<_> = data.pages.iter().map(|p| p.template_id.clone()).collect();
+    let placed = data.pages.iter().flat_map(|p| &p.components);
+    let mut component_types: HashSet<_> = placed.map(|c| c.type_id.clone()).collect();
+    let mut item_types: HashSet<_> = data.items.iter().map(|i| i.type_id.clone()).collect();
+    loop {
+        let found = (templates.len(), component_types.len(), item_types.len());
+        let used = data.templates.iter().filter(|t| templates.contains(&t.id));
+        let regions = used.clone().flat_map(|t| &t.regions);
+        component_types = definitions::with_nested_types(
+            regions
+                .flat_map(|r| &r.allowed_component_types)
+                .chain(&component_types),
+            &data.component_types,
+        );
+        let of_component_types = data
+            .component_types
             .iter()
-            .flat_map(|f| std::iter::once(f).chain(&f.fields))
-            .flat_map(|f| f.item_types.iter().map(ToString::to_string))
-    }
-    let mut next: BTreeSet<String> = data.items.iter().map(|i| i.type_id.to_string()).collect();
-    next.extend(data.templates.iter().flat_map(|t| accepted(&t.fields)));
-    next.extend(
-        data.component_types
+            .filter(|c| component_types.contains(&c.id))
+            .map(|c| &c.fields);
+        let of_item_types = data
+            .item_types
             .iter()
-            .flat_map(|c| accepted(&c.fields)),
-    );
-    let mut used = BTreeSet::new();
-    while let Some(id) = next.pop_first() {
-        if let Some(kind) = data.item_types.iter().find(|t| t.id == id.as_str())
-            && used.insert(id)
-        {
-            next.extend(accepted(&kind.fields));
+            .filter(|t| item_types.contains(&t.id))
+            .map(|t| &t.fields);
+        let fields: Vec<&Field> = used
+            .map(|t| &t.fields)
+            .chain(of_component_types)
+            .chain(of_item_types)
+            .flat_map(|fields| definitions::with_entry_fields(fields))
+            .collect();
+        templates.extend(fields.iter().flat_map(|f| f.templates.iter().cloned()));
+        item_types.extend(fields.iter().flat_map(|f| f.item_types.iter().cloned()));
+        if found == (templates.len(), component_types.len(), item_types.len()) {
+            break;
         }
     }
-    data.item_types.retain(|t| used.contains(t.id.as_str()));
+    data.templates.retain(|t| templates.contains(&t.id));
+    data.component_types
+        .retain(|c| component_types.contains(&c.id));
+    data.item_types.retain(|t| item_types.contains(&t.id));
 }
 
 /// Install a zip package. Pages and items become drafts; nothing is published.

@@ -1001,27 +1001,26 @@ fn merge(
     check_drafts(tx, &changed_items, &changed)?;
     items::save_items(tx, &changed_items, &changed)?;
     crate::store::save_pages(tx, &changed, None)?;
-    // Types deleted together may accept each other, which must not keep either.
-    for (_, id) in deleted.iter().filter(|(group, _)| *group == "item-types") {
-        tx.exec_drop(
-            "UPDATE item_types SET data=JSON_SET(data,'$.fields',JSON_ARRAY()) WHERE id=?",
-            (id,),
-        )
-        .map_err(crate::db::db_error)?;
-    }
-    for (_, id) in deleted.iter().filter(|(g, _)| *g == "component-types") {
-        tx.exec_drop(
-            "UPDATE component_types SET data=JSON_REMOVE(data,'$.regions') WHERE id=?",
-            (id,),
-        )
-        .map_err(crate::db::db_error)?;
-    }
-    // Delete definitions last, once pages and templates have moved off them.
-    for (group, kind) in [
+    let kinds = [
         ("templates", DefinitionKind::Template),
         ("component-types", DefinitionKind::ComponentType),
         ("item-types", DefinitionKind::ItemType),
-    ] {
+    ];
+    // Definitions deleted together may accept each other, which must not keep any of them.
+    for (group, kind) in kinds {
+        for (_, id) in deleted.iter().filter(|(g, _)| *g == group) {
+            tx.exec_drop(
+                format!(
+                    "UPDATE {} SET data=JSON_SET(data,'$.fields',JSON_ARRAY(),'$.regions',JSON_ARRAY()) WHERE id=?",
+                    kind.table()
+                ),
+                (id,),
+            )
+            .map_err(crate::db::db_error)?;
+        }
+    }
+    // Delete definitions last, once pages and templates have moved off them.
+    for (group, kind) in kinds {
         for (_, id) in deleted.iter().filter(|(g, _)| *g == group) {
             delete_definition(tx, kind, id)?;
         }

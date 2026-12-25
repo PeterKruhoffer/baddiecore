@@ -888,13 +888,14 @@ pub(crate) fn resolve(db: &mut impl Queryable, view: &View, content: &mut Conten
     Ok(queried)
 }
 
-/// Page IDs that one value links to: what a page field holds, and the pages that links in
+/// Page IDs that one value links to: what a page or pages field holds, and the pages that links in
 /// rich text name.
 pub(crate) fn linked_in(field: &Field, value: &FieldValue) -> Vec<String> {
     match (field.kind, value.as_str()) {
-        (FieldKind::Page, Some(id)) if !id.is_empty() => vec![id.to_owned()],
         (FieldKind::Richtext, Some(text)) => richtext::linked_pages(text),
-        _ => Vec::new(),
+        _ => definitions::page_ids(field, value)
+            .map(String::from)
+            .collect(),
     }
 }
 

@@ -1,10 +1,11 @@
-import { For, lazy, Show } from "solid-js";
+import { createSignal, For, lazy, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type { Field, FieldValue, Fields, Media, PageSummary } from "../types";
 import { common } from "../common.stylex";
-import { emptyFields, items, text } from "../lib/fields";
+import { emptyFields, items, referencedIds, text } from "../lib/fields";
 import { MediaField } from "./MediaLibrary";
-import { ItemField, type SharedContent } from "./ItemField";
+import { ItemField, ItemPicker, type SharedContent } from "./ItemField";
+import { PageField, PagesPicker } from "./PagePicker";
 import type { FieldIssue } from "./fieldIssues";
 const RichTextEditor = lazy(() => import("./RichTextEditor"), { export: "RichTextEditor" });
 const styles = stylex.create({
@@ -38,7 +39,7 @@ const styles = stylex.create({
     fontWeight: 600,
   },
   itemActions: { display: "flex", gap: 4 },
-  add: { marginTop: 10 },
+  add: { display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 },
 });
 type Props = {
   path?: string;
@@ -168,27 +169,8 @@ function FieldControl(p: Props) {
         </label>
       );
     case "page":
-      return (
-        <label {...stylex.attrs(common.label)}>
-          {label()}
-          <select
-            {...stylex.attrs(common.control)}
-            required={p.field.required}
-            value={text(p.value)}
-            onChange={(e) => p.onChange(e.currentTarget.value)}
-          >
-            <option value="">No page</option>
-            <For each={[...p.pages].sort((a, b) => a.slug.localeCompare(b.slug))}>
-              {(page) => (
-                <option value={page.id}>
-                  {page.title} · {page.slug}
-                  {page.published_revision == null ? " (unpublished)" : ""}
-                </option>
-              )}
-            </For>
-          </select>
-        </label>
-      );
+    case "pages":
+      return <PageField field={p.field} value={p.value} onChange={p.onChange} />;
     case "item":
     case "items":
       return (
@@ -226,6 +208,16 @@ function GroupInput(p: Props) {
     [copy[index], copy[index + delta]] = [copy[index + delta], copy[index]];
     set(copy);
   };
+  const [choosing, setChoosing] = createSignal(false);
+  /** The first field that names a page or shared item. Picking several at once fills it in. */
+  const reference = () => p.field.fields?.find((f) => f.kind === "page" || f.kind === "item");
+  const used = () =>
+    list().flatMap((entry) => (reference() ? referencedIds(entry[reference()!.name]) : []));
+  const addEntries = (ids: string[]) =>
+    set([
+      ...list(),
+      ...ids.map((id) => ({ ...emptyFields(p.field.fields ?? []), [reference()!.name]: id })),
+    ]);
   return (
     <fieldset {...stylex.attrs(styles.group)}>
       <legend {...stylex.attrs(styles.legend)}>
@@ -287,13 +279,53 @@ function GroupInput(p: Props) {
       <Show when={!list().length}>
         <p {...stylex.attrs(common.muted)}>No entries yet.</p>
       </Show>
-      <button
-        {...stylex.attrs(common.button, styles.add)}
-        type="button"
-        onClick={() => set([...list(), emptyFields(p.field.fields ?? [])])}
-      >
-        Add {p.field.label.toLowerCase()} entry
-      </button>
+      <div {...stylex.attrs(styles.add)}>
+        <button
+          {...stylex.attrs(common.button)}
+          type="button"
+          onClick={() => set([...list(), emptyFields(p.field.fields ?? [])])}
+        >
+          Add {p.field.label.toLowerCase()} entry
+        </button>
+        <Show when={reference()}>
+          {(field) => (
+            <>
+              <button
+                {...stylex.attrs(common.button)}
+                type="button"
+                onClick={() => setChoosing(true)}
+              >
+                {field().kind === "page" ? "Add several pages" : "Add several shared items"}
+              </button>
+              <Show
+                when={field().kind === "page"}
+                fallback={
+                  <ItemPicker
+                    title={`Add to ${p.field.label.toLowerCase()}`}
+                    shared={p.shared}
+                    types={p.shared.types.filter((type) => field().item_types?.includes(type.id))}
+                    chosen={[]}
+                    exclude={used()}
+                    open={choosing()}
+                    onClose={() => setChoosing(false)}
+                    onChoose={addEntries}
+                  />
+                }
+              >
+                <PagesPicker
+                  title={`Add to ${p.field.label.toLowerCase()}`}
+                  templates={field().templates}
+                  chosen={[]}
+                  exclude={used()}
+                  open={choosing()}
+                  onClose={() => setChoosing(false)}
+                  onChoose={addEntries}
+                />
+              </Show>
+            </>
+          )}
+        </Show>
+      </div>
     </fieldset>
   );
 }

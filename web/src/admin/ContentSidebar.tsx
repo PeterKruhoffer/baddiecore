@@ -10,7 +10,9 @@ import type {
   Template,
 } from "../types";
 import { api } from "../lib/api";
-import { buildPageTree, createFolderRows, type PageTreeNode } from "./pageTree";
+import { createFolderRows } from "./pageTree";
+import { createSections, PageTree } from "./PageTree";
+import { sidebar } from "./sidebar.stylex";
 import { searchContent, type ContentSearchResult, type DefinitionKind } from "./contentSearch";
 
 const resultLabels: Record<ContentSearchResult["kind"], string> = {
@@ -70,7 +72,6 @@ const styles = stylex.create({
     textTransform: "uppercase",
     letterSpacing: "0.1em",
   },
-  list: { listStyleType: "none", padding: 0, margin: 0 },
   nested: {
     paddingLeft: 10,
     borderLeftWidth: 1,
@@ -78,36 +79,14 @@ const styles = stylex.create({
     borderLeftColor: "var(--line)",
     marginLeft: 8,
   },
-  row: { display: "flex", alignItems: "center", minWidth: 0 },
-  button: {
-    font: "inherit",
-    borderWidth: 0,
-    borderRadius: "var(--radius)",
-    padding: "8px",
-    width: "100%",
-    minWidth: 0,
-    textAlign: "left",
-    cursor: "pointer",
-    overflowWrap: "anywhere",
-    outlineColor: "var(--accent)",
-    outlineOffset: -2,
-  },
-  active: { fontWeight: 600 },
-  toggle: { width: 26, flexShrink: 0, padding: "8px 3px", textAlign: "center" },
-  folder: { color: "var(--muted)", fontStyle: "italic" },
-  more: { color: "var(--muted)", textDecorationLine: "underline" },
-  detail: { display: "block", color: "var(--muted)", fontSize: 11, lineHeight: 1.5, marginTop: 3 },
   hint: { padding: "4px 8px", fontSize: 12, color: "var(--muted)", overflowWrap: "anywhere" },
 });
 
 export function ContentSidebar(props: ContentSidebarProps) {
   const [query, setQuery] = createSignal("");
-  const [collapsedPaths, setCollapsedPaths] = createSignal(new Set<string>());
-  const tree = createMemo(() => buildPageTree([...props.pages]));
+  // Kept here because the tree is hidden during a search and on All pages.
+  const sections = createSections(() => props.pages);
   const rows = createFolderRows();
-  const openPath = createMemo(
-    () => props.pages.find((page) => page.id === props.selectedPageId)?.slug,
-  );
   const [found, setFound] = createSignal<FoundComponents>();
   const [failed, setFailed] = createSignal(false);
   const [searching, setSearching] = createSignal(false);
@@ -173,82 +152,6 @@ export function ContentSidebar(props: ContentSidebarProps) {
       return props.selectedSection === "items" && props.selectedItemId === result.itemId;
     return definitionSelected(result.kind, result.definitionId);
   }
-  function PageRows(p: { folder: PageTreeNode }) {
-    return (
-      <>
-        <For each={rows.shown(p.folder, openPath())}>{(node) => <PageNode node={node} />}</For>
-        <Show when={rows.left(p.folder)}>
-          <li>
-            <button
-              type="button"
-              {...stylex.attrs(styles.button, styles.more)}
-              aria-label={`Show ${rows.next(p.folder)} more pages in ${p.folder.path}`}
-              onClick={() => rows.showMore(p.folder)}
-            >
-              Show {rows.next(p.folder)} more of {rows.left(p.folder)}
-            </button>
-          </li>
-        </Show>
-      </>
-    );
-  }
-  function PageNode(p: { node: PageTreeNode }) {
-    const expanded = () => !collapsedPaths().has(p.node.path);
-    function toggle() {
-      const next = new Set(collapsedPaths());
-      if (expanded()) next.add(p.node.path);
-      else next.delete(p.node.path);
-      setCollapsedPaths(next);
-    }
-    return (
-      <li>
-        <div {...stylex.attrs(styles.row)}>
-          <Show when={p.node.children.length > 0}>
-            <button
-              type="button"
-              {...stylex.attrs(styles.button, styles.toggle)}
-              aria-label={`${expanded() ? "Collapse" : "Expand"} ${p.node.name}`}
-              aria-expanded={expanded() ? "true" : "false"}
-              onClick={toggle}
-            >
-              {expanded() ? "▾" : "▸"}
-            </button>
-          </Show>
-          <Show
-            when={p.node.page}
-            fallback={
-              <button
-                type="button"
-                {...stylex.attrs(styles.button, styles.folder)}
-                aria-expanded={expanded() ? "true" : "false"}
-                title={`Folder ${p.node.path}`}
-                onClick={toggle}
-              >
-                {p.node.name}/
-              </button>
-            }
-          >
-            {(page) => (
-              <button
-                type="button"
-                {...stylex.attrs(styles.button, pageSelected(page().id) && styles.active)}
-                aria-current={pageSelected(page().id) ? "page" : undefined}
-                title={page().slug}
-                onClick={() => props.onNavigatePage(page().id)}
-              >
-                {page().title || p.node.name}
-              </button>
-            )}
-          </Show>
-        </div>
-        <Show when={expanded() && p.node.children.length > 0}>
-          <ul {...stylex.attrs(styles.list, styles.nested)}>
-            <PageRows folder={p.node} />
-          </ul>
-        </Show>
-      </li>
-    );
-  }
   function Definitions(p: {
     kind: DefinitionKind;
     label: string;
@@ -257,10 +160,10 @@ export function ContentSidebar(props: ContentSidebarProps) {
     const [expanded, setExpanded] = createSignal(false);
     return (
       <li>
-        <div {...stylex.attrs(styles.row)}>
+        <div {...stylex.attrs(sidebar.row)}>
           <button
             type="button"
-            {...stylex.attrs(styles.button, styles.toggle)}
+            {...stylex.attrs(sidebar.button, sidebar.toggle)}
             aria-label={`${expanded() ? "Collapse" : "Expand"} ${p.label}`}
             aria-expanded={expanded() ? "true" : "false"}
             onClick={() => setExpanded(!expanded())}
@@ -269,7 +172,7 @@ export function ContentSidebar(props: ContentSidebarProps) {
           </button>
           <button
             type="button"
-            {...stylex.attrs(styles.button, definitionSelected(p.kind) && styles.active)}
+            {...stylex.attrs(sidebar.button, definitionSelected(p.kind) && sidebar.active)}
             aria-current={definitionSelected(p.kind) ? "page" : undefined}
             onClick={() => props.onNavigateDefinition(p.kind)}
           >
@@ -277,15 +180,15 @@ export function ContentSidebar(props: ContentSidebarProps) {
           </button>
         </div>
         <Show when={expanded()}>
-          <ul {...stylex.attrs(styles.list, styles.nested)}>
+          <ul {...stylex.attrs(sidebar.list, styles.nested)}>
             <For each={p.items}>
               {(item) => (
                 <li>
                   <button
                     type="button"
                     {...stylex.attrs(
-                      styles.button,
-                      definitionSelected(p.kind, item.id) && styles.active,
+                      sidebar.button,
+                      definitionSelected(p.kind, item.id) && sidebar.active,
                     )}
                     aria-current={definitionSelected(p.kind, item.id) ? "page" : undefined}
                     onClick={() => props.onNavigateDefinition(p.kind, item.id)}
@@ -326,24 +229,14 @@ export function ContentSidebar(props: ContentSidebarProps) {
             <Show when={props.selectedSection !== "pages" || props.selectedPageId}>
               <section {...stylex.attrs(styles.section)} aria-label="Site">
                 <h2 {...stylex.attrs(styles.heading)}>Page tree</h2>
-                <ul {...stylex.attrs(styles.list)}>
-                  <Show when={tree().page}>
-                    {(page) => (
-                      <li>
-                        <button
-                          type="button"
-                          {...stylex.attrs(styles.button, pageSelected(page().id) && styles.active)}
-                          aria-current={pageSelected(page().id) ? "page" : undefined}
-                          title="/"
-                          onClick={() => props.onNavigatePage(page().id)}
-                        >
-                          {page().title || "Home"}
-                        </button>
-                      </li>
-                    )}
-                  </Show>
-                  <PageRows folder={tree()} />
-                </ul>
+                <PageTree
+                  pages={props.pages}
+                  templates={props.templates}
+                  openId={props.selectedSection === "pages" ? props.selectedPageId : undefined}
+                  sections={sections}
+                  rows={rows}
+                  onOpen={(id) => props.onNavigatePage(id)}
+                />
                 <Show when={!props.pages.length}>
                   <p {...stylex.attrs(styles.hint)}>No pages available.</p>
                 </Show>
@@ -352,7 +245,7 @@ export function ContentSidebar(props: ContentSidebarProps) {
             <Show when={props.canManageDefinitions}>
               <section {...stylex.attrs(styles.section)} aria-label="System">
                 <h2 {...stylex.attrs(styles.heading)}>System</h2>
-                <ul {...stylex.attrs(styles.list)}>
+                <ul {...stylex.attrs(sidebar.list)}>
                   <Definitions kind="templates" label="Templates" items={props.templates} />
                   <Definitions
                     kind="component-types"
@@ -370,19 +263,19 @@ export function ContentSidebar(props: ContentSidebarProps) {
           <p {...stylex.attrs(styles.hint)} role="status">
             {status()}
           </p>
-          <ul {...stylex.attrs(styles.list)}>
+          <ul {...stylex.attrs(sidebar.list)}>
             <For each={results()}>
               {(result) => (
                 <li>
                   <button
                     type="button"
-                    {...stylex.attrs(styles.button, resultSelected(result) && styles.active)}
+                    {...stylex.attrs(sidebar.button, resultSelected(result) && sidebar.active)}
                     aria-current={resultSelected(result) ? "page" : undefined}
                     onClick={() => openResult(result)}
                   >
-                    <small {...stylex.attrs(styles.detail)}>{resultLabels[result.kind]}</small>
+                    <small {...stylex.attrs(sidebar.detail)}>{resultLabels[result.kind]}</small>
                     {result.title}
-                    <span {...stylex.attrs(styles.detail)}>{result.detail}</span>
+                    <span {...stylex.attrs(sidebar.detail)}>{result.detail}</span>
                   </button>
                 </li>
               )}

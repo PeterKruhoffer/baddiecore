@@ -525,7 +525,9 @@ export function RichTextEditor(p: {
             role="group"
             aria-label="Edit link"
             onKeyDown={(e) => {
-              if (e.key === "Escape") {
+              // Escape in a picker that the form opened closes only the picker.
+              const picker = (e.target as Element).closest("dialog");
+              if (e.key === "Escape" && !e.currentTarget.contains(picker)) {
                 e.preventDefault();
                 e.stopPropagation();
                 closeLink();

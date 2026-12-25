@@ -3,7 +3,8 @@ import * as stylex from "@stylexjs/stylex";
 import { api } from "../lib/api";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
-import { joinPath, pageParentPaths, parentPath, pathSegment } from "./pageTree";
+import { ParentField } from "./ParentField";
+import { joinPath, parentPath, pathSegment } from "./pageTree";
 import type { MovePlan, Page, PageSummary } from "../types";
 
 const styles = stylex.create({
@@ -72,11 +73,6 @@ export function MovePage(p: {
   const [error, setError] = createSignal("");
   const to = () => joinPath(parent(), segment());
   const valid = () => /^[A-Za-z0-9_-]+$/.test(segment());
-  const parents = createMemo(() =>
-    [...new Set([...pageParentPaths(p.pages), ...p.paths, parentPath(p.page.slug)])]
-      .sort()
-      .filter((path) => path !== p.page.slug && !path.startsWith(`${p.page.slug}/`)),
-  );
   /** What a finished move changed, so that it can be undone. */
   const [undo, setUndo] = createSignal<string>();
   /** The drafts are here already, and only their live versions still have to follow. */
@@ -176,20 +172,17 @@ export function MovePage(p: {
           Move {p.page.title}
         </h2>
         <div {...stylex.attrs(styles.choices)}>
-          <label {...stylex.attrs(common.label)}>
-            Parent
-            <select
-              {...stylex.attrs(common.control)}
-              value={parent()}
-              disabled={busy()}
-              onChange={(e) => {
-                setParent(e.currentTarget.value);
-                preview(joinPath(e.currentTarget.value, segment()), valid());
-              }}
-            >
-              <For each={parents()}>{(path) => <option value={path}>{path}</option>}</For>
-            </select>
-          </label>
+          <ParentField
+            pages={p.pages}
+            paths={p.paths}
+            value={parent()}
+            moving={[p.page]}
+            disabled={busy()}
+            onChange={(path) => {
+              setParent(path);
+              preview(joinPath(path, segment()), valid());
+            }}
+          />
           <label {...stylex.attrs(common.label)}>
             URL segment
             <input

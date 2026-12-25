@@ -1,4 +1,4 @@
-import { createMemo, createSignal, flush, For, onCleanup, Show, untrack } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import type {
@@ -35,6 +35,7 @@ import { NotLiveNotice, type SharedContent } from "./ItemField";
 import { fieldIssues, itemIssues, type FieldIssue } from "./fieldIssues";
 import { ApiError } from "../lib/api";
 import { MediaField, MediaPicker } from "./MediaLibrary";
+import { Picker } from "./Picker";
 import {
   emptyFields,
   itemPageFields,
@@ -232,7 +233,6 @@ const styles = stylex.create({
     borderLeftColor: "var(--line)",
   },
   panelHead: { display: "flex", justifyContent: "space-between", alignItems: "center" },
-  componentChoice: { display: "grid", gap: 4, width: "100%", textAlign: "left", marginTop: 8 },
 });
 type Props = {
   page: Page;
@@ -309,6 +309,8 @@ export function PageEditor(p: Props) {
   };
   /** The settings panel beside the page: the selected component's fields, or the page's. */
   const [panel, setPanel] = createSignal(false);
+  let added: string | undefined;
+  /** Asks what to add: below a component or inside it, in one region, or anywhere on the page. */
   const [adding, setAdding] = createSignal<{ place?: string; after?: string }>();
   /** The media or file field on the page that the picker is choosing for. */
   const [choosing, setChoosing] = createSignal<{
@@ -331,7 +333,6 @@ export function PageEditor(p: Props) {
   const site = untrack(() => createSiteDelivery(() => p.onDelivery(), p.previouslyPublished));
   const unsaved = () => dirty() || Object.keys(itemEdits()).length > 0;
   let publishDialog!: HTMLDialogElement;
-  let addDialog!: HTMLDialogElement;
   let linkDialog!: HTMLDialogElement;
   /** What the link form ended with; closing it otherwise leaves the text as it was. */
   let linkAnswer: Link | null | undefined;
@@ -567,6 +568,7 @@ export function PageEditor(p: Props) {
     update({ ...draft(), components: list });
     setSelected(component.id);
     setError("");
+    added = component.id;
   }
   /** Puts the second part of a component's rich text in a component of its own below it. */
   function split(id: string, field: string, [before, after]: [string, string]) {
@@ -593,11 +595,14 @@ export function PageEditor(p: Props) {
     setSelected(id);
     setError("");
   }
-  /** Asks what to add: below a component or inside it, in one region, or anywhere on the page. */
-  function openAdd(to: { place?: string; after?: string }) {
-    setAdding(to);
-    flush(); // The dialog focuses the first component only when the list is there.
-    addDialog.showModal();
+  /** Lets an editor type in the component they just added. */
+  function focusAdded() {
+    const row = added && document.querySelector(`[data-component-id="${added}"]`);
+    added = undefined;
+    if (!row || experience()) return;
+    row.scrollIntoView({ block: "center" });
+    const field = "[data-field-path] :is(input,textarea,select,[contenteditable=true],button)";
+    (row.querySelector<HTMLElement>(field) ?? row.querySelector("button"))?.focus();
   }
   /** The places that the add dialog offers. */
   const offered = createMemo(() => {
@@ -609,6 +614,22 @@ export function PageEditor(p: Props) {
     const own = placeKey(after);
     return places().filter(({ key, parent }) => key === own || parent === after.id);
   });
+  /** What can be added there: each component once for every place that allows it. */
+  const additions = createMemo(() =>
+    offered().flatMap((place) => {
+      // Only the component's own region puts the new one below it; its others are inside it.
+      const after = adding()?.after !== place.parent ? adding()?.after : undefined;
+      return p.componentTypes
+        .filter((c) => place.region.allowed_component_types.includes(c.id))
+        .map((c) => ({
+          id: JSON.stringify([place.key, c.id]),
+          title: c.name,
+          detail: c.description,
+          group: after ? "Below the selected component" : `At the end of ${place.label}`,
+          add: () => add(place, c.id, after),
+        }));
+    }),
+  );
   /** Runs a tool the editor used on the page. */
   function actOnPage({ action, component, item, page, region, field, link, halves }: PageAction) {
     lastEdit = 0; // each tool is its own step to undo
@@ -638,7 +659,7 @@ export function PageEditor(p: Props) {
         setChoosing({ item, field, value: target.value, kind: target.kind });
       return;
     }
-    if (region) return openAdd({ place: region });
+    if (region) return setAdding({ place: region });
     if (!component) return;
     setSelected(component);
     switch (action) {
@@ -649,7 +670,7 @@ export function PageEditor(p: Props) {
       case "remove":
         return remove(component);
       case "add":
-        return openAdd({ after: component });
+        return setAdding({ after: component });
       case "settings":
         return setPanel(true);
       case "split":
@@ -1093,22 +1114,14 @@ export function PageEditor(p: Props) {
                 );
               }}
             </For>
-            <select
-              {...stylex.attrs(common.control)}
-              aria-label={`Add to ${label}`}
-              value=""
-              onChange={(e) => {
-                add(place()!, e.currentTarget.value);
-                e.currentTarget.value = "";
-              }}
+            <button
+              {...stylex.attrs(common.button)}
+              type="button"
+              aria-label={`Add component to ${label}`}
+              onClick={() => setAdding({ place: place()!.key })}
             >
-              <option value="">+ Add component</option>
-              <For
-                each={p.componentTypes.filter((c) => region.allowed_component_types.includes(c.id))}
-              >
-                {(c) => <option value={c.id}>{c.name}</option>}
-              </For>
-            </select>
+              + Add component
+            </button>
           </div>
         );
       }}
@@ -1289,7 +1302,10 @@ export function PageEditor(p: Props) {
             <button {...stylex.attrs(common.button)} disabled={!future().length} onClick={redo}>
               Redo
             </button>
-            <button {...stylex.attrs(common.button)} onClick={() => openAdd({ after: selected() })}>
+            <button
+              {...stylex.attrs(common.button)}
+              onClick={() => setAdding({ after: selected() })}
+            >
               + Add component
             </button>
             <button
@@ -1755,54 +1771,23 @@ export function PageEditor(p: Props) {
           }}
         </Show>
       </dialog>
-      <dialog
-        ref={(element) => {
-          addDialog = element;
+      <Picker
+        title="Add a component"
+        searchLabel="Search components"
+        empty="No component is allowed here."
+        choices={additions()}
+        open={!!adding()}
+        onChoose={([id]) =>
+          additions()
+            .find((addition) => addition.id === id)
+            ?.add()
+        }
+        onClose={() => {
+          setAdding();
+          // Closing gives the focus back to the button that opened the dialog, so this comes after.
+          focusAdded();
         }}
-        {...stylex.attrs(common.dialog)}
-        aria-labelledby="add-heading"
-        onClose={() => setAdding()}
-      >
-        <h2 id="add-heading" {...stylex.attrs(common.heading)}>
-          Add a component
-        </h2>
-        <For each={offered()}>
-          {(place) => {
-            // Only the component's own region puts the new one below it; its others are inside it.
-            const below = () => (adding()?.after !== place.parent ? adding()?.after : undefined);
-            return (
-              <div role="group" aria-label={place.label}>
-                <p {...stylex.attrs(common.muted)}>
-                  {below() ? "Below the selected component" : `At the end of ${place.label}`}
-                </p>
-                <For
-                  each={p.componentTypes.filter((c) =>
-                    place.region.allowed_component_types.includes(c.id),
-                  )}
-                >
-                  {(componentType) => (
-                    <button
-                      {...stylex.attrs(common.button, styles.componentChoice)}
-                      onClick={() => {
-                        add(place, componentType.id, below());
-                        addDialog.close();
-                      }}
-                    >
-                      <strong>{componentType.name}</strong>
-                      <span {...stylex.attrs(common.muted)}>{componentType.description}</span>
-                    </button>
-                  )}
-                </For>
-              </div>
-            );
-          }}
-        </For>
-        <div {...stylex.attrs(styles.actions, styles.review)}>
-          <button {...stylex.attrs(common.button)} onClick={() => addDialog.close()}>
-            Cancel
-          </button>
-        </div>
-      </dialog>
+      />
       <dialog
         ref={(element) => {
           publishDialog = element;

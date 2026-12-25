@@ -9,6 +9,7 @@ import type {
   Template,
 } from "../types";
 import { richTextPlainText } from "../lib/richtext.ts";
+import { hasWords, searchWords } from "../lib/search.ts";
 
 export type DefinitionKind = "templates" | "component-types" | "item-types";
 export type ContentSearchResult =
@@ -50,12 +51,9 @@ export function searchContent(
   items: readonly Item[] = [],
   itemTypes: readonly ItemType[] = [],
 ): ContentSearchResult[] {
-  const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const terms = searchWords(query);
   if (!terms.length) return [];
-  const matches = (text: string) => {
-    const normalized = text.toLocaleLowerCase();
-    return terms.every((term) => normalized.includes(term));
-  };
+  const matches = (text: string) => hasWords(text, terms);
   function snippetOf(text: string) {
     const matchAt = Math.min(
       ...terms.map((term) => text.toLocaleLowerCase().indexOf(term)).filter((at) => at >= 0),

@@ -234,7 +234,7 @@ export function Reviews(p: {
   initial?: string;
   onRefresh: () => Promise<void>;
   /** Tells which submission is on screen, or none after the last one or when leaving. */
-  onRead: (submission: string | undefined) => void;
+  onRead: (review: AnyReview | undefined) => void;
   onOpen: (id: string) => void;
   onOpenItem: (id: string) => void;
 }) {
@@ -284,8 +284,8 @@ export function Reviews(p: {
   });
   createEffect(
     () => current()?.submission_id,
-    (id) => {
-      p.onRead(id);
+    () => {
+      p.onRead(untrack(current));
       return () => p.onRead(undefined);
     },
   );

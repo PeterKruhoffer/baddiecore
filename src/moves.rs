@@ -13,7 +13,7 @@ use crate::{
     ApiError, AppState, ComponentType, ComponentTypeId, Content, Field, FieldKind, Fields, Item,
     ItemId, ItemType, ItemTypeId, Json, Page, PageId, Result, SitePath, Template, TemplateId, auth,
     db::{Locked, db_error, load_all, parse, require_page},
-    definitions::visit_values,
+    definitions::{page_ids, visit_values},
     history::Via,
     items::ItemContent,
     pages::{Release, live_content, publish_all, relocate},
@@ -429,9 +429,9 @@ struct Reference {
 impl Reference {
     fn add(&mut self, targets: &Targets, fields: &[Field], values: &Fields) {
         visit_values(fields, values, &mut |field, value| {
+            self.picks_page |= page_ids(field, value).any(|id| targets.ids.contains(id));
             let Some(value) = value.as_str() else { return };
             match field.kind {
-                FieldKind::Page => self.picks_page |= targets.ids.contains(value),
                 FieldKind::Richtext => {
                     let pages = richtext::linked_pages(value);
                     self.picks_page |= pages.iter().any(|id| targets.ids.contains(id));

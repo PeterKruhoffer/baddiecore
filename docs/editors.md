@@ -32,7 +32,7 @@ You start at the **Work queue**. It lists what waits for you, such as unfinished
 
 On some sites the editor opens on the site itself instead. Then you click a text on the page and type, and your changes save by themselves. The button **Form** shows the same page as fields.
 
-To **add** a component, choose one from **+ Add component** below the others. To **move** one, drag it by its name or use the arrows. **Remove component** takes it out of the draft.
+To **add** a component, choose **+ Add component** below the others, type part of its name and press Enter. To **move** one, drag it by its name or use the arrows. **Remove component** takes it out of the draft.
 
 ## Use an image
 
@@ -65,9 +65,9 @@ If you review for others, **Reviews** shows each page as it was submitted. See [
 
 1. Choose **Work queue**, then **New page**.
 2. Write a title.
-3. Under **Parent**, choose the page it belongs under.
-4. Under **URL segment**, write the last part of the address. Use small letters and hyphens, such as `book-swap`.
-5. Choose a template and then **Create page**.
+3. Under **Parent**, choose the section it belongs in. It starts with the one you used last. **Another page** searches every page.
+4. Look at **URL segment**, the last part of the address. It follows your title, and you can write another. Use small letters and hyphens, such as `book-swap`.
+5. Choose a template, unless the right one is already there, and then **Create page**.
 
 ![The window for a new page, with title, parent, URL segment and template](images/editors-new-page.png)
 

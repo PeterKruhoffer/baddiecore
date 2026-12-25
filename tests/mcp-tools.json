@@ -539,6 +539,9 @@
             "description": "All fields of a component of this type, in editing order.",
             "items": {
               "properties": {
+                "default": {
+                  "description": "What the admin fills in when an editor creates something with this field: a value of the field's kind, or today on a date field. Only for text, textarea, url, boolean, number, date and select. Tools do not fill it in."
+                },
                 "fields": {
                   "description": "The fields of each entry in a group field. Same shape; groups cannot nest.",
                   "items": {
@@ -566,6 +569,7 @@
                     "date",
                     "select",
                     "page",
+                    "pages",
                     "group",
                     "item",
                     "items"
@@ -605,6 +609,13 @@
                 "richtext": {
                   "description": "Limits a richtext field: {features, icons}. Omit to allow all formatting.",
                   "type": "object"
+                },
+                "templates": {
+                  "description": "The template IDs of the pages that the admin offers for a page or pages field. Omit to offer every page.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -703,6 +714,9 @@
             "description": "Fields on the page itself, such as a date or category, that listings filter and sort by. Names use lowercase letters, digits and _.",
             "items": {
               "properties": {
+                "default": {
+                  "description": "What the admin fills in when an editor creates something with this field: a value of the field's kind, or today on a date field. Only for text, textarea, url, boolean, number, date and select. Tools do not fill it in."
+                },
                 "fields": {
                   "description": "The fields of each entry in a group field. Same shape; groups cannot nest.",
                   "items": {
@@ -730,6 +744,7 @@
                     "date",
                     "select",
                     "page",
+                    "pages",
                     "group",
                     "item",
                     "items"
@@ -769,6 +784,13 @@
                 "richtext": {
                   "description": "Limits a richtext field: {features, icons}. Omit to allow all formatting.",
                   "type": "object"
+                },
+                "templates": {
+                  "description": "The template IDs of the pages that the admin offers for a page or pages field. Omit to offer every page.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -787,6 +809,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "newest_first": {
+            "description": "true lists the pages below a page of this template by date in the admin, newest first. Default false.",
+            "type": "boolean"
           },
           "regions": {
             "description": "The places on the page for components.",
@@ -855,6 +881,9 @@
             "description": "All fields of an item of this type, in editing order. The item's name is not one of them.",
             "items": {
               "properties": {
+                "default": {
+                  "description": "What the admin fills in when an editor creates something with this field: a value of the field's kind, or today on a date field. Only for text, textarea, url, boolean, number, date and select. Tools do not fill it in."
+                },
                 "fields": {
                   "description": "The fields of each entry in a group field. Same shape; groups cannot nest.",
                   "items": {
@@ -882,6 +911,7 @@
                     "date",
                     "select",
                     "page",
+                    "pages",
                     "group",
                     "item",
                     "items"
@@ -921,6 +951,13 @@
                 "richtext": {
                   "description": "Limits a richtext field: {features, icons}. Omit to allow all formatting.",
                   "type": "object"
+                },
+                "templates": {
+                  "description": "The template IDs of the pages that the admin offers for a page or pages field. Omit to offer every page.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 }
               },
               "required": [

@@ -4,6 +4,7 @@ import type { PageSummary, ReviewSummary } from "../types";
 import { api, type BatchAction } from "../lib/api";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
+import { ParentField } from "./ParentField";
 import { isBelow, joinPath, pathSegment } from "./pageTree";
 
 const styles = stylex.create({
@@ -174,7 +175,7 @@ export function SelectionBar(p: {
   shown: number;
   pages: PageSummary[];
   /** The paths that a page can move below. */
-  parents: string[];
+  paths: string[];
   reviews: ReviewSummary[];
   isAdmin: boolean;
   onRefresh: () => Promise<void>;
@@ -235,14 +236,6 @@ export function SelectionBar(p: {
     flush();
     dialog.showModal();
   }
-  const destinations = createMemo(() => {
-    const moving = asked()?.kind === "move" ? asked()!.pages : [];
-    return moving.length
-      ? p.parents.filter(
-          (path) => !moving.some((page) => path === page.slug || isBelow(path, page.slug)),
-        )
-      : [];
-  });
   const below = createMemo(() => {
     const now = asked();
     return now && (now.kind === "move" || now.kind === "delete")
@@ -390,21 +383,14 @@ export function SelectionBar(p: {
                 </p>
               </Show>
               <Show when={now().kind === "move" && now().pages.length}>
-                <label {...stylex.attrs(common.label)}>
-                  New parent
-                  <select
-                    {...stylex.attrs(common.control)}
-                    required
-                    autofocus
-                    value={parent()}
-                    onChange={(e) => setParent(e.currentTarget.value)}
-                  >
-                    <option value="">Choose where they go</option>
-                    <For each={destinations()}>
-                      {(path) => <option value={path}>{path}</option>}
-                    </For>
-                  </select>
-                </label>
+                <ParentField
+                  pages={p.pages}
+                  paths={p.paths}
+                  value={parent()}
+                  moving={now().pages}
+                  placeholder="Choose where they go"
+                  onChange={setParent}
+                />
               </Show>
               <Show when={now().pages.length}>
                 <ul {...stylex.attrs(styles.list)} aria-label="Pages">

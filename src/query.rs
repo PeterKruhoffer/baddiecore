@@ -11,8 +11,8 @@ use mysql::prelude::Queryable;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ApiError, AppState, Field, FieldValue, Fields, ItemTypeId, Json, PageLink, Result, SitePath,
-    TemplateId,
+    ApiError, AppState, Field, FieldValue, Fields, ItemTypeId, Json, PageId, PageLink, Result,
+    SitePath, TemplateId,
     db::{db_error, in_snapshot, json, live_version, parse},
     definitions::visit_values,
     headless::PublishedPage,
@@ -217,6 +217,8 @@ enum SortBy {
 
 #[derive(Debug, Default, PartialEq)]
 struct Query {
+    /// Any of these pages, listed in this order unless `sort` is given; empty means every page.
+    ids: Vec<PageId>,
     parent: Option<SitePath>,
     under: Option<SitePath>,
     /// Any of these templates; empty means every template.
@@ -259,6 +261,12 @@ impl Query {
                 }
                 "under" if of_pages => {
                     query.under = Some(SitePath::parse(&value).ok_or_else(|| bad("a page path"))?)
+                }
+                "id" if of_pages => {
+                    let id = value.parse().map_err(|_invalid| bad("a page ID"))?;
+                    if !query.ids.contains(&id) {
+                        query.ids.push(id);
+                    }
                 }
                 "template" if of_pages => query
                     .templates
@@ -346,6 +354,13 @@ impl Query {
                     }
                 }
             }
+        }
+        if query.ids.len() > MAX_LIMIT {
+            return Err(ApiError::bad("id can appear at most 100 times"));
+        }
+        // Whoever names the pages wants all of them, not the first 20.
+        if !seen.contains("limit") {
+            query.limit = query.limit.max(query.ids.len());
         }
         Ok(query)
     }
@@ -438,9 +453,14 @@ impl Query {
             params.push(name.clone());
             params.push(format!("$.page.fields.{}", json(name)?));
         }
+        let mut within = String::new();
+        if !self.ids.is_empty() {
+            let marks = vec!["?"; self.ids.len()].join(",");
+            within.push_str(&format!(" AND page_id IN ({marks})"));
+            params.extend(self.ids.iter().map(ToString::to_string));
+        }
         // Drops most rows that cannot match early; `matches` decides. A range on `slug` instead of
         // LEFT makes MySQL use the index, which is slower when most pages are in one section.
-        let mut within = String::new();
         // Nobody links to the 404 page from a menu or list.
         within.push_str(" AND slug<>?");
         params.push(SitePath::NOT_FOUND.into());
@@ -512,7 +532,11 @@ impl Query {
     fn list(&self, db: &mut impl Queryable) -> Result<Listing> {
         let mut matching = self.candidates(db)?;
         matching.retain(|page| self.matches(page));
-        matching.sort_by(|a, b| self.order(&Row::from(a), &Row::from(b)));
+        if self.sort.is_empty() && !self.ids.is_empty() {
+            matching.sort_by_key(|page| self.ids.iter().position(|id| *id == page.id.as_str()));
+        } else {
+            matching.sort_by(|a, b| self.order(&Row::from(a), &Row::from(b)));
+        }
         let total = matching.len();
         let chosen: Vec<_> = matching
             .into_iter()

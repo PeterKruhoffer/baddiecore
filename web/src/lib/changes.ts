@@ -12,7 +12,7 @@ import type {
   Region,
 } from "../types";
 import { componentsIn } from "./components.ts";
-import { formatDate, isUnset, itemIds, items, text } from "./fields.ts";
+import { formatDate, isUnset, items, referencedIds, text } from "./fields.ts";
 import { richTextDocument, richTextPlainText } from "./richtext.ts";
 
 /** A run of words that both versions have, or only one of them. */
@@ -168,8 +168,12 @@ function valueText(field: Field, value: FieldValue | undefined, names: Names): s
       )
       .join("\n\n");
   if (field.kind === "item" || field.kind === "items")
-    return itemIds(value)
+    return referencedIds(value)
       .map((id) => names.items.find((item) => item.id === id)?.name ?? "an item that is not live")
+      .join(", ");
+  if (field.kind === "pages")
+    return referencedIds(value)
+      .map((id) => names.links.find((link) => link.id === id)?.title ?? "a page that is not live")
       .join(", ");
   const raw = text(value);
   if (!raw) return "";

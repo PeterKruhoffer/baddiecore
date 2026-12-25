@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// Which kind of definition a deletion targets.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) enum DefinitionKind {
     Template,
     ComponentType,
@@ -29,7 +29,7 @@ pub(crate) enum DefinitionKind {
 }
 
 impl DefinitionKind {
-    fn table(self) -> &'static str {
+    pub(crate) fn table(self) -> &'static str {
         match self {
             Self::Template => "templates",
             Self::ComponentType => "component_types",
@@ -252,6 +252,8 @@ pub(crate) struct NewTemplate {
     regions: Vec<Region>,
     #[serde(default)]
     fields: Vec<Field>,
+    #[serde(default)]
+    newest_first: bool,
 }
 
 pub(crate) async fn create_template(
@@ -265,6 +267,7 @@ pub(crate) async fn create_template(
         description: input.description,
         regions: input.regions,
         fields: input.fields,
+        newest_first: input.newest_first,
     };
     let item = save(&state, editor, item, Base::New, false).await?;
     Ok((StatusCode::CREATED, Json(item)))
@@ -323,44 +326,62 @@ fn still_used(kind: DefinitionKind, id: &str, users: &[String]) -> ApiError {
     ))
 }
 
+/// `fields`, with the fields of each group's entries.
+pub(crate) fn with_entry_fields(fields: &[Field]) -> impl Iterator<Item = &Field> {
+    fields
+        .iter()
+        .flat_map(|f| std::iter::once(f).chain(&f.fields))
+}
+
+/// The names of the definitions with a field that `accepts` picks, for errors. Leaves out the
+/// definition of `kind` with the ID `own`, which may accept itself.
+fn accepting(
+    db: &mut impl Queryable,
+    kind: DefinitionKind,
+    own: &str,
+    accepts: impl Fn(&Field) -> bool,
+) -> Result<Vec<String>> {
+    let any = |fields: &[Field]| with_entry_fields(fields).any(&accepts);
+    let mut users = Vec::new();
+    for item in load_all::<Template>(db, "templates")? {
+        if any(&item.fields) && !(kind == DefinitionKind::Template && item.id == own) {
+            users.push(format!("template {}", item.name));
+        }
+    }
+    for item in load_all::<ComponentType>(db, "component_types")? {
+        if any(&item.fields) {
+            users.push(format!("component type {}", item.name));
+        }
+    }
+    for item in load_all::<ItemType>(db, "item_types")? {
+        if any(&item.fields) && !(kind == DefinitionKind::ItemType && item.id == own) {
+            users.push(format!("item type {}", item.name));
+        }
+    }
+    Ok(users)
+}
+
 /// Delete an unused template or component type. Published snapshots keep their own copies.
 pub(crate) fn delete_definition(db: &mut Locked<'_>, kind: DefinitionKind, id: &str) -> Result<()> {
     let mut users = Vec::new();
     match kind {
         DefinitionKind::ItemType => {
-            let accepts = |fields: &[Field]| {
-                fields
-                    .iter()
-                    .flat_map(|f| std::iter::once(f).chain(&f.fields))
-                    .any(|f| f.item_types.iter().any(|t| t == id))
-            };
-            for item in load_all::<Template>(db, "templates")? {
-                if accepts(&item.fields) {
-                    users.push(format!("template {}", item.name));
-                }
-            }
-            for item in load_all::<ComponentType>(db, "component_types")? {
-                if accepts(&item.fields) {
-                    users.push(format!("component type {}", item.name));
-                }
-            }
-            for item in load_all::<ItemType>(db, "item_types")? {
-                if item.id != id && accepts(&item.fields) {
-                    users.push(format!("item type {}", item.name));
-                }
-            }
+            users = accepting(db, kind, id, |f| f.item_types.iter().any(|t| t == id))?;
             for item in load_naming::<Item>(db, "items", &HashSet::from([id]))? {
                 if item.type_id == id {
                     users.push(format!("item {}", item.name));
                 }
             }
         }
-        DefinitionKind::Template => users.extend(
-            load_naming::<Page>(db, "pages", &HashSet::from([id]))?
-                .iter()
-                .filter(|p| p.template_id == id)
-                .map(|p| format!("page {}", p.slug)),
-        ),
+        DefinitionKind::Template => {
+            users = accepting(db, kind, id, |f| f.templates.iter().any(|t| t == id))?;
+            users.extend(
+                load_naming::<Page>(db, "pages", &HashSet::from([id]))?
+                    .iter()
+                    .filter(|p| p.template_id == id)
+                    .map(|p| format!("page {}", p.slug)),
+            );
+        }
         DefinitionKind::ComponentType => {
             let templates: Vec<Template> = load_all(db, "templates")?;
             let allows = |regions: &[Region]| {
@@ -504,30 +525,47 @@ pub(crate) async fn delete_item_type(
         .await
 }
 
-/// Rejects fields that accept an item type, and component regions that allow a component
-/// type, that does not exist. A type may accept itself.
+/// Rejects fields that accept an item type or template, and component regions that allow a
+/// component type, that does not exist. A definition may accept itself.
 pub(crate) fn check_accepted_types(
     db: &mut impl Queryable,
     change: SchemaChange<'_>,
 ) -> Result<()> {
-    let known: HashSet<String> = db
+    let mut item_types: HashSet<String> = db
         .query("SELECT id FROM item_types")
         .map_err(db_error)?
         .into_iter()
         .collect();
-    let own = matches!(change, SchemaChange::ItemType(_)).then(|| change.id());
-    for field in change
-        .fields()
-        .iter()
-        .flat_map(|f| std::iter::once(f).chain(&f.fields))
-    {
-        for id in &field.item_types {
-            if !known.contains(id.as_str()) && own != Some(id.as_str()) {
-                return Err(ApiError::bad(format!(
-                    "field {} accepts unknown item type {id}",
-                    field.name
-                )));
-            }
+    let mut templates: HashSet<String> = db
+        .query("SELECT id FROM templates")
+        .map_err(db_error)?
+        .into_iter()
+        .collect();
+    match change {
+        SchemaChange::ItemType(item) => _ = item_types.insert(item.id.to_string()),
+        SchemaChange::Template(item) => _ = templates.insert(item.id.to_string()),
+        SchemaChange::ComponentType(_) => {}
+    }
+    for field in with_entry_fields(change.fields()) {
+        if let Some(id) = field
+            .item_types
+            .iter()
+            .find(|id| !item_types.contains(id.as_str()))
+        {
+            return Err(ApiError::bad(format!(
+                "field {} accepts unknown item type {id}",
+                field.name
+            )));
+        }
+        if let Some(id) = field
+            .templates
+            .iter()
+            .find(|id| !templates.contains(id.as_str()))
+        {
+            return Err(ApiError::bad(format!(
+                "field {} accepts unknown template {id}",
+                field.name
+            )));
         }
     }
     if change.nested_regions().is_empty() {
@@ -940,6 +978,19 @@ pub(crate) fn visit_values<'f, 'v>(
     }
 }
 
+/// The page IDs in the value of a page or pages field; none for other kinds.
+pub(crate) fn page_ids<'v>(
+    field: &Field,
+    value: &'v FieldValue,
+) -> impl Iterator<Item = &'v str> + use<'v> {
+    let ids = match (field.kind, value) {
+        (FieldKind::Page, FieldValue::Text(id)) if !id.is_empty() => std::slice::from_ref(id),
+        (FieldKind::Pages, FieldValue::Ids(ids)) => ids,
+        _ => &[],
+    };
+    ids.iter().map(String::as_str)
+}
+
 /// Points page fields at the page that `ids` gives for their value, group entries included.
 fn relink_values(fields: &[Field], values: &mut Fields, ids: &HashMap<String, PageId>) {
     for field in fields {
@@ -947,6 +998,13 @@ fn relink_values(fields: &[Field], values: &mut Fields, ids: &HashMap<String, Pa
             Some(FieldValue::Text(id)) if field.kind == FieldKind::Page => {
                 if let Some(new) = ids.get(id) {
                     *id = new.to_string();
+                }
+            }
+            Some(FieldValue::Ids(linked)) if field.kind == FieldKind::Pages => {
+                for id in linked {
+                    if let Some(new) = ids.get(id) {
+                        *id = new.to_string();
+                    }
                 }
             }
             Some(FieldValue::Items(entries)) => {
@@ -1017,11 +1075,19 @@ fn validate_fields(
             }
             (FieldKind::Group, Some(_)) => return Err(wrong_type("a list of entries")),
             // JSON cannot tell an empty list of IDs from an empty group.
-            (FieldKind::Items, Some(FieldValue::Items(items))) if items.is_empty() => true,
-            (FieldKind::Items, Some(FieldValue::Ids(ids))) => {
+            (FieldKind::Pages | FieldKind::Items, Some(FieldValue::Items(items)))
+                if items.is_empty() =>
+            {
+                true
+            }
+            (FieldKind::Pages | FieldKind::Items, Some(FieldValue::Ids(ids))) => {
                 let mut seen = HashSet::new();
                 for id in ids {
-                    if !definitions.accepts_item(field, id) {
+                    if field.kind == FieldKind::Pages {
+                        if !definitions.pages.contains(id) {
+                            return Err(wrong_type("existing pages"));
+                        }
+                    } else if !definitions.accepts_item(field, id) {
                         return Err(wrong_type(ITEM_SHAPE));
                     }
                     if !seen.insert(id) {
@@ -1030,6 +1096,7 @@ fn validate_fields(
                 }
                 ids.is_empty()
             }
+            (FieldKind::Pages, Some(_)) => return Err(wrong_type("a list of page IDs")),
             (FieldKind::Items, Some(_)) => return Err(wrong_type("a list of item IDs")),
             (_, Some(FieldValue::Text(text))) => !validate_text(field, &name, text, definitions)?,
             (_, Some(_)) => return Err(wrong_type("a string")),
@@ -1132,6 +1199,28 @@ pub(crate) fn validate_item_type(item: &ItemType) -> Result<()> {
     validate_query_names("item field", &item.fields)
 }
 
+/// A default is a value that needs nothing else to exist: no page, item, file or rich text.
+fn validate_default(field: &Field, default: &FieldValue) -> Result<()> {
+    let valid = match (field.kind, default) {
+        (FieldKind::Text | FieldKind::Textarea, FieldValue::Text(text)) => !text.trim().is_empty(),
+        (FieldKind::Url, FieldValue::Text(url)) => return validate_url(url.trim()),
+        (FieldKind::Date, FieldValue::Text(date)) => date == "today",
+        (FieldKind::Select, FieldValue::Text(value)) => {
+            field.options.iter().any(|option| option.value == *value)
+        }
+        (FieldKind::Boolean, FieldValue::Boolean(_))
+        | (FieldKind::Number, FieldValue::Number(_)) => true,
+        _ => false,
+    };
+    if valid {
+        return Ok(());
+    }
+    Err(ApiError::bad(format!(
+        "field {} has a default it cannot take: a text, URL, yes/no, number or select field takes one of its own values, a date field takes today, and other fields take none",
+        field.name
+    )))
+}
+
 fn validate_field_definitions(fields: &[Field], in_group: bool) -> Result<()> {
     let mut names = HashSet::new();
     for field in fields {
@@ -1171,6 +1260,13 @@ fn validate_field_definitions(fields: &[Field], in_group: bool) -> Result<()> {
             return Err(ApiError::bad(
                 "item fields need at least one accepted item type, and other fields take none",
             ));
+        }
+        if !matches!(field.kind, FieldKind::Page | FieldKind::Pages) && !field.templates.is_empty()
+        {
+            return Err(ApiError::bad("only page and pages fields take templates"));
+        }
+        if let Some(default) = &field.default {
+            validate_default(field, default)?;
         }
         if field.kind == FieldKind::Group {
             if in_group || field.fields.is_empty() {

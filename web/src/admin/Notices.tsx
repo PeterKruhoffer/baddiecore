@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type { Bootstrap } from "../types";
 import { api } from "../lib/api";
@@ -47,6 +47,8 @@ export function Notices(p: {
   reading: string | undefined;
   /** Opens what the notice is about. Returns false when the editor chose to stay. */
   onOpen: (review: AnyReview) => boolean;
+  /** How many notices are waiting, for the title of the browser tab. */
+  onCount: (count: number) => void;
 }) {
   const [notices, setNotices] = createSignal<ReviewNotice[]>([]);
   /** Without the submissions that someone has decided on, or replaced, since. */
@@ -112,17 +114,13 @@ export function Notices(p: {
       };
     },
   );
-  // The browser tab counts them for someone who works in another one.
-  const title = document.title;
   createEffect(
     () => open().length,
     (count) => {
-      document.title = count ? `(${count}) ${title}` : title;
+      p.onCount(count);
+      return () => p.onCount(0);
     },
   );
-  onCleanup(() => {
-    document.title = title;
-  });
   return (
     <div {...stylex.attrs(styles.region)} role="status" aria-label="News about reviews">
       <For each={open().slice(0, SHOWN)}>

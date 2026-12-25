@@ -562,6 +562,8 @@ async fn rejects_schema_changes_that_break_drafts() {
         options: vec![],
         fields: vec![],
         item_types: vec![],
+        templates: vec![],
+        default: None,
     });
     let response = call(
         &app.app,
@@ -9254,6 +9256,171 @@ async fn page_fields_drive_headless_listings() {
         )
         .await,
         StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn a_default_is_a_value_that_its_field_can_take() {
+    let app = setup().await;
+    let options = json!([{"value":"news", "label":"News"}]);
+    for (kind, default, status) in [
+        ("date", json!("today"), StatusCode::CREATED),
+        ("date", json!("2026-12-24"), StatusCode::BAD_REQUEST),
+        ("date", json!(5), StatusCode::BAD_REQUEST),
+        ("text", json!("today"), StatusCode::CREATED),
+        ("text", json!(true), StatusCode::BAD_REQUEST),
+        ("url", json!("/contact"), StatusCode::CREATED),
+        ("url", json!("javascript:alert(1)"), StatusCode::BAD_REQUEST),
+        ("number", json!(3.5), StatusCode::CREATED),
+        ("number", json!("3"), StatusCode::BAD_REQUEST),
+        ("boolean", json!(true), StatusCode::CREATED),
+        ("select", json!("news"), StatusCode::CREATED),
+        ("select", json!("sport"), StatusCode::BAD_REQUEST),
+        ("page", json!("home"), StatusCode::BAD_REQUEST),
+        ("richtext", json!("Text"), StatusCode::BAD_REQUEST),
+    ] {
+        let mut field = json!({"name":"field", "label":"Field", "kind":kind, "required":false, "default":default});
+        if kind == "select" {
+            field["options"] = options.clone();
+        }
+        let template = json!({"name":format!("{kind} {default}"), "description":"", "regions":[], "fields":[field]});
+        let response = call(
+            &app.app,
+            "POST",
+            "/api/admin/templates",
+            Some(&app.cookie),
+            Some(&template),
+        )
+        .await;
+        assert_eq!(response.status(), status, "{kind} {default}");
+        if status == StatusCode::CREATED {
+            assert_eq!(
+                read::<Value>(response).await["fields"][0]["default"],
+                default
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn pages_fields_hold_ordered_links_and_name_the_templates_they_offer() {
+    let app = headless_setup().await;
+    let templates = "/api/admin/templates";
+    let definition = |name: &str, fields: Value| json!({"name":name, "description":"", "regions":[], "fields":fields});
+    let article = create_id(&app, templates, definition("Article", json!([]))).await;
+    let teasers = |accepted: Value| json!([{"name":"teasers", "label":"Teasers", "kind":"pages", "required":true, "templates":accepted}]);
+    for fields in [
+        teasers(json!(["missing"])),
+        json!([{"name":"note", "label":"Note", "kind":"text", "required":false, "templates":[article]}]),
+    ] {
+        let wrong = definition("Front", fields);
+        assert_eq!(
+            send(&app, "POST", templates, Some(&wrong)).await,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let front = create_id(
+        &app,
+        templates,
+        definition("Front", teasers(json!([article]))),
+    )
+    .await;
+
+    let mut ids = Vec::new();
+    for slug in ["/a", "/b", "/c"] {
+        let page = json!({"title":format!("Title {slug}"), "slug":slug, "template_id":article});
+        ids.push(create_id(&app, "/api/admin/pages", page).await);
+    }
+    let page = |teasers: Value| json!({"title":"Front", "slug":"/front", "template_id":front, "fields":{"teasers":teasers}});
+    for wrong in [
+        json!([]),
+        json!(ids[0]),
+        json!(["missing"]),
+        json!([ids[0], ids[0]]),
+    ] {
+        assert_eq!(
+            send(&app, "POST", "/api/admin/pages", Some(&page(wrong.clone()))).await,
+            StatusCode::BAD_REQUEST,
+            "{wrong}"
+        );
+    }
+    let chosen = json!([ids[2], ids[0]]);
+    let front_page = create_id(&app, "/api/admin/pages", page(chosen.clone())).await;
+    for id in [&ids[0], &ids[2], &front_page] {
+        let uri = format!("/api/admin/pages/{id}/publish");
+        assert_eq!(
+            send(&app, "POST", &uri, Some(&json!({"revision":1}))).await,
+            StatusCode::OK
+        );
+    }
+
+    // Readers get the order that was chosen, and links to the pages in it.
+    let uri = format!("/api/headless/query?template={front}");
+    let listing: Value = read(key_call(&app.app, "GET", &uri, CONTENT_KEY, None).await).await;
+    assert_eq!(listing["pages"][0]["fields"]["teasers"], chosen);
+    let mut linked: Vec<_> = listing["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|link| link["slug"].as_str().unwrap())
+        .collect();
+    linked.sort();
+    assert_eq!(linked, ["/a", "/c"]);
+
+    // An app fetches what those fields name in one request, in the order it asks for.
+    let query = |q: String| {
+        let app = app.app.clone();
+        async move {
+            let uri = format!("/api/headless/query?{q}");
+            let response = key_call(&app, "GET", &uri, CONTENT_KEY, None).await;
+            let status = response.status();
+            let listing: Value = read(response).await;
+            let slugs: Vec<_> = listing["pages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|page| page["slug"].as_str().unwrap().to_owned())
+                .collect();
+            (status, slugs, listing)
+        }
+    };
+    // `/b` is not live, and naming a page twice returns it once.
+    let (a, b, c) = (&ids[0], &ids[1], &ids[2]);
+    let (_, slugs, listing) = query(format!("id={c}&id={b}&id=missing&id={a}&id={c}")).await;
+    assert_eq!(slugs, ["/c", "/a"]);
+    assert_eq!(listing["total"], 2);
+    let (_, slugs, _) = query(format!("id={c}&id={a}&sort=slug")).await;
+    assert_eq!(slugs, ["/a", "/c"]);
+    let (_, slugs, _) = query(format!("id={c}&id={front_page}&template={article}")).await;
+    assert_eq!(slugs, ["/c"]);
+    let (_, slugs, _) = query(format!("id={c}&id={a}&limit=1&offset=1")).await;
+    assert_eq!(slugs, ["/a"]);
+    // More than the usual 20 come back without asking for a limit.
+    let many = |count: usize| (0..count).map(|n| format!("id=x{n}&")).collect::<String>();
+    let (_, slugs, listing) = query(format!("{}id={a}", many(99))).await;
+    assert_eq!(
+        (slugs, &listing["limit"]),
+        (vec!["/a".to_owned()], &json!(100))
+    );
+    let (status, ..) = query(format!("{}id={a}", many(100))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // A chosen page and an offered template stay while something names them.
+    for (uri, status) in [
+        (format!("/api/admin/pages/{}", ids[2]), StatusCode::CONFLICT),
+        (
+            format!("/api/admin/pages/{}", ids[1]),
+            StatusCode::NO_CONTENT,
+        ),
+        (format!("{templates}/{article}"), StatusCode::CONFLICT),
+    ] {
+        assert_eq!(send(&app, "DELETE", &uri, None).await, status, "{uri}");
+    }
+    // The branch has no article, but its front page offers them.
+    let names = package_names(&export_package(&app, "/front").await);
+    assert!(
+        names.contains(&format!("templates/{article}.yaml")),
+        "{names:?}"
     );
 }
 

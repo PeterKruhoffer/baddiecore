@@ -1,10 +1,13 @@
 import { createSignal } from "solid-js";
-import type { PageSummary } from "../types";
+import type { PageSummary, Template } from "../types";
+import { firstDate } from "./pageDates.ts";
 
 export type PageTreeNode = {
   path: string;
   name: string;
   page?: PageSummary;
+  /** The date that the page is sorted by, when its section lists the newest first. */
+  day?: string;
   children: PageTreeNode[];
 };
 
@@ -39,7 +42,73 @@ export function freeSegment(pages: readonly PageSummary[], parent: string, segme
   return free;
 }
 
-export function buildPageTree(pages: PageSummary[]) {
+/** The address segment for a title: `Løn på 5 år` gives `loen-paa-5-aar`. Long titles end at a word. */
+export function segmentFor(title: string) {
+  const segment = title
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/æ/g, "ae")
+    .replace(/ø/g, "oe")
+    .replace(/å/g, "aa")
+    .replace(/ß/g, "ss")
+    .normalize("NFKD")
+    .replace(/[\p{M}'’]/gu, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  return segment.length > 80
+    ? segment
+        .slice(0, 81)
+        .replace(/-[^-]*$/, "")
+        .slice(0, 80)
+    : segment;
+}
+
+/**
+ * The paths to offer as the parent of a page: the sections of the site rather than its
+ * articles. Those are the paths with pages below them, and the other pages of a template that
+ * at least one in ten of its pages uses that way, such as a new section. `grants` are the paths
+ * that the member may edit below.
+ */
+export function sectionPaths(pages: readonly PageSummary[], grants: readonly string[]) {
+  const parents = new Set<string>();
+  for (const { slug } of pages)
+    for (let path = parentPath(slug); !parents.has(path); path = parentPath(path))
+      parents.add(path);
+  const byTemplate = new Map<string, PageSummary[]>();
+  for (const page of pages) {
+    const others = byTemplate.get(page.template_id);
+    if (others) others.push(page);
+    else byTemplate.set(page.template_id, [page]);
+  }
+  const paths = new Set(parents);
+  for (const all of byTemplate.values()) {
+    const used = all.filter((page) => page.slug !== "/" && parents.has(page.slug)).length;
+    if (used * 10 >= all.length && used) all.forEach((page) => paths.add(page.slug));
+  }
+  const allowed = [...paths].filter((path) =>
+    grants.some((grant) => path === grant || isBelow(path, grant)),
+  );
+  const exists = new Set(pages.map((page) => page.slug));
+  // A member who may edit a path without a page yet starts by creating that page.
+  const missing = grants.filter((grant) => !exists.has(grant)).map(parentPath);
+  return [...new Set([...allowed, ...grants, ...missing])].sort((a, b) => a.localeCompare(b));
+}
+
+/** The template that most pages directly below `parent` have, if there are any. */
+export function usualTemplate(pages: readonly PageSummary[], parent: string) {
+  const counts = new Map<string, number>();
+  for (const page of pages)
+    if (page.slug !== "/" && parentPath(page.slug) === parent)
+      counts.set(page.template_id, (counts.get(page.template_id) ?? 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
+}
+
+/**
+ * The pages by path. Pages sort by the last part of their path, or with the newest first below a
+ * page whose template says so. There, pages without a date come before the others.
+ */
+export function buildPageTree(pages: readonly PageSummary[], templates: readonly Template[] = []) {
+  const byId = new Map(templates.map((template) => [template.id, template]));
   const root: PageTreeNode = { path: "/", name: "/", children: [] };
   const nodes = new Map<string, PageTreeNode>([["/", root]]);
 
@@ -64,23 +133,19 @@ export function buildPageTree(pages: PageSummary[]) {
   }
 
   const sort = (node: PageTreeNode) => {
-    node.children.sort((a, b) => a.name.localeCompare(b.name));
+    if (node.page && byId.get(node.page.template_id)?.newest_first)
+      for (const child of node.children)
+        child.day =
+          child.page &&
+          firstDate(byId.get(child.page.template_id)?.fields ?? [], child.page.fields ?? {});
+    node.children.sort((a, b) => {
+      const [x, y] = [a.day || "9999", b.day || "9999"];
+      return x === y ? a.name.localeCompare(b.name) : x < y ? 1 : -1;
+    });
     node.children.forEach(sort);
   };
   sort(root);
   return root;
-}
-
-export function pageParentPaths(pages: PageSummary[]) {
-  const paths = new Set<string>(["/"]);
-  for (const page of pages) {
-    let path = "";
-    for (const part of page.slug.split("/").filter(Boolean)) {
-      path += `/${part}`;
-      paths.add(path);
-    }
-  }
-  return [...paths].sort((a, b) => a.localeCompare(b));
 }
 
 const ROWS = 100;

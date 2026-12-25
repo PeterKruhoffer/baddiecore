@@ -10,6 +10,7 @@ export type FieldKind =
   | "date"
   | "select"
   | "page"
+  | "pages"
   | "group"
   | "item"
   | "items";
@@ -19,7 +20,7 @@ export interface SelectOption {
 }
 /**
  * A field value: a string for text-like kinds (including media, file, date, select and page IDs),
- * a boolean, a number, a group's entries, or the IDs of shared items. Objects are reserved for per-language values.
+ * a boolean, a number, a group's entries, or the IDs of pages or shared items. Objects are reserved for per-language values.
  */
 export type FieldValue = string | boolean | number | Fields[] | string[];
 export type Fields = Record<string, FieldValue>;
@@ -67,6 +68,10 @@ export interface Field {
   fields?: Field[];
   /** The types an item or items field accepts. */
   item_types?: string[];
+  /** What a new page, component, shared item or entry starts with: on a date field, `today`. */
+  default?: FieldValue;
+  /** The templates of the pages offered for a page or pages field; none offers every page. */
+  templates?: string[];
 }
 /** A kind of shared item, such as a teacher or site footer. */
 export interface ItemType {
@@ -122,6 +127,8 @@ export interface Template {
   regions: Region[];
   /** Fields on the page itself, such as a teaser or date, that headless listings filter and sort by. */
   fields?: Field[];
+  /** Whether the admin's page tree lists the pages below by date, newest first. */
+  newest_first?: boolean;
 }
 export interface Component {
   id: string;

@@ -80,6 +80,15 @@ pub struct Field {
     /// The types an item or items field accepts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub item_types: Vec<ItemTypeId>,
+    /// The templates of the pages that the admin offers for a page or pages field. Empty offers
+    /// every page. Saves accept any page, because a page can change template after it was chosen.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub templates: Vec<TemplateId>,
+    /// What the admin fills in when it creates something with this field. On a date field it is
+    /// `today`. Values are never changed by it later, and a request that leaves them out is not
+    /// filled in, since the server does not know which day it is where the editor sits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<FieldValue>,
 }
 /// A kind of shared item, such as a category, teacher or site footer.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -128,6 +137,8 @@ pub enum FieldKind {
     Select,
     /// A `PageId`, or empty. Readers resolve it to the page's published path.
     Page,
+    /// An ordered list of `PageId`s.
+    Pages,
     /// A list of entries, each a map of the field's own `fields`.
     Group,
     /// The `ItemId` of a shared item, or empty. Readers resolve it to the published item.
@@ -147,7 +158,7 @@ pub enum FieldValue {
     Boolean(bool),
     Number(serde_json::Number),
     Items(Vec<Fields>),
-    /// The IDs of an `items` field. An empty array always parses as `Items`,
+    /// The IDs of a `pages` or `items` field. An empty array always parses as `Items`,
     /// so read either kind of list through its field definition.
     Ids(Vec<String>),
 }
@@ -220,6 +231,9 @@ pub struct Template {
     /// Fields on the page itself, such as a teaser or date, that listings filter and sort by.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<Field>,
+    /// Whether the admin's page tree lists the pages below by date, newest first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub newest_first: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Component {

@@ -133,6 +133,18 @@ curl --fail --silent --show-error --get "$CMS_URL/api/headless/query" \
 
 `parent` keeps direct children and `under` keeps descendants at any depth. `template` and `field.<name>` filters may repeat to allow several values; different parameters must all match. Add `.gt`, `.gte`, `.lt` or `.lte` to a field name for ranges, which suits numbers and `YYYY-MM-DD` dates. `sort` takes `title`, `slug` or `field.<name>`, comma-separated, with `-` for descending; unset values sort last. `fields` picks which page fields to return. `limit` (up to 100, default 20) and `offset` page through `total` matches. The images and PDFs that the returned fields use, the pages they link to and the shared items they name come back in `media`, `links` and `items`, as in Content. A page that leaves a field unset, or whose template lacks it, counts as an empty value or `false`, so `field.hide_in_nav=false` also keeps pages without that field. The [contract](../CONTRACT.md#headless-integration) lists every rule.
 
+A field of kind `page` holds one page ID, and a field of kind `pages` an ordered list of them, such as the articles an editor chose for the front page. Look each ID up in `links` for the page's current path and title, and leave out any that are missing: those pages are not live.
+
+A teaser needs more than a title. Fetch all the chosen pages in one request by repeating `id`, up to 100 times. They come back in the order you ask for, and pages that are not live are left out:
+
+```sh
+curl --fail --silent --show-error --get "$CMS_URL/api/headless/query" \
+  --data-urlencode "id=0d0c1a52-6f0e-4f3e-9a53-1c7c1a5a8f10" \
+  --data-urlencode "id=7b1f4c0e-2a55-4d0b-8a34-90d2c2b7f6de" \
+  --data-urlencode "fields=teaser,date,image" \
+  -H "Authorization: Bearer $BADDIE_CONTENT_API_KEY"
+```
+
 ## Use shared items
 
 Shared items are content that lives outside pages, such as teachers, locations, categories or a site footer. Administrators define item types under System → Item types; editors write the items under **Shared content**. A field of kind `item` holds one item ID and a field of kind `items` holds an ordered list of them.
@@ -610,7 +622,7 @@ For another receiver, read the event as JSON:
 
 ## Register your app's component types
 
-Choose a stable component type ID, such as `shop-product-promo`, and keep it in your app's renderer map. Registration sends only the field schema, never JavaScript or HTML. The CMS supports `text`, `textarea`, `url`, `richtext`, `media`, `file`, `date`, `select` and `page` string fields, `boolean` and `number` fields, and `group` fields whose value is a list of entries with their own fields. See the Field and FieldValue models in [CONTRACT.md](../CONTRACT.md#models) for each value's JSON shape. Rich-text strings contain Tiptap JSON; see [rich-text configuration and rendering](editing.md#configure-rich-text) for supported nodes, marks, and site icons.
+Choose a stable component type ID, such as `shop-product-promo`, and keep it in your app's renderer map. Registration sends only the field schema, never JavaScript or HTML. The CMS supports `text`, `textarea`, `url`, `richtext`, `media`, `file`, `date`, `select` and `page` string fields, `boolean` and `number` fields, `pages` fields whose value is a list of page IDs, and `group` fields whose value is a list of entries with their own fields. See the Field and FieldValue models in [CONTRACT.md](../CONTRACT.md#models) for each value's JSON shape. Rich-text strings contain Tiptap JSON; see [rich-text configuration and rendering](editing.md#configure-rich-text) for supported nodes, marks, and site icons.
 
 ```sh
 curl --fail --silent --show-error -X PUT \

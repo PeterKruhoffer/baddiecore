@@ -27,4 +27,7 @@ export function localInputValue(date: Date) {
   return local.toISOString().slice(0, 16);
 }
 
+/** The day of a time as `YYYY-MM-DD`, in the viewer's time zone. */
+export const localDay = (date: Date) => localInputValue(date).slice(0, "YYYY-MM-DD".length);
+
 export const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;

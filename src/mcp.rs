@@ -86,11 +86,13 @@ fn field_definitions(purpose: &str) -> Value {
             "properties": {
                 "name": {"type": "string", "description": "Key in the stored values, such as reading_time."},
                 "label": {"type": "string", "description": "What editors see."},
-                "kind": {"type": "string", "enum": ["text", "textarea", "url", "richtext", "media", "file", "boolean", "number", "date", "select", "page", "group", "item", "items"]},
+                "kind": {"type": "string", "enum": ["text", "textarea", "url", "richtext", "media", "file", "boolean", "number", "date", "select", "page", "pages", "group", "item", "items"]},
                 "required": {"type": "boolean"},
                 "options": {"type": "array", "description": "The choices of a select field.", "items": {"type": "object", "properties": {"value": {"type": "string"}, "label": {"type": "string"}}, "required": ["value", "label"]}},
                 "fields": {"type": "array", "description": "The fields of each entry in a group field. Same shape; groups cannot nest.", "items": {"type": "object"}},
                 "item_types": {"type": "array", "description": "The item type IDs an item or items field accepts.", "items": {"type": "string"}},
+                "templates": {"type": "array", "description": "The template IDs of the pages that the admin offers for a page or pages field. Omit to offer every page.", "items": {"type": "string"}},
+                "default": {"description": "What the admin fills in when an editor creates something with this field: a value of the field's kind, or today on a date field. Only for text, textarea, url, boolean, number, date and select. Tools do not fill it in."},
                 "richtext": {"type": "object", "description": "Limits a richtext field: {features, icons}. Omit to allow all formatting."}
             },
             "required": ["name", "label", "kind", "required"]
@@ -375,6 +377,7 @@ const TOOLS: [Tool; 18] = [
                 "description": {"type": "string", "description": "May be empty."},
                 "regions": region_definitions("The places on the page for components."),
                 "fields": field_definitions("Fields on the page itself, such as a date or category, that listings filter and sort by. Names use lowercase letters, digits and _."),
+                "newest_first": {"type": "boolean", "description": "true lists the pages below a page of this template by date in the admin, newest first. Default false."},
                 "dry_run": {"type": "boolean", "description": "true checks the change and saves nothing. Default false."}
             })
         },
@@ -1243,7 +1246,8 @@ fn get_schema(mut data: StoredData, query: SchemaQuery) -> Result<Value> {
             "number": "A JSON number.",
             "date": "String such as 2026-12-31.",
             "select": "String: the value, not the label, of one of the field's options.",
-            "page": "String: a page id from get_site.",
+            "page": "String: a page id from get_site. Choose one whose template is in the field's templates, when it has any.",
+            "pages": "An ordered list of such page ids, each once.",
             "item": "String: the id, from list_items, of an item whose type the field's item_types include.",
             "items": "An ordered list of such item ids, each once.",
             "group": "A list of objects, each holding the group's own fields.",

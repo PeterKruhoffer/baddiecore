@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import { createRequest } from "../lib/resource";
@@ -9,6 +9,7 @@ import type {
   ComponentType,
   Edit,
   Fields,
+  FieldValue,
   ItemType,
   Media,
   Page,
@@ -20,6 +21,7 @@ import type {
 import { Icon } from "./Icon";
 import { WorkQueue } from "./WorkQueue";
 import "./desk.css";
+import { defaultFields } from "../lib/fields";
 import { formatTime } from "../lib/time";
 import { Login } from "./Login";
 import { PageEditor } from "./PageEditor";
@@ -29,7 +31,7 @@ import { OrganizationEditor } from "./OrganizationEditor";
 import { AccountEditor } from "./AccountEditor";
 import { Notices } from "./Notices";
 import { Reviews } from "./Reviews";
-import { type AnyReview, isItemReview, reviewKey } from "../lib/reviews";
+import { allReviews, type AnyReview, isItemReview, reviewKey } from "../lib/reviews";
 import { PackageExport, PackageInstall } from "./Packages";
 import { MediaLibrary } from "./MediaLibrary";
 import { Webhooks } from "./Webhooks";
@@ -51,6 +53,9 @@ import {
   type PageSelection,
   SelectionBar,
 } from "./PageSelection";
+import { ParentField } from "./ParentField";
+import { SitePagesProvider } from "./PagePicker";
+import { createAddress, type Place, placeAt, screenNames } from "./address";
 import type { DefinitionKind } from "./contentSearch";
 import {
   buildPageTree,
@@ -59,16 +64,39 @@ import {
   isBelow,
   joinPath,
   NOT_FOUND_PATH,
-  pageParentPaths,
   parentPath,
   pathSegment,
   type PageTreeNode,
+  sectionPaths,
+  segmentFor,
+  usualTemplate,
 } from "./pageTree";
+/** Where this browser last created a page, since an editor mostly works in one section. */
+const parentKey = "baddiecore.new-page-parent";
+function lastParent() {
+  try {
+    return localStorage.getItem(parentKey);
+  } catch {
+    return null;
+  }
+}
 const styles = stylex.create({
   opening: { padding: 24 },
   shell: {
     display: { default: "grid", "@media (max-width: 720px)": "block" },
     height: "100vh",
+  },
+  // Shown only while it has the keyboard focus.
+  skip: {
+    position: "fixed",
+    top: { default: -100, ":focus": 8 },
+    left: 8,
+    zIndex: 10,
+    padding: "10px 16px",
+    fontWeight: 600,
+    textDecoration: "none",
+    backgroundColor: "var(--fill)",
+    color: "var(--on-fill)",
   },
   topbar: {
     color: "var(--rail-on-ink)",
@@ -277,63 +305,49 @@ function OpenedPage(p: {
   );
 }
 export function AdminApp() {
+  let canvas!: HTMLDivElement;
   const request = createRequest(() => api.overview());
   const authConfig = createRequest(api.authConfig);
   const passwords = () => authConfig.value()?.method === "password";
   const data = () => (request.error() ? undefined : request.value());
   const refetch = request.refetch;
-  type Section =
-    | "queue"
-    | "pages"
-    | "media"
-    | "items"
-    | DefinitionKind
-    | "reviews"
-    | "organization"
-    | "webhooks"
-    | "trash"
-    | "account";
-  const [section, setSection] = createSignal<Section>("queue");
-  const [pageId, setPageId] = createSignal<string>();
-  const [componentId, setComponentId] = createSignal<string>();
-  const [definitionId, setDefinitionId] = createSignal<string>();
-  const [itemId, setItemId] = createSignal<string>();
-  const [reviewId, setReviewId] = createSignal<string>();
+  const [place, setPlace] = createSignal(placeAt(location));
+  const section = () => place().section;
+  const opened = (...sections: Place["section"][]) =>
+    sections.includes(section()) ? place().id : undefined;
+  const pageId = () => opened("pages");
+  const itemId = () => opened("items");
+  const definitionId = () => opened("templates", "component-types", "item-types");
+  const componentId = () => place().component;
   /** The submission on screen in Reviews. */
   const [reading, setReading] = createSignal<string>();
+  /** How many notices about reviews are waiting. */
+  const [news, setNews] = createSignal(0);
   const [navigation, setNavigation] = createSignal(0);
   const [dirty, setDirty] = createSignal(false);
   const [loggedOut, setLoggedOut] = createSignal(false);
   const [navigationOpen, setNavigationOpen] = createSignal(false);
   const filterChoice = createFilterChoice();
   const guard = () => !dirty() || confirm("Discard your unsaved changes?");
-  /** Opens a page, or the list of them. Returns false when the member chose to stay. */
-  function choose(id?: string, selectedComponent?: string) {
+  /** Leaves the screen for `place`, unless there are unsaved changes that the member keeps. */
+  function open(place: Place) {
     if (!guard()) return false;
-    setSection("pages");
-    setPageId(id);
-    setComponentId(selectedComponent);
-    setDefinitionId();
-    setItemId();
-    setNavigation(navigation() + 1);
-    setDirty(false);
-    setNavigationOpen(false);
-    return true;
-  }
-  function changeSection(next: Section, selectedDefinition?: string, selectedItem?: string) {
-    if (!guard()) return false;
-    setSection(next);
-    setPageId();
-    setComponentId();
-    setDefinitionId(selectedDefinition);
-    setItemId(selectedItem);
-    setNavigation(navigation() + 1);
+    setPlace(place);
+    setNavigation(untrack(navigation) + 1);
     setDirty(false);
     setNavigationOpen(false);
     return true;
   }
   /** Counts loads of the workspace, so that a slow one never replaces a newer one. */
   let loads = 0;
+  /** After a delete, goes from what was deleted to its list, unless the member already left it. */
+  const leave = ({ section: deleted, id }: Place) => {
+    if (section() === deleted && place().id === id) setPlace({ section: deleted });
+  };
+  /** Opens a page, or the list of them. Returns false when the member chose to stay. */
+  const choose = (id?: string, component?: string) => open({ section: "pages", id, component });
+  const changeSection = (section: Place["section"], id?: string) => open({ section, id });
+  const address = createAddress(open);
   async function refresh() {
     loads++;
     await refetch();
@@ -355,17 +369,18 @@ export function AdminApp() {
       media: current.media,
     }));
   }
-  function openReview(key?: string) {
-    if (!changeSection("reviews")) return false;
-    setReviewId(key);
-    return true;
+  const openReview = (key?: string) => changeSection("reviews", key);
+  /** The submission on screen, whose address leads back to it. */
+  function read(review?: AnyReview) {
+    setReading(review?.submission_id);
+    if (review && untrack(section) === "reviews") setPlace({ section: "reviews", id: reviewKey(review) });
   }
   /** Where a notice about a review leads: a decision to make, or the draft that was decided on. */
   function openNews(review: AnyReview) {
     if (review.status === "submitted") return openReview(reviewKey(review));
     return isItemReview(review) ? openItem(review.id) : choose(review.id);
   }
-  const openItem = (id?: string) => changeSection("items", undefined, id);
+  const openItem = (id?: string) => changeSection("items", id);
   const shared: SharedContent = {
     get items() {
       return data()?.items ?? [];
@@ -381,6 +396,59 @@ export function AdminApp() {
       (r) => r.status === "submitted",
     ).length;
   const page = () => data()?.pages.find((p) => p.id === pageId());
+  const itemName = () => shared.items.find((item) => item.id === itemId())?.name;
+  const definitionName = () => {
+    const lists: Partial<Record<Place["section"], { id: string; name: string }[]>> = {
+      templates: data()?.templates,
+      "component-types": data()?.component_types,
+      "item-types": data()?.item_types,
+    };
+    return lists[section()]?.find((definition) => definition.id === definitionId())?.name;
+  };
+  const reviewed = () =>
+    allReviews(data()!).some((review) => reviewKey(review) === opened("reviews"));
+  /**
+   * Whether the address names something that is not there. The server leaves out what a member may
+   * not see, so this cannot tell that apart from what was deleted, and neither does the message.
+   */
+  const missing = () => {
+    if (!data()) return false;
+    const managed = [
+      "templates",
+      "component-types",
+      "item-types",
+      "organization",
+      "webhooks",
+      "trash",
+    ];
+    return (
+      (managed.includes(section()) && data()?.access.role !== "admin") ||
+      (pageId() !== undefined && !page()) ||
+      (itemId() !== undefined && itemName() === undefined) ||
+      (opened("reviews") !== undefined && !reviewed()) ||
+      (definitionId() !== undefined && definitionName() === undefined)
+    );
+  };
+  // Waits for the workspace, because the sign-in screen reads the address it was sent to.
+  createEffect(
+    () => data() && place(),
+    (place) => {
+      if (place) address.show(place);
+    },
+  );
+  createEffect(
+    () => {
+      if (!data()) return "Baddiecore";
+      const name = missing()
+        ? "Not found"
+        : page()?.title || itemName() || definitionName() || screenNames[section()];
+      // Counts the notices for someone who works in another tab.
+      return `${news() ? `(${news()}) ` : ""}${name} · Baddiecore`;
+    },
+    (title) => {
+      document.title = title;
+    },
+  );
   setDiagnosticsContext(() => ({
     Role: data()?.access.role,
     Section: section(),
@@ -401,478 +469,529 @@ export function AdminApp() {
       }
       fallback={<Login onSuccess={() => window.location.reload()} />}
     >
-      <div {...stylex.attrs(styles.shell)} id="desk" data-screen={pageId() ? "editor" : section()}>
-        <header {...stylex.attrs(styles.topbar)}>
+      <SitePagesProvider data={data()}>
+        <div
+          {...stylex.attrs(styles.shell)}
+          id="desk"
+          data-screen={pageId() ? "editor" : section()}
+        >
           <a
-            {...stylex.attrs(styles.brand)}
-            href="/admin"
+            {...stylex.attrs(styles.skip)}
+            href="#canvas"
             onClick={(e) => {
-              if (!guard()) e.preventDefault();
+              // Moves the focus only, so that the address stays that of the screen.
+              e.preventDefault();
+              canvas.focus();
             }}
           >
-            <Icon name="brand" />
-            <span>Baddiecore</span>
+            Skip to content
           </a>
-          <button
-            {...stylex.attrs(common.button, styles.navigationToggle)}
-            aria-expanded={navigationOpen() ? "true" : "false"}
-            aria-controls="workspace-navigation"
-            onClick={() => setNavigationOpen(!navigationOpen())}
-          >
-            {navigationOpen() ? "Close navigation" : "Navigation"}
-          </button>
-        </header>
-        <aside
-          id="workspace-navigation"
-          {...stylex.attrs(styles.sidebar, !navigationOpen() && styles.navigationClosed)}
-        >
-          <ContentSidebar
-            pages={data()?.pages ?? []}
-            componentTypes={data()?.component_types ?? []}
-            templates={data()?.templates ?? []}
-            items={shared.items}
-            itemTypes={shared.types}
-            canManageDefinitions={data()?.access.role === "admin"}
-            selectedSection={section()}
-            selectedPageId={pageId()}
-            selectedComponentId={componentId()}
-            selectedDefinitionId={definitionId()}
-            selectedItemId={itemId()}
-            onNavigatePage={choose}
-            onNavigateItem={openItem}
-            onNavigateDefinition={(kind, id) => changeSection(kind, id)}
-          >
-            <button
-              aria-current={section() === "queue" ? "page" : undefined}
-              onClick={() => changeSection("queue")}
-            >
-              <Icon name="queue" />
-              Work queue
-            </button>
-            <button
-              aria-current={section() === "pages" && !pageId() ? "page" : undefined}
-              onClick={() => choose()}
-            >
-              <Icon name="pages" />
-              All pages <span>{data()?.pages.length}</span>
-            </button>
-            <button
-              aria-current={section() === "items" ? "page" : undefined}
-              onClick={() => openItem()}
-            >
-              <Icon name="shared" />
-              Shared content <span>{shared.items.length}</span>
-            </button>
-            <button
-              aria-current={section() === "reviews" ? "page" : undefined}
-              onClick={() => openReview()}
-            >
-              <Icon name="review" />
-              Reviews <span>{pendingReviews()} pending</span>
-            </button>
-            <button
-              aria-current={section() === "media" ? "page" : undefined}
-              onClick={() => changeSection("media")}
-            >
-              <Icon name="media" />
-              Media <span>{data()?.media.length ?? 0}</span>
-            </button>
-            <Show when={data()?.access.role === "admin"}>
-              <button
-                aria-current={section() === "trash" ? "page" : undefined}
-                onClick={() => changeSection("trash")}
-              >
-                <Icon name="trash" />
-                Trash
-              </button>
-              <button
-                aria-current={section() === "organization" ? "page" : undefined}
-                onClick={() => changeSection("organization")}
-              >
-                <Icon name="people" />
-                Organization
-              </button>
-              <button
-                aria-current={section() === "webhooks" ? "page" : undefined}
-                onClick={() => changeSection("webhooks")}
-              >
-                <Icon name="hook" />
-                Webhooks
-              </button>
-            </Show>
-          </ContentSidebar>
-          <div {...stylex.attrs(styles.sidebarFoot)}>
-            <span {...stylex.attrs(styles.role)}>
-              <b>{data()?.access.id.slice(0, 1).toUpperCase()}</b>
-              {data()?.access.role === "admin" ? "Administrator" : data()?.access.role}
-            </span>
-            <a {...stylex.attrs(styles.footLink)} href={data()?.site_url ?? "/"} target="_blank">
-              <Icon name="globe" />
-              View site ↗
-            </a>
-            <button
-              aria-current={section() === "account" ? "page" : undefined}
-              onClick={() => changeSection("account")}
-            >
-              <Icon name="account" />
-              Account
-            </button>
-            <button
-              onClick={async () => {
-                if (!guard()) return;
-                try {
-                  const result = await api.logout();
-                  setDirty(false);
-                  setLoggedOut(true);
-                  if (result?.redirect_url) window.location.assign(result.redirect_url);
-                } catch {
-                  await refetch();
-                }
+          <header {...stylex.attrs(styles.topbar)}>
+            <a
+              {...stylex.attrs(styles.brand)}
+              href="/admin"
+              onClick={(e) => {
+                if (!guard()) e.preventDefault();
               }}
             >
-              <Icon name="out" />
-              Sign out
+              <Icon name="brand" />
+              <span>Baddiecore</span>
+            </a>
+            <button
+              {...stylex.attrs(common.button, styles.navigationToggle)}
+              aria-expanded={navigationOpen() ? "true" : "false"}
+              aria-controls="workspace-navigation"
+              onClick={() => setNavigationOpen(!navigationOpen())}
+            >
+              {navigationOpen() ? "Close navigation" : "Navigation"}
             </button>
-          </div>
-        </aside>
-        <div {...stylex.attrs(styles.workspace)} id="canvas">
-          <Show when={request.loading() && !data()}>
-            <div>Opening workspace…</div>
-          </Show>
-          <Show
-            when={
-              request.error() &&
-              !(request.error() instanceof ApiError && (request.error() as ApiError).status === 401)
-            }
+          </header>
+          <aside
+            id="workspace-navigation"
+            {...stylex.attrs(styles.sidebar, !navigationOpen() && styles.navigationClosed)}
           >
-            <div {...stylex.attrs(styles.state)}>
-              <h1>Could not open workspace</h1>
-              <ErrorAlert
-                message={
-                  request.error() instanceof Error
-                    ? (request.error() as Error).message
-                    : "Request failed"
-                }
-                screen="Opening workspace"
-              />
-              <button {...stylex.attrs(common.button)} onClick={() => void refetch()}>
-                Try again
+            <ContentSidebar
+              pages={data()?.pages ?? []}
+              componentTypes={data()?.component_types ?? []}
+              templates={data()?.templates ?? []}
+              items={shared.items}
+              itemTypes={shared.types}
+              canManageDefinitions={data()?.access.role === "admin"}
+              selectedSection={section()}
+              selectedPageId={pageId()}
+              selectedComponentId={componentId()}
+              selectedDefinitionId={definitionId()}
+              selectedItemId={itemId()}
+              onNavigatePage={choose}
+              onNavigateItem={openItem}
+              onNavigateDefinition={(kind, id) => changeSection(kind, id)}
+            >
+              <button
+                aria-current={section() === "queue" ? "page" : undefined}
+                onClick={() => changeSection("queue")}
+              >
+                <Icon name="queue" />
+                Work queue
+              </button>
+              <button
+                aria-current={section() === "pages" && !pageId() ? "page" : undefined}
+                onClick={() => choose()}
+              >
+                <Icon name="pages" />
+                All pages <span>{data()?.pages.length}</span>
+              </button>
+              <button
+                aria-current={section() === "items" ? "page" : undefined}
+                onClick={() => openItem()}
+              >
+                <Icon name="shared" />
+                Shared content <span>{shared.items.length}</span>
+              </button>
+              <button
+                aria-current={section() === "reviews" ? "page" : undefined}
+                onClick={() => openReview()}
+              >
+                <Icon name="review" />
+                Reviews <span>{pendingReviews()} pending</span>
+              </button>
+              <button
+                aria-current={section() === "media" ? "page" : undefined}
+                onClick={() => changeSection("media")}
+              >
+                <Icon name="media" />
+                Media <span>{data()?.media.length ?? 0}</span>
+              </button>
+              <Show when={data()?.access.role === "admin"}>
+                <button
+                  aria-current={section() === "trash" ? "page" : undefined}
+                  onClick={() => changeSection("trash")}
+                >
+                  <Icon name="trash" />
+                  Trash
+                </button>
+                <button
+                  aria-current={section() === "organization" ? "page" : undefined}
+                  onClick={() => changeSection("organization")}
+                >
+                  <Icon name="people" />
+                  Organization
+                </button>
+                <button
+                  aria-current={section() === "webhooks" ? "page" : undefined}
+                  onClick={() => changeSection("webhooks")}
+                >
+                  <Icon name="hook" />
+                  Webhooks
+                </button>
+              </Show>
+            </ContentSidebar>
+            <div {...stylex.attrs(styles.sidebarFoot)}>
+              <span {...stylex.attrs(styles.role)}>
+                <b>{data()?.access.id.slice(0, 1).toUpperCase()}</b>
+                {data()?.access.role === "admin" ? "Administrator" : data()?.access.role}
+              </span>
+              <a {...stylex.attrs(styles.footLink)} href={data()?.site_url ?? "/"} target="_blank">
+                <Icon name="globe" />
+                View site ↗
+              </a>
+              <button
+                aria-current={section() === "account" ? "page" : undefined}
+                onClick={() => changeSection("account")}
+              >
+                <Icon name="account" />
+                Account
+              </button>
+              <button
+                onClick={async () => {
+                  if (!guard()) return;
+                  try {
+                    const result = await api.logout();
+                    setDirty(false);
+                    setLoggedOut(true);
+                    if (result?.redirect_url) window.location.assign(result.redirect_url);
+                  } catch {
+                    await refetch();
+                  }
+                }}
+              >
+                <Icon name="out" />
+                Sign out
               </button>
             </div>
-          </Show>
-          <Show when={!request.error() && data()}>
-            {(loaded) => (
-              <Notices
-                data={loaded()}
-                reading={reading()}
-                onChange={refreshReviews}
-                onOpen={openNews}
-              />
-            )}
-          </Show>
-          <Show when={!request.error() && data()}>
-            {(dataAccessor) => {
-              const d = () => dataAccessor();
-              return (
-                <Show
-                  when={
-                    section() !== "organization" &&
-                    section() !== "account" &&
-                    section() !== "webhooks" &&
-                    section() !== "trash"
+          </aside>
+          <div
+            ref={(element) => {
+              canvas = element;
+            }}
+            {...stylex.attrs(styles.workspace)}
+            id="canvas"
+            tabindex={-1}
+          >
+            <Show when={request.loading() && !data()}>
+              <div>Opening workspace…</div>
+            </Show>
+            <Show
+              when={
+                request.error() &&
+                !(
+                  request.error() instanceof ApiError &&
+                  (request.error() as ApiError).status === 401
+                )
+              }
+            >
+              <div {...stylex.attrs(styles.state)}>
+                <h1>Could not open workspace</h1>
+                <ErrorAlert
+                  message={
+                    request.error() instanceof Error
+                      ? (request.error() as Error).message
+                      : "Request failed"
                   }
-                  fallback={
-                    <Show
-                      when={section() !== "trash"}
-                      fallback={
-                        <Show when={d().access.role === "admin"}>
-                          <Trash
-                            itemTypes={d().item_types}
-                            onRefresh={refresh}
-                            onOpenPage={choose}
-                            onOpenItem={openItem}
-                          />
-                        </Show>
-                      }
-                    >
+                  screen="Opening workspace"
+                />
+                <button {...stylex.attrs(common.button)} onClick={() => void refetch()}>
+                  Try again
+                </button>
+              </div>
+            </Show>
+            <Show when={missing()}>
+              <div {...stylex.attrs(styles.state)}>
+                <h1>Nothing to open here</h1>
+                <p>
+                  The address may be wrong, someone may have deleted the content, or you may not
+                  have access to it. If you expected to see it, ask an administrator.
+                </p>
+                <button {...stylex.attrs(common.button)} onClick={() => changeSection("queue")}>
+                  Go to Work queue
+                </button>
+              </div>
+            </Show>
+            <Show when={!request.error() && data()}>
+              {(loaded) => (
+                <Notices
+                  data={loaded()}
+                  reading={reading()}
+                  onChange={refreshReviews}
+                  onOpen={openNews}
+                  onCount={setNews}
+                />
+              )}
+            </Show>
+            <Show when={!request.error() && !missing() && data()}>
+              {(dataAccessor) => {
+                const d = () => dataAccessor();
+                return (
+                  <Show
+                    when={
+                      section() !== "organization" &&
+                      section() !== "account" &&
+                      section() !== "webhooks" &&
+                      section() !== "trash"
+                    }
+                    fallback={
                       <Show
-                        when={section() !== "webhooks"}
+                        when={section() !== "trash"}
                         fallback={
                           <Show when={d().access.role === "admin"}>
-                            <Webhooks />
+                            <Trash
+                              itemTypes={d().item_types}
+                              onRefresh={refresh}
+                              onOpenPage={choose}
+                              onOpenItem={openItem}
+                            />
                           </Show>
                         }
                       >
                         <Show
-                          when={section() === "organization"}
+                          when={section() !== "webhooks"}
                           fallback={
-                            <AccountEditor
-                              id={d().access.id}
-                              isAdmin={d().access.role === "admin"}
-                              passwords={passwords()}
-                            />
+                            <Show when={d().access.role === "admin"}>
+                              <Webhooks />
+                            </Show>
                           }
                         >
-                          <Show when={d().access.role === "admin"}>
-                            <OrganizationEditor
-                              passwords={passwords()}
-                              onDirty={setDirty}
-                              onRefresh={refresh}
-                            />
+                          <Show
+                            when={section() === "organization"}
+                            fallback={
+                              <AccountEditor
+                                id={d().access.id}
+                                isAdmin={d().access.role === "admin"}
+                                passwords={passwords()}
+                              />
+                            }
+                          >
+                            <Show when={d().access.role === "admin"}>
+                              <OrganizationEditor
+                                passwords={passwords()}
+                                onDirty={setDirty}
+                                onRefresh={refresh}
+                              />
+                            </Show>
                           </Show>
                         </Show>
-                      </Show>
-                    </Show>
-                  }
-                >
-                  <Show
-                    when={section() !== "media" && section() !== "items"}
-                    fallback={
-                      <Show
-                        when={section() === "items"}
-                        fallback={
-                          <MediaLibrary
-                            media={d().media}
-                            isAdmin={d().access.role === "admin"}
-                            onRefresh={refresh}
-                          />
-                        }
-                      >
-                        <For each={[navigation()]}>
-                          {() => (
-                            <SharedContentScreen
-                              data={d()}
-                              shared={shared}
-                              itemId={itemId()}
-                              onRefresh={refresh}
-                              onOpenPage={choose}
-                              onClose={() => setItemId()}
-                              onDirty={setDirty}
-                            />
-                          )}
-                        </For>
                       </Show>
                     }
                   >
                     <Show
-                      when={section() !== "reviews"}
+                      when={section() !== "media" && section() !== "items"}
                       fallback={
-                        <For each={[navigation()]}>
-                          {() => (
-                            <Reviews
-                              data={d()}
-                              initial={reviewId()}
-                              onRefresh={refresh}
-                              onRead={setReading}
-                              onOpen={choose}
-                              onOpenItem={openItem}
-                            />
-                          )}
-                        </For>
-                      }
-                    >
-                      <Show
-                        when={section() === "pages" || section() === "queue"}
-                        fallback={
-                          <Show when={d().access.role === "admin"}>
-                            <For each={[navigation()]}>
-                              {() => (
-                                <DefinitionEditor
-                                  kind={section() as DefinitionKind}
-                                  initialId={definitionId()}
-                                  templates={d().templates}
-                                  componentTypes={d().component_types}
-                                  itemTypes={d().item_types}
-                                  onDirty={setDirty}
-                                  onSave={async (value, isNew) => {
-                                    const kind = section() as DefinitionKind;
-                                    const revision =
-                                      d().definition_revisions[`${kind}/${value.id}`] ?? "";
-                                    const result = await saveDefinition(
-                                      kind,
-                                      value,
-                                      isNew ? undefined : revision,
-                                    );
-                                    await refresh();
-                                    setDefinitionId(result.id);
-                                    return result;
-                                  }}
-                                  onDelete={async (id) => {
-                                    await deleteDefinition[section() as DefinitionKind](id);
-                                    setDefinitionId();
-                                    await refresh();
-                                  }}
-                                />
-                              )}
-                            </For>
-                          </Show>
-                        }
-                      >
                         <Show
-                          when={page() && pageId()}
+                          when={section() === "items"}
                           fallback={
-                            <PageHome
-                              queue={section() === "queue" ? d() : undefined}
-                              onWebhooks={() => changeSection("webhooks")}
-                              list={d()}
-                              filterChoice={filterChoice}
-                              pages={d().pages}
-                              templates={d().templates}
+                            <MediaLibrary
                               media={d().media}
-                              shared={shared}
-                              onMediaUploaded={refresh}
-                              paths={d().access.role === "editor" ? d().access.paths : ["/"]}
                               isAdmin={d().access.role === "admin"}
-                              onInstalled={refresh}
-                              onChoose={choose}
-                              onChooseItem={openItem}
-                              onReview={openReview}
-                              onCreate={async (value) => {
-                                const created = await api.createPage(value);
-                                await refresh();
-                                choose(created.id);
-                              }}
-                              onDuplicate={async (id, value) => {
-                                const copy = await api.duplicatePage(id, value);
-                                await refresh();
-                                choose(copy.id);
-                              }}
+                              onRefresh={refresh}
                             />
                           }
                         >
-                          {(id) => (
-                            <For each={[`${id()}:${navigation()}`]}>
-                              {() => (
-                                <OpenedPage id={id()}>
-                                  {(opened, setOpened) => (
-                                    <PageEditor
-                                      page={opened()}
-                                      previouslyPublished={d().previously_published.includes(id())}
-                                      initialComponentId={componentId()}
-                                      pages={d().pages}
-                                      templates={d().templates}
-                                      componentTypes={d().component_types}
-                                      media={d().media}
-                                      shared={shared}
-                                      onMediaUploaded={refresh}
-                                      isAdmin={d().access.role === "admin"}
-                                      paths={
-                                        d().access.role === "editor" ? d().access.paths : ["/"]
-                                      }
-                                      review={d().reviews.find((r) => r.id === pageId())}
-                                      schedule={d().schedules.find((s) => s.page_id === pageId())}
-                                      canCancelSchedule={d().access.role !== "editor"}
-                                      expiry={d().expiries.find((e) => e.page_id === pageId())}
-                                      onChangeExpiry={async (value, unpublishAt) => {
-                                        await (unpublishAt === undefined
-                                          ? api.removeExpiry(value.id)
-                                          : api.setExpiry(value.id, unpublishAt));
-                                        await refresh();
-                                      }}
-                                      onSchedule={async (value, publishAt, unpublishAt) => {
-                                        await api.schedule(value, publishAt, unpublishAt);
-                                        await refresh();
-                                        return value;
-                                      }}
-                                      onCancelSchedule={async (value) => {
-                                        await api.cancelSchedule(value.id);
-                                        await refresh();
-                                      }}
-                                      onSubmit={async (value, message, publishAt, unpublishAt) => {
-                                        await api.submit(value, message, publishAt, unpublishAt);
-                                        await refresh();
-                                        return value;
-                                      }}
-                                      onPreview={(value, edit) => api.preview(value.id, edit)}
-                                      onCheckPreview={(value) => api.checkPreview(value.id)}
-                                      appPreview={d().app_preview}
-                                      connected={d().site_url !== "/"}
-                                      onDelivery={() => api.pageDelivery(id())}
-                                      onWebhooks={
-                                        d().access.role === "admin"
-                                          ? () => changeSection("webhooks")
-                                          : undefined
-                                      }
-                                      onDirty={setDirty}
-                                      onMoved={async (value) => {
-                                        setOpened(value);
-                                        await refresh();
-                                      }}
-                                      onSave={async (value) => {
-                                        const result = await api.savePage(value);
-                                        setOpened(result);
-                                        await refresh();
-                                        return result;
-                                      }}
-                                      onAutosave={async (value) => {
-                                        const saved = await api.savePage(value);
-                                        setOpened(saved);
-                                        request.update((current) => ({
-                                          ...current,
-                                          pages: current.pages.map((p) =>
-                                            p.id === saved.id ? saved : p,
-                                          ),
-                                          edits: [
-                                            {
-                                              page_id: saved.id,
-                                              edited_at: Math.floor(Date.now() / 1000),
-                                              edited_by: current.access.id,
-                                            },
-                                            ...current.edits.filter((e) => e.page_id !== saved.id),
-                                          ],
-                                        }));
-                                        return saved;
-                                      }}
-                                      onSaveItem={async (value) => {
-                                        const saved = await api.saveItem(value);
-                                        request.update((current) => ({
-                                          ...current,
-                                          items: current.items.map((i) =>
-                                            i.id === saved.id ? saved : i,
-                                          ),
-                                        }));
-                                        return saved;
-                                      }}
-                                      onPublish={async (value, unpublishAt) => {
-                                        const result = await api.publish(value, unpublishAt);
-                                        await refresh();
-                                        return result;
-                                      }}
-                                      onUnpublish={async (value) => {
-                                        const result = await api.unpublish(value.id);
-                                        await refresh();
-                                        return result;
-                                      }}
-                                      onUnpublishComponent={async (value, componentId) => {
-                                        const result = await api.unpublishComponent(
+                          <For each={[navigation()]}>
+                            {() => (
+                              <SharedContentScreen
+                                data={d()}
+                                shared={shared}
+                                itemId={itemId()}
+                                onRefresh={refresh}
+                                onOpenPage={choose}
+                                onClose={() => setPlace({ section: "items" })}
+                                onDirty={setDirty}
+                              />
+                            )}
+                          </For>
+                        </Show>
+                      }
+                    >
+                      <Show
+                        when={section() !== "reviews"}
+                        fallback={
+                          <For each={[navigation()]}>
+                            {() => (
+                              <Reviews
+                                data={d()}
+                                initial={opened("reviews")}
+                                onRefresh={refresh}
+                                onRead={read}
+                                onOpen={choose}
+                                onOpenItem={openItem}
+                              />
+                            )}
+                          </For>
+                        }
+                      >
+                        <Show
+                          when={section() === "pages" || section() === "queue"}
+                          fallback={
+                            <Show when={d().access.role === "admin"}>
+                              <For each={[navigation()]}>
+                                {() => (
+                                  <DefinitionEditor
+                                    kind={section() as DefinitionKind}
+                                    initialId={definitionId()}
+                                    templates={d().templates}
+                                    componentTypes={d().component_types}
+                                    itemTypes={d().item_types}
+                                    onDirty={setDirty}
+                                    onSave={async (value, isNew) => {
+                                      const kind = section() as DefinitionKind;
+                                      const revision =
+                                        d().definition_revisions[`${kind}/${value.id}`] ?? "";
+                                      const result = await saveDefinition(
+                                        kind,
+                                        value,
+                                        isNew ? undefined : revision,
+                                      );
+                                      await refresh();
+                                      if (section() === kind)
+                                        setPlace({ section: kind, id: result.id });
+                                      return result;
+                                    }}
+                                    onDelete={async (id) => {
+                                      const kind = section() as DefinitionKind;
+                                      await deleteDefinition[kind](id);
+                                      leave({ section: kind, id });
+                                      await refresh();
+                                    }}
+                                  />
+                                )}
+                              </For>
+                            </Show>
+                          }
+                        >
+                          <Show
+                            when={page() && pageId()}
+                            fallback={
+                              <PageHome
+                                queue={section() === "queue" ? d() : undefined}
+                                onWebhooks={() => changeSection("webhooks")}
+                                list={d()}
+                                filterChoice={filterChoice}
+                                pages={d().pages}
+                                templates={d().templates}
+                                media={d().media}
+                                shared={shared}
+                                onMediaUploaded={refresh}
+                                paths={d().access.role === "editor" ? d().access.paths : ["/"]}
+                                isAdmin={d().access.role === "admin"}
+                                onInstalled={refresh}
+                                onChoose={choose}
+                                onChooseItem={openItem}
+                                onReview={openReview}
+                                onCreate={async (value) => {
+                                  const created = await api.createPage(value);
+                                  await refresh();
+                                  choose(created.id);
+                                }}
+                                onDuplicate={async (id, value) => {
+                                  const copy = await api.duplicatePage(id, value);
+                                  await refresh();
+                                  choose(copy.id);
+                                }}
+                              />
+                            }
+                          >
+                            {(id) => (
+                              <For each={[`${id()}:${navigation()}`]}>
+                                {() => (
+                                  <OpenedPage id={id()}>
+                                    {(opened, setOpened) => (
+                                      <PageEditor
+                                        page={opened()}
+                                        previouslyPublished={d().previously_published.includes(
+                                          id(),
+                                        )}
+                                        initialComponentId={componentId()}
+                                        pages={d().pages}
+                                        templates={d().templates}
+                                        componentTypes={d().component_types}
+                                        media={d().media}
+                                        shared={shared}
+                                        onMediaUploaded={refresh}
+                                        isAdmin={d().access.role === "admin"}
+                                        paths={
+                                          d().access.role === "editor" ? d().access.paths : ["/"]
+                                        }
+                                        review={d().reviews.find((r) => r.id === pageId())}
+                                        schedule={d().schedules.find((s) => s.page_id === pageId())}
+                                        canCancelSchedule={d().access.role !== "editor"}
+                                        expiry={d().expiries.find((e) => e.page_id === pageId())}
+                                        onChangeExpiry={async (value, unpublishAt) => {
+                                          await (unpublishAt === undefined
+                                            ? api.removeExpiry(value.id)
+                                            : api.setExpiry(value.id, unpublishAt));
+                                          await refresh();
+                                        }}
+                                        onSchedule={async (value, publishAt, unpublishAt) => {
+                                          await api.schedule(value, publishAt, unpublishAt);
+                                          await refresh();
+                                          return value;
+                                        }}
+                                        onCancelSchedule={async (value) => {
+                                          await api.cancelSchedule(value.id);
+                                          await refresh();
+                                        }}
+                                        onSubmit={async (
                                           value,
-                                          componentId,
-                                        );
-                                        await refresh();
-                                        return result;
-                                      }}
-                                      onDelete={async (value) => {
-                                        await api.deletePage(value.id);
-                                        setPageId();
-                                        setDirty(false);
-                                        await refresh();
-                                      }}
-                                    />
-                                  )}
-                                </OpenedPage>
-                              )}
-                            </For>
-                          )}
+                                          message,
+                                          publishAt,
+                                          unpublishAt,
+                                        ) => {
+                                          await api.submit(value, message, publishAt, unpublishAt);
+                                          await refresh();
+                                          return value;
+                                        }}
+                                        onPreview={(value, edit) => api.preview(value.id, edit)}
+                                        onCheckPreview={(value) => api.checkPreview(value.id)}
+                                        appPreview={d().app_preview}
+                                        connected={d().site_url !== "/"}
+                                        onDelivery={() => api.pageDelivery(id())}
+                                        onWebhooks={
+                                          d().access.role === "admin"
+                                            ? () => changeSection("webhooks")
+                                            : undefined
+                                        }
+                                        onDirty={setDirty}
+                                        onMoved={async (value) => {
+                                          setOpened(value);
+                                          await refresh();
+                                        }}
+                                        onSave={async (value) => {
+                                          const result = await api.savePage(value);
+                                          setOpened(result);
+                                          await refresh();
+                                          return result;
+                                        }}
+                                        onAutosave={async (value) => {
+                                          const saved = await api.savePage(value);
+                                          setOpened(saved);
+                                          request.update((current) => ({
+                                            ...current,
+                                            pages: current.pages.map((p) =>
+                                              p.id === saved.id ? saved : p,
+                                            ),
+                                            edits: [
+                                              {
+                                                page_id: saved.id,
+                                                edited_at: Math.floor(Date.now() / 1000),
+                                                edited_by: current.access.id,
+                                              },
+                                              ...current.edits.filter(
+                                                (e) => e.page_id !== saved.id,
+                                              ),
+                                            ],
+                                          }));
+                                          return saved;
+                                        }}
+                                        onSaveItem={async (value) => {
+                                          const saved = await api.saveItem(value);
+                                          request.update((current) => ({
+                                            ...current,
+                                            items: current.items.map((i) =>
+                                              i.id === saved.id ? saved : i,
+                                            ),
+                                          }));
+                                          return saved;
+                                        }}
+                                        onPublish={async (value, unpublishAt) => {
+                                          const result = await api.publish(value, unpublishAt);
+                                          await refresh();
+                                          return result;
+                                        }}
+                                        onUnpublish={async (value) => {
+                                          const result = await api.unpublish(value.id);
+                                          await refresh();
+                                          return result;
+                                        }}
+                                        onUnpublishComponent={async (value, componentId) => {
+                                          const result = await api.unpublishComponent(
+                                            value,
+                                            componentId,
+                                          );
+                                          await refresh();
+                                          return result;
+                                        }}
+                                        onDelete={async (value) => {
+                                          await api.deletePage(value.id);
+                                          leave({ section: "pages", id: value.id });
+                                          setDirty(false);
+                                          await refresh();
+                                        }}
+                                      />
+                                    )}
+                                  </OpenedPage>
+                                )}
+                              </For>
+                            )}
+                          </Show>
                         </Show>
                       </Show>
                     </Show>
                   </Show>
-                </Show>
-              );
-            }}
-          </Show>
+                );
+              }}
+            </Show>
+          </div>
         </div>
-      </div>
+      </SitePagesProvider>
     </Show>
   );
 }
@@ -900,17 +1019,31 @@ function PageHome(p: {
 }) {
   let createDialog!: HTMLDialogElement;
   const [parent, setParent] = createSignal("/");
-  const [segment, setSegment] = createSignal("");
   const [title, setTitle] = createSignal("");
+  /** The segment that someone typed. Until then the title gives it. */
+  const [typedSegment, setSegment] = createSignal<string>();
+  const hasHome = () => p.pages.some((page) => page.slug === "/");
+  /** Only the homepage has no segment, and it can only be made while there is none. */
+  const needsSegment = () => parent() !== "/" || hasHome();
+  const segment = createMemo(() => {
+    const suggested = p.pages.length ? segmentFor(title()) : "";
+    return typedSegment() ?? (suggested && freeSegment(p.pages, parent(), suggested));
+  });
   const [templateId, setTemplateId] = createSignal("");
-  const [fields, setFields] = createSignal<Fields>({});
-  const chosenTemplate = () => p.templates.find((t) => t.id === templateId()) ?? p.templates[0];
+  /** What was filled in. A field that is missing here still has its default. */
+  const [fields, setFields] = createSignal<Record<string, FieldValue | undefined>>({});
+  const chosenTemplate = createMemo(() => {
+    const id = templateId() || usualTemplate(p.pages, parent());
+    return p.templates.find((t) => t.id === id) ?? p.templates[0];
+  });
+  const starts = createMemo(() => defaultFields(chosenTemplate()?.fields ?? []));
+  const fieldValue = (name: string) => (name in fields() ? fields()[name] : starts()[name]);
   // A page cannot be saved without its required page fields, so the dialog asks for them.
   const requiredFields = () => chosenTemplate()?.fields?.filter((f) => f.required) ?? [];
   const [error, setError] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [collapsed, setCollapsed] = createSignal(new Set<string>());
-  const tree = createMemo(() => buildPageTree(p.pages));
+  const tree = createMemo(() => buildPageTree(p.pages, p.templates));
   const rows = createFolderRows();
   const filters = createPageFilters(
     () => p.list,
@@ -929,15 +1062,6 @@ function PageHome(p: {
       : [tree()],
   );
   const [creating, setCreating] = createSignal(false);
-  /** Every path can be a parent, so the menu is filled only while its dialog is open. */
-  const parents = createMemo(() =>
-    creating()
-      ? [...new Set([...pageParentPaths(p.pages), ...p.paths, ...p.paths.map(parentPath)])].sort()
-      : [],
-  );
-  const everyParent = createMemo(() =>
-    [...new Set([...pageParentPaths(p.pages), ...p.paths])].sort(),
-  );
   /** The page that the dialog duplicates. Without one it makes a new page. */
   const [source, setSource] = createSignal<PageSummary>();
   const below = createMemo(() => {
@@ -958,11 +1082,15 @@ function PageHome(p: {
     setTitle("Page not found");
     setSegment(pathSegment(NOT_FOUND_PATH));
   };
-  const openCreate = (path = p.paths[0] || "/") => {
+  const usualParent = () => {
+    const last = lastParent();
+    return last && sectionPaths(p.pages, p.paths).includes(last) ? last : p.paths[0] || "/";
+  };
+  const openCreate = (path = usualParent()) => {
     setSource(undefined);
-    setTitle("");
     setParent(path);
-    setSegment("");
+    setTitle("");
+    setSegment();
     setTemplateId("");
     setFields({});
     setError("");
@@ -975,17 +1103,24 @@ function PageHome(p: {
     setBusy(true);
     setError("");
     const form = new FormData(e.currentTarget as HTMLFormElement);
-    const slug = joinPath(String(form.get("parent")), String(form.get("segment")));
+    const slug = joinPath(parent(), segment());
     const original = source();
+    const template = chosenTemplate();
+    const values: Fields = {};
+    for (const { name } of template.fields ?? []) {
+      const value = fieldValue(name);
+      if (value !== undefined) values[name] = value;
+    }
     try {
       await (original
         ? p.onDuplicate(original.id, { title: title(), slug, descendants: form.has("descendants") })
-        : p.onCreate({
-            title: title(),
-            slug,
-            template_id: String(form.get("template_id")),
-            fields: fields(),
-          }));
+        : p.onCreate({ title: title(), slug, template_id: template.id, fields: values }));
+      if (!original)
+        try {
+          localStorage.setItem(parentKey, parent());
+        } catch {
+          // Without storage the dialog starts at the member's first path.
+        }
       createDialog.close();
     } catch (e) {
       setError(
@@ -1036,7 +1171,7 @@ function PageHome(p: {
                 selection={selection}
                 shown={filters.matches().length}
                 pages={p.pages}
-                parents={everyParent()}
+                paths={p.paths}
                 reviews={p.list.reviews}
                 isAdmin={p.isAdmin}
                 onRefresh={p.onInstalled}
@@ -1108,10 +1243,6 @@ function PageHome(p: {
         onClose={() => {
           // This event comes a moment after closing, when the dialog may be open again.
           if (createDialog.open) return;
-          createDialog.querySelector("form")?.reset();
-          setSegment("");
-          setTitle("");
-          setParent("/");
           setSource(undefined);
           setCreating(false);
         }}
@@ -1136,27 +1267,23 @@ function PageHome(p: {
               onInput={(e) => setTitle(e.currentTarget.value)}
             />
           </label>
-          <label {...stylex.attrs(common.label)}>
-            Parent
-            <select
-              {...stylex.attrs(common.control)}
-              name="parent"
-              value={parent()}
-              onChange={(e) => setParent(e.currentTarget.value)}
-            >
-              <For each={parents()}>{(path) => <option value={path}>{path}</option>}</For>
-            </select>
-          </label>
+          <Show when={creating()}>
+            <ParentField pages={p.pages} paths={p.paths} value={parent()} onChange={setParent} />
+          </Show>
           <label {...stylex.attrs(common.label)}>
             URL segment
             <input
               {...stylex.attrs(common.control)}
               name="segment"
-              required={parent() !== "/" || p.pages.some((page) => page.slug === "/")}
+              required={needsSegment()}
               pattern="[A-Za-z0-9_\-]+"
               placeholder="about"
               value={segment()}
               onInput={(e) => setSegment(e.currentTarget.value)}
+              onBlur={(e) => {
+                // Emptied, so the title gives it again.
+                if (!e.currentTarget.value && needsSegment()) setSegment();
+              }}
             />
           </label>
           <p>
@@ -1169,7 +1296,7 @@ function PageHome(p: {
               and search engines leave it out.
             </p>
           </Show>
-          <Show when={!p.pages.some((page) => page.slug === "/")}>
+          <Show when={!hasHome() && p.paths.includes("/")}>
             <p {...stylex.attrs(common.muted)}>
               For a homepage, choose / and leave the segment empty.
             </p>
@@ -1192,34 +1319,23 @@ function PageHome(p: {
                 name="template_id"
                 required
                 value={chosenTemplate()?.id ?? ""}
-                onChange={(e) => {
-                  setTemplateId(e.currentTarget.value);
-                  setFields({});
-                }}
+                onChange={(e) => setTemplateId(e.currentTarget.value)}
               >
                 <For each={p.templates}>{(t) => <option value={t.id}>{t.name}</option>}</For>
               </select>
             </label>
-            <For each={requiredFields().map((field) => field.name)}>
-              {(name) => {
-                const field = untrack(() => requiredFields().find((f) => f.name === name)!);
-                return (
-                  <FieldInput
-                    field={field}
-                    value={fields()[name]}
-                    pages={p.pages}
-                    media={p.media}
-                    shared={p.shared}
-                    onMediaUploaded={p.onMediaUploaded}
-                    onChange={(value) => {
-                      const next = { ...fields() };
-                      if (value === undefined) delete next[name];
-                      else next[name] = value;
-                      setFields(next);
-                    }}
-                  />
-                );
-              }}
+            <For each={requiredFields()}>
+              {(field) => (
+                <FieldInput
+                  field={field}
+                  value={fieldValue(field.name)}
+                  pages={p.pages}
+                  media={p.media}
+                  shared={p.shared}
+                  onMediaUploaded={p.onMediaUploaded}
+                  onChange={(value) => setFields({ ...fields(), [field.name]: value })}
+                />
+              )}
             </For>
           </Show>
           {error() && <ErrorAlert message={error()} screen="Pages: new page or duplicate dialog" />}
