@@ -9,6 +9,7 @@ use crate::{
     ApiError, AppState, Json, Page, PageId, Result, SitePath, auth,
     db::{Locked, require_page},
     pages::{self, Failures},
+    store,
     workflow::{self, Access},
 };
 
@@ -22,6 +23,8 @@ pub(crate) enum Action {
     Unpublish,
     /// Sends the pages to review, without a requested time.
     Submit,
+    /// Moves each page to the trash, together with the pages below it.
+    Delete,
     /// Puts each page directly below `parent`, together with the pages below it.
     Move {
         parent: SitePath,
@@ -41,7 +44,7 @@ pub(crate) struct Batch {
     pages: Vec<Target>,
 }
 
-/// Returns the IDs of the pages it changed. A move also changes the pages below.
+/// Returns the IDs of the pages it changed. A move or deletion also changes the pages below.
 pub(crate) async fn run(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
@@ -62,6 +65,11 @@ pub(crate) async fn run(
                 Action::Publish => pages::publish_together(db, &hooks, &access, drafts)?,
                 Action::Move { parent } => {
                     pages::relocate(db, &access, below_parent(drafts, &parent)?)?
+                }
+                Action::Delete => {
+                    let pages = with_pages_below(db, drafts)?;
+                    pages::move_to_trash(db, &hooks, &access, &pages)?;
+                    pages
                 }
                 Action::Unpublish => {
                     each(drafts, |page| pages::unpublish(db, &hooks, &access, page))?
@@ -90,7 +98,7 @@ fn drafts(db: &mut Locked<'_>, access: &Access, targets: &[Target]) -> Result<Ve
         if page.revision == target.revision {
             drafts.push(page);
         } else {
-            let stale = Err(ApiError::conflict("stale revision"));
+            let stale = Err(ApiError::conflict("someone saved a newer version"));
             failures.check::<()>(&page.slug, stale)?;
         }
     }
@@ -106,6 +114,23 @@ fn each(drafts: Vec<Page>, mut change: impl FnMut(Page) -> Result<Page>) -> Resu
     }
     failures.finish()?;
     Ok(changed)
+}
+
+fn with_pages_below(db: &mut Locked<'_>, drafts: Vec<Page>) -> Result<Vec<Page>> {
+    let mut listed: HashSet<PageId> = drafts.iter().map(|page| page.id.clone()).collect();
+    let mut pages = drafts;
+    for at in 0..pages.len() {
+        // Below the homepage is the whole site.
+        if pages[at].slug == SitePath::root() {
+            continue;
+        }
+        for page in store::pages_below(db, &pages[at].slug)? {
+            if listed.insert(page.id.clone()) {
+                pages.push(page);
+            }
+        }
+    }
+    Ok(pages)
 }
 
 /// The drafts that have to move, at their new paths. A draft below another one in the set

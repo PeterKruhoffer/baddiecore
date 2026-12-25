@@ -25,8 +25,8 @@ use definitions::{
 };
 pub use ids::{ComponentTypeId, ItemId, ItemTypeId, PageId, SitePath, TemplateId};
 use pages::{
-    content, create_page, delete_page, publish_page, read_page, unpublish_component,
-    unpublish_page, update_page,
+    content, create_page, delete_page, duplicate_page, publish_page, read_page,
+    unpublish_component, unpublish_page, update_page,
 };
 use seed::seed;
 
@@ -57,6 +57,7 @@ pub mod seo;
 pub mod serialization;
 pub mod sitecore;
 mod store;
+mod trash;
 mod uses;
 pub mod webhooks;
 pub mod workflow;
@@ -264,7 +265,8 @@ impl<'de> Deserialize<'de> for Omitted {
 pub struct Bootstrap<Components = Vec<Component>> {
     pub pages: Vec<Page<Components>>,
     pub previously_published: Vec<String>,
-    pub recent_edits: Vec<(String, i64)>,
+    /// The latest save of each draft, latest first.
+    pub edits: Vec<Edit>,
     pub templates: Vec<Template>,
     pub component_types: Vec<ComponentType>,
     pub item_types: Vec<ItemType>,
@@ -281,6 +283,15 @@ pub struct Bootstrap<Components = Vec<Component>> {
     pub app_preview: bool,
     /// Where readers see published pages: the consuming app, or `/` for the built-in site.
     pub site_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Edit {
+    pub page_id: String,
+    /// Unix seconds.
+    pub edited_at: i64,
+    /// None for a push from Git, and for a save before this was recorded.
+    pub edited_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -476,6 +487,7 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
             get(read_page).put(update_page).delete(delete_page),
         )
         .route("/pages/{id}/move", get(moves::plan).post(moves::carry_out))
+        .route("/pages/{id}/duplicate", post(duplicate_page))
         .route("/pages/{id}/publish", post(publish_page))
         .route("/pages/{id}/unpublish", post(unpublish_page))
         .route(
@@ -527,6 +539,17 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
             "/item-types/{id}",
             put(update_item_type).delete(delete_item_type),
         )
+        .route("/trash", get(trash::list))
+        .route(
+            "/trash/pages/{id}",
+            get(trash::check_page).delete(trash::purge_page),
+        )
+        .route("/trash/pages/{id}/restore", post(trash::restore_page))
+        .route(
+            "/trash/items/{id}",
+            get(trash::check_item).delete(trash::purge_item),
+        )
+        .route("/trash/items/{id}/restore", post(trash::restore_item))
         .route("/package", get(package::export).post(package::install))
         .route("/webhooks", get(webhooks::log))
         .route("/agents", get(agents::list).post(agents::create))
@@ -763,14 +786,17 @@ async fn bootstrap<Components: de::DeserializeOwned + Send + 'static>(
                 .into_iter()
                 .filter(|expiry| visible.contains(expiry.page_id.as_str()))
                 .collect();
-            let edits: Vec<(String, i64)> = db
-                .query("SELECT page_id,edited_at FROM draft_edits ORDER BY edited_at DESC,page_id")
+            let mut edits = db
+                .query_map(
+                    "SELECT page_id,edited_at,edited_by FROM draft_edits ORDER BY edited_at DESC,page_id",
+                    |(page_id, edited_at, edited_by)| Edit {
+                        page_id,
+                        edited_at,
+                        edited_by,
+                    },
+                )
                 .map_err(db_error)?;
-            let recent_edits = edits
-                .into_iter()
-                .filter(|(id, _)| visible.contains(id.as_str()))
-                .take(5)
-                .collect();
+            edits.retain(|edit| visible.contains(edit.page_id.as_str()));
             // Stops at each page's first publication, because the whole history of a busy site
             // takes seconds to read.
             let previously_published = db
@@ -800,7 +826,7 @@ async fn bootstrap<Components: de::DeserializeOwned + Send + 'static>(
                 item_reviews: load_all(db, "item_reviews")?,
                 pages,
                 previously_published,
-                recent_edits,
+                edits,
                 templates: data.templates,
                 component_types: data.component_types,
                 definition_revisions,

@@ -107,18 +107,15 @@ pub(crate) async fn components(
         .await
 }
 
-/// The words a reader would see in these values: no media, file, page, item or date values.
+/// The words a reader would see in these values: no media, file, page or item values.
+/// A date reads as `YYYY-MM-DD`, as it is stored.
 /// Any whitespace may be between them, which `snippet` tidies for the few texts it shows.
 pub(crate) fn text_of(fields: &[Field], values: &Fields) -> String {
     let mut text = String::new();
     visit_values(fields, values, &mut |field, value| {
         let Some(value) = value.as_str() else { return };
         match field.kind {
-            FieldKind::Media
-            | FieldKind::File
-            | FieldKind::Page
-            | FieldKind::Item
-            | FieldKind::Date => return,
+            FieldKind::Media | FieldKind::File | FieldKind::Page | FieldKind::Item => return,
             FieldKind::Richtext => match serde_json::from_str::<Value>(value) {
                 Ok(document @ Value::Object(_)) => {
                     let icons = field
@@ -204,6 +201,21 @@ mod tests {
             serde_json::from_value(serde_json::json!({"body": document.to_string()})).unwrap();
         let text = text_of(&fields, &values);
         assert_eq!(snippet(&text, &["site".into()]), "Copenhagen Site star");
+    }
+    #[test]
+    fn dates_are_found_and_ids_are_not() {
+        let fields: Vec<Field> = serde_json::from_value(serde_json::json!([
+            {"name": "events", "label": "Events", "kind": "group", "required": false, "fields": [
+                {"name": "day", "label": "Day", "kind": "date", "required": false},
+                {"name": "link", "label": "Link", "kind": "page", "required": false}]}
+        ]))
+        .unwrap();
+        let values = serde_json::from_value(serde_json::json!({
+            "events": [{"day": "2027-01-31", "link": "page-id"}, {"day": "2027-02-01"}]
+        }))
+        .unwrap();
+        let text = text_of(&fields, &values);
+        assert_eq!(snippet(&text, &["2027".into()]), "2027-01-31 2027-02-01");
     }
     #[test]
     fn snippets_cut_on_characters() {

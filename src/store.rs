@@ -2,7 +2,7 @@
 //! page validation and path claims here, so a new write path cannot skip one.
 //! `tests/store_boundary.rs` rejects `pages` SQL writes anywhere else.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use mysql::prelude::Queryable;
 
@@ -12,12 +12,14 @@ use crate::{
     db::Locked,
     db::{constraint_error, db_error, json, load_all, load_naming, parse, require_page},
     definitions::{Definitions, values_of_kind, visit_values},
+    pages::Failures,
     uses::{self, Source, State},
 };
 
 /// Validates `pages` against the stored definitions, then inserts or updates each
-/// draft and claims its paths. Pages may swap or move onto each other's paths.
-pub(crate) fn save_pages(db: &mut Locked<'_>, pages: &[Page]) -> Result<()> {
+/// draft and claims its paths. Pages may swap or move onto each other's paths. `by` is the
+/// member who saves them, or `None` for a push from Git.
+pub(crate) fn save_pages(db: &mut Locked<'_>, pages: &[Page], by: Option<&str>) -> Result<()> {
     let definitions = Definitions::load(db, pages)?;
     for page in pages {
         definitions.validate(page)?;
@@ -48,8 +50,8 @@ pub(crate) fn save_pages(db: &mut Locked<'_>, pages: &[Page]) -> Result<()> {
         db.exec_drop(statement, (&page.slug, json(page)?, &page.id))
             .map_err(constraint_error)?;
         db.exec_drop(
-            "INSERT INTO draft_edits(page_id,edited_at) VALUES(?,UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE edited_at=UNIX_TIMESTAMP()",
-            (&page.id,),
+            "REPLACE INTO draft_edits(page_id,edited_at,edited_by) VALUES(?,UNIX_TIMESTAMP(),?)",
+            (&page.id, by),
         )
         .map_err(db_error)?;
         let page_fields = definitions
@@ -87,18 +89,46 @@ pub(crate) fn mark_published(
     Ok(draft)
 }
 
-pub(crate) fn delete_page(db: &mut Locked<'_>, id: &PageId) -> Result<()> {
-    let page = require_page(db, id)?;
-    let child: Option<i64> = db
-        .exec_first(
-            "SELECT 1 FROM pages WHERE slug>? AND slug<? LIMIT 1",
-            page.slug.below(),
-        )
-        .map_err(db_error)?;
-    if child.is_some() {
-        return Err(ApiError::conflict("move or delete child pages first"));
+/// Deletes drafts with everything that belongs to them except their history. Refuses while a
+/// page is left below one of them, or a page or item that stays links to one.
+pub(crate) fn delete_pages(db: &mut Locked<'_>, pages: &[Page]) -> Result<()> {
+    let going: HashSet<&str> = pages.iter().map(|page| page.id.as_str()).collect();
+    let mut failures = Failures::among(pages.len());
+    let mut linking = links_to(db, &going)?;
+    for page in pages {
+        let below: Vec<String> = db
+            .exec(
+                "SELECT id FROM pages WHERE slug>? AND slug<?",
+                page.slug.below(),
+            )
+            .map_err(db_error)?;
+        let free = if below.iter().any(|id| !going.contains(id.as_str())) {
+            Err(ApiError::conflict("move or delete child pages first"))
+        } else if let Some(users) = linking.remove(page.id.as_str()) {
+            let users = users.join(", ");
+            Err(ApiError::conflict(format!(
+                "page is still linked from {users}"
+            )))
+        } else {
+            Ok(())
+        };
+        failures.check(&page.slug, free)?;
     }
-    // Keep other drafts valid: their page fields must name existing pages.
+    failures.finish()?;
+    for page in pages {
+        uses::clear_all(db, Source::Page(&page.id))?;
+        db.exec_drop("DELETE FROM pages WHERE id=?", (&page.id,))
+            .map_err(db_error)?;
+        if db.affected_rows() == 0 {
+            return Err(ApiError::not_found());
+        }
+    }
+    cache::clear(db)
+}
+
+/// Names the pages and items outside `ids` whose page fields hold one of `ids`, by that ID.
+/// Drafts stay valid only while their page fields name existing pages.
+fn links_to(db: &mut impl Queryable, ids: &HashSet<&str>) -> Result<HashMap<String, Vec<String>>> {
     let component_types: HashMap<ComponentTypeId, ComponentType> =
         load_all::<ComponentType>(db, "component_types")?
             .into_iter()
@@ -108,43 +138,58 @@ pub(crate) fn delete_page(db: &mut Locked<'_>, id: &PageId) -> Result<()> {
         .into_iter()
         .map(|template| (template.id.clone(), template))
         .collect();
-    let mut linking: Vec<String> = load_naming::<Page>(db, "pages", page.id.as_str())?
-        .iter()
-        .filter(|p| p.id != page.id)
-        .filter(|p| {
-            let page_fields = templates.get(&p.template_id).map_or(&[][..], |t| &t.fields);
-            values_of_kind(p, page_fields, &component_types, FieldKind::Page)
-                .contains(&page.id.as_str())
-        })
-        .map(|p| p.slug.to_string())
-        .collect();
     let types: HashMap<ItemTypeId, ItemType> = load_all::<ItemType>(db, "item_types")?
         .into_iter()
         .map(|kind| (kind.id.clone(), kind))
         .collect();
-    for item in load_naming::<Item>(db, "items", page.id.as_str())? {
-        let fields = types.get(&item.type_id).map_or(&[][..], |t| &t.fields);
-        let mut links = false;
-        visit_values(fields, &item.fields, &mut |field, value| {
-            links |= field.kind == FieldKind::Page && value == page.id.as_str();
-        });
-        if links {
-            linking.push(format!("item {}", item.name));
+    let mut found: HashMap<String, Vec<String>> = HashMap::new();
+    let mut add = |linked: BTreeSet<&str>, user: String| {
+        for id in linked {
+            found.entry(id.into()).or_default().push(user.clone());
         }
+    };
+    for page in load_naming::<Page>(db, "pages", ids)? {
+        if ids.contains(page.id.as_str()) {
+            continue;
+        }
+        let page_fields = templates
+            .get(&page.template_id)
+            .map_or(&[][..], |t| &t.fields);
+        let values = values_of_kind(&page, page_fields, &component_types, FieldKind::Page);
+        let linked = values.into_iter().filter(|id| ids.contains(id)).collect();
+        add(linked, page.slug.to_string());
     }
-    if !linking.is_empty() {
-        return Err(ApiError::conflict(format!(
-            "page is still linked from {}",
-            linking.join(", ")
-        )));
+    for item in load_naming::<Item>(db, "items", ids)? {
+        let fields = types.get(&item.type_id).map_or(&[][..], |t| &t.fields);
+        let mut linked = BTreeSet::new();
+        visit_values(fields, &item.fields, &mut |field, value| {
+            if field.kind == FieldKind::Page {
+                linked.extend(value.as_str().and_then(|id| ids.get(id)));
+            }
+        });
+        add(linked, format!("item {}", item.name));
     }
-    uses::clear_all(db, Source::Page(id))?;
-    db.exec_drop("DELETE FROM pages WHERE id=?", (id,))
+    Ok(found)
+}
+
+/// Whether a page that is not stored yet could take `path` as its own.
+pub(crate) fn path_is_free(db: &mut impl Queryable, path: &SitePath) -> Result<bool> {
+    let taken: Option<i64> = db
+        .exec_first(
+            "SELECT 1 FROM page_paths WHERE path=? UNION ALL SELECT 1 FROM route_aliases WHERE slug=?",
+            (path, path),
+        )
         .map_err(db_error)?;
-    if db.affected_rows() == 0 {
-        return Err(ApiError::not_found());
-    }
-    cache::clear(db)
+    Ok(taken.is_none())
+}
+
+/// Whether a page that is not stored yet could take `path` as an alias. Another page may
+/// have moved away from it and still be live there.
+pub(crate) fn alias_is_free(db: &mut impl Queryable, path: &SitePath) -> Result<bool> {
+    let live: Option<i64> = db
+        .exec_first("SELECT 1 FROM snapshots WHERE slug=?", (path,))
+        .map_err(db_error)?;
+    Ok(live.is_none() && path_is_free(db, path)?)
 }
 
 /// One-time index of existing drafts for databases created before page_paths existed.

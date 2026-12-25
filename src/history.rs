@@ -1,6 +1,6 @@
 //! Page history: every publication, with its snapshot, and every review event.
 //! Rows are only ever added, inside the same locked transaction as the change
-//! they record, and deleting a page deletes its history.
+//! they record. A page in the trash keeps its history until it is deleted permanently.
 use axum::{
     Extension,
     extract::{Path as AxumPath, State},
@@ -9,7 +9,7 @@ use mysql::prelude::Queryable;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ApiError, AppState, Content, Json, PageId, Result, SitePath, auth,
+    ApiError, AppState, Content, Json, Page, PageId, Result, SitePath, auth,
     db::{Locked, db_error, json, parse, require_page},
     items, pages, path_id, schedule,
 };
@@ -25,6 +25,10 @@ pub enum Event {
     Unpublished,
     /// Someone set, moved or removed the live page's expiry.
     ExpiryChanged,
+    /// It went to the trash, and offline if it was live.
+    Deleted,
+    /// It came back from the trash as an unpublished draft.
+    Restored,
 }
 
 /// How a publication went live, or how a page went offline.
@@ -71,13 +75,17 @@ pub struct Version {
 
 impl Entry {
     pub(crate) fn new(content: &Content, event: Event, by: &str) -> Self {
+        Self::of(&content.page, event, by)
+    }
+
+    pub(crate) fn of(page: &Page, event: Event, by: &str) -> Self {
         Self {
             id: 0,
-            page_id: content.page.id.clone(),
+            page_id: page.id.clone(),
             event,
-            revision: content.page.revision,
-            title: content.page.title.clone(),
-            slug: content.page.slug.clone(),
+            revision: page.revision,
+            title: page.title.clone(),
+            slug: page.slug.clone(),
             by: by.into(),
             at: schedule::now(),
             via: None,

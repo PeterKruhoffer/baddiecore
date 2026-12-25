@@ -153,7 +153,7 @@ pub(crate) fn seed(db: &Pool) -> Result<()> {
             revision: 1,
             published_revision: None,
         };
-        store::save_pages(tx, std::slice::from_ref(&page))?;
+        store::save_pages(tx, std::slice::from_ref(&page), None)?;
         import::record_starter(tx, page)?;
         serialization::record_base(
             tx,

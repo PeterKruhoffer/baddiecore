@@ -234,8 +234,9 @@ async fn pages(State(state): State<AppState>) -> Result<Json<Vec<PublishedPage>>
         .read(|db| {
             // Parses each row as it arrives, so the snapshots are never all in memory.
             let pages = db
-                .query_map(
-                    "SELECT JSON_EXTRACT(summary, '$.page') FROM snapshots ORDER BY slug",
+                .exec_map(
+                    "SELECT JSON_EXTRACT(summary, '$.page') FROM snapshots WHERE slug<>? ORDER BY slug",
+                    (SitePath::NOT_FOUND,),
                     |raw: String| parse(&raw),
                 )
                 .map_err(db_error)?

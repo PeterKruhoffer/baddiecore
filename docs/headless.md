@@ -22,6 +22,19 @@ curl --fail --silent --show-error "$CMS_URL/api/headless/content?slug=%2Fabout" 
 
 `GET /api/headless/pages` lists published `{id, title, slug, template_id, revision, fields}` records ordered by published path. Use it to discover routes or build navigation; `fields` holds the page fields described below, such as a nav title or sort order. `GET /api/headless/content?slug=/about` returns `{page, template, component_types, media, links, items}` from the published snapshot. The page contains ordered components with `id`, `type_id`, `region`, and `fields`. Render regions in `template.regions` order and preserve component order within each region. Resolve each component's definition through `type_id`. A `media` field holds a media ID, or is empty; find its `{id, filename, content_type, size, alt}` in `media` and load the image from the public `GET /media/{id}`, which needs no key and may be cached forever. A `page` field holds a page ID; find its current `{id, slug, title}` in `links`, which lists only targets that are published now, and render it as text when it is missing. `page.seo` holds `{title, description, image}` for your own `<head>`; an empty title means use `page.title`, and `image` is a media ID found in `media`. A path with no live page returns 404. When the path is an old address or a route alias of a live page, the 404 body also has `moved_to`, the page's current path; answer the visitor with a permanent redirect to it, and keep the query string. Draft changes and definition updates stay invisible until publication. See [CONTRACT.md](../CONTRACT.md#headless-integration) for the API contract.
 
+## Show the 404 page
+
+Editors write the [404 page](editing.md#write-the-404-page) at `/404`. When a path has no content, first look for `moved_to` in the 404 answer: the path is then an old address, and the visitor should be redirected there. Without it, request `GET /api/headless/content?slug=/404`, render it like any page and answer with status 404. That request returns 404 itself until editors publish the page, so keep a plain message as the last resort:
+
+```js
+let content = await read(path); // {moved_to} for an old address, null for any other 404
+if (content?.moved_to) return redirect(content.moved_to, 301);
+const status = content ? 200 : 404;
+content ??= await read("/404");
+```
+
+The route list and the query endpoint leave the page out. When a [webhook](#refresh-your-app-when-content-changes) names the path `/404`, refresh every missing page that your app has cached.
+
 ## Keep pages off the CMS's own address
 
 Baddiecore has a small built-in site that shows published pages at the CMS's address, for installations without an app of their own. **Setting `BADDIE_PREVIEW_URL` turns it off**, because your app is then the site:

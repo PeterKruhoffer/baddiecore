@@ -782,6 +782,285 @@ test("a large folder draws its first pages, more on request, and always the open
   await expect(page.getByText("/news/n229/", { exact: true })).toBeVisible();
 });
 
+test("a page is duplicated with the pages below it, to a free path", async ({ page }) => {
+  const data = bootstrap();
+  const team = data.pages[1];
+  data.pages.push(
+    { ...team, id: "about", title: "About", slug: "/about" },
+    { ...team, id: "about-copy", title: "About copy", slug: "/about-copy" },
+  );
+  const { writes } = await openWorkspace(page, data);
+  await page.route("**/api/admin/pages/about/duplicate", (route) => {
+    if (route.request().postDataJSON().slug === "/taken")
+      return route.fulfill({
+        status: 409,
+        json: { error: "a page or alias already uses this path" },
+      });
+    writes.push({ url: "duplicate", body: route.request().postDataJSON() });
+    const copy = { ...team, id: "copy", title: "About us", slug: "/about-copy-2" };
+    data.pages.push(copy);
+    return route.fulfill({ status: 201, json: copy });
+  });
+  await page.getByRole("button", { name: /^All pages/ }).click();
+  await page.getByRole("button", { name: "Duplicate /about", exact: true }).press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Duplicate About" });
+  await expect(dialog.getByLabel("Title")).toBeFocused();
+  await expect(dialog.getByLabel("Title")).toHaveValue("About copy");
+  await expect(dialog.getByText("/about-copy-2", { exact: true })).toBeVisible();
+  await expect(dialog.getByLabel("Template")).toHaveCount(0);
+  // Closing it leaves nothing behind for the next page.
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "New page", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "New page" }).getByLabel("Title")).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Duplicate /about", exact: true }).press("Enter");
+  await expect(dialog.getByLabel("Title")).toHaveValue("About copy");
+  await dialog.getByLabel("URL segment").fill("taken");
+  await dialog.getByLabel("Also duplicate the page below it").check();
+  await dialog.getByRole("button", { name: "Duplicate" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("a page or alias already uses this path");
+  await dialog.getByLabel("URL segment").fill("about-copy-2");
+  await dialog.getByLabel("Title").fill("About us");
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Page title")).toHaveValue("About us");
+  expect(writes.filter((w) => w.url === "duplicate").map((w) => w.body)).toEqual([
+    { title: "About us", slug: "/about-copy-2", descendants: true },
+  ]);
+});
+
+test("filtered pages are selected and published together with the keyboard", async ({ page }) => {
+  const data = bootstrap();
+  const team = data.pages[1];
+  const day = (text: string) => new Date(`${text}T12:00`).getTime() / 1000;
+  for (const [id, by, at, published] of [
+    ["a", "ann", "2026-03-01", 3],
+    ["b", "ann", "2026-03-02", 4],
+    ["c", "bo", "2026-03-02", null],
+    ["d", "ann", "2026-03-03", null],
+    ["e", "ann", "2026-03-04", null],
+  ] as const) {
+    const slug = `/news/${id}`;
+    data.pages.push({ ...team, id, slug, title: `News ${id}`, published_revision: published });
+    data.edits.push({ page_id: id, edited_at: day(at), edited_by: by });
+  }
+  await openWorkspace(page, data);
+  const sent: unknown[] = [];
+  await page.route("**/api/admin/batch", (route) => {
+    sent.push(route.request().postDataJSON());
+    if (sent.length === 1)
+      return route.fulfill({
+        status: 409,
+        json: { error: "/news/d: someone saved a newer version" },
+      });
+    return route.fulfill({ json: ["a", "d"] });
+  });
+  await page.getByRole("button", { name: /^All pages/ }).click();
+  const rows = page.getByRole("checkbox", { name: /^Select \/news\// });
+  await rows.last().check();
+  await page.getByLabel("Section").selectOption("/news");
+  await page.getByLabel("Last edited by").selectOption("ann");
+  await page.getByLabel("Edited until").fill("2026-03-03");
+  await expect(rows).toHaveCount(3);
+  await expect(page.getByText("3 of 7 pages")).toBeVisible();
+
+  // The page ticked before is hidden now, so it is not among them.
+  await rows.first().focus();
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("Shift+ArrowDown");
+  await expect(page.getByText("3 selected")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Publish 2 pages?" });
+  await expect(dialog.getByRole("listitem")).toHaveText(["News a /news/a", "News d /news/d"]);
+  await expect(dialog).toContainText("Leaves out 1 page: already published");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+  expect(sent).toEqual([]);
+
+  await page.keyboard.press("Enter");
+  // Opening it again at once keeps its content, although the browser reports the closing later.
+  await dialog.getByRole("button", { name: "Cancel" }).evaluate((cancel: HTMLElement) => {
+    cancel.click();
+    document.querySelector<HTMLElement>("[data-batch=publish]")!.click();
+  });
+  await dialog.getByRole("button", { name: "Publish 2 pages" }).press("Enter");
+  await expect(dialog.getByRole("alert")).toContainText("/news/d: someone saved a newer version");
+  await dialog.getByRole("button", { name: "Publish 2 pages" }).press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("status").getByText("Published 2 pages.")).toBeVisible();
+  const pages = ["a", "d"].map((id) => ({ id, revision: team.revision }));
+  expect(sent).toEqual([
+    { action: "publish", pages },
+    { action: "publish", pages },
+  ]);
+});
+
+test("thousands of pages publish in steps that can be stopped or tried again", async ({ page }) => {
+  const data = bootstrap();
+  const team = data.pages[1];
+  for (let n = 0; n < 650; n++) {
+    const slug = `/news/${String(n).padStart(3, "0")}`;
+    data.pages.push({ ...team, id: `n${n}`, slug, title: `News ${n}`, published_revision: null });
+  }
+  await openWorkspace(page, data);
+  const sizes: number[] = [];
+  const answers: ((ok: boolean) => void)[] = [];
+  await page.route("**/api/admin/batch", async (route) => {
+    const ids = route
+      .request()
+      .postDataJSON()
+      .pages.map((p: { id: string }) => p.id);
+    sizes.push(ids.length);
+    const ok = await new Promise<boolean>((resolve) => answers.push(resolve));
+    if (!ok) return route.fulfill({ status: 503, json: { error: "try again shortly" } });
+    for (const p of data.pages) if (ids.includes(p.id)) p.published_revision = p.revision;
+    return route.fulfill({ json: ids });
+  });
+  const answer = async (request: number, ok = true) => {
+    await expect.poll(() => answers.length).toBe(request);
+    answers[request - 1](ok);
+  };
+  await page.getByRole("button", { name: /^All pages/ }).click();
+  await page.getByLabel("Section").selectOption("/news");
+  await page.getByRole("checkbox", { name: "Select all 650 pages" }).check();
+
+  await page.getByRole("button", { name: "Move…" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("alert")).toHaveText("Choose at most 200 pages at a time.");
+  await expect(dialog.getByRole("button", { name: "Move 650 pages" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  await page.getByRole("button", { name: "Publish…", exact: true }).click();
+  await expect(dialog).toContainText("And 450 more.");
+  await dialog.getByRole("button", { name: "Publish 650 pages" }).click();
+  await answer(1);
+  await answer(2, false);
+  await expect(dialog.getByRole("alert")).toContainText("try again shortly");
+  await expect(dialog).toContainText("Published 200 of 650 pages.");
+  await expect(dialog).toContainText("The other pages were not changed.");
+  await dialog.getByRole("button", { name: "Publish 450 pages" }).click();
+  await expect.poll(() => answers.length).toBe(3);
+  await dialog.getByRole("button", { name: "Stop" }).click();
+  await answer(3);
+  await expect(dialog).toBeHidden();
+  await expect(
+    page.getByText("Published 400 pages, and stopped before the other 250."),
+  ).toBeVisible();
+
+  await page.getByLabel("Status").selectOption("never");
+  await page.getByRole("checkbox", { name: "Select all 250 pages" }).check();
+  await page.getByRole("button", { name: "Publish…", exact: true }).click();
+  await dialog.getByRole("button", { name: "Publish 250 pages" }).click();
+  await answer(4);
+  await answer(5);
+  await expect(page.getByText("Published 250 pages.")).toBeVisible();
+  expect(sizes).toEqual([200, 200, 200, 200, 50]);
+});
+
+test("the 404 page is offered until there is one, and visitors see it at a missing address", async ({
+  page,
+}) => {
+  const data = bootstrap();
+  const { writes } = await openWorkspace(page, data);
+  await page.route("**/api/admin/pages", (route) => {
+    const body = route.request().postDataJSON();
+    writes.push({ url: "create", body });
+    const created = { ...data.pages[1], ...body, id: "missing" };
+    data.pages.push(created);
+    return route.fulfill({ status: 201, json: created });
+  });
+  await page.getByRole("button", { name: /^All pages/ }).click();
+  await page.getByRole("button", { name: "Write your own 404 page" }).click();
+  await expect(page.getByRole("dialog").getByText("Once published, visitors see")).toBeVisible();
+  await page.getByRole("button", { name: "Create page" }).click();
+  await expect(page.getByLabel("Page title")).toHaveValue("Page not found");
+  expect(writes.find((w) => w.url === "create")!.body).toMatchObject({
+    title: "Page not found",
+    slug: "/404",
+  });
+  await page.getByRole("button", { name: /^All pages/ }).click();
+  await expect(page.getByRole("button", { name: "Write your own 404 page" })).toHaveCount(0);
+  await expect(page.getByText("404 page", { exact: true })).toBeVisible();
+
+  const { content } = data.reviews[1];
+  let published = true;
+  await page.route("**/api/content?**", (route) => {
+    const slug = new URL(route.request().url()).searchParams.get("slug");
+    return slug === "/404" && published
+      ? route.fulfill({ json: content })
+      : route.fulfill({ status: 404, json: { error: "not found" } });
+  });
+  await page.goto("/no/such/page");
+  await expect(page.getByText("Small team, clear ideas.")).toBeVisible();
+  published = false;
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+});
+
+test("the trash restores to a free path and never deletes on a double Enter", async ({ page }) => {
+  await openWorkspace(page);
+  const requests: string[] = [];
+  const deleted = { was_live: true, deleted_by: "admin", deleted_at: 1_790_000_000 };
+  const trash = {
+    pages: [
+      { ...deleted, id: "about", title: "About", slug: "/about" },
+      { ...deleted, id: "staff", title: "Staff", slug: "/about/staff", deleted_at: 1_780_000_000 },
+    ],
+    items: [{ ...deleted, id: "mette", name: "Mette", type_id: "gone", deleted_at: 1_770_000_000 }],
+  };
+  await page.route("**/api/admin/trash**", (route) => route.fulfill({ json: trash }));
+  await page.route("**/api/admin/trash/**", (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const slug = url.searchParams.get("slug") ?? request.postDataJSON()?.slug;
+    if (request.method() !== "GET")
+      requests.push(`${request.method()} ${url.pathname.slice(16)} ${request.postData() ?? ""}`);
+    if (request.method() === "DELETE") {
+      trash.items = [];
+      return route.fulfill({ status: 204 });
+    }
+    if (request.method() === "POST") trash.pages = [];
+    return route.fulfill({
+      json: {
+        pages: [],
+        taken: slug === "/about" ? ["/about"] : [],
+        left_out: ["About: alias /offer, which is now in use"],
+      },
+    });
+  });
+  await page.getByRole("button", { name: "Trash", exact: true }).click();
+  const list = page.getByRole("list", { name: "Trash", exact: true });
+  await expect(list.getByRole("listitem")).toHaveCount(3);
+
+  await page.getByRole("button", { name: "Delete Mette permanently" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Delete Mette permanently?" })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(requests).toEqual([]);
+
+  await page.getByRole("button", { name: "Restore About" }).click();
+  const dialog = page.getByRole("dialog", { name: "Restore About" });
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Another page now uses /about. Choose another path.",
+  );
+  await expect(dialog.getByRole("listitem")).toHaveText("About: alias /offer, which is now in use");
+  await dialog.getByLabel("Also restore the deleted page below it").check();
+  await dialog.getByLabel("Path").fill("/about-us");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status")).toContainText("Restored About as an unpublished draft.");
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+
+  await page.getByRole("button", { name: "Empty trash" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete permanently" }).click();
+  await expect(page.getByText("The trash is empty.")).toBeVisible();
+  expect(requests).toEqual([
+    'POST /pages/about/restore {"slug":"/about-us","descendants":true}',
+    "DELETE /items/mette ",
+  ]);
+});
+
 test("a page that cannot be opened can be tried again", async ({ page }) => {
   await openWorkspace(page);
   let fail = true;

@@ -1000,7 +1000,7 @@ fn merge(
     }
     check_drafts(tx, &changed_items, &changed)?;
     items::save_items(tx, &changed_items, &changed)?;
-    crate::store::save_pages(tx, &changed)?;
+    crate::store::save_pages(tx, &changed, None)?;
     // Types deleted together may accept each other, which must not keep either.
     for (_, id) in deleted.iter().filter(|(group, _)| *group == "item-types") {
         tx.exec_drop(

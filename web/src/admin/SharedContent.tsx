@@ -327,7 +327,8 @@ function ItemEditor(p: Props & { item: Item }) {
       dialog.close();
     });
   async function remove() {
-    if (busy() || !confirm(`Delete ${draft().name}?`)) return;
+    if (busy() || !confirm(`Move ${draft().name} to the trash? Administrators can restore it.`))
+      return;
     setBusy(true);
     setError("");
     try {

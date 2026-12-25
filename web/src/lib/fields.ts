@@ -146,6 +146,19 @@ export const itemStatus = (item: Pick<Item, "revision" | "published_revision">) 
       ? ({ key: "published", label: "Live" } as const)
       : ({ key: "draft", label: "Live, newer draft" } as const);
 
+/** What readers see of a page: this draft, an older version, or nothing. */
+export const pageStatus = (
+  page: Pick<PageSummary, "revision" | "published_revision">,
+  everPublished: boolean,
+) =>
+  page.published_revision === null
+    ? everPublished
+      ? ({ key: "unpublished", label: "Unpublished" } as const)
+      : ({ key: "never", label: "Never published" } as const)
+    : page.published_revision === page.revision
+      ? ({ key: "published", label: "Published" } as const)
+      : ({ key: "draft", label: "Draft changes" } as const);
+
 /** Draft pages as links, for previews in the editor where nothing is published yet. */
 export const draftLinks = (pages: PageSummary[]): PageLink[] =>
   pages.map(({ id, slug, title }) => ({ id, slug, title }));

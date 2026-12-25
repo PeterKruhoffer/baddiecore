@@ -3,7 +3,7 @@
 //! Writes to CMS data take `&mut Locked`, which only a `cms_lock` transaction
 //! hands out. Also owns schema migrations and the JSON row helpers.
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -515,6 +515,13 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE scheduled_publications ADD COLUMN unpublish_at BIGINT NULL",
     // 33: one row, changed whenever live content changes. See cache.
     "CREATE TABLE IF NOT EXISTS live_version(id INT PRIMARY KEY, version CHAR(36) NOT NULL) ENGINE=InnoDB",
+    // 34: drafts of deleted pages and items, until someone restores them or deletes them permanently. See trash.
+    "CREATE TABLE IF NOT EXISTS trash(kind VARCHAR(8) COLLATE utf8mb4_bin NOT NULL, id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, data LONGTEXT NOT NULL, deleted_by VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, deleted_at BIGINT NOT NULL, PRIMARY KEY(kind, id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+    // 35-36: the history of a page or item in the trash outlives its row. MySQL gave the keys these names.
+    "ALTER TABLE page_history DROP FOREIGN KEY page_history_ibfk_1",
+    "ALTER TABLE item_history DROP FOREIGN KEY item_history_ibfk_1",
+    // 37: the member who last saved the draft. NULL for a push from Git, and for older saves.
+    "ALTER TABLE draft_edits ADD COLUMN edited_by VARCHAR(255) COLLATE utf8mb4_bin NULL",
 ];
 
 /// Migration 28. Renames the keys by their place in the document, because editors may
@@ -699,17 +706,18 @@ pub(crate) fn load_matching<T: serde::de::DeserializeOwned>(
     Ok(found)
 }
 
-/// The rows of `table` that hold `id` as a whole value anywhere, which every reference is.
+/// The rows of `table` that hold one of `ids` as a whole value anywhere, which every
+/// reference is.
 pub(crate) fn load_naming<T: serde::de::DeserializeOwned>(
     db: &mut impl Queryable,
     table: &str,
-    id: &str,
+    ids: &HashSet<&str>,
 ) -> Result<Vec<T>> {
-    let quoted = json(&id)?;
+    let quoted = ids.iter().map(json).collect::<Result<Vec<_>>>()?;
     load_matching(
         db,
         &format!("SELECT data FROM {table} ORDER BY id"),
-        |raw| raw.contains(&quoted),
+        |raw| quoted.iter().any(|id| raw.contains(id)),
     )
 }
 

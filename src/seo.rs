@@ -70,7 +70,7 @@ impl AppState {
 }
 
 /// The SPA fallback. `/admin` gets the shell unchanged. A published path gets
-/// the shell with the page's head; any other path gets it with status 404. Without
+/// the shell with the page's head; any other path gets it with status 404 and the 404 page's title. Without
 /// the built-in site no path is published here, and `/` leads to the editor.
 pub(crate) async fn shell(
     State((state, index)): State<(AppState, PathBuf)>,
@@ -99,35 +99,32 @@ pub(crate) async fn shell(
     if path == "/" && !built_in_site {
         return Ok(Redirect::temporary("/admin").into_response());
     }
-    let content = match SitePath::parse(path).filter(|_| built_in_site) {
-        Some(slug) => {
-            state
-                .db
-                .read(move |db| {
-                    let raw: Option<String> = db
-                        .exec_first("SELECT summary FROM snapshots WHERE slug=?", (slug,))
-                        .map_err(db_error)?;
-                    raw.map(|raw| parse::<Summary>(&raw)).transpose()
-                })
-                .await?
-        }
-        None => None,
+    let slug = SitePath::parse(path).filter(|slug| *slug != SitePath::NOT_FOUND);
+    let content = if built_in_site {
+        state
+            .db
+            .read(move |db| {
+                // The page at this address, or else the 404 page.
+                let raw: Option<String> = db
+                    .exec_first(
+                        "SELECT summary FROM snapshots WHERE slug IN (?,?) ORDER BY slug=? LIMIT 1",
+                        (&slug, SitePath::NOT_FOUND, SitePath::NOT_FOUND),
+                    )
+                    .map_err(db_error)?;
+                raw.map(|raw| parse::<Summary>(&raw)).transpose()
+            })
+            .await?
+    } else {
+        None
     };
     let origin = state.origin.site_origin(request.headers());
-    Ok(match content {
-        Some(content) => html_response(
-            StatusCode::OK,
-            render(&html, &state.lang, &head(&content, origin.as_deref())),
-        ),
-        None => html_response(
-            StatusCode::NOT_FOUND,
-            render(
-                &html,
-                &state.lang,
-                "<title>Page not found</title><meta name=\"robots\" content=\"noindex\">",
-            ),
-        ),
-    })
+    let (status, head) = match content {
+        Some(content) if content.page.slug != SitePath::NOT_FOUND => {
+            (StatusCode::OK, head(&content, origin.as_deref()))
+        }
+        content => (StatusCode::NOT_FOUND, not_found_head(content.as_ref())),
+    };
+    Ok(html_response(status, render(&html, &state.lang, &head)))
 }
 
 /// What `head` needs of a published page, from the summary that MySQL keeps of each snapshot.
@@ -146,15 +143,43 @@ struct SummaryPage {
     seo: Seo,
 }
 
+impl SummaryPage {
+    fn head_title(&self) -> &str {
+        if self.seo.title.trim().is_empty() {
+            &self.title
+        } else {
+            &self.seo.title
+        }
+    }
+}
+
+/// Tags for an address without a page. Search engines must not list it, whatever the 404 page holds.
+fn not_found_head(content: Option<&Summary>) -> String {
+    let title = content.map_or("Page not found", |content| content.page.head_title());
+    let mut head = format!(
+        "<title>{}</title><meta name=\"robots\" content=\"noindex\">",
+        escape(title)
+    );
+    if let Some(content) = content {
+        head.push_str(&preload(&content.page.slug));
+    }
+    head
+}
+
+/// The page's script asks for this address once it runs; the browser starts now instead.
+/// It must match the request in web/src/lib/api.ts, or the content loads twice.
+fn preload(slug: &SitePath) -> String {
+    format!(
+        "<link rel=\"preload\" as=\"fetch\" crossorigin href=\"/api/content?slug={}\">",
+        slug.as_str().replace('/', "%2F")
+    )
+}
+
 /// Tags for a published page. Canonical and Open Graph URLs need the site's
 /// origin; without one they are left out.
 fn head(content: &Summary, origin: Option<&str>) -> String {
     let page = &content.page;
-    let title = if page.seo.title.trim().is_empty() {
-        &page.title
-    } else {
-        &page.seo.title
-    };
+    let title = page.head_title();
     let mut head = format!("<title>{}</title>", escape(title));
     let mut meta = |attribute: &str, key: &str, value: &str| {
         head.push_str(&format!(
@@ -203,12 +228,7 @@ fn head(content: &Summary, origin: Option<&str>) -> String {
             escape(&url)
         ));
     }
-    // The page's script asks for this address once it runs; the browser starts now instead.
-    // It must match the request in web/src/lib/api.ts, or the content loads twice.
-    head.push_str(&format!(
-        "<link rel=\"preload\" as=\"fetch\" crossorigin href=\"/api/content?slug={}\">",
-        page.slug.as_str().replace('/', "%2F")
-    ));
+    head.push_str(&preload(&page.slug));
     head
 }
 
@@ -252,14 +272,17 @@ fn escape(value: &str) -> String {
     out
 }
 
-/// Every published canonical path, sorted. Aliases redirect, so they are left out.
+/// Every published canonical path, sorted, except the 404 page. Aliases redirect, so they are left out.
 pub(crate) async fn sitemap(State(state): State<AppState>, headers: HeaderMap) -> Result<Response> {
     let origin = state.origin.site_origin(&headers).unwrap_or_default();
     let slugs: Vec<String> = state
         .db
         .read(|db| {
-            db.query("SELECT slug FROM snapshots ORDER BY slug")
-                .map_err(db_error)
+            db.exec(
+                "SELECT slug FROM snapshots WHERE slug<>? ORDER BY slug",
+                (SitePath::NOT_FOUND,),
+            )
+            .map_err(db_error)
         })
         .await?;
     let mut xml = String::from(

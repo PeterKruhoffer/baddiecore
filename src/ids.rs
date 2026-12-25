@@ -156,6 +156,10 @@ impl SitePath {
         Self("/".into())
     }
 
+    /// The path of the page that visitors see at an address without one. It is a page like
+    /// any other, except that listings and the sitemap leave it out.
+    pub const NOT_FOUND: &str = "/404";
+
     pub fn parse(value: &str) -> Option<Self> {
         if value.len() > 2048 {
             return None;

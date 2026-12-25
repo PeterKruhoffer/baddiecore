@@ -31,7 +31,7 @@ use crate::{
     db::{Locked, db_error, json, load_all, load_matching, parse},
     item_admin::ItemReview,
     items::ItemContent,
-    richtext, schedule, workflow,
+    richtext, schedule, trash, workflow,
 };
 
 /// Where uploaded bytes live, keyed by media ID.
@@ -537,7 +537,8 @@ pub(super) async fn update(
         .await
 }
 
-/// Admin only. Refuses while any draft, live page, schedule or review uses the item.
+/// Admin only. Refuses while any draft, live page, schedule or review uses the item, or the trash
+/// does, because deleted media cannot come back.
 pub(super) async fn delete(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
@@ -551,7 +552,8 @@ pub(super) async fn delete(
                 access.admin()?;
                 find(db, &id)?.ok_or_else(ApiError::not_found)?;
                 let pages = page_users(db, &id)?.into_iter().map(String::from);
-                let users: Vec<String> = pages.chain(item_users(db, &id)?).collect();
+                let mut users: Vec<String> = pages.chain(item_users(db, &id)?).collect();
+                users.extend(trash::users_of_media(db, id.as_str())?);
                 if !users.is_empty() {
                     return Err(ApiError::conflict(format!(
                         "media is still used by {}",

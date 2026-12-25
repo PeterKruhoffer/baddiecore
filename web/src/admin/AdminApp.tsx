@@ -7,6 +7,7 @@ import { setDiagnosticsContext } from "../lib/diagnostics";
 import type {
   Bootstrap,
   ComponentType,
+  Edit,
   Fields,
   ItemType,
   Media,
@@ -35,13 +36,30 @@ import { ErrorAlert } from "./ErrorAlert";
 import { FieldInput } from "./FieldInput";
 import type { SharedContent } from "./ItemField";
 import { SharedContentScreen } from "./SharedContent";
+import { Trash } from "./Trash";
+import {
+  createFilterChoice,
+  createPageFilters,
+  PageFilters,
+  type PageListData,
+} from "./PageFilters";
+import {
+  createPageSelection,
+  PageCheckbox,
+  type PageSelection,
+  SelectionBar,
+} from "./PageSelection";
 import type { DefinitionKind } from "./contentSearch";
 import {
   buildPageTree,
   createFolderRows,
+  freeSegment,
+  isBelow,
   joinPath,
+  NOT_FOUND_PATH,
   pageParentPaths,
   parentPath,
+  pathSegment,
   type PageTreeNode,
 } from "./pageTree";
 const styles = stylex.create({
@@ -105,14 +123,16 @@ const styles = stylex.create({
   },
   newPage: { flexShrink: 0, whiteSpace: "nowrap" },
   headerActions: { display: "flex", gap: 8, flexWrap: "wrap" },
-  rowActions: { display: "flex", gap: 6 },
+  rowActions: { display: "flex", flexWrap: "wrap", gap: 6 },
+  checkbox: { display: "flex", alignItems: "center", gap: 8, fontSize: 13, margin: "12px 0" },
   pageHeading: { fontSize: 28, fontWeight: 650, margin: 0 },
   table: {
     borderWidth: 1,
     borderStyle: "solid",
     borderColor: "var(--line)",
     borderRadius: "var(--radius)",
-    overflow: "hidden",
+    // Not "hidden", which would keep the selection bar from sticking to the top.
+    overflow: "clip",
     backgroundColor: "var(--paper)",
   },
   tableHead: {
@@ -125,7 +145,7 @@ const styles = stylex.create({
   treeRow: {
     display: "grid",
     gridTemplateColumns: {
-      default: "minmax(180px, 2fr) minmax(120px,1fr) 90px 140px",
+      default: "minmax(200px, 2fr) minmax(120px,1fr) 110px 224px",
       "@media (max-width: 960px)": "minmax(0, 1fr) 136px",
     },
     alignItems: "center",
@@ -141,8 +161,10 @@ const styles = stylex.create({
     borderTopStyle: "solid",
     borderTopColor: "var(--line)",
   },
+  editor: { display: "block", color: "var(--muted)", overflowWrap: "anywhere" },
   treeList: { margin: 0, padding: 0, listStyleType: "none" },
   treeName: { display: "flex", alignItems: "center", gap: 6, minWidth: 0 },
+  noCheckbox: { width: 16, flexShrink: 0 },
   treeToggle: {
     width: 28,
     padding: 3,
@@ -161,6 +183,15 @@ const styles = stylex.create({
     overflowWrap: "anywhere",
   },
   virtualFolder: { color: "var(--muted)", fontStyle: "italic" },
+  link: {
+    font: "inherit",
+    color: "var(--ink)",
+    padding: 0,
+    borderWidth: 0,
+    backgroundColor: "transparent",
+    textDecorationLine: "underline",
+    cursor: "pointer",
+  },
   addChild: { padding: "5px 8px", whiteSpace: "nowrap" },
   preview: { fontFamily: "monospace", color: "var(--accent)", overflowWrap: "anywhere" },
   pill: {
@@ -258,6 +289,7 @@ export function AdminApp() {
     | "reviews"
     | "organization"
     | "webhooks"
+    | "trash"
     | "account";
   const [section, setSection] = createSignal<Section>("queue");
   const [pageId, setPageId] = createSignal<string>();
@@ -268,6 +300,7 @@ export function AdminApp() {
   const [dirty, setDirty] = createSignal(false);
   const [loggedOut, setLoggedOut] = createSignal(false);
   const [navigationOpen, setNavigationOpen] = createSignal(false);
+  const filterChoice = createFilterChoice();
   const guard = () => !dirty() || confirm("Discard your unsaved changes?");
   function choose(id?: string, selectedComponent?: string) {
     if (guard()) {
@@ -409,6 +442,13 @@ export function AdminApp() {
             </button>
             <Show when={data()?.access.role === "admin"}>
               <button
+                aria-current={section() === "trash" ? "page" : undefined}
+                onClick={() => changeSection("trash")}
+              >
+                <Icon name="trash" />
+                Trash
+              </button>
+              <button
                 aria-current={section() === "organization" ? "page" : undefined}
                 onClick={() => changeSection("organization")}
               >
@@ -491,33 +531,48 @@ export function AdminApp() {
                   when={
                     section() !== "organization" &&
                     section() !== "account" &&
-                    section() !== "webhooks"
+                    section() !== "webhooks" &&
+                    section() !== "trash"
                   }
                   fallback={
                     <Show
-                      when={section() !== "webhooks"}
+                      when={section() !== "trash"}
                       fallback={
                         <Show when={d().access.role === "admin"}>
-                          <Webhooks />
+                          <Trash
+                            itemTypes={d().item_types}
+                            onRefresh={refresh}
+                            onOpenPage={choose}
+                            onOpenItem={openItem}
+                          />
                         </Show>
                       }
                     >
                       <Show
-                        when={section() === "organization"}
+                        when={section() !== "webhooks"}
                         fallback={
-                          <AccountEditor
-                            id={d().access.id}
-                            isAdmin={d().access.role === "admin"}
-                            passwords={passwords()}
-                          />
+                          <Show when={d().access.role === "admin"}>
+                            <Webhooks />
+                          </Show>
                         }
                       >
-                        <Show when={d().access.role === "admin"}>
-                          <OrganizationEditor
-                            passwords={passwords()}
-                            onDirty={setDirty}
-                            onRefresh={refresh}
-                          />
+                        <Show
+                          when={section() === "organization"}
+                          fallback={
+                            <AccountEditor
+                              id={d().access.id}
+                              isAdmin={d().access.role === "admin"}
+                              passwords={passwords()}
+                            />
+                          }
+                        >
+                          <Show when={d().access.role === "admin"}>
+                            <OrganizationEditor
+                              passwords={passwords()}
+                              onDirty={setDirty}
+                              onRefresh={refresh}
+                            />
+                          </Show>
                         </Show>
                       </Show>
                     </Show>
@@ -610,10 +665,9 @@ export function AdminApp() {
                             <PageHome
                               queue={section() === "queue" ? d() : undefined}
                               onWebhooks={() => changeSection("webhooks")}
+                              list={d()}
+                              filterChoice={filterChoice}
                               pages={d().pages}
-                              previouslyPublished={d().previously_published}
-                              schedules={d().schedules}
-                              expiries={d().expiries}
                               templates={d().templates}
                               media={d().media}
                               shared={shared}
@@ -627,6 +681,11 @@ export function AdminApp() {
                                 const created = await api.createPage(value);
                                 await refresh();
                                 choose(created.id);
+                              }}
+                              onDuplicate={async (id, value) => {
+                                const copy = await api.duplicatePage(id, value);
+                                await refresh();
+                                choose(copy.id);
                               }}
                             />
                           }
@@ -695,11 +754,13 @@ export function AdminApp() {
                                           pages: current.pages.map((p) =>
                                             p.id === saved.id ? saved : p,
                                           ),
-                                          recent_edits: [
-                                            [saved.id, Math.floor(Date.now() / 1000)],
-                                            ...current.recent_edits
-                                              .filter(([id]) => id !== saved.id)
-                                              .slice(0, 4),
+                                          edits: [
+                                            {
+                                              page_id: saved.id,
+                                              edited_at: Math.floor(Date.now() / 1000),
+                                              edited_by: current.access.id,
+                                            },
+                                            ...current.edits.filter((e) => e.page_id !== saved.id),
                                           ],
                                         }));
                                         return saved;
@@ -758,12 +819,11 @@ export function AdminApp() {
   );
 }
 function PageHome(p: {
-  previouslyPublished: string[];
+  list: PageListData;
+  filterChoice: ReturnType<typeof createFilterChoice>;
   queue?: Bootstrap;
   onWebhooks: () => void;
   pages: PageSummary[];
-  schedules: Schedule[];
-  expiries: Expiry[];
   templates: Template[];
   media: Media[];
   shared: SharedContent;
@@ -774,10 +834,15 @@ function PageHome(p: {
   onChoose: (id: string) => void;
   onChooseItem: (id: string) => void;
   onCreate: (v: Pick<Page, "title" | "slug" | "template_id" | "fields">) => Promise<void>;
+  onDuplicate: (
+    id: string,
+    v: Pick<Page, "title" | "slug"> & { descendants: boolean },
+  ) => Promise<void>;
 }) {
   let createDialog!: HTMLDialogElement;
   const [parent, setParent] = createSignal("/");
   const [segment, setSegment] = createSignal("");
+  const [title, setTitle] = createSignal("");
   const [templateId, setTemplateId] = createSignal("");
   const [fields, setFields] = createSignal<Fields>({});
   const chosenTemplate = () => p.templates.find((t) => t.id === templateId()) ?? p.templates[0];
@@ -788,6 +853,22 @@ function PageHome(p: {
   const [collapsed, setCollapsed] = createSignal(new Set<string>());
   const tree = createMemo(() => buildPageTree(p.pages));
   const rows = createFolderRows();
+  const filters = createPageFilters(
+    () => p.list,
+    untrack(() => p.filterChoice),
+  );
+  const selection = createPageSelection(() => filters.matches());
+  /** What the list draws: the tree, or a plain list of the pages that match the filters. */
+  const listed = createMemo((): PageTreeNode[] =>
+    filters.active()
+      ? filters.matches().map((page) => ({
+          path: page.slug,
+          name: pathSegment(page.slug),
+          page,
+          children: [],
+        }))
+      : [tree()],
+  );
   const [creating, setCreating] = createSignal(false);
   /** Every path can be a parent, so the menu is filled only while its dialog is open. */
   const parents = createMemo(() =>
@@ -795,7 +876,32 @@ function PageHome(p: {
       ? [...new Set([...pageParentPaths(p.pages), ...p.paths, ...p.paths.map(parentPath)])].sort()
       : [],
   );
+  const everyParent = createMemo(() =>
+    [...new Set([...pageParentPaths(p.pages), ...p.paths])].sort(),
+  );
+  /** The page that the dialog duplicates. Without one it makes a new page. */
+  const [source, setSource] = createSignal<PageSummary>();
+  const below = createMemo(() => {
+    const page = source();
+    return page ? p.pages.filter((other) => isBelow(other.slug, page.slug)).length : 0;
+  });
+  const openDuplicate = (page: PageSummary) => {
+    const parent = parentPath(page.slug);
+    openCreate(parent);
+    setSegment(freeSegment(p.pages, parent, `${pathSegment(page.slug) || "home"}-copy`));
+    setTitle(`${page.title} copy`);
+    setSource(page);
+  };
+  const canWriteNotFound = () =>
+    p.paths.includes("/") && !p.pages.some((page) => page.slug === NOT_FOUND_PATH);
+  const openNotFound = () => {
+    openCreate("/");
+    setTitle("Page not found");
+    setSegment(pathSegment(NOT_FOUND_PATH));
+  };
   const openCreate = (path = p.paths[0] || "/") => {
+    setSource(undefined);
+    setTitle("");
     setParent(path);
     setSegment("");
     setTemplateId("");
@@ -810,16 +916,22 @@ function PageHome(p: {
     setBusy(true);
     setError("");
     const form = new FormData(e.currentTarget as HTMLFormElement);
+    const slug = joinPath(String(form.get("parent")), String(form.get("segment")));
+    const original = source();
     try {
-      await p.onCreate({
-        title: String(form.get("title")),
-        slug: joinPath(String(form.get("parent")), String(form.get("segment"))),
-        template_id: String(form.get("template_id")),
-        fields: fields(),
-      });
+      await (original
+        ? p.onDuplicate(original.id, { title: title(), slug, descendants: form.has("descendants") })
+        : p.onCreate({
+            title: title(),
+            slug,
+            template_id: String(form.get("template_id")),
+            fields: fields(),
+          }));
       createDialog.close();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not create page");
+      setError(
+        e instanceof Error ? e.message : `Could not ${original ? "duplicate" : "create"} page`,
+      );
     } finally {
       setBusy(false);
     }
@@ -837,6 +949,14 @@ function PageHome(p: {
                 <p {...stylex.attrs(common.muted)}>
                   Draft, preview and publish the pages on your site.
                 </p>
+                <Show when={canWriteNotFound()}>
+                  <p {...stylex.attrs(common.muted)}>
+                    Visitors who follow a broken link see a plain “Page not found”.{" "}
+                    <button {...stylex.attrs(styles.link)} onClick={openNotFound}>
+                      Write your own 404 page
+                    </button>
+                  </p>
+                </Show>
               </div>
               <div {...stylex.attrs(styles.headerActions)}>
                 <Show when={p.isAdmin}>
@@ -851,32 +971,54 @@ function PageHome(p: {
                 </button>
               </div>
             </header>
-            <div {...stylex.attrs(styles.table)}>
+            <PageFilters filters={filters} pages={p.pages} edits={p.list.edits} />
+            <div {...stylex.attrs(styles.table)} data-pages>
+              <SelectionBar
+                selection={selection}
+                shown={filters.matches().length}
+                pages={p.pages}
+                parents={everyParent()}
+                reviews={p.list.reviews}
+                isAdmin={p.isAdmin}
+                onRefresh={p.onInstalled}
+              />
               <div {...stylex.attrs(styles.treeRow, styles.tableHead)}>
                 <span>Page</span>
                 <span>Status</span>
-                <span>Revision</span>
+                <span>Last edited</span>
                 <span>Actions</span>
               </div>
               <ul {...stylex.attrs(styles.treeList)} aria-label="Page tree">
-                <PageTreeRows
-                  previouslyPublished={p.previouslyPublished}
-                  node={tree()}
-                  level={0}
-                  isAdmin={p.isAdmin}
-                  schedules={p.schedules}
-                  expiries={p.expiries}
-                  collapsed={collapsed()}
-                  rows={rows}
-                  onToggle={(path) => {
-                    const next = new Set(collapsed());
-                    if (next.has(path)) next.delete(path);
-                    else next.add(path);
-                    setCollapsed(next);
-                  }}
-                  onChoose={p.onChoose}
-                  onAdd={openCreate}
-                />
+                <For
+                  each={rows.shown({ path: "", name: "", children: listed() })}
+                  fallback={
+                    <li {...stylex.attrs(styles.moreRow)}>No page matches these filters.</li>
+                  }
+                >
+                  {(node) => (
+                    <PageTreeRows
+                      filters={filters}
+                      selection={selection}
+                      node={node}
+                      level={0}
+                      isAdmin={p.isAdmin}
+                      schedules={p.list.schedules}
+                      expiries={p.list.expiries}
+                      collapsed={collapsed()}
+                      rows={rows}
+                      onToggle={(path) => {
+                        const next = new Set(collapsed());
+                        if (next.has(path)) next.delete(path);
+                        else next.add(path);
+                        setCollapsed(next);
+                      }}
+                      onChoose={p.onChoose}
+                      onAdd={openCreate}
+                      onDuplicate={openDuplicate}
+                    />
+                  )}
+                </For>
+                <MoreRows rows={rows} folder={{ path: "", name: "", children: listed() }} />
               </ul>
             </div>
           </>
@@ -904,19 +1046,35 @@ function PageHome(p: {
           if (busy()) e.preventDefault();
         }}
         onClose={() => {
+          // This event comes a moment after closing, when the dialog may be open again.
+          if (createDialog.open) return;
           createDialog.querySelector("form")?.reset();
           setSegment("");
+          setTitle("");
           setParent("/");
+          setSource(undefined);
           setCreating(false);
         }}
       >
         <form onSubmit={submit}>
           <h2 id="new-page-heading" {...stylex.attrs(common.heading)}>
-            New page
+            {source() ? `Duplicate ${source()!.title}` : "New page"}
           </h2>
+          <Show when={source()}>
+            <p {...stylex.attrs(common.muted)}>
+              Copies the saved draft with its components. The copy is not published.
+            </p>
+          </Show>
           <label {...stylex.attrs(common.label)}>
             Title
-            <input {...stylex.attrs(common.control)} name="title" required autofocus />
+            <input
+              {...stylex.attrs(common.control)}
+              name="title"
+              required
+              autofocus
+              value={title()}
+              onInput={(e) => setTitle(e.currentTarget.value)}
+            />
           </label>
           <label {...stylex.attrs(common.label)}>
             Parent
@@ -945,48 +1103,66 @@ function PageHome(p: {
             Path preview:{" "}
             <code {...stylex.attrs(styles.preview)}>{joinPath(parent(), segment())}</code>
           </p>
+          <Show when={joinPath(parent(), segment()) === NOT_FOUND_PATH}>
+            <p {...stylex.attrs(common.notice)}>
+              Once published, visitors see this page at every address that has no page. Menus, lists
+              and search engines leave it out.
+            </p>
+          </Show>
           <Show when={!p.pages.some((page) => page.slug === "/")}>
             <p {...stylex.attrs(common.muted)}>
               For a homepage, choose / and leave the segment empty.
             </p>
           </Show>
-          <label {...stylex.attrs(common.label)}>
-            Template
-            <select
-              {...stylex.attrs(common.control)}
-              name="template_id"
-              required
-              value={chosenTemplate()?.id ?? ""}
-              onChange={(e) => {
-                setTemplateId(e.currentTarget.value);
-                setFields({});
+          <Show
+            when={!source()}
+            fallback={
+              <Show when={below()}>
+                <label {...stylex.attrs(styles.checkbox)}>
+                  <input type="checkbox" name="descendants" />
+                  Also duplicate the {below() === 1 ? "page" : `${below()} pages`} below it
+                </label>
+              </Show>
+            }
+          >
+            <label {...stylex.attrs(common.label)}>
+              Template
+              <select
+                {...stylex.attrs(common.control)}
+                name="template_id"
+                required
+                value={chosenTemplate()?.id ?? ""}
+                onChange={(e) => {
+                  setTemplateId(e.currentTarget.value);
+                  setFields({});
+                }}
+              >
+                <For each={p.templates}>{(t) => <option value={t.id}>{t.name}</option>}</For>
+              </select>
+            </label>
+            <For each={requiredFields().map((field) => field.name)}>
+              {(name) => {
+                const field = untrack(() => requiredFields().find((f) => f.name === name)!);
+                return (
+                  <FieldInput
+                    field={field}
+                    value={fields()[name]}
+                    pages={p.pages}
+                    media={p.media}
+                    shared={p.shared}
+                    onMediaUploaded={p.onMediaUploaded}
+                    onChange={(value) => {
+                      const next = { ...fields() };
+                      if (value === undefined) delete next[name];
+                      else next[name] = value;
+                      setFields(next);
+                    }}
+                  />
+                );
               }}
-            >
-              <For each={p.templates}>{(t) => <option value={t.id}>{t.name}</option>}</For>
-            </select>
-          </label>
-          <For each={requiredFields().map((field) => field.name)}>
-            {(name) => {
-              const field = untrack(() => requiredFields().find((f) => f.name === name)!);
-              return (
-                <FieldInput
-                  field={field}
-                  value={fields()[name]}
-                  pages={p.pages}
-                  media={p.media}
-                  shared={p.shared}
-                  onMediaUploaded={p.onMediaUploaded}
-                  onChange={(value) => {
-                    const next = { ...fields() };
-                    if (value === undefined) delete next[name];
-                    else next[name] = value;
-                    setFields(next);
-                  }}
-                />
-              );
-            }}
-          </For>
-          {error() && <ErrorAlert message={error()} screen="Pages: new page dialog" />}
+            </For>
+          </Show>
+          {error() && <ErrorAlert message={error()} screen="Pages: new page or duplicate dialog" />}
           <footer {...stylex.attrs(styles.footer)}>
             <button
               {...stylex.attrs(common.button)}
@@ -997,7 +1173,13 @@ function PageHome(p: {
               Cancel
             </button>
             <button {...stylex.attrs(common.button, common.primary)} disabled={busy()}>
-              {busy() ? "Creating…" : "Create page"}
+              {source()
+                ? busy()
+                  ? "Duplicating…"
+                  : "Duplicate"
+                : busy()
+                  ? "Creating…"
+                  : "Create page"}
             </button>
           </footer>
         </form>
@@ -1006,8 +1188,44 @@ function PageHome(p: {
   );
 }
 
+function LastEdited(p: { page: PageSummary; edit?: Edit }) {
+  return (
+    <span
+      title={p.edit ? `${formatTime(p.edit.edited_at)}, revision ${p.page.revision}` : undefined}
+    >
+      <Show when={p.edit} fallback={`Revision ${p.page.revision}`}>
+        {(edit) => (
+          <>
+            {new Date(edit().edited_at * 1000).toLocaleDateString(undefined, {
+              dateStyle: "medium",
+            })}
+            <small {...stylex.attrs(styles.editor)}>{edit().edited_by}</small>
+          </>
+        )}
+      </Show>
+    </span>
+  );
+}
+
+function MoreRows(p: { rows: ReturnType<typeof createFolderRows>; folder: PageTreeNode }) {
+  return (
+    <Show when={p.rows.left(p.folder)}>
+      <li {...stylex.attrs(styles.moreRow)}>
+        <button
+          {...stylex.attrs(common.button)}
+          aria-label={`Show ${p.rows.next(p.folder)} more pages in ${p.folder.path || "this list"}`}
+          onClick={() => p.rows.showMore(p.folder)}
+        >
+          Show {p.rows.next(p.folder)} more of {p.rows.left(p.folder)}
+        </button>
+      </li>
+    </Show>
+  );
+}
+
 function PageTreeRows(p: {
-  previouslyPublished: string[];
+  filters: ReturnType<typeof createPageFilters>;
+  selection: PageSelection;
   node: PageTreeNode;
   level: number;
   isAdmin: boolean;
@@ -1018,12 +1236,16 @@ function PageTreeRows(p: {
   onToggle: (path: string) => void;
   onChoose: (id: string) => void;
   onAdd: (path: string) => void;
+  onDuplicate: (page: PageSummary) => void;
 }) {
   const open = () => !p.collapsed.has(p.node.path);
   return (
     <li>
       <div {...stylex.attrs(styles.treeRow)}>
         <div {...stylex.attrs(styles.treeName)} style={{ "padding-left": `${p.level * 18}px` }}>
+          <Show when={p.node.page} fallback={<span {...stylex.attrs(styles.noCheckbox)} />}>
+            {(page) => <PageCheckbox selection={p.selection} page={page()} />}
+          </Show>
           <Show
             when={p.node.children.length}
             fallback={<span {...stylex.attrs(styles.treeToggle)} aria-hidden="true" />}
@@ -1052,6 +1274,14 @@ function PageTreeRows(p: {
               </button>
             )}
           </Show>
+          <Show when={p.node.path === NOT_FOUND_PATH}>
+            <span
+              {...stylex.attrs(styles.pill, styles.scheduled)}
+              title="Visitors see this page at every address that has no page"
+            >
+              404 page
+            </span>
+          </Show>
         </div>
         <Show when={p.node.page} fallback={<span>Folder</span>}>
           {(page) => (
@@ -1059,25 +1289,11 @@ function PageTreeRows(p: {
               <span
                 {...stylex.attrs(
                   styles.pill,
-                  page().published_revision === page().revision && styles.live,
+                  p.filters.status(page()).key === "published" && styles.live,
                 )}
-                data-status={
-                  page().published_revision === null
-                    ? p.previouslyPublished.includes(page().id)
-                      ? "unpublished"
-                      : "never"
-                    : page().published_revision === page().revision
-                      ? "published"
-                      : "draft"
-                }
+                data-status={p.filters.status(page()).key}
               >
-                {page().published_revision === null
-                  ? p.previouslyPublished.includes(page().id)
-                    ? "Unpublished"
-                    : "Never published"
-                  : page().published_revision === page().revision
-                    ? "Published"
-                    : "Draft changes"}
+                {p.filters.status(page()).label}
               </span>
               <Show when={p.schedules.find((s) => s.page_id === page().id)}>
                 {(schedule) => (
@@ -1101,7 +1317,9 @@ function PageTreeRows(p: {
             </span>
           )}
         </Show>
-        <span>{p.node.page ? `Revision ${p.node.page.revision}` : "—"}</span>
+        <Show when={p.node.page} fallback={<span>—</span>}>
+          {(page) => <LastEdited page={page()} edit={p.filters.edits().get(page().id)} />}
+        </Show>
         <span {...stylex.attrs(styles.rowActions)}>
           <button
             {...stylex.attrs(common.button, styles.addChild)}
@@ -1109,6 +1327,17 @@ function PageTreeRows(p: {
           >
             + Child
           </button>
+          <Show when={p.node.page}>
+            {(page) => (
+              <button
+                {...stylex.attrs(common.button, styles.addChild)}
+                aria-label={`Duplicate ${page().slug}`}
+                onClick={() => p.onDuplicate(page())}
+              >
+                Duplicate
+              </button>
+            )}
+          </Show>
           <Show when={p.isAdmin}>
             <PackageExport path={p.node.path} />
           </Show>
@@ -1119,17 +1348,7 @@ function PageTreeRows(p: {
           <For each={p.rows.shown(p.node)}>
             {(child) => <PageTreeRows {...p} node={child} level={p.level + 1} />}
           </For>
-          <Show when={p.rows.left(p.node)}>
-            <li {...stylex.attrs(styles.moreRow)}>
-              <button
-                {...stylex.attrs(common.button)}
-                aria-label={`Show ${p.rows.next(p.node)} more pages in ${p.node.path}`}
-                onClick={() => p.rows.showMore(p.node)}
-              >
-                Show {p.rows.next(p.node)} more of {p.rows.left(p.node)}
-              </button>
-            </li>
-          </Show>
+          <MoreRows rows={p.rows} folder={p.node} />
         </ul>
       </Show>
     </li>

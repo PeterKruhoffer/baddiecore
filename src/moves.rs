@@ -275,7 +275,7 @@ fn go_live(
             // The draft has a path of its own, so publishing it later leaves this address too.
             if to != draft.slug && !draft.aliases.contains(&to) {
                 draft.aliases.push(to.clone());
-                store::save_pages(db, std::slice::from_ref(&draft))?;
+                store::save_pages(db, std::slice::from_ref(&draft), Some(&access.id))?;
             }
             versions.push(at_address(&definitions, live, &draft, to));
         }

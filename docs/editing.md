@@ -14,7 +14,7 @@ This page describes every feature in detail. New to the CMS? Start with the [gui
 - To publish later, choose **At a specific date and time** in the Publish or Submit for review dialog. See [scheduled publishing](#scheduled-publishing). To take the page offline by itself later, give it an [expiry](#expiry).
 - Concurrent page saves return a conflict instead of overwriting another revision. Template and component type changes that would invalidate existing drafts are rejected.
 
-The sidebar keeps the page tree under Site available while editing. A folder with more than 100 pages lists the first 100, the page you have open, and a button that shows more; All pages does the same. Administrators also see templates, component types and item types under System. Search finds accessible saved pages by title or path, individual components by type name or field text, shared items by name or field text, and administrator-only definitions by name or description. Multiple search words must all match the same result. A search that matches more than 100 components lists the first 100, by page path, and says how many there are. A component result opens that page with its properties selected; navigation asks before discarding unsaved edits. Search does not include unsaved changes or older published snapshots.
+The sidebar keeps the page tree under Site available while editing. A folder with more than 100 pages lists the first 100, the page you have open, and a button that shows more; All pages does the same. Administrators also see templates, component types and item types under System. Search finds accessible saved pages by title or path, individual components by type name or field text, shared items by name or field text, and administrator-only definitions by name or description. Multiple search words must all match the same result. Write a date as `2026-12-24`, or only its first part, such as `2026-12` for a month. A search that matches more than 100 components lists the first 100, by page path, and says how many there are. A component result opens that page with its properties selected; navigation asks before discarding unsaved edits. Search does not include unsaved changes or older published snapshots.
 
 ## Components inside components
 
@@ -40,7 +40,7 @@ An administrator first creates an item type under System → Item types and give
 - **Items that are not live.** A page can use an item before it is live. Readers don't see the item until it is published. The page's Publish dialog names such items.
 - **Unpublishing.** Reviewers and administrators can take an item off every page at once. The pages stay live and keep the reference, so publishing the item brings it back.
 - **Deleting.** An item cannot be deleted while a page or another item uses it, in a draft, a pending review, a schedule or live. The message names where.
-- **History.** Each item keeps its own publications and reviews, and earlier versions can be restored into the draft. A page's history shows shared items as they are today.
+- **History.** Each item shows when it was published, reviewed and unpublished, and by whom, and earlier versions can be restored into the draft. A page's history shows shared items as they are today.
 
 When your app shows shared text on a page, you can click it and edit it there. It saves to the item, not the page, and still has to be published as an item.
 
@@ -94,7 +94,7 @@ The shared renderer displays rich text in draft previews, reviews, and public pa
 
 ## Page paths and moves
 
-Choose a parent and a URL segment when creating or moving a page. `/about/team` belongs under `/about`; paths are the hierarchy, with no separate parent IDs. Missing intermediate pages appear as folders, so existing nested URLs still work. Renaming or moving a page moves every descendant draft URL in one transaction and increments their revisions. A stale editor must reload before saving. The root page `/` cannot move, and a page with descendants cannot be deleted until those descendants are moved or deleted.
+Choose a parent and a URL segment when creating or moving a page. `/about/team` belongs under `/about`; paths are the hierarchy, with no separate parent IDs. Missing intermediate pages appear as folders, so existing nested URLs still work. Renaming or moving a page moves every descendant draft URL in one transaction and increments their revisions. A stale editor must reload before saving. The root page `/` cannot move, and a page with pages below it cannot be deleted until those are moved or deleted.
 
 To move or rename a page, open **Page details** and choose **Move or rename…**. Pick the new place, and the dialog lists every page that moves, which of them are live, and the lists, links and shared items that point at them. Nothing changes until you confirm. If someone adds, moves or deletes a page there meanwhile, the move stops and you check it again. Colleagues can keep editing.
 
@@ -103,6 +103,40 @@ Administrators choose whether **the live pages move now**. Then every live page 
 **Old addresses keep working.** Each live page gets its old address as a [route alias](#route-aliases) when it moves, so visitors are redirected. Lists and page links that pick a page follow it. Typed addresses stay as they are and redirect. To undo a move, move the section back; the addresses it had in between then redirect to the old ones. Another page can use an old address once you remove the alias and publish. Pages waiting for review must be submitted again after a move.
 
 Paths use ASCII letters, numbers, hyphens, underscores, and slash-separated segments, up to 2048 bytes. Paths are case-sensitive. `/admin`, `/api`, `/health`, `/assets`, and `/media` are reserved. Rules in this version govern placement, counts, required fields, and field types, not audience targeting or personalization.
+
+## Duplicate a page
+
+In **All pages**, choose **Duplicate** on a row. Give the copy a title, a parent and a URL segment. When the page has pages below it, tick **Also duplicate the pages below it** to copy the whole section, each page to the same place below the copy. Either everything is copied or, when one path is taken, nothing is.
+
+The copy holds the saved draft: template, components, hidden ones included, page fields and search details. It is not published, and has no aliases, schedule, review or history of its own. Shared items stay shared. In a copied section, page links between its pages lead to the copies; links in rich text and URL fields store paths, so they still lead to the original pages. Editors can duplicate pages they can open, to paths they can edit.
+
+## Find and change many pages at once
+
+**All pages** can show only the pages with a status, in a section, last edited by one person, or edited between two dates. Filters combine, and stay set while you open a page and come back.
+
+Tick pages and choose **Publish**, **Send to review**, **Move**, **Unpublish** or **Delete** above the list. A dialog names every page that would change and what it leaves out, such as pages that are already published. Then all of them change or none do, and an error names each page that stood in the way. Up to 200 pages change in one step. **Publish**, **Send to review** and **Unpublish** also take more, such as every draft of an imported site, and go through them 200 at a time. **Stop** or Escape ends that after the current 200, and the pages already done stay that way. If a step fails, choose the button again to go on with the pages that are left. A page that a filter hides is never changed, even if you ticked it before.
+
+With the keyboard, Space ticks a page, the arrow keys go up and down, and Shift with an arrow key or a click ticks every page on the way. Enter goes to the actions, and Escape unticks everything. The dialogs start on **Cancel** or on the choice you have to make, so pressing Enter twice changes nothing.
+
+A move puts each page directly below the new parent, with the pages below it. Only administrators publish and delete. The author of an edit is recorded from this version on; pages last saved before that, or by a push from Git, are under **Not recorded**.
+
+## Delete and restore
+
+Only administrators delete. **Delete** in the page editor or on a shared item moves it to the **Trash** in the sidebar. Nothing leaves the trash by itself.
+
+- **Its address.** The page and its aliases go offline at once, and other pages can use those paths.
+- **What refers to it.** A page or item cannot be deleted while another draft uses it, so nothing breaks. The message names where. In the page editor, pages below a page must be moved or deleted first. **Delete** in [All pages](#find-and-change-many-pages-at-once) takes them along, and links between them do not stop it.
+- **Schedules, expiry and reviews** end. They do not come back, so a restored page never goes live by itself.
+
+Choose **Restore** to bring it back as an unpublished draft with its history. If another page took its path, choose a new one. When pages below it were deleted too, one checkbox restores the whole section with its links between pages. The dialog says what cannot come back, such as an alias that is in use or a link to a page that is gone. If that page is in the trash too, restore it first.
+
+**Delete permanently** and **Empty trash** also delete the history, and cannot be undone. A template, type, image or PDF that something in the trash uses cannot be deleted until you delete that permanently. A push from Git can still delete a template or type; push it again before you restore a page that needs it.
+
+## Write the 404 page
+
+The page at `/404` is what visitors see at an address without a page. In **All pages**, choose **Write your own 404 page**, or create a page with the segment `404` under `/`. It is a page like any other, so it has drafts, review, history and an expiry. While it is not published, visitors see a plain "Page not found".
+
+The address in the browser stays as the visitor typed it, and the server still answers 404, also at `/404` itself. The sitemap, `/api/headless/pages` and `/api/headless/query` leave the page out, so it never shows up in a menu or list. [Your own app](headless.md#show-the-404-page) can show it too.
 
 ## Route aliases
 
@@ -154,7 +188,7 @@ Open **History** at the bottom of the page editor to see what happened to the pa
 
 Choose **View** on a publication to preview exactly what went live, with the template and component types of that time. Links to other pages point where those pages are published today, as on the live site. **Restore into draft** copies that version's title, template, components and search details (SEO title, description and image) into the editor. The page path and aliases stay as they are. Nothing changes until you save: then publish, schedule or submit for review as usual, under your normal permissions. Saving checks the restored components against today's definitions, so a version that used a since-removed component type, field or image must be adjusted first. History does not keep images from being deleted. Components that were hidden at the time were not published, so they are not part of the version.
 
-The history keeps every entry for as long as the page exists; deleting a page deletes its history. Hiding a component is not recorded. Members see entries only for paths they can access, so an editor whose page moved into their grants does not see publications from paths outside them.
+The history keeps every entry for as long as the page exists, also in the trash. Deleting it permanently deletes its history. Hiding a component is not recorded. Members see entries only for paths they can access, so an editor whose page moved into their grants does not see publications from paths outside them.
 
 ## Preview in your app
 

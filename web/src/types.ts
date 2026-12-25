@@ -159,10 +159,17 @@ export interface Seo {
   description: string;
   image: MediaId | null;
 }
+export interface Edit {
+  page_id: string;
+  edited_at: number;
+  /** Null for a push from Git, and for a save before this was recorded. */
+  edited_by: string | null;
+}
 export interface Bootstrap {
   previously_published: string[];
   pages: PageSummary[];
-  recent_edits: [pageId: string, editedAt: number][];
+  /** The latest save of each draft, latest first. */
+  edits: Edit[];
   templates: Template[];
   component_types: ComponentType[];
   item_types: ItemType[];
@@ -299,7 +306,9 @@ export interface HistoryEvent {
     | "approved"
     | "changes_requested"
     | "unpublished"
-    | "expiry_changed";
+    | "expiry_changed"
+    | "deleted"
+    | "restored";
   revision: number;
   by: string;
   /** Unix seconds. */
@@ -315,6 +324,31 @@ export interface HistoryEntry extends HistoryEvent {
   page_id: string;
   title: string;
   slug: string;
+}
+interface Trashed {
+  id: string;
+  was_live: boolean;
+  deleted_by: string;
+  /** Unix seconds. */
+  deleted_at: number;
+}
+export interface TrashedPage extends Trashed {
+  title: string;
+  slug: string;
+}
+export interface TrashedItem extends Trashed {
+  name: string;
+  type_id: string;
+}
+export interface Trash {
+  pages: TrashedPage[];
+  items: TrashedItem[];
+}
+/** What restoring a page does: paths in `taken` stop it, and `left_out` cannot come back. */
+export interface PageRestore {
+  pages: Page[];
+  taken: string[];
+  left_out: string[];
 }
 export interface ItemVersion {
   entry: HistoryEvent;

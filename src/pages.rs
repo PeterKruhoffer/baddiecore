@@ -18,9 +18,9 @@ use crate::{
     db::{
         Locked, constraint_error, db_error, in_snapshot, json, live_version, parse, require_page,
     },
-    definitions,
+    definitions::{self, Definitions},
     history::{self, Via},
-    items, media, path_id, schedule, store, uses,
+    items, media, path_id, schedule, store, trash, uses,
     webhooks::{Event, Webhooks, live_paths},
     workflow::{self, Access},
 };
@@ -54,8 +54,58 @@ pub(crate) async fn create_page(
                 revision: 1,
                 published_revision: None,
             };
-            store::save_pages(db, std::slice::from_ref(&page))?;
+            store::save_pages(db, std::slice::from_ref(&page), Some(&access.id))?;
             Ok((StatusCode::CREATED, Json(page)))
+        })
+        .await
+}
+#[derive(Deserialize)]
+pub(crate) struct NewDuplicate {
+    title: String,
+    slug: SitePath,
+    /// Also duplicates every page below it, each to the same place below `slug`.
+    #[serde(default)]
+    descendants: bool,
+}
+/// Copies the saved draft of a page, never its live version, aliases, schedule, review
+/// or history. Copies made together link to each other where the originals did.
+pub(crate) async fn duplicate_page(
+    State(state): State<AppState>,
+    Extension(editor): Extension<auth::Editor>,
+    AxumPath(id): AxumPath<String>,
+    Json(input): Json<NewDuplicate>,
+) -> Result<(StatusCode, Json<Page>)> {
+    state
+        .run_as(editor, move |db, access| {
+            let source = require_page(db, &path_id(&id)?)?;
+            let mut copies = vec![source.clone()];
+            if input.descendants {
+                copies.extend(store::pages_below(db, &source.slug)?);
+            }
+            let mut ids = HashMap::new();
+            for page in &mut copies {
+                access.page(&page.slug)?;
+                page.slug = if page.id == source.id {
+                    page.title.clone_from(&input.title);
+                    input.slug.clone()
+                } else {
+                    page.slug.rebase(&source.slug, &input.slug).ok_or_else(|| {
+                        ApiError::bad(format!("the copy of {} has no valid path", page.slug))
+                    })?
+                };
+                access.page(&page.slug)?;
+                let id = PageId::new();
+                ids.insert(std::mem::replace(&mut page.id, id.clone()).to_string(), id);
+                page.aliases.clear();
+                page.revision = 1;
+                page.published_revision = None;
+            }
+            let definitions = Definitions::load(db, &copies)?;
+            for page in &mut copies {
+                definitions.relink(page, &ids);
+            }
+            store::save_pages(db, &copies, Some(&access.id))?;
+            Ok((StatusCode::CREATED, Json(copies.swap_remove(0))))
         })
         .await
 }
@@ -192,6 +242,8 @@ pub(crate) fn relocate(
     failures.finish()?;
     keep_live_addresses(db, &moved, &mut changed)?;
     let mut failures = Failures::among(changed.len());
+    // A page that moves too leaves its path free.
+    let moving: HashSet<&str> = changed.iter().map(|page| page.id.as_str()).collect();
     let mut paths = HashSet::new();
     for page in &changed {
         let owner: Option<String> = db
@@ -200,15 +252,16 @@ pub(crate) fn relocate(
         if !paths.insert(&page.slug) {
             let twice = ApiError::conflict("two of these pages would get this path");
             failures.check::<()>(&page.slug, Err(twice))?;
-        } else if owner.is_some_and(|id| !changed.iter().any(|page| page.id == id.as_str())) {
+        } else if owner.is_some_and(|id| !moving.contains(id.as_str())) {
             let taken = ApiError::conflict("a page or alias already uses this path");
             failures.check::<()>(&page.slug, Err(taken))?;
         }
     }
     failures.finish()?;
-    store::save_pages(db, &changed)?;
+    store::save_pages(db, &changed, Some(&access.id))?;
     Ok(changed)
 }
+
 /// Gives each of `moved` its live path as an alias, so that publishing the move keeps the old
 /// address working. So does the path of a scheduled version, which may go live before the move. A path that another draft has taken stays with that page, and a page that
 /// returns to an old address no longer needs the alias for it.
@@ -414,7 +467,7 @@ pub(crate) async fn unpublish_component(
             if in_sync {
                 page.published_revision = Some(page.revision);
             }
-            store::save_pages(db, std::slice::from_ref(&page))?;
+            store::save_pages(db, std::slice::from_ref(&page), Some(&access.id))?;
             if let Some(mut live) = live {
                 let was_live = live
                     .page
@@ -676,17 +729,37 @@ pub(crate) async fn delete_page(
     let hooks = state.webhooks.clone();
     state
         .run_as(editor, move |db, access| {
-            access.admin()?;
-            let id: PageId = path_id(&id)?;
-            // Deleting a published page takes it off the live site.
-            let paths = live_paths(db, &id)?;
-            store::delete_page(db, &id)?;
-            if !paths.is_empty() {
-                hooks.enqueue(db, Event::new("page.unpublished", &id, paths))?;
-            }
+            let page = require_page(db, &path_id(&id)?)?;
+            move_to_trash(db, &hooks, &access, &[page])?;
             Ok(StatusCode::NO_CONTENT)
         })
         .await
+}
+
+/// Deletes the pages, which takes them off the live site and frees their paths, and keeps
+/// their drafts in the trash. All or none.
+pub(crate) fn move_to_trash(
+    db: &mut Locked<'_>,
+    hooks: &Webhooks,
+    access: &Access,
+    pages: &[Page],
+) -> Result<()> {
+    access.admin()?;
+    let mut live = Vec::with_capacity(pages.len());
+    for page in pages {
+        live.push(live_paths(db, &page.id)?);
+    }
+    store::delete_pages(db, pages)?;
+    for (page, paths) in pages.iter().zip(live) {
+        let id = &page.id;
+        trash::keep(db, trash::Kind::Page, id.as_str(), page, &access.id)?;
+        let entry = history::Entry::of(page, history::Event::Deleted, &access.id);
+        history::record(db, &entry, None)?;
+        if !paths.is_empty() {
+            hooks.enqueue(db, Event::new("page.unpublished", id, paths))?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]

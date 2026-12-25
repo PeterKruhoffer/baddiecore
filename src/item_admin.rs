@@ -19,6 +19,7 @@ use crate::{
     items::{self, ItemContent, require_item},
     pages, path_id,
     schedule::now,
+    trash,
     uses::{self, Source},
     webhooks::{self, Webhooks},
     workflow::ReviewStatus,
@@ -79,12 +80,29 @@ fn record(
     let snapshot = matches!(event, Event::Published)
         .then(|| json(content))
         .transpose()?;
+    write_entry(db, &content.item, snapshot, event, by, via, feedback)
+}
+
+/// Records an event that has no version of its own.
+pub(crate) fn record_event(db: &mut Locked<'_>, item: &Item, event: Event, by: &str) -> Result<()> {
+    write_entry(db, item, None, event, by, None, "")
+}
+
+fn write_entry(
+    db: &mut Locked<'_>,
+    item: &Item,
+    snapshot: Option<String>,
+    event: Event,
+    by: &str,
+    via: Option<Via>,
+    feedback: &str,
+) -> Result<()> {
     let entry = ItemEntry {
         id: 0,
-        item_id: content.item.id.clone(),
+        item_id: item.id.clone(),
         event,
-        revision: content.item.revision,
-        name: content.item.name.clone(),
+        revision: item.revision,
+        name: item.name.clone(),
         by: by.into(),
         at: now(),
         via,
@@ -182,9 +200,10 @@ pub(crate) async fn delete(
         .run_as(editor, move |db, access| {
             access.admin()?;
             let id: ItemId = path_id(&id)?;
-            let live = require_item(db, &id)?.published_revision.is_some();
-            items::delete(db, &id)?;
-            if live {
+            let item = items::delete(db, &id)?;
+            trash::keep(db, trash::Kind::Item, id.as_str(), &item, &access.id)?;
+            record_event(db, &item, Event::Deleted, &access.id)?;
+            if item.published_revision.is_some() {
                 // No page uses it, but the app may fetch it by ID.
                 hooks.enqueue(db, webhooks::Event::item("item.unpublished", &id, vec![]))?;
             }
@@ -225,9 +244,9 @@ pub(crate) async fn unpublish(
         .run_as(editor, move |db, access| {
             access.reviewer()?;
             let item = require_item(db, &path_id(&id)?)?;
-            if item.published_revision.is_none() {
+            let Some(live_revision) = item.published_revision else {
                 return Ok(Json(item));
-            }
+            };
             let pages = uses::live_pages(db, &item.id)?;
             let paths = webhooks::paths_of(db, &pages)?;
             let draft = items::take_down(db, &item.id)?;
@@ -235,6 +254,11 @@ pub(crate) async fn unpublish(
                 db,
                 webhooks::Event::item("item.unpublished", &item.id, paths),
             )?;
+            let live = Item {
+                revision: live_revision,
+                ..item
+            };
+            record_event(db, &live, Event::Unpublished, &access.id)?;
             Ok(Json(draft))
         })
         .await

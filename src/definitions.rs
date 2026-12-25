@@ -13,10 +13,10 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     ApiError, AppState, Component, ComponentType, ComponentTypeId, Field, FieldKind, FieldValue,
-    Fields, Item, ItemType, ItemTypeId, Json, Page, Region, Renderer, Result, Template, TemplateId,
-    auth,
+    Fields, Item, ItemType, ItemTypeId, Json, Page, PageId, Region, Renderer, Result, Template,
+    TemplateId, auth,
     db::{Locked, db_error, json, load_all, load_naming, require_component_type, require_template},
-    items, media, richtext, uses,
+    items, media, richtext, trash, uses,
     workflow::Access,
 };
 
@@ -292,11 +292,35 @@ pub(crate) async fn delete_template(
 ) -> Result<StatusCode> {
     state
         .run_as(editor, move |db, access| {
-            access.admin()?;
-            delete_definition(db, DefinitionKind::Template, &id)?;
+            delete_in_admin(db, &access, DefinitionKind::Template, &id)?;
             Ok(StatusCode::NO_CONTENT)
         })
         .await
+}
+
+/// Deletes a definition that no draft and nothing in the trash uses. A deletion from Git skips
+/// the trash, so that it cannot stop a deployment; Git can bring the same definition back.
+fn delete_in_admin(
+    db: &mut Locked<'_>,
+    access: &Access,
+    kind: DefinitionKind,
+    id: &str,
+) -> Result<()> {
+    access.admin()?;
+    delete_definition(db, kind, id)?;
+    let users = trash::users_of_definition(db, kind, id)?;
+    if users.is_empty() {
+        return Ok(());
+    }
+    Err(still_used(kind, id, &users))
+}
+
+fn still_used(kind: DefinitionKind, id: &str, users: &[String]) -> ApiError {
+    ApiError::conflict(format!(
+        "{} {id} is still used by {}",
+        kind.name(),
+        users.join(", ")
+    ))
 }
 
 /// Delete an unused template or component type. Published snapshots keep their own copies.
@@ -325,14 +349,14 @@ pub(crate) fn delete_definition(db: &mut Locked<'_>, kind: DefinitionKind, id: &
                     users.push(format!("item type {}", item.name));
                 }
             }
-            for item in load_naming::<Item>(db, "items", id)? {
+            for item in load_naming::<Item>(db, "items", &HashSet::from([id]))? {
                 if item.type_id == id {
                     users.push(format!("item {}", item.name));
                 }
             }
         }
         DefinitionKind::Template => users.extend(
-            load_naming::<Page>(db, "pages", id)?
+            load_naming::<Page>(db, "pages", &HashSet::from([id]))?
                 .iter()
                 .filter(|p| p.template_id == id)
                 .map(|p| format!("page {}", p.slug)),
@@ -357,7 +381,7 @@ pub(crate) fn delete_definition(db: &mut Locked<'_>, kind: DefinitionKind, id: &
                     .map(|c| format!("component type {}", c.name)),
             );
             users.extend(
-                load_naming::<Page>(db, "pages", id)?
+                load_naming::<Page>(db, "pages", &HashSet::from([id]))?
                     .iter()
                     .filter(|p| p.components.iter().any(|b| b.type_id == id))
                     .map(|p| format!("page {}", p.slug)),
@@ -365,11 +389,7 @@ pub(crate) fn delete_definition(db: &mut Locked<'_>, kind: DefinitionKind, id: &
         }
     }
     if !users.is_empty() {
-        return Err(ApiError::conflict(format!(
-            "{} {id} is still used by {}",
-            kind.name(),
-            users.join(", ")
-        )));
+        return Err(still_used(kind, id, &users));
     }
     db.exec_drop(format!("DELETE FROM {} WHERE id=?", kind.table()), (id,))
         .map_err(db_error)?;
@@ -428,8 +448,7 @@ pub(crate) async fn delete_component_type(
 ) -> Result<StatusCode> {
     state
         .run_as(editor, move |db, access| {
-            access.admin()?;
-            delete_definition(db, DefinitionKind::ComponentType, &id)?;
+            delete_in_admin(db, &access, DefinitionKind::ComponentType, &id)?;
             Ok(StatusCode::NO_CONTENT)
         })
         .await
@@ -479,8 +498,7 @@ pub(crate) async fn delete_item_type(
 ) -> Result<StatusCode> {
     state
         .run_as(editor, move |db, access| {
-            access.admin()?;
-            delete_definition(db, DefinitionKind::ItemType, &id)?;
+            delete_in_admin(db, &access, DefinitionKind::ItemType, &id)?;
             Ok(StatusCode::NO_CONTENT)
         })
         .await
@@ -538,7 +556,7 @@ pub(crate) fn validate_schema_change(
     change: SchemaChange<'_>,
 ) -> Result<()> {
     if let SchemaChange::ItemType(kind) = change {
-        let mut items: Vec<Item> = load_naming(db, "items", kind.id.as_str())?;
+        let mut items: Vec<Item> = load_naming(db, "items", &HashSet::from([kind.id.as_str()]))?;
         items.retain(|item| item.type_id == kind.id);
         let types = HashMap::from([(kind.id.clone(), kind.clone())]);
         let definitions = Definitions::load_for_items(db, &items, &types)?;
@@ -549,7 +567,7 @@ pub(crate) fn validate_schema_change(
         }
         return Ok(());
     }
-    let mut pages: Vec<Page> = load_naming(db, "pages", change.id())?;
+    let mut pages: Vec<Page> = load_naming(db, "pages", &HashSet::from([change.id()]))?;
     pages.retain(|page| match change {
         SchemaChange::ItemType(_) => false,
         SchemaChange::Template(t) => t.id == page.template_id,
@@ -673,6 +691,94 @@ impl Definitions {
         self.items
             .get(id)
             .is_some_and(|kind| field.item_types.iter().any(|t| t == kind.as_str()))
+    }
+
+    /// Points the page fields of `page` and its components at the new page of each old ID.
+    pub(crate) fn relink(&self, page: &mut Page, ids: &HashMap<String, PageId>) {
+        if let Some(template) = self.templates.get(&page.template_id) {
+            relink_values(&template.fields, &mut page.fields, ids);
+        }
+        for component in &mut page.components {
+            if let Some(component_type) = self.component_types.get(&component.type_id) {
+                relink_values(&component_type.fields, &mut component.fields, ids);
+            }
+        }
+    }
+
+    /// Removes what a draft from the trash can no longer hold, because a page, item, option
+    /// or field is gone, and describes each in `left_out`.
+    pub(crate) fn leave_out_missing(&self, page: &mut Page, left_out: &mut Vec<String>) {
+        if let Some(template) = self.templates.get(&page.template_id) {
+            let place = page.title.clone();
+            self.leave_out_missing_values(&template.fields, &mut page.fields, &place, left_out);
+        }
+        for component in &mut page.components {
+            if let Some(kind) = self.component_types.get(&component.type_id) {
+                let place = format!("{}, {}", page.title, kind.name);
+                self.leave_out_missing_values(
+                    &kind.fields,
+                    &mut component.fields,
+                    &place,
+                    left_out,
+                );
+            }
+        }
+    }
+
+    /// `place` names the page, component or item that holds `values`.
+    pub(crate) fn leave_out_missing_values(
+        &self,
+        fields: &[Field],
+        values: &mut Fields,
+        place: &str,
+        left_out: &mut Vec<String>,
+    ) {
+        values.retain(|name, _| {
+            let known = fields.iter().any(|field| field.name == *name);
+            if !known {
+                left_out.push(format!("{place}: the field {name} no longer exists"));
+            }
+            known
+        });
+        for field in fields {
+            let Some(value) = values.get_mut(&field.name) else {
+                continue;
+            };
+            let reason = match (field.kind, value) {
+                (FieldKind::Page, FieldValue::Text(id)) => (!id.is_empty()
+                    && !self.pages.contains(id.as_str()))
+                .then_some("links to a page that is gone"),
+                (FieldKind::Item, FieldValue::Text(id)) => (!id.is_empty()
+                    && !self.accepts_item(field, id))
+                .then_some("uses a shared item that is gone"),
+                (FieldKind::Select, FieldValue::Text(value)) => (!value.is_empty()
+                    && !field.options.iter().any(|option| option.value == *value))
+                .then_some("has a choice that no longer exists"),
+                (FieldKind::Items, FieldValue::Ids(ids)) => {
+                    let before = ids.len();
+                    ids.retain(|id| self.accepts_item(field, id));
+                    if ids.len() < before {
+                        left_out.push(format!(
+                            "{place}: {} uses shared items that are gone",
+                            field.label
+                        ));
+                    }
+                    None
+                }
+                (FieldKind::Group, FieldValue::Items(entries)) => {
+                    for (index, entry) in entries.iter_mut().enumerate() {
+                        let place = format!("{place}, {} entry {}", field.label, index + 1);
+                        self.leave_out_missing_values(&field.fields, entry, &place, left_out);
+                    }
+                    None
+                }
+                _ => None,
+            };
+            if let Some(reason) = reason {
+                values.remove(&field.name);
+                left_out.push(format!("{place}: {} {reason}", field.label));
+            }
+        }
     }
 
     /// Loads media referenced under the current component type definitions.
@@ -830,6 +936,25 @@ pub(crate) fn visit_values<'f, 'v>(
             for item in items {
                 visit_values(&field.fields, item, visit);
             }
+        }
+    }
+}
+
+/// Points page fields at the page that `ids` gives for their value, group entries included.
+fn relink_values(fields: &[Field], values: &mut Fields, ids: &HashMap<String, PageId>) {
+    for field in fields {
+        match values.get_mut(&field.name) {
+            Some(FieldValue::Text(id)) if field.kind == FieldKind::Page => {
+                if let Some(new) = ids.get(id) {
+                    *id = new.to_string();
+                }
+            }
+            Some(FieldValue::Items(entries)) => {
+                for entry in entries {
+                    relink_values(&field.fields, entry, ids);
+                }
+            }
+            _ => {}
         }
     }
 }

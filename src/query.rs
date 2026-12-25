@@ -437,6 +437,9 @@ impl Query {
         // Drops most rows that cannot match early; `matches` decides. A range on `slug` instead of
         // LEFT makes MySQL use the index, which is slower when most pages are in one section.
         let mut within = String::new();
+        // Nobody links to the 404 page from a menu or list.
+        within.push_str(" AND slug<>?");
+        params.push(SitePath::NOT_FOUND.into());
         for path in self.parent.iter().chain(&self.under) {
             let prefix = format!("{}/", path.as_str().trim_end_matches('/'));
             within.push_str(&format!(" AND LEFT(slug, {})=?", prefix.len()));

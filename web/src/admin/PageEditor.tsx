@@ -732,7 +732,12 @@ export function PageEditor(p: Props) {
     });
   }
   async function deletePage() {
-    if (!confirm(`Delete ${draft().title}?`)) return;
+    if (
+      !confirm(
+        `Move ${draft().title} to the trash? A live page goes offline at once. Administrators can restore it.`,
+      )
+    )
+      return;
     setBusy("delete");
     setError("");
     try {

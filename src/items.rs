@@ -211,9 +211,9 @@ fn mark_published(db: &mut Locked<'_>, id: &ItemId, revision: Option<i64>) -> Re
     Ok(draft)
 }
 
-/// Deletes an item that nothing uses, with its live version, review and history.
-pub(crate) fn delete(db: &mut Locked<'_>, id: &ItemId) -> Result<()> {
-    require_item(db, id)?;
+/// Deletes an item that nothing uses, with its live version and review, and returns its draft.
+pub(crate) fn delete(db: &mut Locked<'_>, id: &ItemId) -> Result<Item> {
+    let item = require_item(db, id)?;
     let users = uses::users(db, id)?;
     if !users.is_empty() {
         return Err(ApiError::conflict(format!(
@@ -224,7 +224,8 @@ pub(crate) fn delete(db: &mut Locked<'_>, id: &ItemId) -> Result<()> {
     uses::clear_all(db, Source::Item(id))?;
     db.exec_drop("DELETE FROM items WHERE id=?", (id,))
         .map_err(db_error)?;
-    cache::clear(db)
+    cache::clear(db)?;
+    Ok(item)
 }
 
 /// Which version of each item a reader sees.

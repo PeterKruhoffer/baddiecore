@@ -2349,9 +2349,13 @@ async fn opening_an_older_database_indexes_existing_draft_aliases() {
         .unwrap()
         .get_conn()
         .unwrap();
-    conn.query_drop("DROP TABLE page_paths, scheduled_publications, media")
-        .unwrap();
+    conn.query_drop(
+        "DROP TABLE page_paths, scheduled_publications, media, page_history, item_history",
+    )
+    .unwrap();
     conn.query_drop("ALTER TABLE snapshots DROP COLUMN summary, DROP COLUMN unpublish_at, DROP COLUMN expiry_set_by")
+        .unwrap();
+    conn.query_drop("ALTER TABLE draft_edits DROP COLUMN edited_by")
         .unwrap();
     conn.query_drop("RENAME TABLE component_types TO components")
         .unwrap();
@@ -2498,6 +2502,64 @@ async fn ask(app: &TestApp, method: &str, uri: &str, body: Value) -> (StatusCode
     (status, serde_json::from_slice(&bytes).unwrap_or_default())
 }
 
+#[tokio::test]
+async fn duplicating_a_page_copies_its_draft_and_links_copies_to_each_other() {
+    let app = setup().await;
+    let home = "home".to_owned();
+    let mut parent = create_test_page(&app, "/campaign").await;
+    let child = create_test_page(&app, "/campaign/terms").await;
+    let other = create_test_page(&app, "/campaigns").await;
+    parent.aliases = vec![path("/offer")];
+    parent.components =
+        serde_json::from_value(json!([{"id":"c", "type_id":"cards", "region":"main",
+        "hidden":true, "fields":{"title":"Read more", "cards":[
+            {"title":"Terms", "link":child.id}, {"title":"Home", "link":home}]}}]))
+        .unwrap();
+    let url = format!("/api/admin/pages/{}", parent.id);
+    let (_, saved) = ask(&app, "PUT", &url, json!(parent)).await;
+    let publish = json!({"revision": saved["revision"]});
+    let (status, _) = ask(&app, "POST", &format!("{url}/publish"), publish).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let duplicate = format!("{url}/duplicate");
+    let input = json!({"title":"Winter", "slug":"/winter", "descendants":true});
+    let (status, copy) = ask(&app, "POST", &duplicate, input.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{copy}");
+    let pages = bootstrap(&app).await.pages;
+    let at = |slug: &str| pages.iter().find(|p| p.slug == *slug).unwrap();
+    let copied_child = at("/winter/terms");
+    assert_ne!(copied_child.id, child.id);
+    assert_eq!(copied_child.title, child.title);
+    let cards = &copy["components"][0]["fields"]["cards"];
+    assert_eq!(cards[0]["link"], json!(copied_child.id));
+    assert_eq!(cards[1]["link"], "home");
+    assert_eq!(copy["components"][0]["hidden"], true);
+    assert_eq!(copy["title"], "Winter");
+    assert_eq!(copy["revision"], 1);
+    assert_eq!(copy["published_revision"], Value::Null);
+    assert_eq!(copy["aliases"], json!([]));
+    // The original stays as it was, and a page beside it is not one below it.
+    assert_eq!(json!(at("/campaign"))["components"], saved["components"]);
+    assert!(!pages.iter().any(|p| p.slug == "/winters"));
+    assert_eq!(at("/campaigns").id, other.id);
+
+    // One taken path stops the whole copy.
+    create_test_page(&app, "/spring/terms").await;
+    let input = json!({"title":"Spring", "slug":"/spring", "descendants":true});
+    let (status, _) = ask(&app, "POST", &duplicate, input).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let before = bootstrap(&app).await.pages.len();
+    // Alone, and into itself, it copies one page.
+    let input = json!({"title":"Copy", "slug":"/campaign/copy"});
+    let (status, copy) = ask(&app, "POST", &duplicate, input).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        copy["components"][0]["fields"]["cards"][0]["link"],
+        json!(child.id)
+    );
+    assert_eq!(bootstrap(&app).await.pages.len(), before + 1);
+}
+
 /// A batch on `pages` at the revisions given, with the other keys of `action`.
 async fn batch(app: &TestApp, mut action: Value, pages: &[&Page]) -> (StatusCode, Value) {
     action["pages"] = pages
@@ -2547,7 +2609,10 @@ async fn a_batch_publishes_all_pages_or_none_even_when_they_swap_paths() {
     // Both stale pages are named, and the page that could go live stays offline.
     let (status, error) = batch(&app, publish.clone(), &[&a, &c, &b]).await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(error["error"], "/b: stale revision; /a: stale revision");
+    assert_eq!(
+        error["error"],
+        "/b: someone saved a newer version; /a: someone saved a newer version"
+    );
     assert_eq!(live_title(&app, "/c").await, Value::Null);
 
     let (status, error) = batch(&app, publish, &[&new_a, &new_b]).await;
@@ -2598,6 +2663,54 @@ async fn a_batch_moves_pages_with_what_is_below_them_or_moves_nothing() {
 }
 
 #[tokio::test]
+async fn a_batch_deletes_a_section_whose_pages_link_to_each_other() {
+    let app = setup().await;
+    let child = create_test_page(&app, "/campaign/terms").await;
+    let link_to = async |slug: &str, id: &str| {
+        let mut page = create_test_page(&app, slug).await;
+        page.components = serde_json::from_value(json!([{"id":"c", "type_id":"cards",
+            "region":"main", "fields":{"title":"More", "cards":[{"title":"Terms", "link":id}]}}]))
+        .unwrap();
+        let url = format!("/api/admin/pages/{}", page.id);
+        let (status, saved) = ask(&app, "PUT", &url, json!(page)).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        serde_json::from_value::<Page>(saved).unwrap()
+    };
+    let parent = link_to("/campaign", child.id.as_str()).await;
+    let beside = create_test_page(&app, "/campaigns").await;
+    let outside = link_to("/outside", child.id.as_str()).await;
+    batch(&app, json!({"action":"publish"}), &[&parent, &child]).await;
+
+    let delete = json!({"action":"delete"});
+    let (status, error) = batch(&app, delete.clone(), &[&parent]).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        error["error"],
+        "/campaign/terms: page is still linked from /outside"
+    );
+    assert_ne!(live_title(&app, "/campaign").await, Value::Null);
+
+    // The homepage never takes the site with it.
+    let pages = bootstrap(&app).await.pages;
+    let home = pages.iter().find(|page| page.id == "home").unwrap();
+    let (status, _) = batch(&app, delete.clone(), &[home]).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let (status, deleted) = batch(&app, delete, &[&parent, &outside]).await;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert_eq!(deleted, json!([parent.id, outside.id, child.id]));
+    let left = bootstrap(&app).await.pages;
+    assert!(left.iter().any(|page| page.id == beside.id));
+    assert!(!left.iter().any(|page| page.id == child.id));
+    assert_eq!(live_title(&app, "/campaign/terms").await, Value::Null);
+    let url = format!("/api/admin/trash/pages/{}/restore", parent.id);
+    let (status, back) = ask(&app, "POST", &url, json!({"descendants":true})).await;
+    assert_eq!(status, StatusCode::OK, "{back}");
+    assert_eq!(back["pages"].as_array().unwrap().len(), 2);
+    assert_eq!(back["left_out"], json!([]));
+}
+
+#[tokio::test]
 async fn a_batch_respects_roles_and_paths() {
     let app = setup().await;
     members(&app).await;
@@ -2632,6 +2745,298 @@ async fn a_batch_respects_roles_and_paths() {
     let reviews = bootstrap(&app).await.reviews;
     assert_eq!(reviews.len(), 1);
     assert_eq!(reviews[0].id, news.id);
+}
+
+#[tokio::test]
+async fn editors_duplicate_only_from_and_into_their_paths() {
+    let app = setup().await;
+    members(&app).await;
+    let scoped = member_app(&app);
+    let news = create_test_page(&app, "/news").await;
+    let private = create_test_page(&app, "/private").await;
+    for (id, slug, status) in [
+        (&news.id, "/news/copy", StatusCode::CREATED),
+        (&news.id, "/newspaper", StatusCode::FORBIDDEN),
+        (&private.id, "/news/leak", StatusCode::FORBIDDEN),
+    ] {
+        let url = format!("/api/admin/pages/{id}/duplicate");
+        let input = json!({"title":"Copy", "slug":slug});
+        let response = call(&scoped, "POST", &url, Some("editor"), Some(&input)).await;
+        assert_eq!(response.status(), status, "{slug}");
+    }
+}
+
+#[tokio::test]
+async fn a_deleted_page_frees_its_address_and_comes_back_as_a_draft_with_its_history() {
+    let app = setup().await;
+    let mut page = create_test_page(&app, "/campaign").await;
+    page.aliases = vec![path("/offer"), path("/deal")];
+    let url = format!("/api/admin/pages/{}", page.id);
+    let trashed = format!("/api/admin/trash/pages/{}", page.id);
+    let (_, saved) = ask(&app, "PUT", &url, json!(page)).await;
+    let revision = json!({"revision": saved["revision"]});
+    for action in ["submit", "publish"] {
+        let (status, _) = ask(&app, "POST", &format!("{url}/{action}"), revision.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{action}");
+    }
+    let tomorrow = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 86_400;
+    let schedule = json!({"revision": saved["revision"], "publish_at": tomorrow});
+    let (status, _) = ask(&app, "PUT", &format!("{url}/schedule"), schedule).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = ask(&app, "DELETE", &url, Value::Null).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    for slug in ["/campaign", "/offer"] {
+        let (status, _) = ask(
+            &app,
+            "GET",
+            &format!("/api/content?slug={slug}"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{slug}");
+    }
+    let (_, trash) = ask(&app, "GET", "/api/admin/trash", Value::Null).await;
+    assert_eq!(trash["pages"][0]["slug"], "/campaign");
+    assert_eq!(trash["pages"][0]["was_live"], true);
+    assert_eq!(trash["pages"][0]["deleted_by"], "admin");
+
+    // Its address is free at once, so another page can take it, and one of its aliases.
+    let mut next = create_test_page(&app, "/campaign").await;
+    next.aliases = vec![path("/offer")];
+    let next_url = format!("/api/admin/pages/{}", next.id);
+    let (status, _) = ask(&app, "PUT", &next_url, json!(next)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, plan) = ask(&app, "GET", &trashed, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!(plan["taken"], json!(["/campaign"]));
+    let restore = format!("{trashed}/restore");
+    let (status, _) = ask(&app, "POST", &restore, json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, done) = ask(&app, "POST", &restore, json!({"slug":"/winter"})).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(
+        done["left_out"],
+        json!(["/campaign: alias /offer, which is now in use"])
+    );
+
+    let site = bootstrap(&app).await;
+    let restored = site.pages.iter().find(|p| p.id == page.id).unwrap();
+    assert_eq!(restored.slug, "/winter");
+    assert_eq!(restored.aliases, [path("/deal")]);
+    assert_eq!(restored.published_revision, None);
+    assert!(restored.revision > saved["revision"].as_i64().unwrap());
+    // Nothing goes live again by itself.
+    assert!(site.schedules.is_empty());
+    assert!(site.reviews.is_empty());
+    let (_, history) = ask(&app, "GET", &format!("{url}/history"), Value::Null).await;
+    let events: Vec<&str> = history
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["event"].as_str().unwrap())
+        .collect();
+    assert_eq!(events, ["restored", "deleted", "published", "submitted"]);
+    let version = format!("{url}/history/{}", history[2]["id"]);
+    let (status, _) = ask(&app, "GET", &version, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, trash) = ask(&app, "GET", "/api/admin/trash", Value::Null).await;
+    assert_eq!(trash["pages"], json!([]));
+}
+
+#[tokio::test]
+async fn a_section_comes_back_together_and_names_what_is_gone_for_good() {
+    let app = setup().await;
+    let mut parent = create_test_page(&app, "/campaign").await;
+    let child = create_test_page(&app, "/campaign/terms").await;
+    let gone = create_test_page(&app, "/gone").await;
+    parent.components =
+        serde_json::from_value(json!([{"id":"c", "type_id":"cards", "region":"main",
+        "fields":{"title":"Read more", "cards":[
+            {"title":"Terms", "link":child.id}, {"title":"Gone", "link":gone.id}]}}]))
+        .unwrap();
+    let page = |id: &baddiecore::PageId| format!("/api/admin/pages/{id}");
+    let trash = |id: &baddiecore::PageId| format!("/api/admin/trash/pages/{id}");
+    let delete = async |url: String| ask(&app, "DELETE", &url, Value::Null).await.0;
+    ask(&app, "PUT", &page(&parent.id), json!(parent)).await;
+    assert_eq!(delete(page(&child.id)).await, StatusCode::CONFLICT);
+    // The parent's draft links to both, so it has to go first, and has a page below it.
+    ask(&app, "PUT", &page(&child.id), {
+        let mut moved = json!(child);
+        moved["slug"] = json!("/terms");
+        moved
+    })
+    .await;
+    assert_eq!(delete(page(&parent.id)).await, StatusCode::NO_CONTENT);
+    ask(&app, "PUT", &page(&child.id), {
+        let mut back = json!(child);
+        back["revision"] = json!(2);
+        back
+    })
+    .await;
+    assert_eq!(delete(page(&child.id)).await, StatusCode::NO_CONTENT);
+    assert_eq!(delete(page(&gone.id)).await, StatusCode::NO_CONTENT);
+    assert_eq!(delete(trash(&gone.id)).await, StatusCode::NO_CONTENT);
+    assert_eq!(delete(trash(&gone.id)).await, StatusCode::NOT_FOUND);
+
+    // A definition that the trash needs stays, because without it nothing could come back.
+    let home = "/api/admin/pages/home".to_owned();
+    assert_eq!(delete(home).await, StatusCode::NO_CONTENT);
+    let (status, error) = ask(&app, "DELETE", "/api/admin/templates/homepage", Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let error = error["error"].as_str().unwrap();
+    assert!(error.contains("page /campaign in the trash"), "{error}");
+
+    let (_, alone) = ask(&app, "GET", &trash(&parent.id), Value::Null).await;
+    assert_eq!(alone["left_out"].as_array().unwrap().len(), 2);
+    let input = json!({"slug":"/winter", "descendants":true});
+    let (status, done) = ask(
+        &app,
+        "POST",
+        &format!("{}/restore", trash(&parent.id)),
+        input,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(
+        done["left_out"],
+        json!(["/campaign, Cards, Cards entry 2: Link links to a page that is gone"])
+    );
+    let pages = bootstrap(&app).await.pages;
+    let restored = json!(pages.iter().find(|p| p.id == parent.id).unwrap());
+    let cards = &restored["components"][0]["fields"]["cards"];
+    assert_eq!(cards[0]["link"], json!(child.id));
+    assert_eq!(cards[1], json!({"title":"Gone"}));
+    assert!(
+        pages
+            .iter()
+            .any(|p| p.id == child.id && p.slug == "/winter/terms")
+    );
+}
+
+#[tokio::test]
+async fn deleted_shared_items_and_their_media_wait_in_the_trash() {
+    let app = setup().await;
+    let media: Value = read(upload(&app.app, &app.cookie, "m.png", PNG.to_vec()).await).await;
+    let kind = json!({"name":"Teacher", "description":"", "fields":[
+        {"name":"photo", "label":"Photo", "kind":"media", "required":false},
+        {"name":"level", "label":"Level", "kind":"select", "required":false,
+            "options":[{"value":"a", "label":"A"}, {"value":"b", "label":"B"}]}]});
+    ask(&app, "POST", "/api/admin/item-types", kind.clone()).await;
+    let new =
+        json!({"type_id":"teacher", "name":"Mette", "fields":{"photo":media["id"], "level":"b"}});
+    let (_, item) = ask(&app, "POST", "/api/admin/items", new).await;
+    let url = format!("/api/admin/items/{}", item["id"].as_str().unwrap());
+    ask(
+        &app,
+        "POST",
+        &format!("{url}/publish"),
+        json!({"revision":1}),
+    )
+    .await;
+    let (status, _) = ask(&app, "DELETE", &url, Value::Null).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let media_url = format!("/api/admin/media/{}", media["id"].as_str().unwrap());
+    let (status, error) = ask(&app, "DELETE", &media_url, Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        error["error"],
+        "media is still used by item Mette in the trash"
+    );
+    let (status, _) = ask(&app, "DELETE", "/api/admin/item-types/teacher", Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let mut narrowed = kind;
+    narrowed["id"] = json!("teacher");
+    narrowed["fields"][1]["options"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    let (status, _) = ask(&app, "PUT", "/api/admin/item-types/teacher", narrowed).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let trashed = url.replace("/admin/items/", "/admin/trash/items/");
+    let (status, done) = ask(&app, "POST", &format!("{trashed}/restore"), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(
+        done["left_out"],
+        json!(["Mette: Level has a choice that no longer exists"])
+    );
+    assert_eq!(done["item"]["fields"], json!({"photo":media["id"]}));
+    assert_eq!(done["item"]["published_revision"], Value::Null);
+    let (_, history) = ask(&app, "GET", &format!("{url}/history"), Value::Null).await;
+    assert_eq!(history[0]["event"], "restored");
+    assert_eq!(history[1]["event"], "deleted");
+
+    ask(&app, "DELETE", &url, Value::Null).await;
+    let (status, _) = ask(&app, "DELETE", &trashed, Value::Null).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = ask(&app, "DELETE", &media_url, Value::Null).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn the_page_at_404_answers_for_missing_pages_and_stays_out_of_listings() {
+    let app = headless_setup().await;
+    let shell = "<html><head><title>Baddiecore</title></head><body></body></html>";
+    std::fs::write(app._dir.path().join("index.html"), shell).unwrap();
+    let get = async |path: &str| {
+        let response = call(&app.app, "GET", path, None, None::<&Value>).await;
+        let status = response.status();
+        let body = String::from_utf8(body_bytes(response).await).unwrap();
+        (status, body)
+    };
+    let news = create_test_page(&app, "/news").await;
+    let mut missing = create_test_page(&app, "/404").await;
+    missing.title = "Nothing <here>".into();
+    let url = format!("/api/admin/pages/{}", missing.id);
+    ask(&app, "PUT", &url, json!(missing)).await;
+    let (_, html) = get("/nowhere").await;
+    assert!(
+        html.contains("<title>Page not found</title>"),
+        "a draft is not shown: {html}"
+    );
+    for (id, revision) in [(&news.id, 1), (&missing.id, 2)] {
+        let publish = format!("/api/admin/pages/{id}/publish");
+        let (status, _) = ask(&app, "POST", &publish, json!({"revision": revision})).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    // The page itself, a missing one, and an address that no page can have.
+    for path in ["/404", "/nowhere", "/news/x", "/logo.png"] {
+        let (status, html) = get(path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert!(
+            html.contains("<title>Nothing &lt;here&gt;</title>"),
+            "{path}: {html}"
+        );
+        assert!(html.contains("content=\"noindex\""), "{path}: {html}");
+        assert!(html.contains("/api/content?slug=%2F404"), "{path}: {html}");
+    }
+    let (status, html) = get("/news").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!html.contains("noindex"), "{html}");
+    let (_, sitemap) = get("/sitemap.xml").await;
+    assert!(
+        sitemap.contains("/news<") && !sitemap.contains("/404"),
+        "{sitemap}"
+    );
+
+    let headless = async |path: &str| -> Value {
+        read(key_call(&app.app, "GET", path, CONTENT_KEY, None).await).await
+    };
+    let content = headless("/api/headless/content?slug=/404").await;
+    assert_eq!(content["page"]["title"], "Nothing <here>");
+    let listed = headless("/api/headless/pages").await;
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    for query in ["", "?parent=/", "?template=homepage&sort=title"] {
+        let found = headless(&format!("/api/headless/query{query}")).await;
+        assert_eq!(found["total"], 1, "{query}");
+        assert_eq!(found["pages"][0]["slug"], "/news", "{query}");
+    }
 }
 
 #[tokio::test]
@@ -3627,13 +4032,14 @@ async fn membership_scopes_and_admin_routes_cannot_be_bypassed() {
     assert!(
         slugs.contains(&"/news") && slugs.contains(&"/news/child") && slugs.contains(&"/other")
     );
-    assert_eq!(visible.recent_edits.len(), 3);
+    assert_eq!(visible.edits.len(), 3);
     for page in &visible.pages {
         assert!(
             visible
-                .recent_edits
+                .edits
                 .iter()
-                .any(|(id, _)| id == page.id.as_str())
+                .any(|edit| edit.page_id == page.id.as_str()
+                    && edit.edited_by.as_deref() == Some("admin"))
         );
     }
     for role in ["editor", "reviewer"] {
@@ -7651,7 +8057,7 @@ async fn history_records_every_publication_and_review_and_restores_through_the_d
     .await;
     assert_eq!(live.page.title, original_title);
 
-    // History follows page access, and deleting the page deletes it.
+    // History follows page access, and deleting the page permanently deletes it.
     let private = create_test_page(&app, "/private").await;
     let private_url = format!("/api/admin/pages/{}/history", private.id);
     assert_eq!(
@@ -7669,6 +8075,9 @@ async fn history_records_every_publication_and_review_and_restores_through_the_d
     )
     .await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let purge = page_url.replace("/admin/pages/", "/admin/trash/pages/");
+    let (status, _) = ask(&app, "DELETE", &purge, Value::Null).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
     let rows: Option<i64> = Pool::new(Opts::from_url(&app.db.url).unwrap())
         .unwrap()
         .get_conn()
@@ -9898,6 +10307,16 @@ async fn shared_items_go_live_through_review_and_protect_what_they_use() {
     .await;
     assert_eq!(version["content"]["item"]["fields"]["image"], media["id"]);
     assert_eq!(version["content"]["item_type"]["fields"], fields);
+
+    // It went offline once, at the revision that was live and not at the newer draft's.
+    for _ in 0..2 {
+        admin_call(&app, "POST", &format!("{url}/unpublish"), None).await;
+    }
+    let history = admin_call(&app, "GET", &format!("{url}/history"), None).await;
+    assert_eq!(history.as_array().unwrap().len(), 5);
+    assert_eq!(history[0]["event"], "unpublished");
+    assert_eq!(history[0]["revision"], 3);
+    assert_eq!(history[0]["by"], "admin");
 }
 
 #[tokio::test]

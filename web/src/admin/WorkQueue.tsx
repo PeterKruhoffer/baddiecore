@@ -317,8 +317,8 @@ export function WorkQueue(p: {
               <Icon name="clock" />
               Recent edits
             </h2>
-            <For each={p.data.recent_edits} fallback={<p>Saved pages will appear here.</p>}>
-              {([id, at]) => (
+            <For each={p.data.edits.slice(0, 5)} fallback={<p>Saved pages will appear here.</p>}>
+              {({ page_id: id, edited_at: at }) => (
                 <button title={formatTime(at)} onClick={() => p.onChoose(id)}>
                   <span>{page(id)?.title}</span>
                   <small>

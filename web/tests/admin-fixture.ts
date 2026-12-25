@@ -137,7 +137,7 @@ export function bootstrap(role: Role = "admin"): Workspace {
   ];
   return {
     pages,
-    recent_edits: [],
+    edits: [],
     templates,
     component_types,
     item_types: [],

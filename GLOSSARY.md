@@ -24,10 +24,12 @@ Use the first column in the admin, the docs and conversation.
 | Shared item | Content that lives outside pages and shows on many of them | `Item` | A data source item |
 | Item type | The definition of a shared item, such as teacher | `ItemType` | A data template |
 | Entry | One row of a group field, such as one question in an FAQ | An object in the field's array | A child item |
+| Pages below | Every page whose path starts with this page's path, at any depth | `descendants` | Descendants, subitems |
 | Path | A page's whole address, such as `/about/team` | `slug` | An item path |
 | Media | An image or PDF in the media library | `Media` | A media item |
 | Media field | A field that holds an image | Field kind `media` | An Image field |
 | File field | A field that holds a PDF | Field kind `file` | A File field |
+| 404 page | The page at `/404`, which visitors see at an address without a page | `slug` `/404` | An error page set in config |
 | Route alias | A second path that redirects to the page with a 301 | `aliases` | An alias, which shows the page without redirecting |
 
 ## Working with content
@@ -37,6 +39,7 @@ Use the first column in the admin, the docs and conversation.
 | Edit on page | Change content directly on the page, inside your frontend | Experience Editor, Pages |
 | Expiry | The time a live page unpublishes by itself; `Expiry` and `unpublish_at` in the API | Valid to, Publishable to |
 | Preview in app | Look at a draft in your frontend without editing it | Preview mode |
+| Trash | Where deleted pages and shared items wait until an administrator restores them or deletes them permanently; `trash` in the API | Recycle Bin |
 | Reviewer | The role that edits every page and approves submissions | A workflow role |
 | Content CLI | `baddiecore pull` and `push`, which keep definitions in Git | Content Serialization, Sitecore CLI |
 | Kit | `@baddiecore/kit`, the code a customer's frontend uses to show and edit fields | JSS field components |

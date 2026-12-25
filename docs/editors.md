@@ -67,9 +67,15 @@ You can follow a page that you submitted under **Reviews**. If your colleague as
 
 The new page is empty and is not on the site. Add components, and publish it when it is ready.
 
+To start from a page you already have, choose **All pages** and then **Duplicate** beside it. The copy has the same content and is not on the site.
+
 To change the address of a page later, open **Page details** in the page editor and choose **Move or rename…**. Pages below it move along. The window first shows which pages move, and which lists and links point at them. The old addresses redirect to the new ones, and appear under **Route aliases**.
 
 Administrators can move the live pages at once. Other unpublished changes stay in the drafts. When an editor moves a page, visitors keep finding it at the old address until an administrator opens the same window and chooses **Put the move live**.
+
+## Change many pages at once
+
+Under **All pages**, tick the pages and choose what to do with them above the list, such as **Send to review** or **Move**. A window first lists the pages that will change. Use the filters to find the pages, for example everything a colleague edited last week.
 
 ## Go back to an earlier version
 
@@ -82,6 +88,8 @@ Choose **View** to see an earlier version, and **Restore into draft** to continu
 ## Take something off the site
 
 **Unpublish** takes the whole page off the site at once. The draft stays, so you can publish it again. **Unpublish component** hides one component; choose **Show on live site** and publish again to bring it back.
+
+Only an administrator can delete a page. It then waits in the **Trash**, and an administrator can bring it back with its history.
 
 ## Text that several pages share
 

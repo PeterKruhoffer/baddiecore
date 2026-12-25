@@ -19,11 +19,13 @@ import type {
   Organization,
   PackageResult,
   Page,
+  PageRestore,
   PreviewLink,
   Review,
   Schedule,
   Expiry,
   Template,
+  Trash,
   Version,
   WebhookLog,
 } from "../types";
@@ -99,6 +101,11 @@ export const mediaKind = (item: Media) =>
 /** A PDF's public address. It ends in the filename, which browsers save it under. */
 export const fileUrl = (item: Media) => `${mediaUrl(item.id)}/${encodeURIComponent(item.filename)}`;
 const itemUrl = (id: string) => `/api/admin/items/${encodeURIComponent(id)}`;
+const trashUrl = (kind: "pages" | "items", id: string) =>
+  `/api/admin/trash/${kind}/${encodeURIComponent(id)}`;
+export type BatchAction =
+  | { action: "publish" | "unpublish" | "submit" | "delete" }
+  | { action: "move"; parent: string };
 export const api = {
   authConfig: () =>
     request<{ method: "password" | "redirect"; label?: string }>("/api/auth/config"),
@@ -153,6 +160,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify(value),
     }),
+  /** With `descendants`, also copies the pages below it. Returns the copy of the page itself. */
+  duplicatePage: (id: string, value: Pick<Page, "title" | "slug"> & { descendants: boolean }) =>
+    request<Page>(`/api/admin/pages/${encodeURIComponent(id)}/duplicate`, {
+      method: "POST",
+      body: JSON.stringify(value),
+    }),
   savePage: (page: Page) =>
     request<Page>(`/api/admin/pages/${page.id}`, {
       method: "PUT",
@@ -190,6 +203,15 @@ export const api = {
       `/api/admin/pages/${encodeURIComponent(id)}/preview${edit ? "?edit=true" : ""}`,
       { method: "POST" },
     ),
+  /** Changes all of `pages` or none. An error names every page that stood in the way. */
+  batch: (action: BatchAction, pages: Pick<Page, "id" | "revision">[]) =>
+    request<string[]>("/api/admin/batch", {
+      method: "POST",
+      body: JSON.stringify({
+        ...action,
+        pages: pages.map(({ id, revision }) => ({ id, revision })),
+      }),
+    }),
   createItem: (value: NewItem) =>
     request<Item>("/api/admin/items", { method: "POST", body: JSON.stringify(value) }),
   saveItem: (item: Item) =>
@@ -264,6 +286,24 @@ export const api = {
   removeExpiry: (id: string) =>
     request<void>(`/api/admin/pages/${encodeURIComponent(id)}/expiry`, { method: "DELETE" }),
   deletePage: (id: string) => request<void>(`/api/admin/pages/${id}`, { method: "DELETE" }),
+  trash: () => request<Trash>("/api/admin/trash"),
+  checkPageRestore: (id: string, slug: string, descendants: boolean) =>
+    request<PageRestore>(
+      `${trashUrl("pages", id)}?${new URLSearchParams({ slug, descendants: String(descendants) })}`,
+    ),
+  restorePage: (id: string, slug: string, descendants: boolean) =>
+    request<PageRestore>(`${trashUrl("pages", id)}/restore`, {
+      method: "POST",
+      body: JSON.stringify({ slug, descendants }),
+    }),
+  purgePage: (id: string) => request<void>(trashUrl("pages", id), { method: "DELETE" }),
+  checkItemRestore: (id: string) =>
+    request<{ item: Item; left_out: string[] }>(trashUrl("items", id)),
+  restoreItem: (id: string) =>
+    request<{ item: Item; left_out: string[] }>(`${trashUrl("items", id)}/restore`, {
+      method: "POST",
+    }),
+  purgeItem: (id: string) => request<void>(trashUrl("items", id), { method: "DELETE" }),
   createTemplate: (value: Omit<Template, "id">) =>
     request<Template>("/api/admin/templates", {
       method: "POST",

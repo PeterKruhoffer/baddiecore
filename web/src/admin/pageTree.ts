@@ -8,6 +8,9 @@ export type PageTreeNode = {
   children: PageTreeNode[];
 };
 
+/** The path of the page that visitors see at an address without one. The server's SitePath::NOT_FOUND. */
+export const NOT_FOUND_PATH = "/404";
+
 export function parentPath(path: string) {
   if (path === "/") return "/";
   const parts = path.split("/").filter(Boolean);
@@ -21,6 +24,19 @@ export function pathSegment(path: string) {
 
 export function joinPath(parent: string, segment: string) {
   return `${parent === "/" ? "" : parent}/${segment}`;
+}
+
+/** Whether `path` is below `parent` by whole segments, as `SitePath::is_descendant_of` does. */
+export function isBelow(path: string, parent: string) {
+  return path !== parent && path.startsWith(parent === "/" ? "/" : `${parent}/`);
+}
+
+/** `segment`, or the first of `segment-2`, `segment-3` and so on that no page in `parent` has. */
+export function freeSegment(pages: readonly PageSummary[], parent: string, segment: string) {
+  const taken = new Set(pages.map((page) => page.slug));
+  let free = segment;
+  for (let number = 2; taken.has(joinPath(parent, free)); number++) free = `${segment}-${number}`;
+  return free;
 }
 
 export function buildPageTree(pages: PageSummary[]) {

@@ -37,6 +37,8 @@ const label: Record<HistoryEntry["event"], string> = {
   changes_requested: "Changes requested",
   unpublished: "Unpublished",
   expiry_changed: "Expiry changed",
+  deleted: "Moved to the trash",
+  restored: "Restored from the trash",
 };
 const via: Record<NonNullable<HistoryEntry["via"]>, string> = {
   publish: "directly",
