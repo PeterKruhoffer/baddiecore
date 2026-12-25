@@ -23,6 +23,7 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 - Submitting, reviewing and publishing a page warn about placeholder text that nobody has replaced.
 - Saving a page or shared item without a change no longer cancels its waiting review.
 - An open admin tells people about submissions and decisions, and `BADDIE_REVIEW_WEBHOOK_URL` sends them to Microsoft Teams or another chat.
+- The work queue separates what you have to do from what waits for a reviewer and from drafts by others, and the menu shows how much there is to do. Editors no longer see **Review** on submissions that they cannot decide on.
 - Editors can write a message to the reviewer when they submit.
 - Reviews show each submission as it will look on your site, list what changed since the live version, and take keys for every step. Published pages, editing and previews keep working with the kit you have. Update it when it suits you, to mark the changes on the page and use the keys after a click on it. Preview links shared before this update stop working.
 - Move a site from Sitecore: `baddiecore sitecore map` and `convert` turn its exported items into pages, shared items and media, with a report of everything they leave out and of pages that were for members only. See [Move from Sitecore](docs/sitecore.md).

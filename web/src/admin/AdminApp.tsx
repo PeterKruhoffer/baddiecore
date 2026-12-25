@@ -31,6 +31,7 @@ import { OrganizationEditor } from "./OrganizationEditor";
 import { AccountEditor } from "./AccountEditor";
 import { Notices } from "./Notices";
 import { Reviews } from "./Reviews";
+import { toDo, workQueue } from "../lib/queue";
 import { allReviews, type AnyReview, isItemReview, reviewKey } from "../lib/reviews";
 import { PackageExport, PackageInstall } from "./Packages";
 import { MediaLibrary } from "./MediaLibrary";
@@ -234,6 +235,14 @@ const styles = stylex.create({
   },
   live: { backgroundColor: "var(--live-wash)", color: "var(--live-ink)" },
   scheduled: { backgroundColor: "var(--wash)", color: "var(--accent)" },
+  toDo: {
+    marginLeft: "auto",
+    padding: "2px 6px",
+    fontSize: 11,
+    fontWeight: 600,
+    backgroundColor: "var(--fill)",
+    color: "var(--on-fill)",
+  },
   statusCell: { display: "flex", flexWrap: "wrap", gap: 6 },
   footer: {
     display: "flex",
@@ -396,6 +405,10 @@ export function AdminApp() {
     [...(data()?.reviews ?? []), ...(data()?.item_reviews ?? [])].filter(
       (r) => r.status === "submitted",
     ).length;
+  const waitingForMe = createMemo(() => {
+    const loaded = data();
+    return loaded ? toDo(workQueue(loaded)) : 0;
+  });
   const page = () => data()?.pages.find((p) => p.id === pageId());
   const itemName = () => shared.items.find((item) => item.id === itemId())?.name;
   const definitionName = () => {
@@ -543,6 +556,9 @@ export function AdminApp() {
               >
                 <Icon name="queue" />
                 Work queue
+                <Show when={waitingForMe()}>
+                  {(count) => <strong {...stylex.attrs(styles.toDo)}>{count()} to do</strong>}
+                </Show>
               </button>
               <button
                 aria-current={section() === "pages" && !pageId() ? "page" : undefined}

@@ -21,6 +21,7 @@ import {
   submitted,
   unpublishAt,
 } from "../lib/reviews";
+import { outdated } from "../lib/queue";
 import { createRequest } from "../lib/resource";
 import { NotLiveNotice } from "./ItemField";
 import { PlaceholderNotice } from "./PlaceholderNotice";
@@ -183,6 +184,7 @@ const styles = stylex.create({
     borderTopStyle: "solid",
     borderTopColor: "var(--line)",
   },
+  undecided: { margin: 0, lineHeight: 1.5 },
   consequence: { fontSize: 12, lineHeight: 1.5, color: "var(--muted)", margin: "0 0 10px" },
   feedback: { minHeight: 64, marginBottom: 10 },
   actions: { display: "flex", gap: 8, flexWrap: "wrap" },
@@ -366,10 +368,21 @@ export function Reviews(p: {
     const component = changes()[at() ?? -1]?.component;
     if (component) setCommand({ show: { component } });
   }
+  /** Why this member cannot decide about a submission that is still in review. */
+  const undecided = () => {
+    const review = current();
+    if (review?.status !== "submitted" || newer()) return "";
+    if (outdated(p.data, review))
+      return "The draft changed after it was submitted, so nobody can approve this version. Submit the draft again.";
+    return p.data.access.role === "editor"
+      ? "Waiting for a reviewer or administrator to decide. If you change the draft, submit it again."
+      : "";
+  };
   /** Nobody decides about a submission that is not on screen yet. */
   const canDecide = () =>
     p.data.access.role !== "editor" &&
     !newer() &&
+    !undecided() &&
     current()?.status === "submitted" &&
     !!content(current()!.submission_id);
 
@@ -673,6 +686,9 @@ export function Reviews(p: {
                       <Key name="E" />
                     </button>
                   </About>
+                  <Show when={undecided()}>
+                    <p {...stylex.attrs(styles.decision, styles.undecided)}>{undecided()}</p>
+                  </Show>
                   <Show when={canDecide()}>
                     <form
                       {...stylex.attrs(styles.decision)}

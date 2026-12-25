@@ -177,6 +177,7 @@ async function openWorkspace(page: BrowserPage, data: Workspace = bootstrap()) {
       const review = data.reviews.find((r) => r.id === url.split("/").at(-1))!;
       review.status = body.approve ? "approved" : "changes_requested";
       review.feedback = body.feedback;
+      review.reviewed_by = data.access.id;
       return route.fulfill({ json: review });
     }
     if (url === "/api/admin/pages/home/history") return route.fulfill({ json: history });
@@ -245,7 +246,7 @@ test("queue decisions return the submitted page to drafts without hiding newer e
   await openWorkspace(page, data);
   await page.getByRole("button", { name: "Work queue" }).click();
   const queue = page.getByRole("main");
-  await expect(queue.getByRole("button", { name: /Drafts 1/ })).toBeVisible();
+  await expect(queue.getByRole("button", { name: /Other drafts 1/ })).toBeVisible();
   await expect(queue.getByRole("button", { name: /Team .*Edit$/ })).toBeVisible();
   await queue.getByRole("button", { name: /Home .*Review$/ }).click();
   // The row opens that submission in Reviews.
@@ -255,9 +256,82 @@ test("queue decisions return the submitted page to drafts without hiding newer e
   await reviews.getByRole("button", { name: "Request changes" }).click();
   await expect(reviews.getByRole("status")).toContainText("Asked for changes to “Home”");
   await page.getByRole("button", { name: "Work queue" }).click();
-  await expect(queue.getByRole("button", { name: /Drafts 2/ })).toBeVisible();
-  await queue.getByRole("button", { name: /Home .*Changes requested/ }).click();
+  await expect(queue.getByRole("button", { name: /Other drafts 2/ })).toBeVisible();
+  await queue
+    .getByRole("button", { name: /Home .*you asked for changes.*Please shorten the title/ })
+    .click();
   await expect(page.getByLabel("Page title")).toHaveValue("Home");
+});
+
+test("the queue tells what waits for this member from what waits for somebody else", async ({
+  page,
+}) => {
+  const data = bootstrap("editor");
+  const [home, team] = data.pages;
+  const draft = (id: string) => ({ ...team, id, title: id, slug: `/${id}` });
+  data.pages.push(draft("mine"), draft("theirs"), draft("late"));
+  data.edits = ["mine", "theirs", "late"].map((page_id) => ({
+    page_id,
+    edited_at: 1_765_400_000,
+    edited_by: page_id === "mine" ? "test-user" : "carla",
+  }));
+  Object.assign(data.reviews[0], {
+    submitted_by: "test-user",
+    status: "changes_requested",
+    reviewed_by: "carla",
+    feedback: "Shorter, please",
+  });
+  data.reviews[1].submitted_by = "test-user";
+  // Saved after it was submitted, so the server refuses a decision on it.
+  data.reviews.push({
+    ...data.reviews[1],
+    id: "late",
+    submission_id: "submission-late",
+    submitted_by: "carla",
+    content: { ...data.reviews[1].content, page: { ...draft("late"), revision: 3 } },
+  });
+  await openWorkspace(page, data);
+  const link = page.getByRole("button", { name: /^Work queue/ });
+  const queue = page.getByRole("main");
+  const only = async (tab: string, rows: RegExp[]) => {
+    await queue.getByRole("button", { name: new RegExp(`^${tab}`) }).click();
+    await expect(queue.getByRole("button", { name: /(Edit|View|Review)$/ })).toHaveText(rows);
+  };
+  await expect(link).toHaveText(/2 to do/);
+  await link.click();
+  await only("To do 2", [/Home.*carla asked for changes.*Shorter, please.*Edit/, /mine.*Edit/]);
+  await only("Waiting 1", [/Team.*Submitted by you.*View/]);
+  await only("Other drafts 2", [
+    /theirs.*Last edited by carla.*Edit/,
+    /late.*submitted again.*Edit/,
+  ]);
+
+  // The same content for a reviewer, who decides on what the editor waits for.
+  data.access.role = "reviewer";
+  data.access.id = "rikke";
+  await page.reload();
+  await expect(link).toHaveText(/1 to do/);
+  await expect(queue.getByRole("button", { name: /^Waiting/ })).toHaveCount(0);
+  await only("To do 1", [/Team.*Submitted by test-user.*Review/]);
+  const decision = page.getByRole("complementary", { name: "Review decision" });
+  const approve = decision.getByRole("button", { name: /^Approve/ });
+  await page.getByRole("button", { name: /Reviews .*pending/ }).click();
+  await expect(approve).toBeVisible();
+  await page
+    .getByRole("navigation", { name: "Submissions" })
+    .getByRole("button", { name: /^late/ })
+    .click();
+  await expect(decision).toContainText("nobody can approve this version");
+  await expect(approve).toHaveCount(0);
+
+  // Nothing waits for an editor whose section is all live.
+  data.access.role = "editor";
+  data.access.id = "nora";
+  data.reviews = [];
+  data.pages = [{ ...home, published_revision: home.revision }];
+  await page.goto("/admin");
+  await expect(queue.getByText("Nothing needs you now.")).toBeVisible();
+  await expect(link).not.toContainText("to do");
 });
 
 const history = [
@@ -661,17 +735,20 @@ test("review decisions target the selected submitted snapshot, require change fe
   );
   await capture(page, "blue-approvals");
   const requestChanges = page.getByRole("button", { name: "Request changes", exact: true });
-  await expect(requestChanges).toBeDisabled();
-  await page.getByRole("textbox", { name: /Feedback/ }).fill("   ");
-  await expect(requestChanges).toBeDisabled();
-  expect(state.writes).toEqual([]);
+  // The server refuses any decision once the draft has changed.
+  await expect(page.getByText("The draft changed after it was submitted")).toBeVisible();
+  await expect(requestChanges).toHaveCount(0);
   const queue = page.getByRole("navigation", { name: "Submissions" });
   await queue.getByRole("button", { name: /Team/ }).click();
   await expect(page.getByRole("region", { name: "Submitted preview" })).toContainText(
     "Meet the team",
   );
-  state.failures.review = true;
+  await expect(requestChanges).toBeDisabled();
   const feedback = page.getByRole("textbox", { name: /Feedback/ });
+  await feedback.fill("   ");
+  await expect(requestChanges).toBeDisabled();
+  expect(state.writes).toEqual([]);
+  state.failures.review = true;
   await feedback.fill("Please describe each role.");
   await page.getByRole("button", { name: "Approve and publish", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("Submission changed");
@@ -1679,6 +1756,7 @@ test("editors cannot publish, decide reviews or edit schemas; submission saves t
     0,
   );
   await expect(page.getByRole("button", { name: "Request changes", exact: true })).toHaveCount(0);
+  await expect(page.getByText("Waiting for a reviewer or administrator to decide.")).toBeVisible();
 });
 
 test("narrow editor keeps navigation, fields and publish confirmation usable without horizontal overflow", async ({

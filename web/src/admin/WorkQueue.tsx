@@ -1,13 +1,26 @@
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
-import type { Bootstrap, PageSummary } from "../types";
+import type { Bootstrap, Item, PageSummary } from "../types";
 import { api, mediaUrl } from "../lib/api";
 import { createRequest } from "../lib/resource";
 import { formatTime, timeZone } from "../lib/time";
+import { type DraftTask, toDo, workQueue } from "../lib/queue";
 import { type AnyReview, reviewKey, submitted } from "../lib/reviews";
 import { Icon } from "./Icon";
 
-const styles = stylex.create({ action: { flexShrink: 0 } });
+const styles = stylex.create({
+  action: { flexShrink: 0 },
+  text: { minWidth: 0 },
+  feedback: {
+    display: "block",
+    marginTop: 4,
+    fontSize: 12,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+});
 
 /** The page's social image. A shared item has none and shows its icon. */
 function Cover(p: { page?: Pick<PageSummary, "seo"> }) {
@@ -21,6 +34,52 @@ function Cover(p: { page?: Pick<PageSummary, "seo"> }) {
       }
     >
       {(id) => <img class="cover" alt="" loading="lazy" src={mediaUrl(id())} />}
+    </Show>
+  );
+}
+
+/** One thing in the queue. It opens where the member can do what `action` says. */
+function Task(p: {
+  page?: Pick<PageSummary, "seo">;
+  title: string;
+  detail: string;
+  feedback?: string;
+  action: string;
+  onOpen: () => void;
+}) {
+  return (
+    <button class="task" onClick={() => p.onOpen()}>
+      <Cover page={p.page} />
+      <span {...stylex.attrs(styles.text)}>
+        <strong>{p.title}</strong>
+        <small>{p.detail}</small>
+        <Show when={p.feedback}>
+          <span {...stylex.attrs(styles.feedback)}>“{p.feedback}”</span>
+        </Show>
+      </span>
+      <b {...stylex.attrs(styles.action)}>
+        {p.action} <Icon name="arrow" />
+      </b>
+    </button>
+  );
+}
+
+function Group<T>(p: {
+  title: string;
+  /** The color of its mark: `review` for submissions and `gold` for drafts. */
+  mark: "review" | "gold";
+  tasks: T[];
+  children: (task: T) => JSX.Element;
+}) {
+  return (
+    <Show when={p.tasks.length}>
+      <h2>
+        <i class={p.mark} />
+        {p.title} <small>{p.tasks.length}</small>
+      </h2>
+      <div class="task-list">
+        <For each={p.tasks}>{(task) => p.children(task)}</For>
+      </div>
     </Show>
   );
 }
@@ -45,9 +104,7 @@ export function WorkQueue(p: {
   const failures = createMemo(
     () => log.value()?.deliveries.filter((d) => d.error && !d.delivered_at) ?? [],
   );
-  const pageReviews = createMemo(() => p.data.reviews.filter((r) => r.status === "submitted"));
-  const itemReviews = createMemo(() => p.data.item_reviews.filter((r) => r.status === "submitted"));
-  const waiting = createMemo((): AnyReview[] => [...pageReviews(), ...itemReviews()]);
+  const queue = createMemo(() => workQueue(p.data));
   const upcoming = () =>
     [
       ...p.data.schedules.map((s) => ({
@@ -64,34 +121,86 @@ export function WorkQueue(p: {
       })),
     ].sort((a, b) => a.at - b.at);
   const page = (id: string) => p.data.pages.find((item) => item.id === id);
-  const drafts = createMemo(() => {
-    const submitted = new Map(pageReviews().map((r) => [r.id, r.content.page.revision]));
-    const planned = new Map(p.data.schedules.map((s) => [s.page_id, s.revision]));
-    return p.data.pages.filter(
-      (item) =>
-        item.revision !== item.published_revision &&
-        submitted.get(item.id) !== item.revision &&
-        planned.get(item.id) !== item.revision,
-    );
-  });
-  const itemDrafts = createMemo(() => {
-    const submitted = new Map(itemReviews().map((r) => [r.id, r.content.item.revision]));
-    return p.data.items.filter(
-      (item) =>
-        item.revision !== item.published_revision && submitted.get(item.id) !== item.revision,
-    );
-  });
-  const draftCount = () => drafts().length + itemDrafts().length;
-  const [filter, setFilter] = createSignal("All tasks");
+  const [filter, setFilter] = createSignal("All");
   const [error, setError] = createSignal("");
-  const total = () => draftCount() + waiting().length + failures().length;
+  const nothing = () =>
+    p.data.access.role === "editor" && !p.data.access.paths.length
+      ? "You have no pages yet. Ask an administrator to give you access to some."
+      : "Nothing needs you now. Choose a page in the tree or start a new one.";
   const tabs = [
-    { name: "All tasks", count: total },
-    { name: "Reviews", count: () => waiting().length },
-    { name: "Drafts", count: draftCount },
-    { name: "Alerts", count: () => failures().length },
+    {
+      name: "All",
+      count: () =>
+        toDo(queue()) + queue().waiting.length + queue().others.length + failures().length,
+      empty: nothing,
+    },
+    { name: "To do", count: () => toDo(queue()), empty: nothing },
+    {
+      name: "Waiting",
+      count: () => queue().waiting.length,
+      empty: () => "Nothing is waiting for a reviewer.",
+    },
+    {
+      name: "Other drafts",
+      count: () => queue().others.length,
+      empty: () => "No drafts by others.",
+    },
+    {
+      name: "Alerts",
+      count: () => failures().length,
+      empty: () => "No failed webhook deliveries.",
+    },
   ];
-  const show = (name: string) => filter() === "All tasks" || filter() === name;
+  /** Reviewers decide on every submission themselves, and only administrators see webhooks. */
+  const shownTabs = () =>
+    tabs.filter(
+      ({ name }) =>
+        (name !== "Waiting" || p.data.access.role === "editor") &&
+        (name !== "Alerts" || p.data.access.role === "admin"),
+    );
+  const show = (name: string) => filter() === "All" || filter() === name;
+  /** What to say above the list, also when all of it waits for somebody else. */
+  const empty = () => {
+    if (log.loading() || log.error()) return "";
+    const tab = tabs.find((t) => t.name === filter());
+    const count = filter() === "All" ? toDo(queue()) + failures().length : tab?.count();
+    return count ? "" : tab?.empty();
+  };
+  const by = (id: string) => (id === p.data.access.id ? "you" : id);
+  const submission = (r: AnyReview, action: string) => (
+    <Task
+      page={"page" in r.content ? r.content.page : undefined}
+      title={submitted(r).title}
+      detail={`${submitted(r).detail} · Submitted by ${by(r.submitted_by)}`}
+      action={action}
+      onOpen={() => p.onReview(reviewKey(r))}
+    />
+  );
+  const itemType = (item: Item) =>
+    `Shared ${p.data.item_types.find((t) => t.id === item.type_id)?.name.toLowerCase()}`;
+  function progress({ draft, review, editedBy }: DraftTask) {
+    if (review?.status === "changes_requested")
+      return `${by(review.reviewed_by ?? "")} asked for changes`;
+    if (review?.status === "submitted")
+      return `Changed since ${by(review.submitted_by)} submitted it, so it has to be submitted again`;
+    return editedBy && editedBy !== p.data.access.id
+      ? `Last edited by ${editedBy}`
+      : `Rev. ${draft.revision}`;
+  }
+  const draftTask = (task: DraftTask) => {
+    const { draft, review } = task;
+    const about = () => ("slug" in draft ? draft.slug : itemType(draft));
+    return (
+      <Task
+        page={"slug" in draft ? draft : undefined}
+        title={"slug" in draft ? draft.title : draft.name}
+        detail={`${about()} · ${progress(task)}`}
+        feedback={review?.status === "changes_requested" ? review.feedback : undefined}
+        action="Edit"
+        onOpen={() => ("slug" in draft ? p.onChoose : p.onChooseItem)(draft.id)}
+      />
+    );
+  };
   async function cancel(id: string, expiry: boolean) {
     const title = page(id)?.title;
     if (
@@ -142,7 +251,7 @@ export function WorkQueue(p: {
       <div class="work-grid">
         <main>
           <div class="task-tabs" role="group" aria-label="Filter tasks">
-            <For each={tabs.filter((t) => t.name !== "Alerts" || p.data.access.role === "admin")}>
+            <For each={shownTabs()}>
               {(tab) => (
                 <button
                   aria-pressed={filter() === tab.name ? "true" : "false"}
@@ -157,16 +266,8 @@ export function WorkQueue(p: {
           <Show when={log.error()}>
             <p role="alert">Could not load webhook alerts. Refresh the queue to try again.</p>
           </Show>
-          <Show
-            when={
-              tabs.find((t) => t.name === filter())?.count() === 0 && !log.loading() && !log.error()
-            }
-          >
-            <p class="empty">
-              {p.data.access.role === "editor" && !p.data.access.paths.length
-                ? "You have no pages yet. Ask an administrator to give you access to some."
-                : "No tasks here. Choose a page in the tree or start a new one."}
-            </p>
+          <Show when={empty()}>
+            <p class="empty">{empty()}</p>
           </Show>
           <Show when={show("Alerts") && failures().length}>
             <details class="delivery">
@@ -197,80 +298,26 @@ export function WorkQueue(p: {
               </button>
             </details>
           </Show>
-          <Show when={show("Reviews") && waiting().length}>
-            <h2>
-              <i class="review" />
-              Waiting for review <small>{waiting().length}</small>
-            </h2>
-            <div class="task-list">
-              <For each={waiting()}>
-                {(r) => (
-                  <button class="task" onClick={() => p.onReview(reviewKey(r))}>
-                    <Cover page={"page" in r.content ? r.content.page : undefined} />
-                    <span>
-                      <strong>{submitted(r).title}</strong>
-                      <small>
-                        {submitted(r).detail} · {r.submitted_by}
-                      </small>
-                    </span>
-                    <b {...stylex.attrs(styles.action)}>
-                      Review <Icon name="arrow" />
-                    </b>
-                  </button>
-                )}
-              </For>
-            </div>
+          <Show when={show("To do")}>
+            <Group title="Waiting for your review" mark="review" tasks={queue().review}>
+              {(review) => submission(review, "Review")}
+            </Group>
+            <Group title="Sent back to you" mark="gold" tasks={queue().sentBack}>
+              {draftTask}
+            </Group>
+            <Group title="Your drafts" mark="gold" tasks={queue().drafts}>
+              {draftTask}
+            </Group>
           </Show>
-          <Show when={show("Drafts") && draftCount()}>
-            <h2>
-              <i class="gold" />
-              Drafts in progress <small>{draftCount()}</small>
-            </h2>
-            <div class="task-list">
-              <For each={drafts()}>
-                {(item) => (
-                  <button class="task" onClick={() => p.onChoose(item.id)}>
-                    <Cover page={item} />
-                    <span>
-                      <strong>{item.title}</strong>
-                      <small>
-                        {item.slug} ·{" "}
-                        {p.data.reviews.some(
-                          (r) => r.id === item.id && r.status === "changes_requested",
-                        )
-                          ? "Changes requested"
-                          : `Rev. ${item.revision}`}
-                      </small>
-                    </span>
-                    <b {...stylex.attrs(styles.action)}>
-                      Edit <Icon name="arrow" />
-                    </b>
-                  </button>
-                )}
-              </For>
-              <For each={itemDrafts()}>
-                {(item) => (
-                  <button class="task" onClick={() => p.onChooseItem(item.id)}>
-                    <Cover />
-                    <span>
-                      <strong>{item.name}</strong>
-                      <small>
-                        Shared{" "}
-                        {p.data.item_types.find((t) => t.id === item.type_id)?.name.toLowerCase()} ·{" "}
-                        {p.data.item_reviews.some(
-                          (r) => r.id === item.id && r.status === "changes_requested",
-                        )
-                          ? "Changes requested"
-                          : `Rev. ${item.revision}`}
-                      </small>
-                    </span>
-                    <b {...stylex.attrs(styles.action)}>
-                      Edit <Icon name="arrow" />
-                    </b>
-                  </button>
-                )}
-              </For>
-            </div>
+          <Show when={show("Waiting")}>
+            <Group title="Waiting for a reviewer" mark="review" tasks={queue().waiting}>
+              {(review) => submission(review, "View")}
+            </Group>
+          </Show>
+          <Show when={show("Other drafts")}>
+            <Group title="Other drafts" mark="gold" tasks={queue().others}>
+              {draftTask}
+            </Group>
           </Show>
         </main>
         <aside>

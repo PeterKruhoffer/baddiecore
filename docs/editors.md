@@ -18,7 +18,7 @@ Open the address of your site's admin, which ends in `/admin`, and sign in with 
 
 ![The work queue, with a menu on the left, tasks in the middle and recent edits on the right](images/editors-work-queue.png)
 
-You start at the **Work queue**. It lists what waits for you, such as unfinished drafts and pages that a colleague sent back. On the left, the **Page tree** shows the pages you may edit. If a page is missing there, ask an administrator to give you access. The search field above finds pages and the text on them.
+You start at the **Work queue**. **To do** lists what waits for you: pages that a colleague sent back, with what they wrote, your unfinished drafts, and pages to review if you review for others. The menu shows how many. **Waiting** lists what a reviewer has to decide on first, and **Other drafts** what your colleagues work on. On the left, the **Page tree** shows the pages you may edit. If a page is missing there, ask an administrator to give you access. The search field above finds pages and the text on them.
 
 ## Change a page
 
