@@ -34,7 +34,7 @@ Several servers can share one database, with files in S3 or Azure Blob Storage i
 This is an early version.
 
 - **Files:** images and PDFs up to 10 MB. No video, SVG or office documents. PNG and JPEG are [stored as WebP](settings.md#how-images-are-stored).
-- **Members:** a page can be for [members only](editing.md#pages-for-members-only), but your own site does the sign-in, and images and PDFs stay public.
+- **Members:** a page can be for [members only](editing.md#pages-for-members-only), but your own site does the sign-in. Images stay public, and so does a PDF unless an editor closes it.
 - **Languages:** one language per installation.
 - **The built-in site** writes each page's title, description and other head tags on the server, but draws the page itself in the browser. For a site that must be complete without JavaScript, use [your own frontend](headless.md).
 - **Extensions** are changes to the source; there is no plugin system.

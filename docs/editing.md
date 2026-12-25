@@ -186,13 +186,41 @@ A page is for everyone unless you choose otherwise. To keep one for signed-in me
 - **New pages below it** start as members only too. Existing pages keep their own setting, so check each page below when you close a whole section. Moving a page does not change it either. A copy has the setting of its original, and a page that comes back from the trash has the one it had.
 - **Opening it again** is the same choice the other way. The publish dialog and the review warn that everyone will be able to read the page.
 - **Your own site does the sign-in.** Baddiecore gives the page only to a site that asks for member content. See [Show pages to members only](headless.md#show-pages-to-members-only). The built-in site has no sign-in for members, so there the page does not exist for anyone.
-- **Images and PDFs are not protected.** Anyone who has a file's address can open it, so do not put secrets in a file.
+- **Files are set separately.** Anyone who has the address of an image can open it, also when only this page shows it. The same goes for a PDF, unless you [keep the PDF for members](#keep-a-pdf-for-members) too.
 
 The page is gone from the site's address, its old addresses, the sitemap, listings and links from other pages. Links to it on public pages show as plain text to everyone else. That includes links typed as a path, but not a full `https://` address or the words that you write.
 
 If you go back to an older version of Baddiecore, which does not know this setting, these pages stay closed: that version cannot find them on the site, and it fails with an error when someone or a schedule tries to publish one. Its edits keep the setting, and the pages work again after you upgrade. It cannot delete such a page, and does not list one that is in the trash. Two cases are different. A copy that someone makes there is an unpublished draft for everyone. If you have set a page to **Everyone** but not published that yet, the older version treats the page as public, so a publication there, also one that was scheduled for members, is for everyone.
 
 A content package says whom each page is for. If a package does not say it, because it was made before this setting or by hand, a page that you already have, also one in the trash, keeps its setting, and a new page gets the setting of the nearest page above it. An older version refuses packages that name an audience.
+
+### Pages for certain members
+
+An administrator can name groups of members under **Organization** > **Member groups**, such as Students or Public employees. Then choose **Certain member groups** under **Who can read this page**, and tick the groups. A member who is in one of them can read the page. For other members it does not exist, just as for visitors who are not signed in.
+
+**Your own site knows who is in which group.** Baddiecore only knows the names, so agree on them, and on their IDs, with the people who run your site. A group cannot be removed while a page or file is for it, also one in the trash.
+
+### Different versions of a component
+
+A page can show one visitor something else than another. Select a component and choose **Who sees this component**: everyone, visitors who are not signed in, all members, or certain member groups. Anyone else does not get it at all.
+
+To show others something in its place, choose **Add a version for other visitors**. That adds a copy for you to change, above the versions for all members and for everyone else. **A visitor gets only the first version, from the top, that is for them.** So put the most specific one first, such as Students, then All members, then the one for everyone else. The editor says when nobody gets a version because the ones above it take all its visitors. What is inside a component is not copied with it.
+
+- All versions of a component stay in the same region, and count as one towards its limit.
+- The component list says who sees each version, and the canvas shows them all. A shared preview shows the version for the visitor that your site names, or else the one for visitors who are not signed in.
+- The built-in site always shows the version for visitors who are not signed in.
+- The title, page fields and search description of a page are the same for everyone who can read it.
+
+**Going back to version 0.1.0** needs [the backup from before the upgrade](backup.md#go-back-after-a-failed-upgrade) once you use groups or versions. With the newer content, its site still shows nothing to the wrong visitor, but its admin does not open while a page for everyone has components that not everyone sees. Its member pages and lists fail with an error while a page for certain groups is live. It takes such a page for one that all members may read, so publishing it there opens it to all of them.
+
+### Keep a PDF for members
+
+Select one or more PDFs in **Media** and choose **Who can open…**. A lock marks a PDF that is not for everyone. Images are always public.
+
+- **It counts at once**, without publishing, on every page that links to the file. Its public address stops working.
+- **Copies stay out there.** A browser or another server that already has the file can keep it for up to a year. For a secret, upload the PDF again, close the new one before you link to it, and delete the old one.
+- **Your own site passes the file on** after it has checked the sign-in, so ask the people who run it first. In a file field, the built-in site shows only the name of the file.
+- **The name is not secret.** It shows on every page that links to the file.
 
 ## Membership and review
 

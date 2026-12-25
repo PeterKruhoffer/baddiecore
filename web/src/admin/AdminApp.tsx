@@ -766,6 +766,7 @@ export function AdminApp() {
                             <MediaLibrary
                               media={d().media}
                               isAdmin={d().access.role === "admin"}
+                              memberGroups={d().member_groups.groups}
                               folder={place().folder}
                               onFolder={(folder) => open({ section: "media", folder })}
                               onChange={(change) =>

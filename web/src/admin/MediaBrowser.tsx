@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, flush, For, Show, untrack } fro
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import { api, mediaKind, mediaUrl } from "../lib/api";
+import { audienceLabel } from "../lib/fields";
 import { errorMessage } from "../lib/resource";
 import { hasWords, searchWords } from "../lib/search";
 import { common } from "../common.stylex";
@@ -291,7 +292,7 @@ export function Thumbnail(p: { item: Media; alt: string; small?: boolean }) {
       when={mediaKind(p.item) === "media"}
       fallback={
         <span {...stylex.attrs(styles.thumb, styles.document, style())}>
-          <Icon name="file" />
+          <Icon name={p.item.audience ? "lock" : "file"} />
           PDF
         </span>
       }
@@ -755,6 +756,9 @@ export function MediaBrowser(p: {
                   {folderLabel(folder().split("/").slice(-2).join("/"))}
                 </span>
               )}
+            </Show>
+            <Show when={t.item.audience}>
+              {(audience) => <span>{audienceLabel(audience())}</span>}
             </Show>
             <Show when={p.selection && mediaKind(t.item) === "media" && !t.item.alt}>
               <span {...stylex.attrs(styles.missing)}>No alt text</span>

@@ -38,7 +38,7 @@ Use the first column in the admin, the docs and conversation.
 
 | Say | It means | In Sitecore |
 | --- | --- | --- |
-| Audience | Who may read a published page: everyone, or members only; `audience` in the API | An access right for extranet users |
+| Audience | Who may read a published page: everyone, members only, or certain member groups; `audience` in the API | An access right for extranet users |
 | Edit on page | Change content directly on the page, inside your frontend | Experience Editor, Pages |
 | Expiry | The time a live page unpublishes by itself; `Expiry` and `unpublish_at` in the API | Valid to, Publishable to |
 | Preview in app | Look at a draft in your frontend without editing it | Preview mode |

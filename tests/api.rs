@@ -9415,6 +9415,53 @@ async fn an_older_server_can_neither_show_nor_open_a_page_for_members() {
     );
 }
 
+/// The older server's site shows what guests see, and it cannot put the rest there.
+#[tokio::test]
+async fn an_older_server_shows_only_what_guests_see_of_a_page_with_versions() {
+    let app = headless_setup().await;
+    let id = create_test_page(&app, "/pay").await.id.to_string();
+    publish_changed(&app, &id, |page| {
+        page["components"] = json!([
+            {"id":"m", "type_id":"text", "region":"main", "shown_to":"members", "version_of":"g",
+                "fields":{"title":"For-members", "body":""}},
+            {"id":"g", "type_id":"text", "region":"main", "fields":{"title":"For-guests", "body":""}},
+        ]);
+    })
+    .await;
+    let mut old_server = Pool::new(Opts::from_url(&app.db.url).unwrap())
+        .unwrap()
+        .get_conn()
+        .unwrap();
+    let live: String = old_server
+        .exec_first("SELECT data FROM snapshots WHERE page_id=?", (&id,))
+        .unwrap()
+        .unwrap();
+    assert!(
+        live.contains("For-guests") && !live.contains("For-members"),
+        "{live}"
+    );
+    let publish = "UPDATE snapshots SET older_server=DEFAULT WHERE page_id=?";
+    let refused = old_server.exec_drop(publish, (&id,));
+    assert!(refused.unwrap_err().to_string().contains("not_for_members"));
+    let refused = old_server.exec_drop("DELETE FROM pages WHERE id=?", (&id,));
+    assert!(refused.unwrap_err().to_string().contains("member_pages"));
+
+    // It writes back a draft without saying who sees what. Until someone looks at it, the page
+    // is for members rather than all of it for everyone.
+    let mut draft = serde_json::to_value(find_page(&app, &id).await).unwrap();
+    for component in draft["components"].as_array_mut().unwrap() {
+        component.as_object_mut().unwrap().remove("shown_to");
+        component.as_object_mut().unwrap().remove("version_of");
+    }
+    old_server
+        .exec_drop(
+            "UPDATE pages SET data=? WHERE id=?",
+            (draft.to_string(), &id),
+        )
+        .unwrap();
+    assert_eq!(json!(find_page(&app, &id).await.audience), "members");
+}
+
 #[tokio::test]
 async fn site_language_is_configurable() {
     let db = TestDatabase::new();

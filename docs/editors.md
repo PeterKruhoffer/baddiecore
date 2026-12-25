@@ -85,7 +85,9 @@ Under **All pages**, tick the pages and choose what to do with them above the li
 
 ## Keep a page for members
 
-If your site has members who sign in, choose **Members only** under **Who can read this page**, and then publish. A lock in the page tree marks such pages. Ask the people who run your site first whether it can show them. Images and PDFs are never protected, not even on these pages.
+If your site has members who sign in, choose **Members only** under **Who can read this page**, and then publish. A lock in the page tree marks such pages. Ask the people who run your site first whether it can show them. Images stay public. To close a PDF too, select it in **Media** and choose **Who can open…**.
+
+You can also choose certain groups of members, or show them [another version of a component](editing.md#different-versions-of-a-component).
 
 ## Go back to an earlier version
 

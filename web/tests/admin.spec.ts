@@ -764,7 +764,7 @@ test("editors choose who can read a page and see what is live until they publish
   // The choice counts once it is published, so until then the page is still public.
   await field.selectOption("Members only");
   await expect(badge).toHaveText("Public until published");
-  await expect(page.getByText("Images and PDFs are not protected")).toBeVisible();
+  await expect(page.getByText("Files are separate")).toBeVisible();
   await page.getByRole("button", { name: "Publish", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Publish Home?" });
   await expect(dialog).toContainText("Once this is published, only members can.");
@@ -2825,6 +2825,65 @@ test("a PDF is offered only where one fits, and rich text links to it by filenam
       report: pdf.id,
       intro: expect.stringContaining(`"href":"/media/${pdf.id}/price%20list.pdf"`),
     });
+});
+
+test("a PDF can be closed to all but some members, and an image cannot", async ({ page }) => {
+  const data = bootstrap("editor");
+  data.member_groups = { revision: 1, groups: [{ id: "students", name: "Students" }] };
+  const item = (id: string, filename: string, content_type: string) =>
+    ({
+      id,
+      filename,
+      content_type,
+      size: 2048,
+      alt: "A team",
+      uploaded_by: "admin",
+      created_at: 1,
+    }) as Media;
+  const pdf = item("8f0c2b7e-1d1a-4c55-9a3e-2f8b9c0d1e2f", "pay.pdf", "application/pdf");
+  data.media = [pdf, item("0f0c2b7e-1d1a-4c55-9a3e-2f8b9c0d1e2f", "team.png", "image/png")];
+  await page.route("**/media/0f0c2b7e*", (route) =>
+    route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg"/>',
+    }),
+  );
+  await openWorkspace(page, data);
+  const saved: unknown[] = [];
+  let refuse = true;
+  await page.route(`**/api/admin/media/${pdf.id}`, (route) => {
+    if (refuse) return route.fulfill({ status: 403, json: { error: "ask a reviewer" } });
+    const change = route.request().postDataJSON();
+    saved.push(change);
+    return route.fulfill({ json: { ...pdf, ...change } });
+  });
+  await page.getByRole("button", { name: "Media 2" }).click();
+  const library = page.getByRole("list", { name: "Media library" });
+  const open = page.getByRole("button", { name: "Who can open…" });
+  await library.getByRole("button", { name: "team.png" }).click();
+  await expect(open).toHaveCount(0);
+  await library.getByRole("button", { name: pdf.filename }).click();
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Who can open this file" });
+  await dialog.getByRole("combobox").selectOption("Certain member groups");
+  const save = dialog.getByRole("button", { name: "Save" });
+  await expect(save).toBeDisabled();
+  await dialog.getByLabel("Students").check();
+  await save.click();
+  await expect(dialog).toContainText("ask a reviewer");
+  refuse = false;
+  await save.click();
+  await expect(dialog).toBeHidden();
+  expect(saved).toEqual([{ audience: { groups: ["students"] } }]);
+  await expect(library.getByRole("button", { name: pdf.filename })).toContainText(
+    "Certain members only",
+  );
+  await expect(page.getByRole("link", { name: "Open pay.pdf" })).toHaveAttribute(
+    "href",
+    `/api/admin/media/${pdf.id}/file`,
+  );
+  await open.click();
+  await expect(dialog.getByLabel("Students")).toBeChecked();
 });
 
 test("a new version of a component lands where its visitors get it, and one that nobody gets says so", async ({

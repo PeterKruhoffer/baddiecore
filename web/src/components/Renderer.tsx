@@ -195,6 +195,8 @@ export function Value(
       }
       case "file": {
         const item = findMedia(p.media, raw);
+        // Its public address is gone while it is for members.
+        if (item?.audience) return item.filename;
         return item ? (
           <a {...stylex.attrs(styles.file)} href={fileUrl(item)}>
             {item.filename}

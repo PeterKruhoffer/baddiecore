@@ -1,8 +1,9 @@
 import { createMemo, createSignal, flush, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
-import { api, fileUrl, mediaKind, mediaUrl } from "../lib/api";
+import { api, mediaKind, ownFileUrl } from "../lib/api";
 import { createAction, errorMessage } from "../lib/resource";
 import { common } from "../common.stylex";
+import { FileAudience } from "./Audience";
 import { ErrorAlert } from "./ErrorAlert";
 import {
   countOf,
@@ -25,7 +26,7 @@ import {
   UNFILED,
 } from "./mediaFolders";
 import { type Choice, Picker } from "./Picker";
-import type { Media, MediaId } from "../types";
+import type { Media, MediaId, MemberGroup } from "../types";
 
 const narrow = "@media (max-width: 1050px)";
 const styles = stylex.create({
@@ -98,6 +99,7 @@ const names = (items: Media[]) =>
 export function MediaLibrary(p: {
   media: Media[];
   isAdmin: boolean;
+  memberGroups: MemberGroup[];
   /** The folder that is open. */
   folder: FolderChoice;
   onFolder: (folder: FolderChoice) => void;
@@ -112,6 +114,7 @@ export function MediaLibrary(p: {
   const selection = createMediaSelection(view);
   const [progress, setProgress] = createSignal("");
   const [moving, setMoving] = createSignal(false);
+  const [protecting, setProtecting] = createSignal<Media[]>();
   /** What was done last, where to see it and how to take it back. */
   const [done, setDone] = createSignal<{ text: string; folder?: string; undo?: Media[] }>();
   const [stayed, setStayed] = createSignal("");
@@ -375,7 +378,7 @@ export function MediaLibrary(p: {
                   </Show>
                   <a
                     {...stylex.attrs(styles.link)}
-                    href={mediaKind(item()) === "file" ? fileUrl(item()) : mediaUrl(item().id)}
+                    href={ownFileUrl(item())}
                     target="_blank"
                     rel="noreferrer"
                     aria-label={`Open ${item().filename}`}
@@ -395,6 +398,17 @@ export function MediaLibrary(p: {
             >
               Move to…
             </button>
+            <Show when={selection.items().every((item) => mediaKind(item) === "file")}>
+              <button
+                type="button"
+                {...stylex.attrs(common.button, styles.action)}
+                aria-haspopup="dialog"
+                disabled={action.busy()}
+                onClick={() => setProtecting(selection.items())}
+              >
+                Who can open…
+              </button>
+            </Show>
             <Show when={p.isAdmin}>
               <button
                 type="button"
@@ -408,6 +422,18 @@ export function MediaLibrary(p: {
           </Show>
         </div>
       </MediaBrowser>
+      <FileAudience
+        files={protecting()}
+        groups={p.memberGroups}
+        onSaved={(file) =>
+          p.onChange((media) => media.map((item) => (item.id === file.id ? file : item)))
+        }
+        onClose={() => {
+          setProtecting(undefined);
+          flush();
+          focusTile(view.active());
+        }}
+      />
       <FolderPicker
         title={`Move ${countOf(selection.items().length, "all")} to`}
         media={p.media}

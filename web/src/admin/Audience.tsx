@@ -1,8 +1,11 @@
-import { For, Show } from "solid-js";
+import { createEffect, createSignal, For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
-import type { Audience, MemberGroup, PageSummary, ShownTo } from "../types";
+import type { Audience, Media, MemberGroup, PageSummary, ShownTo } from "../types";
 import { common } from "../common.stylex";
 import { audienceLabel, audienceStatus } from "../lib/fields";
+import { api } from "../lib/api";
+import { createAction } from "../lib/resource";
+import { ErrorAlert } from "./ErrorAlert";
 import { Icon } from "./Icon";
 
 const styles = stylex.create({
@@ -29,6 +32,12 @@ const styles = stylex.create({
   group: { display: "flex", alignItems: "center", gap: 8, fontSize: 13 },
   shownTo: { marginBottom: 18 },
   addVersion: { marginTop: 10 },
+  actions: {
+    display: "flex",
+    justifyContent: "flex-end",
+    gap: 8,
+    marginTop: 22,
+  },
   change: { margin: "8px 0 0", padding: "8px 10px", fontSize: 12 },
 });
 
@@ -198,6 +207,107 @@ export function ShownToField(p: {
   );
 }
 
+/** Asks who can open one or more PDFs, and saves the answer for each. */
+export function FileAudience(p: {
+  /** The files to ask about, or undefined while closed. */
+  files?: Media[];
+  groups: MemberGroup[];
+  onSaved: (file: Media) => void;
+  onClose: () => void;
+}) {
+  let dialog!: HTMLDialogElement;
+  const [chosen, setChosen] = createSignal<Audience>("public");
+  const { busy, error, setError, run } = createAction();
+  createEffect(
+    () => p.files,
+    (files) => {
+      if (!files) return dialog.close();
+      setChosen(files[0]?.audience ?? "public");
+      setError("");
+      dialog.showModal();
+    },
+  );
+  const groups = () => {
+    const audience = chosen();
+    return typeof audience === "object" ? audience.groups : undefined;
+  };
+  async function save() {
+    const saved = await run(async () => {
+      for (const file of p.files ?? [])
+        p.onSaved(await api.updateMedia(file.id, { audience: chosen() }));
+    });
+    if (saved) p.onClose();
+  }
+  return (
+    <dialog
+      ref={(element) => {
+        dialog = element;
+      }}
+      {...stylex.attrs(common.dialog)}
+      aria-label="Who can open this file"
+      onClose={() => p.onClose()}
+    >
+      <label {...stylex.attrs(common.label, styles.label)}>
+        Who can open {p.files?.length === 1 ? p.files[0].filename : `these ${p.files?.length} PDFs`}
+        <select
+          {...stylex.attrs(common.control)}
+          value={choiceOf(chosen())}
+          onChange={(e) => {
+            const value = e.currentTarget.value;
+            setChosen(value === "groups" ? { groups: [] } : (value as "public" | "members"));
+          }}
+        >
+          <option value="public">{audienceLabel("public")}</option>
+          <option value="members">{audienceLabel("members")}</option>
+          <Show when={p.groups.length || groups()}>
+            <option value="groups">Certain member groups</option>
+          </Show>
+        </select>
+      </label>
+      <Show when={groups()}>
+        {(ids) => (
+          <GroupChoice
+            chosen={ids()}
+            groups={p.groups}
+            onChange={(groups) => setChosen({ groups })}
+          />
+        )}
+      </Show>
+      <p {...stylex.attrs(styles.help)}>
+        <Show
+          when={chosen() !== "public"}
+          fallback="Anyone who has the file's address can open it."
+        >
+          The file leaves its public address as soon as you save. Your site checks the sign-in and
+          passes the file on. Browsers and other servers that already have a copy can keep it for up
+          to a year.
+        </Show>
+      </p>
+      <Show when={error()}>
+        <ErrorAlert message={error()} screen="Media library: who can open" />
+      </Show>
+      <div {...stylex.attrs(styles.actions)}>
+        <button
+          {...stylex.attrs(common.button)}
+          type="button"
+          disabled={busy()}
+          onClick={() => dialog.close()}
+        >
+          Cancel
+        </button>
+        <button
+          {...stylex.attrs(common.button, common.primary)}
+          type="button"
+          disabled={busy() || groups()?.length === 0}
+          onClick={() => void save()}
+        >
+          {busy() ? "Saving…" : "Save"}
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
 export function AudienceField(
   p: Props & {
     groups: MemberGroup[];
@@ -240,7 +350,8 @@ export function AudienceField(
           {p.ownSite
             ? "Your site has to check that a visitor is signed in before it shows this page."
             : "The built-in site has no sign-in for members, so nobody can open this page there."}{" "}
-          Images and PDFs are not protected: anyone who has a file's address can open it.
+          Files are separate: anyone who has the address of an image or PDF can open it, unless you
+          set a PDF to members only in Media.
         </p>
       </Show>
       <AudienceChange

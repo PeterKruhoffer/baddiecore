@@ -39,6 +39,8 @@ export interface Media {
   /** In pixels. Missing for a PDF, and for an image the server has not measured. */
   width?: number;
   height?: number;
+  /** Who may open it. Missing means everyone, as for every image. */
+  audience?: Audience;
 }
 export type RichTextFeature =
   | "bold"

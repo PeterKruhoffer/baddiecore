@@ -1,6 +1,7 @@
 import type {
   AgentClient,
   Agents,
+  Audience,
   Bootstrap,
   ComponentType,
   Content,
@@ -105,6 +106,13 @@ export const mediaKind = (item: Media) =>
   item.content_type === "application/pdf" ? ("file" as const) : ("media" as const);
 /** A PDF's public address. It ends in the filename, which browsers save it under. */
 export const fileUrl = (item: Media) => `${mediaUrl(item.id)}/${encodeURIComponent(item.filename)}`;
+/** Where people who work in the admin open a file, also one for members. */
+export const ownFileUrl = (item: Media) =>
+  item.audience
+    ? `/api/admin/media/${encodeURIComponent(item.id)}/file`
+    : mediaKind(item) === "file"
+      ? fileUrl(item)
+      : mediaUrl(item.id);
 const itemUrl = (id: string) => `/api/admin/items/${encodeURIComponent(id)}`;
 const trashUrl = (kind: "pages" | "items", id: string) =>
   `/api/admin/trash/${kind}/${encodeURIComponent(id)}`;
@@ -408,7 +416,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ media, folder }),
     }),
-  updateMedia: (id: MediaId, edit: { alt: string }) =>
+  updateMedia: (id: MediaId, edit: { alt: string } | { audience: Audience }) =>
     request<Media>(`/api/admin/media/${encodeURIComponent(id)}`, {
       method: "PUT",
       body: JSON.stringify(edit),

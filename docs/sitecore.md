@@ -130,13 +130,13 @@ Correct the mapping, delete the package and its report, and convert again until 
 These never carry over:
 
 - Tables in rich text become lines of text, and images and embeds in rich text are left out. The images are in the media library, so an editor can place them.
-- Personalization, tests, workflow states, security, publishing limits and older versions.
+- Personalization (you can make [versions of a component](editing.md#different-versions-of-a-component) by hand), tests, workflow states, security, publishing limits and older versions.
 - Languages other than the one you convert.
 - Files other than PDFs and PNG, JPEG, GIF, WebP and AVIF images, and files over 10 MB. SVG is not accepted.
 
 ### Member-only pages
 
-**A page that not every visitor could read arrives [for members only](editing.md#pages-for-members-only), whatever role it needed.** Your site has to check that a visitor is signed in before it shows one. Nothing else is protected: shared items and the content of components show on every page that uses them. Images and PDFs are public as soon as they are imported, to anyone who has their address.
+**A page that not every visitor could read arrives [for members only](editing.md#pages-for-members-only), whatever role it needed.** Your site has to check that a visitor is signed in before it shows one. Nothing else is protected: shared items and the content of components show on every page that uses them. Images and PDFs are public as soon as they are imported, to anyone who has their address. You can [close a PDF](editing.md#keep-a-pdf-for-members) afterwards. Sitecore roles do not become [member groups](editing.md#pages-for-certain-members), so set those up in the editor.
 
 `convert` therefore warns when the export's access rules kept visitors out, and the report lists each page, shared item, file and component:
 

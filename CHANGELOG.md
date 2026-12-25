@@ -9,6 +9,7 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 - **Images load as small WebP copies.** The CMS makes them when a visitor first needs them, also for images that are already in the library. See [smaller copies of images](docs/settings.md#smaller-copies-of-images).
 - **If you use the kit's `Image`, check your stylesheet for `img { max-width: 100%; height: auto; }`.** `Image` now sets `width` and `height`, so pages do not jump while images load.
 - Administrators can set a display size on a media field, with a height to crop every image to the same shape. See [image sizes](docs/headless.md#image-sizes).
+- Show pages, components and PDFs to certain members. Administrators name groups such as Students. A page can be for some of them, and a component can have versions for visitors who are not signed in, for members and for each group. A PDF can leave its public address and open only through your app. Your app says with `groups=` which groups a visitor is in. See [Groups of members](docs/headless.md#groups-of-members).
 
 ## 0.1.0
 
