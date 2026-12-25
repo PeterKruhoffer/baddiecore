@@ -6,7 +6,8 @@ import { diagnosticsReport } from "../lib/diagnostics";
 
 const styles = stylex.create({
   box: { display: "flex", alignItems: "flex-start", gap: 12 },
-  message: { flex: 1, margin: 0 },
+  // An error can name every page that is in the way. Half a line at the end shows that it goes on.
+  message: { flex: 1, margin: 0, maxHeight: "8.5lh", overflowY: "auto", overflowWrap: "anywhere" },
   copy: { flexShrink: 0, padding: "3px 8px", fontSize: 12, backgroundColor: "transparent" },
 });
 
