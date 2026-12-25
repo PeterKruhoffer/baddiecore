@@ -1,14 +1,14 @@
 {
-  "binary": "22 MB",
-  "idle": "13 MB",
-  "peak": "129 MB",
-  "requests": "55,000",
-  "median": "3 ms",
-  "p99": "15 ms",
-  "uncached": "2,700",
-  "bigPeak": "149 MB",
-  "bigRequests": "169,000",
-  "bigMedian": "1 ms",
-  "bigP99": "3.8 ms",
-  "bigUncached": "9,000"
+  "binary": "14 MB",
+  "idle": "10 MB",
+  "peak": "71 MB",
+  "requests": "62,000",
+  "median": "2.6 ms",
+  "p99": "12 ms",
+  "uncached": "3,100",
+  "bigPeak": "86 MB",
+  "bigRequests": "212,000",
+  "bigMedian": "0.8 ms",
+  "bigP99": "3.2 ms",
+  "bigUncached": "11,600"
 }
