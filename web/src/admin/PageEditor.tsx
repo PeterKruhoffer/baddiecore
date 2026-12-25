@@ -34,7 +34,7 @@ import { PlaceholderNotice } from "./PlaceholderNotice";
 import { NotLiveNotice, type SharedContent } from "./ItemField";
 import { fieldIssues, itemIssues, type FieldIssue } from "./fieldIssues";
 import { ApiError } from "../lib/api";
-import { MediaField, MediaPicker } from "./MediaLibrary";
+import { MediaField, MediaPicker } from "./MediaPicker";
 import { Picker } from "./Picker";
 import {
   emptyFields,

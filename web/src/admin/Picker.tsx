@@ -38,6 +38,8 @@ type Props = {
   searchLabel: string;
   /** Shown when there is nothing to choose, before any search. */
   empty: string;
+  /** Rows that make what was searched for. They come last. */
+  create?: (query: string) => Choice[];
   /** The current choice when picking one. */
   value?: string;
   /** Given, the picker takes several, starts with these and keeps their order. */
@@ -210,7 +212,7 @@ function Choosing(p: Props & { heading: string; close: () => void }) {
   const many = untrack(() => p.chosen !== undefined);
   const [chosen, setChosen] = createSignal(untrack(() => p.chosen ?? []));
   /** Those with the words in their title come before those with some only in the detail. */
-  const matches = createMemo(() => {
+  const found = createMemo(() => {
     const words = searchWords(query());
     const found = p.choices.filter(
       (choice) =>
@@ -220,6 +222,10 @@ function Choosing(p: Props & { heading: string; close: () => void }) {
     const titled = new Set(found.filter((choice) => hasWords(choice.title, words)));
     return [...titled, ...found.filter((choice) => !titled.has(choice))];
   });
+  const matches = createMemo(() => [
+    ...found(),
+    ...((query().trim() && p.create?.(query())) || []),
+  ]);
   const [active, setActive] = createSignal(
     untrack(() =>
       Math.max(
@@ -448,7 +454,7 @@ function Choosing(p: Props & { heading: string; close: () => void }) {
       </div>
       <div {...stylex.attrs(styles.foot)}>
         <span {...stylex.attrs(styles.hint)}>
-          <span role="status">{matches().length.toLocaleString()} found</span>
+          <span role="status">{found().length.toLocaleString()} found</span>
           <span {...stylex.attrs(styles.keys)}>
             {many
               ? " · ↑ ↓ and Enter to choose · Alt+↑ ↓ to reorder · Ctrl+Enter when done"

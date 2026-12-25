@@ -6,7 +6,7 @@ import { common } from "../common.stylex";
 import { fileUrl } from "../lib/api";
 import { linkAddress, pageAt, safeHref, typedHref } from "../lib/richtext";
 import { ErrorAlert } from "./ErrorAlert";
-import { MediaPicker } from "./MediaLibrary";
+import { MediaPicker } from "./MediaPicker";
 import { PagePicker } from "./PagePicker";
 
 const styles = stylex.create({

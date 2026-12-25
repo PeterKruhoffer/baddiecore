@@ -381,13 +381,19 @@ export const api = {
       body: file,
     }),
   /** The server checks the bytes; the browser's Content-Type is not trusted. */
-  uploadMedia: (file: File) =>
-    request<Media>(`/api/admin/media?filename=${encodeURIComponent(file.name)}`, {
+  uploadMedia: (file: File, folder: string) =>
+    request<Media>(`/api/admin/media?${new URLSearchParams({ filename: file.name, folder })}`, {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },
       body: file,
     }),
-  updateMedia: (id: MediaId, edit: { alt: string } | { folder: string }) =>
+  /** `kept` names the files that the member may not move. */
+  moveMedia: (media: MediaId[], folder: string) =>
+    request<{ moved: MediaId[]; kept: MediaId[] }>("/api/admin/media/move", {
+      method: "POST",
+      body: JSON.stringify({ media, folder }),
+    }),
+  updateMedia: (id: MediaId, edit: { alt: string }) =>
     request<Media>(`/api/admin/media/${encodeURIComponent(id)}`, {
       method: "PUT",
       body: JSON.stringify(edit),

@@ -602,6 +602,7 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         .route("/agents/{id}", delete(agents::remove))
         .route("/agents/client", get(agents::client))
         .route("/agents/approve", post(agents::approve))
+        .route("/media/move", post(media::move_together))
         .route("/media/{id}", put(media::update).delete(media::delete))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth))
         .layer(middleware::map_response(no_store));

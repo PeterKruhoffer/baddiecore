@@ -1,23 +1,35 @@
-import { createEffect, createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
-import type { JSX } from "@solidjs/web";
+import { createMemo, createSignal, flush, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
-import { api, fileUrl, findMedia, mediaKind, mediaUrl } from "../lib/api";
-import { errorMessage } from "../lib/resource";
+import { api, fileUrl, mediaKind, mediaUrl } from "../lib/api";
+import { createAction, errorMessage } from "../lib/resource";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
-import { Icon } from "./Icon";
-import type { Field, Media } from "../types";
+import {
+  countOf,
+  createMediaDrop,
+  createMediaSelection,
+  createMediaView,
+  MediaBrowser,
+  uploadAll,
+  UploadButton,
+} from "./MediaBrowser";
+import {
+  buildFolders,
+  type FolderChoice,
+  folderLabel,
+  folderOf,
+  folderPath,
+  keepFolder,
+  keptFolders,
+  parentFolder,
+  UNFILED,
+} from "./mediaFolders";
+import { type Choice, Picker } from "./Picker";
+import type { Media, MediaId } from "../types";
 
+const narrow = "@media (max-width: 1050px)";
 const styles = stylex.create({
-  page: {
-    minHeight: "100%",
-  },
-  dropping: {
-    outlineWidth: 2,
-    outlineStyle: "dashed",
-    outlineColor: "var(--accent)",
-    outlineOffset: -8,
-  },
+  page: { minHeight: "100%", boxSizing: "border-box" },
   header: {
     display: "flex",
     justifyContent: "space-between",
@@ -25,531 +37,437 @@ const styles = stylex.create({
     gap: 16,
     marginBottom: 24,
   },
-  grid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))",
-    gap: 14,
-    margin: 0,
-    padding: 0,
-    listStyleType: "none",
-  },
-  card: {
-    padding: 12,
-    display: "grid",
-    gridTemplateColumns: "minmax(0, 1fr)",
-    alignContent: "start",
-    gap: 6,
-  },
-  thumb: {
-    width: "100%",
-    aspectRatio: "4 / 3",
-    objectFit: "contain",
+  lines: { whiteSpace: "pre-line" },
+  // Always there and always as high, so that no file moves under the pointer.
+  bar: {
+    position: "sticky",
+    top: 0,
+    zIndex: 1,
+    display: "flex",
+    flexWrap: { default: "nowrap", [narrow]: "wrap" },
+    alignItems: "center",
+    gap: 8,
+    minHeight: 54,
+    boxSizing: "border-box",
+    padding: "8px 12px",
+    marginBottom: 12,
     backgroundColor: "var(--surface)",
-    borderRadius: "var(--radius)",
-    display: "block",
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: "var(--line)",
+    fontSize: 13,
   },
-  document: {
-    display: "grid",
-    placeContent: "center",
-    justifyItems: "center",
-    gap: 4,
+  barChosen: { boxShadow: "inset 3px 0 0 var(--cut)" },
+  all: {
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    marginRight: "auto",
+    cursor: "pointer",
+    whiteSpace: "nowrap",
+  },
+  box: { width: 16, height: 16, margin: 0, flexShrink: 0, accentColor: "var(--cut)" },
+  hint: {
     color: "var(--muted)",
     fontSize: 12,
+    display: { default: "inline", "@media (max-width: 1250px)": "none" },
+  },
+  alt: {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    flex: "1 1 200px",
+    minWidth: 0,
+    fontSize: 12,
     fontWeight: 600,
+    whiteSpace: "nowrap",
   },
-  name: { fontSize: 13, fontWeight: 600, overflowWrap: "anywhere", color: "inherit" },
-  meta: { fontSize: 12 },
-  fileInput: { display: "none" },
-  lines: { whiteSpace: "pre-line" },
-  choice: {
-    textAlign: "left",
-    display: "grid",
-    gap: 6,
-    width: "100%",
-    padding: 8,
-    borderColor: { default: "var(--line)", ":hover": "var(--accent)" },
-  },
-  chosen: { borderColor: "var(--accent)", backgroundColor: "var(--wash)" },
-  wideDialog: { width: "min(820px, calc(100vw - 32px))" },
-  pickerGrid: { maxHeight: "55vh", overflowY: "auto", marginBlock: 16 },
-  selected: { display: "flex", gap: 12, alignItems: "center" },
-  selectedThumb: { width: 96, flexShrink: 0 },
-  actions: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" },
+  altInput: { padding: "7px 9px" },
+  action: { padding: "6px 10px", whiteSpace: "nowrap", flexShrink: 0 },
+  link: { color: "inherit", padding: "6px 4px", whiteSpace: "nowrap" },
+  stayed: { margin: "0 0 12px" },
 });
 
-const images = "image/png,image/jpeg,image/gif,image/webp,image/avif";
-/** What each list of library items calls them. A field's kind decides what its picker offers. */
-const words = {
-  all: { one: "file", many: "files", input: "Files", accept: `${images},application/pdf` },
-  media: { one: "image", many: "images", input: "Image files", accept: images },
-  file: { one: "PDF", many: "PDFs", input: "PDF files", accept: "application/pdf" },
-};
-type LibraryKind = ReturnType<typeof mediaKind>;
+const names = (items: Media[]) =>
+  items
+    .slice(0, 5)
+    .map((item) => item.filename)
+    .join(", ") + (items.length > 5 ? ` and ${items.length - 5} more` : "");
 
-/** The image itself, or a tile that says PDF. */
-function Thumbnail(p: { item: Media; alt: string; small?: boolean }) {
-  const style = () => p.small && styles.selectedThumb;
-  return (
-    <Show
-      when={mediaKind(p.item) === "media"}
-      fallback={
-        <span {...stylex.attrs(styles.thumb, styles.document, style())}>
-          <Icon name="file" />
-          PDF
-        </span>
-      }
-    >
-      <img
-        loading="lazy"
-        {...stylex.attrs(styles.thumb, style())}
-        src={mediaUrl(p.item.id)}
-        alt={p.alt}
-      />
-    </Show>
-  );
-}
-
-const kilobytes = (size: number) =>
-  size < 1024 * 1024 ? `${Math.ceil(size / 1024)} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`;
-
-/** Uploads each file in its own request and reports every failure by filename. */
-async function uploadAll(files: File[]) {
-  const uploaded: Media[] = [];
-  const errors: string[] = [];
-  for (const file of files) {
-    try {
-      uploaded.push(await api.uploadMedia(file));
-    } catch (e) {
-      errors.push(`${file.name}: ${errorMessage(e)}`);
-    }
-  }
-  return { uploaded, error: errors.join("\n") };
-}
-
-function UploadButton(p: {
-  kind: keyof typeof words;
-  busy: boolean;
-  onFiles: (files: File[]) => void;
-}) {
-  let input!: HTMLInputElement;
-  return (
-    <>
-      <input
-        ref={(element) => {
-          input = element;
-        }}
-        {...stylex.attrs(styles.fileInput)}
-        type="file"
-        multiple
-        accept={words[p.kind].accept}
-        aria-label={words[p.kind].input}
-        onChange={(e) => {
-          p.onFiles([...(e.currentTarget.files ?? [])]);
-          e.currentTarget.value = "";
-        }}
-      />
-      <button
-        {...stylex.attrs(common.button, common.primary)}
-        type="button"
-        disabled={p.busy}
-        onClick={() => input.click()}
-      >
-        {p.busy ? "Uploading…" : `Upload ${words[p.kind].many}`}
-      </button>
-    </>
-  );
-}
-
-function folders(media: Media[]) {
-  return [...new Set(media.flatMap((item) => (item.folder ? [item.folder] : [])))].sort();
-}
-
-/** A searchable page of library items: those of one kind in a picker, or all with a type filter. */
-function MediaBrowser(p: {
-  media: Media[];
-  picker?: LibraryKind;
-  children: (item: Media) => JSX.Element;
-}) {
-  const [search, setSearch] = createSignal("");
-  const [folder, setFolder] = createSignal("");
-  const [type, setType] = createSignal<LibraryKind>();
-  const [page, setPage] = createSignal(1);
-  const size = 12;
-  const matches = createMemo(() => {
-    const query = search().trim().toLowerCase();
-    return p.media.filter(
-      (item) =>
-        (!type() || mediaKind(item) === type()) &&
-        (!folder() || `folder:${item.folder ?? ""}` === folder()) &&
-        `${item.filename} ${item.alt}`.toLowerCase().includes(query),
-    );
-  });
-  const called = () => words[p.picker ?? type() ?? "all"];
-  const last = () => Math.max(1, Math.ceil(matches().length / size));
-  const current = () => Math.min(last(), page());
-  let grid!: HTMLUListElement;
-  function go(n: number) {
-    setPage(n);
-    grid.scrollTop = 0;
-  }
-  return (
-    <>
-      <div class="collection-tools">
-        <input
-          {...stylex.attrs(common.control)}
-          type="search"
-          aria-label={`Search ${words[p.picker ?? "all"].many}`}
-          placeholder={p.picker === "file" ? "Search filenames" : "Search filenames or alt text"}
-          onInput={(e) => {
-            setSearch(e.currentTarget.value);
-            go(1);
-          }}
-        />
-        <Show when={!p.picker}>
-          <select
-            {...stylex.attrs(common.control)}
-            aria-label="Filter by type"
-            onChange={(e) => {
-              const value = e.currentTarget.value;
-              setType(value === "media" || value === "file" ? value : undefined);
-              go(1);
-            }}
-          >
-            <option value="">All types</option>
-            <option value="media">Images</option>
-            <option value="file">PDFs</option>
-          </select>
-        </Show>
-        <select
-          {...stylex.attrs(common.control)}
-          aria-label="Filter by folder"
-          onChange={(e) => {
-            setFolder(e.currentTarget.value);
-            go(1);
-          }}
-        >
-          <option value="">All folders</option>
-          <option value="folder:">Unfiled</option>
-          <For each={folders(p.media)}>
-            {(name) => <option value={`folder:${name}`}>{name}</option>}
-          </For>
-          <Show
-            when={
-              folder() && folder() !== "folder:" && !folders(p.media).includes(folder().slice(7))
-            }
-          >
-            <option value={folder()}>{folder().slice(7)}</option>
-          </Show>
-        </select>
-        <span role="status">
-          {matches().length === 1 ? `1 ${called().one}` : `${matches().length} ${called().many}`}
-        </span>
-        <Show when={last() > 1}>
-          <button
-            type="button"
-            {...stylex.attrs(common.button)}
-            disabled={current() === 1}
-            onClick={() => go(current() - 1)}
-          >
-            Previous
-          </button>
-          <span>
-            {current()} / {last()}
-          </span>
-          <button
-            type="button"
-            {...stylex.attrs(common.button)}
-            disabled={current() === last()}
-            onClick={() => go(current() + 1)}
-          >
-            Next
-          </button>
-        </Show>
-      </div>
-      <ul
-        ref={(el) => {
-          grid = el;
-        }}
-        {...stylex.attrs(styles.grid, p.picker && styles.pickerGrid)}
-        aria-label="Media library"
-      >
-        <For
-          each={matches().slice((current() - 1) * size, current() * size)}
-          fallback={<li>No matching {called().many}.</li>}
-        >
-          {p.children}
-        </For>
-      </ul>
-    </>
-  );
-}
-
-/** The library screen: every member uploads and describes media; admins delete it. */
+/** The library screen: every member uploads, describes and files media; admins delete it. */
 export function MediaLibrary(p: {
   media: Media[];
   isAdmin: boolean;
-  onRefresh: () => Promise<void>;
+  /** The folder that is open. */
+  folder: FolderChoice;
+  onFolder: (folder: FolderChoice) => void;
+  /** Changes the loaded library after the server has. */
+  onChange: (change: (media: Media[]) => Media[]) => void;
 }) {
-  const [busy, setBusy] = createSignal(false);
-  const [dropping, setDropping] = createSignal(false);
-  const [error, setError] = createSignal("");
-  async function upload(files: File[]) {
-    if (!files.length || busy()) return;
-    setBusy(true);
-    setError("");
-    const result = await uploadAll(files);
-    setError(result.error);
-    await p.onRefresh();
-    setBusy(false);
-  }
-  async function act(fn: () => Promise<unknown>) {
-    setError("");
-    try {
-      await fn();
-      await p.onRefresh();
-    } catch (e) {
-      setError(errorMessage(e));
+  const view = createMediaView({
+    media: () => p.media,
+    folder: () => p.folder,
+    onFolder: (folder) => p.onFolder(folder),
+  });
+  const selection = createMediaSelection(view);
+  const [progress, setProgress] = createSignal("");
+  const [moving, setMoving] = createSignal(false);
+  /** What was done last, where to see it and how to take it back. */
+  const [done, setDone] = createSignal<{ text: string; folder?: string; undo?: Media[] }>();
+  const [stayed, setStayed] = createSignal("");
+  const action = createAction();
+  const start = () => {
+    setDone(undefined);
+    setStayed("");
+  };
+  const drop = createMediaDrop({
+    folder: () => p.folder,
+    onFiles: (files, folder) => void upload(files, folder),
+    onMove: (ids, folder) =>
+      void move(
+        p.media.filter((item) => ids.includes(item.id)),
+        folder,
+      ),
+  });
+
+  async function upload(files: File[], folder: string) {
+    if (!files.length || untrack(progress)) return;
+    start();
+    action.setError("");
+    const { uploaded, error } = await uploadAll(files, folder, setProgress);
+    action.setError(error);
+    if (!uploaded.length) return;
+    p.onChange((media) => [...[...uploaded].reverse(), ...media]);
+    if (folder === (p.folder ?? UNFILED)) {
+      view.search("");
+      view.filter();
+      selection.only(uploaded.map((item) => item.id));
+    } else {
+      setDone({
+        text: `Uploaded ${countOf(uploaded.length, "all")} to ${folderLabel(folder)}.`,
+        folder,
+      });
     }
   }
+  /** Puts files in one folder and returns those that the member may not move. */
+  async function put(items: Media[], folder: string) {
+    const { moved, kept } = await api.moveMedia(
+      items.map((item) => item.id),
+      folder,
+    );
+    const gone = new Set(moved);
+    // The server forgets a folder without files, but someone may be sorting files in and out.
+    for (const item of untrack(() => p.media)) if (gone.has(item.id)) keepFolder(folderOf(item));
+    p.onChange((media) => media.map((item) => (gone.has(item.id) ? { ...item, folder } : item)));
+    return { gone, kept: items.filter((item) => kept.includes(item.id)) };
+  }
+  async function move(items: Media[], folder: string) {
+    const from = items.filter((item) => folderOf(item) !== folder);
+    if (!from.length) return;
+    start();
+    await action.run(async () => {
+      const { gone, kept } = await put(from, folder);
+      if (gone.size)
+        setDone({
+          text: `Moved ${countOf(gone.size, "all")} to ${folderLabel(folder)}.`,
+          folder,
+          undo: from.filter((item) => gone.has(item.id)),
+        });
+      selection.only(kept.map((item) => item.id));
+      keepFocus();
+      if (kept.length)
+        setStayed(
+          `${gone.size ? `Moved ${countOf(gone.size, "all")} to ${folderLabel(folder)}. ` : ""}${countOf(kept.length, "all")} stayed, because pages that you cannot edit use ${kept.length === 1 ? "it" : "them"}: ${names(kept)}. A reviewer or administrator can move ${kept.length === 1 ? "it" : "them"}.`,
+        );
+    });
+  }
+  async function undo(items: Media[]) {
+    start();
+    await action.run(async () => {
+      const before = new Map<string, Media[]>();
+      for (const item of items)
+        before.set(folderOf(item), [...(before.get(folderOf(item)) ?? []), item]);
+      for (const [folder, back] of before) await put(back, folder);
+      setDone({ text: `Moved ${countOf(items.length, "all")} back.` });
+      keepFocus();
+    });
+  }
+  async function remove(items: Media[]) {
+    const what = items.length === 1 ? items[0].filename : countOf(items.length, "all");
+    if (!confirm(`Delete ${what}? This cannot be undone.`)) return;
+    start();
+    await action.run(async () => {
+      const deleted = new Set<MediaId>();
+      const errors: string[] = [];
+      for (const item of items) {
+        try {
+          await api.deleteMedia(item.id);
+          deleted.add(item.id);
+        } catch (e) {
+          errors.push(items.length > 1 ? `${item.filename}: ${errorMessage(e)}` : errorMessage(e));
+        }
+      }
+      for (const item of items) keepFolder(folderOf(item));
+      p.onChange((media) => media.filter((item) => !deleted.has(item.id)));
+      keepFocus();
+      if (deleted.size) setDone({ text: `Deleted ${countOf(deleted.size, "all")}.` });
+      if (errors.length) throw new Error(errors.join("\n"));
+    });
+  }
+  async function describe(item: Media, alt: string) {
+    if (alt === item.alt) return;
+    start();
+    await action.run(async () => {
+      await api.updateMedia(item.id, { alt });
+      p.onChange((media) =>
+        media.map((other) => (other.id === item.id ? { ...other, alt } : other)),
+      );
+    });
+  }
+
+  let bar!: HTMLDivElement;
+  let all!: HTMLInputElement;
+  /** After the file that had the focus went away, so that Tab goes on to what can be done next. */
+  function keepFocus() {
+    flush();
+    if (document.activeElement === document.body) all.focus();
+  }
+  const focusTile = (id: MediaId | undefined) =>
+    id && document.querySelector<HTMLElement>(`#canvas [data-file="${id}"]`)?.focus();
+  const one = createMemo(() => {
+    const items = selection.items();
+    return items.length === 1 ? items[0] : undefined;
+  });
   return (
-    <section
-      {...stylex.attrs(common.screen, styles.page, dropping() && styles.dropping)}
-      onDragOver={(e) => {
-        e.preventDefault();
-        setDropping(true);
-      }}
-      onDragLeave={() => setDropping(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        setDropping(false);
-        void upload([...(e.dataTransfer?.files ?? [])]);
-      }}
-    >
+    <section {...stylex.attrs(common.screen, styles.page)} {...drop.events}>
       <header {...stylex.attrs(styles.header)}>
         <div>
           <p {...stylex.attrs(common.eyebrow)}>Content</p>
           <h1 {...stylex.attrs(common.heading)}>Media</h1>
           <p {...stylex.attrs(common.muted)}>
-            Upload PDFs and PNG, JPEG, GIF, WebP or AVIF images up to 10 MB, or drop them here.
+            PDFs and PNG, JPEG, GIF, WebP or AVIF images up to 10 MB. You can also drop them on a
+            folder.
           </p>
         </div>
-        <UploadButton kind="all" busy={busy()} onFiles={(files) => void upload(files)} />
+        <UploadButton
+          kind="all"
+          folder={p.folder}
+          progress={progress()}
+          onFiles={(files) => void upload(files, p.folder ?? UNFILED)}
+        />
       </header>
-      <Show when={error()}>
-        <ErrorAlert message={error()} screen="Media library" style={styles.lines} />
+      <Show when={action.error()}>
+        <ErrorAlert message={action.error()} screen="Media library" style={styles.lines} />
       </Show>
-      <Show when={p.media.length} fallback={<p {...stylex.attrs(common.muted)}>No media yet.</p>}>
-        <datalist id="media-folders">
-          <For each={folders(p.media)}>{(name) => <option value={name} />}</For>
-        </datalist>
-        <MediaBrowser media={p.media}>
-          {(item) => (
-            <li {...stylex.attrs(common.panel, styles.card)}>
-              <Thumbnail item={item} alt={item.alt} />
+      <Show when={stayed()}>
+        <p role="alert" {...stylex.attrs(common.notice, common.warning, styles.stayed)}>
+          {stayed()}
+        </p>
+      </Show>
+      <MediaBrowser
+        view={view}
+        selection={selection}
+        over={drop.over()}
+        onActions={() => bar.querySelector<HTMLElement>("[data-first]")?.focus()}
+      >
+        <div
+          ref={(element) => {
+            bar = element;
+          }}
+          {...stylex.attrs(styles.bar, selection.items().length > 0 && styles.barChosen)}
+          role="group"
+          aria-label="Selected files"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            // Back to the file, and only there Escape unticks it.
+            e.preventDefault();
+            focusTile(view.active());
+          }}
+        >
+          <label {...stylex.attrs(styles.all)}>
+            <input
+              {...stylex.attrs(styles.box)}
+              ref={(element) => {
+                all = element;
+              }}
+              type="checkbox"
+              aria-label={`Select all ${countOf(view.shown().length, "all")}`}
+              checked={selection.all()}
+              disabled={!view.shown().length}
+              prop:indeterminate={selection.items().length > 0 && !selection.all()}
+              onChange={(e) => selection.setAll(e.currentTarget.checked)}
+            />
+            <span role="status">
+              {selection.items().length
+                ? `${selection.items().length.toLocaleString()} selected`
+                : (done()?.text ?? "Select all")}
+            </span>
+          </label>
+          <Show
+            when={selection.items().length}
+            fallback={
               <Show
-                when={mediaKind(item) === "file"}
-                fallback={<span {...stylex.attrs(styles.name)}>{item.filename}</span>}
+                when={done()}
+                fallback={
+                  <span {...stylex.attrs(styles.hint)}>
+                    Drag files to a folder. Space selects, Shift+arrow selects more, Enter goes to
+                    the actions
+                  </span>
+                }
               >
-                <a {...stylex.attrs(styles.name)} href={fileUrl(item)}>
-                  {item.filename}
-                </a>
+                {(last) => (
+                  <>
+                    <Show when={last().folder !== undefined && last().folder !== p.folder}>
+                      <button
+                        type="button"
+                        {...stylex.attrs(common.button, styles.action)}
+                        onClick={() => view.open(last().folder)}
+                      >
+                        Show folder
+                      </button>
+                    </Show>
+                    <Show when={last().undo}>
+                      {(items) => (
+                        <button
+                          type="button"
+                          {...stylex.attrs(common.button, styles.action)}
+                          disabled={action.busy()}
+                          onClick={() => void undo(items())}
+                        >
+                          Undo
+                        </button>
+                      )}
+                    </Show>
+                  </>
+                )}
               </Show>
-              <span {...stylex.attrs(common.muted, styles.meta)}>{kilobytes(item.size)}</span>
-              <Show when={mediaKind(item) === "media"}>
-                <label {...stylex.attrs(common.label)}>
-                  Alt text
-                  <input
-                    {...stylex.attrs(common.control)}
-                    value={item.alt}
-                    placeholder="Describe the image"
-                    onChange={(e) => {
-                      const alt = e.currentTarget.value;
-                      void act(() => api.updateMedia(item.id, { alt }));
-                    }}
-                  />
-                </label>
-              </Show>
-              <label {...stylex.attrs(common.label)}>
-                Folder
-                <input
-                  {...stylex.attrs(common.control)}
-                  list="media-folders"
-                  maxlength={80}
-                  placeholder="Choose or create"
-                  value={item.folder ?? ""}
-                  onChange={(e) => {
-                    const folder = e.currentTarget.value.trim();
-                    void act(() => api.updateMedia(item.id, { folder }));
-                  }}
-                />
-              </label>
-              <Show when={p.isAdmin}>
-                <button
-                  {...stylex.attrs(common.button, common.danger)}
-                  type="button"
-                  onClick={() => {
-                    if (confirm(`Delete ${item.filename}?`))
-                      void act(() => api.deleteMedia(item.id));
-                  }}
-                >
-                  Delete
-                </button>
-              </Show>
-            </li>
-          )}
-        </MediaBrowser>
-      </Show>
+            }
+          >
+            <For each={[one()].filter((item) => item !== undefined)} keyed={(item) => item.id}>
+              {(item) => (
+                <>
+                  <Show when={mediaKind(item()) === "media"}>
+                    <label {...stylex.attrs(styles.alt)}>
+                      Alt text
+                      <input
+                        {...stylex.attrs(common.control, styles.altInput)}
+                        data-first
+                        value={item().alt}
+                        placeholder="Describe the image"
+                        onChange={(e) => void describe(item(), e.currentTarget.value)}
+                        onKeyDown={(e) => {
+                          if (e.key !== "Enter" || e.isComposing) return;
+                          e.preventDefault();
+                          focusTile(item().id);
+                        }}
+                      />
+                    </label>
+                  </Show>
+                  <Show when={folderOf(item()) !== (p.folder ?? UNFILED)}>
+                    <button
+                      type="button"
+                      {...stylex.attrs(common.button, styles.action)}
+                      title={folderLabel(folderOf(item()))}
+                      onClick={() => view.open(folderOf(item()), item().id)}
+                    >
+                      Show in folder
+                    </button>
+                  </Show>
+                  <a
+                    {...stylex.attrs(styles.link)}
+                    href={mediaKind(item()) === "file" ? fileUrl(item()) : mediaUrl(item().id)}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={`Open ${item().filename}`}
+                  >
+                    Open ↗
+                  </a>
+                </>
+              )}
+            </For>
+            <button
+              type="button"
+              {...stylex.attrs(common.button, styles.action)}
+              data-first
+              aria-haspopup="dialog"
+              disabled={action.busy()}
+              onClick={() => setMoving(true)}
+            >
+              Move to…
+            </button>
+            <Show when={p.isAdmin}>
+              <button
+                type="button"
+                {...stylex.attrs(common.button, common.danger, styles.action)}
+                disabled={action.busy()}
+                onClick={() => void remove(selection.items())}
+              >
+                Delete
+              </button>
+            </Show>
+          </Show>
+        </div>
+      </MediaBrowser>
+      <FolderPicker
+        title={`Move ${countOf(selection.items().length, "all")} to`}
+        media={p.media}
+        inside={p.folder || ""}
+        open={moving()}
+        onClose={() => {
+          setMoving(false);
+          flush();
+          focusTile(view.active());
+        }}
+        onChoose={(folder) => void move(selection.items(), folder)}
+      />
     </section>
   );
 }
 
-/** A media or file field: shows the chosen image or PDF and opens the picker. */
-export function MediaField(p: {
-  field: Field;
-  value: string;
+/** Chooses a folder by typing, or makes one: in the folder that is open, or at the top. */
+function FolderPicker(p: {
+  title: string;
   media: Media[];
-  onChange: (value: string) => void;
-  onUploaded: () => Promise<void>;
-}) {
-  const [open, setOpen] = createSignal(false);
-  const kind = () => (p.field.kind === "file" ? "file" : "media");
-  const selected = () => findMedia(p.media, p.value);
-  return (
-    <div {...stylex.attrs(common.label)} role="group" aria-label={p.field.label}>
-      <span>
-        {p.field.label}
-        {p.field.required ? " *" : ""}
-      </span>
-      <Show
-        when={selected()}
-        fallback={<span {...stylex.attrs(common.muted)}>No {words[kind()].one} selected</span>}
-      >
-        {(item) => (
-          <div {...stylex.attrs(styles.selected)}>
-            <Thumbnail item={item()} alt={item().alt} small />
-            <span {...stylex.attrs(styles.name)}>{item().filename}</span>
-          </div>
-        )}
-      </Show>
-      <div {...stylex.attrs(styles.actions)}>
-        <button {...stylex.attrs(common.button)} type="button" onClick={() => setOpen(true)}>
-          Choose {kind()}
-        </button>
-        <Show when={p.value}>
-          <button
-            {...stylex.attrs(common.button, common.danger)}
-            type="button"
-            onClick={() => p.onChange("")}
-          >
-            Remove
-          </button>
-        </Show>
-      </div>
-      <MediaPicker
-        label={p.field.label}
-        kind={kind()}
-        value={p.value}
-        media={p.media}
-        open={open()}
-        onClose={() => setOpen(false)}
-        onChoose={(item) => p.onChange(item.id)}
-        onUploaded={p.onUploaded}
-      />
-    </div>
-  );
-}
-
-/** The dialog that chooses an image or a PDF from the library. It can also upload one. */
-export function MediaPicker(p: {
-  label: string;
-  kind: LibraryKind;
-  value: string;
-  media: Media[];
+  /** The folder that is open, or empty. */
+  inside: string;
   open: boolean;
   onClose: () => void;
-  onChoose: (item: Media) => void;
-  onUploaded: () => Promise<void>;
+  onChoose: (folder: string) => void;
 }) {
-  let dialog!: HTMLDialogElement;
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal("");
-  const headingId = createUniqueId();
-  const offered = createMemo(() => p.media.filter((item) => mediaKind(item) === p.kind));
-  createEffect(
-    () => p.open,
-    (open) => {
-      if (!open) return;
-      setError("");
-      dialog.showModal();
-    },
+  // An ID of a choice is never empty, and a folder's path never is only a slash.
+  const NO_FOLDER = "/";
+  const folders = createMemo(() =>
+    p.open ? buildFolders(p.media, keptFolders()).folders : undefined,
   );
-  function choose(item: Media) {
-    p.onChoose(item);
-    dialog.close();
-  }
-  async function upload(files: File[]) {
-    if (!files.length || busy()) return;
-    setBusy(true);
-    setError("");
-    const result = await uploadAll(files);
-    setError(result.error);
-    await p.onUploaded();
-    setBusy(false);
-    // The file chooser can be told to show every file, so check what the server found.
-    const other = result.uploaded.find((item) => mediaKind(item) !== p.kind);
-    if (other && !result.error)
-      setError(`${other.filename} is in the library, but this field takes ${words[p.kind].many}.`);
-    else if (result.uploaded.length === 1 && !result.error) choose(result.uploaded[0]);
-  }
+  const choices = createMemo((): Choice[] => [
+    ...[...(folders()?.values() ?? [])]
+      .sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }))
+      .map((folder) => ({
+        id: folder.path,
+        title: folder.name,
+        detail: folderLabel(parentFolder(folder.path)).replace(/^Not in a folder$/, "Top folder"),
+        note: countOf(folder.files, "all"),
+      })),
+    { id: NO_FOLDER, title: folderLabel(UNFILED), detail: "Takes the files out of their folder" },
+  ]);
+  const create = (query: string): Choice[] =>
+    [...new Set([p.inside && folderPath(`${p.inside}/${query}`), folderPath(query)])]
+      .filter((path) => path && !folders()?.has(path))
+      .map((path) => ({
+        id: path,
+        title: `New folder: ${folderLabel(path)}`,
+        detail: parentFolder(path) ? `In ${folderLabel(parentFolder(path))}` : "At the top",
+      }));
   return (
-    <dialog
-      ref={(element) => {
-        dialog = element;
-      }}
-      {...stylex.attrs(common.dialog, styles.wideDialog)}
-      aria-labelledby={headingId}
-      onClose={() => p.onClose()}
-    >
-      <div {...stylex.attrs(styles.header)}>
-        <h2 id={headingId} {...stylex.attrs(common.heading)}>
-          Choose {p.label.toLowerCase()}
-        </h2>
-        <UploadButton kind={p.kind} busy={busy()} onFiles={(files) => void upload(files)} />
-      </div>
-      <Show when={error()}>
-        <ErrorAlert message={error()} screen="Media field picker" style={styles.lines} />
-      </Show>
-      <Show when={p.open}>
-        <Show
-          when={offered().length}
-          fallback={<p {...stylex.attrs(common.muted)}>No {words[p.kind].many} yet. Upload one.</p>}
-        >
-          <MediaBrowser media={offered()} picker={p.kind}>
-            {(item) => (
-              <li>
-                <button
-                  {...stylex.attrs(
-                    common.button,
-                    styles.choice,
-                    item.id === p.value && styles.chosen,
-                  )}
-                  type="button"
-                  aria-pressed={item.id === p.value ? "true" : "false"}
-                  onClick={() => choose(item)}
-                >
-                  <Thumbnail item={item} alt="" />
-                  <span {...stylex.attrs(styles.name)}>{item.filename}</span>
-                </button>
-              </li>
-            )}
-          </MediaBrowser>
-        </Show>
-      </Show>
-      <div {...stylex.attrs(styles.actions)}>
-        <button {...stylex.attrs(common.button)} type="button" onClick={() => dialog.close()}>
-          Cancel
-        </button>
-      </div>
-    </dialog>
+    <Picker
+      title={p.title}
+      choices={choices()}
+      create={create}
+      searchLabel="Search folders, or name a new one"
+      empty="There are no folders yet."
+      open={p.open}
+      onClose={p.onClose}
+      onChoose={([id]) => p.onChoose(id === NO_FOLDER ? UNFILED : id)}
+    />
   );
 }

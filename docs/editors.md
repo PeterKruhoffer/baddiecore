@@ -36,11 +36,11 @@ To **add** a component, choose **+ Add component** below the others, type part o
 
 ## Use an image
 
-Choose **Choose media** in a component that has an image field. Pick an image that is already there, or choose **Upload images**. An image can be up to 10 MB.
+Choose **Choose media** in a component that has an image field. Open a folder on the left or search, and pick an image that is already there. To add your own, open the folder it belongs in and choose **Upload to …**. An image can be up to 10 MB.
 
 ![A window that shows the images in the library, with a search field and an upload button](images/editors-choose-image.png)
 
-Then open **Media** in the menu and write the image's **Alt text**: one sentence that says what the image shows. People who cannot see the image hear it read aloud. Use only images that you have the right to use.
+Then open **Media** in the menu, click the image and write its **Alt text**: one sentence that says what the image shows. People who cannot see the image hear it read aloud. Use only images that you have the right to use.
 
 To let visitors download a PDF, see [offer a PDF for download](editing.md#offer-a-pdf-for-download). Images and PDFs are public as soon as you upload them, so do not upload anything secret.
 

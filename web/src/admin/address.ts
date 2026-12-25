@@ -1,4 +1,5 @@
 import type { DefinitionKind } from "./contentSearch";
+import { folderPath } from "./mediaFolders.ts";
 
 /** What the admin shows, and what its address names. */
 export interface Place {
@@ -17,6 +18,8 @@ export interface Place {
   id?: string;
   /** The component that is selected on the open page. */
   component?: string;
+  /** The folder that is open in the media library. Empty for files that are in none. */
+  folder?: string;
 }
 
 /** Each screen's name. The browser's title shows it. */
@@ -39,11 +42,13 @@ export const screenNames: Record<Place["section"], string> = {
 const opens: Place["section"][] = ["pages", "items", "templates", "component-types", "item-types"];
 
 /** `/admin/pages/<id>`. IDs rather than paths, so that a link keeps working when the page moves. */
-export function addressOf({ section, id, component }: Place) {
+export function addressOf({ section, id, component, folder }: Place) {
   if (section === "queue") return "/admin";
   // A review is named by its kind and its page or item, as in `/admin/reviews/pages/<id>`.
   const parts = section === "reviews" ? id?.split("/") : id === undefined ? [] : [id];
   const address = ["/admin", section, ...(parts ?? []).map(encodeURIComponent)].join("/");
+  if (folder !== undefined)
+    return `${address}?folder=${encodeURIComponent(folder).replaceAll("%2F", "/")}`;
   return component === undefined
     ? address
     : `${address}?component=${encodeURIComponent(component)}`;
@@ -56,7 +61,11 @@ export function placeAt(address: Pick<Location, "pathname" | "search">): Place {
   const [id, ...rest] = isReview ? [named.slice(0, 2).join("/"), ...named.slice(2)] : named;
   if (!section || rest.length || !Object.hasOwn(screenNames, section)) return { section: "queue" };
   const place: Place = { section: section as Place["section"] };
-  if (id === undefined) return place;
+  if (id === undefined) {
+    const folder = new URLSearchParams(address.search).get("folder");
+    if (section === "media" && folder !== null) place.folder = folderPath(folder);
+    return place;
+  }
   if (!opens.includes(place.section) && !isReview) return { section: "queue" };
   try {
     place.id = decodeURIComponent(id);

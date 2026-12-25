@@ -6810,9 +6810,17 @@ async fn media_fields_reference_uploads_and_block_deleting_used_media() {
 
     // Editors may upload and describe media, but only administrators delete it.
     let members = member_app(&app);
-    let response = upload(&members, "editor", "editor.png", PNG.to_vec()).await;
+    let response = upload(
+        &members,
+        "editor",
+        "editor.png&folder=%20Logos%2FOld%20",
+        PNG.to_vec(),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::CREATED);
-    let uploaded: baddiecore::media::Media = read(response).await;
+    let uploaded: baddiecore::media::LibraryItem = read(response).await;
+    assert_eq!(uploaded.folder, "Logos/Old");
+    let uploaded = uploaded.media;
     assert_eq!(uploaded.uploaded_by, "editor");
     let stored = object_store::path::Path::from(uploaded.id.as_str());
     assert!(app.media.head(&stored).await.is_ok());
@@ -6850,6 +6858,44 @@ async fn media_fields_reference_uploads_and_block_deleting_used_media() {
             assert_eq!(response.status(), expected, "{member} {edit}");
         }
     }
+    // Several files move together, and the ones that the member may not change stay.
+    let missing = "00000000-0000-4000-8000-000000000000";
+    let together = |folder: &str| json!({"media": [media.id.as_str(), uploaded.id.as_str(), missing], "folder": folder});
+    let all = "/api/admin/media/move";
+    let response = call(
+        &members,
+        "POST",
+        all,
+        Some("editor"),
+        Some(&together("A/B")),
+    )
+    .await;
+    assert_eq!(
+        read::<Value>(response).await,
+        json!({"moved": [uploaded.id.as_str()], "kept": [media.id.as_str()]})
+    );
+    let folder_of = |library: &[baddiecore::media::LibraryItem],
+                     id: &baddiecore::media::MediaId| {
+        let item = library.iter().find(|item| &item.media.id == id).unwrap();
+        item.folder.clone()
+    };
+    let library = bootstrap(&app).await.media;
+    assert_eq!(folder_of(&library, &uploaded.id), "A/B");
+    assert_eq!(folder_of(&library, &media.id), "Changed");
+    let response = call(
+        &members,
+        "POST",
+        all,
+        Some("reviewer"),
+        Some(&together(" Brand ")),
+    )
+    .await;
+    let answer: Value = read(response).await;
+    assert_eq!(answer["moved"].as_array().unwrap().len(), 2);
+    assert_eq!(answer["kept"], json!([]));
+    let long = together(&"x".repeat(81));
+    let response = call(&members, "POST", all, Some("admin"), Some(&long)).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     // A page within the editor's paths does not stop them.
     let mut own = create_test_page(&app, "/other").await;
     own.seo.image = Some(uploaded.id.clone());

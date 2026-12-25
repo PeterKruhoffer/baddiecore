@@ -2519,7 +2519,7 @@ test.describe("in a daylight-saving time zone", () => {
   });
 });
 
-test("the library and picker both page, search and filter a large image collection", async ({
+test("the library and picker show nested folders, and files move between them by keyboard and drag", async ({
   page,
 }) => {
   const data = bootstrap();
@@ -2530,7 +2530,7 @@ test("the library and picker both page, search and filter a large image collecti
     required: false,
   });
   data.media = Array.from(
-    { length: 25 },
+    { length: 150 },
     (_, i) =>
       ({
         id: `image-${i}`,
@@ -2539,8 +2539,8 @@ test("the library and picker both page, search and filter a large image collecti
         size: 1024,
         uploaded_by: "admin",
         created_at: i,
-        folder: i === 24 ? "People" : "Studio",
-        alt: i === 24 ? "Design team" : "Office",
+        folder: i < 3 ? "News / 2026/" : i < 5 ? "News/2025" : i === 5 ? "People" : undefined,
+        alt: i === 4 ? "Design team" : "Office",
       }) as Media,
   );
   await page.route("**/media/image-*", (route) =>
@@ -2550,24 +2550,80 @@ test("the library and picker both page, search and filter a large image collecti
     }),
   );
   await openWorkspace(page, data);
-  await page.getByRole("button", { name: "Media 25" }).click();
-  for (const picker of [false, true]) {
-    if (picker) {
-      await page.getByRole("button", { name: "Home", exact: true }).click();
-      await page.getByRole("button", { name: "Choose media" }).click();
-    }
-    const list = page.getByRole("list", { name: "Media library" });
-    const search = page.getByLabel(picker ? "Search images" : "Search files");
-    await expect(list.getByRole("listitem")).toHaveCount(12);
-    await page.getByRole("button", { name: "Next", exact: true }).click();
-    await expect(list).toContainText("studio-12.jpg");
-    await page.getByLabel("Filter by folder").selectOption({ label: "People" });
-    await expect(list.getByRole("listitem")).toHaveCount(1);
-    await search.fill("office");
-    await expect(list).toHaveText(picker ? "No matching images." : "No matching files.");
-    await search.fill("TEAM");
-    await expect(list).toContainText("studio-24.jpg");
-  }
+  const moves: unknown[] = [];
+  await page.route("**/api/admin/media/move", (route) => {
+    const body = route.request().postDataJSON();
+    moves.push(body);
+    // A page that this member cannot edit uses the first image.
+    const kept = body.media.filter((id: string) => id === "image-0");
+    return route.fulfill({
+      json: { moved: body.media.filter((id: string) => id !== "image-0"), kept },
+    });
+  });
+  await page.getByRole("button", { name: "Media 150" }).click();
+  const folders = page.getByRole("region", { name: "Folders" });
+  const files = page.getByRole("list", { name: "Media library" }).locator("[data-file]");
+  const search = page.getByLabel("Search files");
+  const bar = page.getByRole("group", { name: "Selected files" });
+  const here = page.getByRole("heading", { level: 2 }).and(page.locator("[aria-current]"));
+
+  await folders.getByRole("button", { name: "News 5", exact: true }).click();
+  await expect(files).toHaveCount(0);
+  await folders.getByRole("button", { name: "2026 3", exact: true }).click();
+  await expect(here).toHaveText("2026");
+  await expect(page).toHaveURL(/folder=News\/2026$/);
+  await expect(files).toHaveCount(3);
+
+  await search.press("ArrowDown");
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("spring");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("studio-0.jpg");
+  expect(moves).toEqual([{ media: ["image-0", "image-1"], folder: "News/2026/spring" }]);
+  await expect(files).toHaveText([/studio-0/, /studio-2/]);
+  await expect(bar).toContainText("1 selected");
+
+  await files
+    .filter({ hasText: "studio-2" })
+    .dragTo(folders.getByRole("button", { name: "People 1", exact: true }));
+  await expect(bar).toContainText("Moved 1 file to People.");
+  await bar.getByRole("button", { name: "Undo" }).click();
+  await expect(files).toHaveCount(2);
+  expect(moves.slice(1)).toEqual([
+    { media: ["image-2"], folder: "People" },
+    { media: ["image-2"], folder: "News/2026" },
+  ]);
+
+  await page.goBack();
+  await expect(here).toHaveText("News");
+  await search.fill("TEAM design");
+  await expect(files).toHaveText([/studio-4/]);
+  await files.click();
+  await bar.getByRole("button", { name: "Show in folder" }).click();
+  await expect(here).toHaveText("2025");
+  await expect(files.filter({ hasText: "studio-4" })).toHaveAttribute("aria-pressed", "true");
+  await folders.getByRole("button", { name: /^All files/ }).click();
+  await expect(files).toHaveCount(120);
+  await files.first().press("End");
+  await expect(files).toHaveCount(150);
+  await files.first().click();
+  for (const key of ["ArrowRight", "ArrowRight", "Shift+ArrowRight"])
+    await page.keyboard.press(key);
+  await expect(bar).toContainText("3 selected");
+
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.getByRole("button", { name: "Choose media" }).click();
+  const picker = page.getByRole("dialog", { name: "Choose image" });
+  await picker
+    .getByRole("button", { name: /^People/ })
+    .first()
+    .click();
+  await picker.locator("[data-file]").press("Enter");
+  await expect(page.getByRole("group", { name: "Image" })).toContainText("studio-5.jpg");
+  await page.getByRole("button", { name: "Choose media" }).click();
+  await expect(picker.getByRole("heading", { name: "People" })).toBeVisible();
 });
 
 test("a PDF is offered only where one fits, and rich text links to it by filename", async ({
@@ -2603,12 +2659,13 @@ test("a PDF is offered only where one fits, and rich text links to it by filenam
   const library = page.getByRole("list", { name: "Media library" });
   await expect(library.getByRole("listitem")).toHaveCount(2);
   await page.getByLabel("Filter by type").selectOption("PDFs");
+  await library.getByRole("button", { name: pdf.filename }).click();
   await expect(library.getByRole("listitem")).toHaveCount(1);
-  await expect(library.getByRole("link", { name: pdf.filename })).toHaveAttribute(
+  await expect(page.getByRole("link", { name: `Open ${pdf.filename}` })).toHaveAttribute(
     "href",
     `/media/${pdf.id}/price%20list.pdf`,
   );
-  await expect(library.getByLabel("Alt text")).toHaveCount(0);
+  await expect(page.getByLabel("Alt text")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Home", exact: true }).click();
   await page.getByRole("button", { name: "Choose media" }).click();
@@ -2616,7 +2673,9 @@ test("a PDF is offered only where one fits, and rich text links to it by filenam
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Choose file" }).click();
   const picker = page.getByRole("dialog", { name: "Choose report" });
-  await expect(picker.getByRole("listitem")).toHaveCount(1);
+  await expect(
+    picker.getByRole("list", { name: "Media library" }).getByRole("listitem"),
+  ).toHaveCount(1);
   await picker.getByRole("button", { name: pdf.filename }).click();
   await expect(page.getByRole("group", { name: "Report" })).toContainText(pdf.filename);
 
@@ -2875,7 +2934,7 @@ test("an error copies diagnostics without passwords or file names", async ({ pag
   expect(report).toMatch(/Admin version: 0\.1\.0 \(\w+ build\)/);
   expect(report).toContain("Server version: 9.9.9");
   expect(report).toMatch(
-    /POST \/api\/admin\/media\?filename=… -> 413 \(\d+ ms\) \[request req-413\]: file is too large/,
+    /POST \/api\/admin\/media\?filename=…&folder=… -> 413 \(\d+ ms\) \[request req-413\]: file is too large/,
   );
   expect(report).toMatch(
     /POST \/api\/account\/password -> 403 \(\d+ ms\): current password is incorrect\n?$/,

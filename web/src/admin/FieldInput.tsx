@@ -3,7 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import type { Field, FieldValue, Fields, Media, PageSummary } from "../types";
 import { common } from "../common.stylex";
 import { emptyFields, items, referencedIds, text } from "../lib/fields";
-import { MediaField } from "./MediaLibrary";
+import { MediaField } from "./MediaPicker";
 import { ItemField, ItemPicker, type SharedContent } from "./ItemField";
 import { PageField, PagesPicker } from "./PagePicker";
 import type { FieldIssue } from "./fieldIssues";

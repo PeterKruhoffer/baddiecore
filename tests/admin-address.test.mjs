@@ -16,6 +16,9 @@ test("an address leads back to the place it was made for", () => {
     { section: "templates", id: "a b/ø%?#" },
     { section: "items", id: "mette-1" },
     { section: "webhooks" },
+    { section: "media" },
+    { section: "media", folder: "" },
+    { section: "media", folder: "Løn & vilkår/2026/#1?" },
   ])
     assert.deepEqual(at(addressOf(place)), place);
   assert.deepEqual(at("/admin/pages/"), { section: "pages" });

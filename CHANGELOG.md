@@ -4,6 +4,7 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 
 ## Unreleased
 
+- **Media** and the picker for images and PDFs show folders as a tree. A `/` in a folder's name puts it inside another, so `News/2026` is now the folder 2026 in News. Editors upload into the open folder, and move several files at once by dragging them or with **Move to…**.
 - Editors can [sign in with their work account](docs/authentication.md#single-sign-on) through Microsoft Entra ID or any other OpenID Connect provider. Local accounts work as before.
 - Editors pick pages and shared items from a searchable list, newest first. The new field kind `pages` holds several pages in order, and `templates` limits which pages a field offers.
 - **New page** suggests the address from the title, and a field can have a `default`, such as `today`.

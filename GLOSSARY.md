@@ -27,6 +27,7 @@ Use the first column in the admin, the docs and conversation.
 | Pages below | Every page whose path starts with this page's path, at any depth | `descendants` | Descendants, subitems |
 | Path | A page's whole address, such as `/about/team` | `slug` | An item path |
 | Media | An image or PDF in the media library | `Media` | A media item |
+| Folder | A place for files in the media library, also inside another folder | `folder` on `Media`, such as `News/2026` | A media folder |
 | Media field | A field that holds an image | Field kind `media` | An Image field |
 | File field | A field that holds a PDF | Field kind `file` | A File field |
 | Page links field | A field that holds several pages in a chosen order | Field kind `pages` | A Multilist or Treelist field |
