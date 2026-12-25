@@ -509,7 +509,7 @@ fn dependents(
     }
     // Visitors see the live version, whose fields and definitions the draft may have left behind.
     // Parses each row as it arrives, so the snapshots are never all in memory.
-    let live = "SELECT data FROM snapshots UNION ALL SELECT data FROM member_snapshots";
+    let live = "SELECT data FROM snapshots UNION ALL SELECT data FROM member_snapshots UNION ALL SELECT data FROM full_versions";
     db.query_map(live, |raw: String| {
         let live: Content = parse(&raw)?;
         pages.entry(live.page.id.to_string()).or_default().add_page(

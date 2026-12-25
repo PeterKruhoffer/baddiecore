@@ -472,11 +472,11 @@ impl Page {
         self.components.retain(|c| !removed.contains(&c.id));
     }
 }
-/// The version that readers see, if the page is live.
+/// The whole version that is live, with what only some visitors see.
 pub(crate) fn live_content(db: &mut impl Queryable, id: &PageId) -> Result<Option<Content>> {
     let raw: Option<String> = db
         .exec_first(
-            "SELECT data FROM snapshots WHERE page_id=? UNION ALL SELECT data FROM member_snapshots WHERE page_id=?",
+            "SELECT COALESCE((SELECT data FROM full_versions f WHERE f.page_id=s.page_id),data) FROM snapshots s WHERE page_id=? UNION ALL SELECT data FROM member_snapshots WHERE page_id=?",
             (id, id),
         )
         .map_err(db_error)?;
@@ -552,9 +552,10 @@ pub(crate) async fn unpublish_component(
                 let table = live.page.audience.live_table();
                 db.exec_drop(
                     format!("UPDATE {table} SET data=? WHERE page_id=?"),
-                    (json(&live)?, &id),
+                    (stored_version(&live)?, &id),
                 )
                 .map_err(db_error)?;
+                keep_full_version(db, &live)?;
                 cache::clear(db)?;
                 uses::replace_content(db, uses::State::Live, &live)?;
                 if was_live {
@@ -591,6 +592,45 @@ fn remove_component(content: &mut Content, component_id: &str) {
     content
         .page
         .remove_components(|component| component.id == component_id);
+    drop_unused(content);
+}
+
+/// Leaves only what `reader` sees in a version that they may read.
+fn keep_for(content: &mut Content, reader: &Reader) {
+    if !content.page.is_same_for_all() {
+        content.page.keep_for(reader);
+        drop_unused(content);
+    }
+}
+
+/// The JSON for the version's row in `snapshots` or `member_snapshots`. Everyone can get what
+/// is in `snapshots`, so it holds nothing that only some visitors see.
+fn stored_version(live: &Content) -> Result<String> {
+    if !live.page.audience.is_public() || live.page.is_same_for_all() {
+        return json(live);
+    }
+    let mut public = live.clone();
+    keep_for(&mut public, &Reader::default());
+    json(&public)
+}
+
+/// Stores the whole version beside its row in `snapshots`, if that row lacks something.
+fn keep_full_version(db: &mut Locked<'_>, live: &Content) -> Result<()> {
+    let id = &live.page.id;
+    db.exec_drop("DELETE FROM full_versions WHERE page_id=?", (id,))
+        .map_err(db_error)?;
+    if live.page.audience.is_public() && !live.page.is_same_for_all() {
+        db.exec_drop(
+            "INSERT INTO full_versions(page_id,data) VALUES(?,?)",
+            (id, json(live)?),
+        )
+        .map_err(db_error)?;
+    }
+    Ok(())
+}
+
+/// Drops the component types and media that no component left on the page uses.
+fn drop_unused(content: &mut Content) {
     let component_types: HashMap<ComponentTypeId, ComponentType> = content
         .component_types
         .iter()
@@ -770,7 +810,7 @@ fn go_live(
         (
             &page.id,
             &page.slug,
-            json(&snapshot)?,
+            stored_version(&snapshot)?,
             unpublish_at,
             expiry_set_by,
         ),
@@ -779,6 +819,7 @@ fn go_live(
     if page.audience.is_public() {
         live_fields::add(db, &page.id, &page.slug, &page.template_id, &page.fields)?;
     }
+    keep_full_version(db, &snapshot)?;
     cache::clear(db)?;
     uses::replace_content(db, uses::State::Live, &snapshot)?;
     for alias in &page.aliases {
@@ -832,14 +873,12 @@ pub(crate) fn move_to_trash(
     for (page, paths) in pages.iter().zip(live) {
         let id = &page.id;
         let kind = trash::Kind::Page;
-        trash::keep(
-            db,
-            kind,
-            id.as_str(),
-            page,
-            page.audience.clone(),
-            &access.id,
-        )?;
+        // An older server would bring the page back without who sees what.
+        let audience = match page.stored_audience() {
+            "public" => Audience::Public,
+            _ => Audience::Members,
+        };
+        trash::keep(db, kind, id.as_str(), page, audience, &access.id)?;
         let entry = history::Entry::of(page, history::Event::Deleted, &access.id);
         history::record(db, &entry, None)?;
         if !paths.is_empty() {
@@ -958,7 +997,14 @@ fn content_at(
         .live_tables()
         .iter()
         .map(|table| {
-            format!("SELECT data,(SELECT version FROM live_version WHERE id=1) FROM {table} WHERE slug=?")
+            {
+                let data = if reader.is_member && *table == "snapshots" {
+                    "COALESCE((SELECT data FROM full_versions f WHERE f.page_id=snapshots.page_id),data)"
+                } else {
+                    "data"
+                };
+                format!("SELECT {data},(SELECT version FROM live_version WHERE id=1) FROM {table} WHERE slug=?")
+            }
         })
         .collect();
     let row: Option<(String, Option<String>)> = db
@@ -971,6 +1017,7 @@ fn content_at(
     if !reader.may_read(&content.page.audience) {
         return Ok(None);
     }
+    keep_for(&mut content, reader);
     // One statement sees one moment, so a page that references nothing needs no check.
     let mut queried = resolve(db, &View::Live, reader, &mut content)?;
     follow_all_links(&mut content, &View::Live);

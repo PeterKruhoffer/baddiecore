@@ -8611,6 +8611,124 @@ async fn a_page_for_members_is_missing_from_everything_that_does_not_ask_for_it(
     }
 }
 
+/// Each visitor gets their own version of a component, and no answer holds another one.
+#[tokio::test]
+async fn a_visitor_gets_only_their_version_of_a_component() {
+    let app = headless_setup().await;
+    let component = |id: &str, more: Value| {
+        let mut component = json!({"id":id, "type_id":"text", "region":"main",
+            "fields":{"title":format!("Word-{id}"), "body":""}});
+        let more = more.as_object().unwrap().clone();
+        component.as_object_mut().unwrap().extend(more);
+        component
+    };
+    let components = json!([
+        component(
+            "student",
+            json!({"shown_to":{"groups":["students"]}, "version_of":"base"})
+        ),
+        component("member", json!({"shown_to":"members", "version_of":"base"})),
+        component("base", json!({})),
+        component("guest", json!({"shown_to":"guests"})),
+        component("retired", json!({"shown_to":{"groups":["retired"]}})),
+    ]);
+    let all = ["student", "member", "base", "guest", "retired"];
+    let pay = create_id(
+        &app,
+        "/api/admin/pages",
+        json!({"title":"Pay", "slug":"/pay", "template_id":"homepage"}),
+    )
+    .await;
+    publish_changed(&app, &pay, |page| page["components"] = components.clone()).await;
+
+    let content = "/api/headless/content?slug=/pay";
+    let visitors: [(&str, &[&str]); 6] = [
+        ("", &["base", "guest"]),
+        ("&audience=public", &["base", "guest"]),
+        ("&audience=members", &["member"]),
+        ("&audience=members&groups=private", &["member"]),
+        ("&audience=members&groups=students", &["student"]),
+        (
+            "&audience=members&groups=retired,students",
+            &["student", "retired"],
+        ),
+    ];
+    let sees = |body: &str, expected: &[&str], who: &str| {
+        for id in all {
+            let word = format!("Word-{id}");
+            assert_eq!(
+                body.contains(&word),
+                expected.contains(&id),
+                "{who} {id}: {body}"
+            );
+        }
+        assert!(
+            !body.contains("shown_to") && !body.contains("version_of"),
+            "{who}: {body}"
+        );
+    };
+    // Twice, because the second answers come from the server's memory.
+    for _ in 0..2 {
+        for (who, expected) in visitors {
+            let (status, body) = app_reads(&app, &format!("{content}{who}")).await;
+            assert_eq!(status, StatusCode::OK, "{who}");
+            sees(&body.to_string(), expected, who);
+        }
+        sees(
+            &visitor_gets(&app, "/api/content?slug=/pay").await.1,
+            &["base", "guest"],
+            "site",
+        );
+        for uri in ["/api/headless/pages", "/api/headless/query"] {
+            for who in ["", "?audience=members&groups=students"] {
+                let (_, body) = app_reads(&app, &format!("{uri}{who}")).await;
+                assert_eq!(
+                    body.to_string().matches("\"/pay\"").count(),
+                    1,
+                    "{uri}{who}"
+                );
+                sees(&body.to_string(), &[], uri);
+            }
+        }
+    }
+
+    // Taking one version offline leaves the others where they were.
+    let page = admin_call(&app, "GET", &format!("/api/admin/pages/{pay}"), None).await;
+    assert_eq!(page["components"], components);
+    let hide = format!("/api/admin/pages/{pay}/components/student/unpublish");
+    admin_call(
+        &app,
+        "POST",
+        &hide,
+        Some(json!({"revision":page["revision"]})),
+    )
+    .await;
+    let (_, body) = app_reads(&app, &format!("{content}&audience=members&groups=students")).await;
+    sees(&body.to_string(), &["member"], "student");
+    let (_, body) = app_reads(&app, content).await;
+    sees(&body.to_string(), &["base", "guest"], "public");
+
+    // For a group, the page does not exist for other members, and its versions still differ.
+    publish_changed(&app, &pay, |page| {
+        page["audience"] = json!({"groups":["retired"]})
+    })
+    .await;
+    for who in ["", "&audience=members", "&audience=members&groups=students"] {
+        let (status, body) = app_reads(&app, &format!("{content}{who}")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{who}");
+        assert_eq!(body["audience"], json!({"groups":["retired"]}));
+        let who = who.replacen('&', "?", 1);
+        for uri in ["/api/headless/pages", "/api/headless/query"] {
+            let (_, body) = app_reads(&app, &format!("{uri}{who}")).await;
+            assert!(!body.to_string().contains("/pay"), "{uri}{who}: {body}");
+        }
+    }
+    let (status, body) =
+        app_reads(&app, &format!("{content}&audience=members&groups=retired")).await;
+    assert_eq!(status, StatusCode::OK);
+    sees(&body.to_string(), &["member", "retired"], "retired");
+}
+
 /// Moves, copies, the trash and actions on many pages write live versions and addresses too.
 #[tokio::test]
 async fn a_page_for_members_stays_hidden_through_moves_copies_and_the_trash() {

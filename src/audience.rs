@@ -153,19 +153,45 @@ impl Reader {
     }
 }
 
+impl Component {
+    /// The same for all versions of one component. The component that it names may be gone.
+    pub(crate) fn versions(&self) -> &str {
+        self.version_of.as_deref().unwrap_or(&self.id)
+    }
+}
+
 impl Page {
+    /// Whether everyone who may read the page sees all of it.
+    pub(crate) fn is_same_for_all(&self) -> bool {
+        self.components.iter().all(|c| c.shown_to.is_none())
+    }
+
+    /// What the `audience` column of `pages` holds. Servers from before audiences can publish
+    /// and delete only pages that say `public`. The page's JSON has the details.
+    pub(crate) fn stored_audience(&self) -> &'static str {
+        match self.audience {
+            Audience::Public if self.is_same_for_all() => "public",
+            Audience::Public => "parts",
+            Audience::Members | Audience::Groups(_) => "members",
+        }
+    }
+
     /// Keeps what `reader` sees: of the versions of a component only the first one shown to
-    /// them, and nothing inside a component that is left out.
+    /// them, and nothing inside a component that is left out. What stays does not say that
+    /// there was more.
     pub(crate) fn keep_for(&mut self, reader: &Reader) {
         let mut chosen: HashSet<&str> = HashSet::new();
         let mut kept: HashSet<String> = HashSet::new();
         for component in &self.components {
-            let versions = component.version_of.as_deref().unwrap_or(&component.id);
-            if reader.sees_component(component) && chosen.insert(versions) {
+            if reader.sees_component(component) && chosen.insert(component.versions()) {
                 kept.insert(component.id.clone());
             }
         }
         self.remove_components(|component| !kept.contains(&component.id));
+        for component in &mut self.components {
+            component.shown_to = None;
+            component.version_of = None;
+        }
     }
 }
 
@@ -176,14 +202,6 @@ pub(crate) const LIVE_TABLES: [&str; 2] = ["snapshots", "member_snapshots"];
 impl Audience {
     pub(crate) fn is_public(&self) -> bool {
         *self == Self::Public
-    }
-
-    /// What the `audience` column of `pages` holds. The page's JSON has the groups.
-    pub(crate) fn as_str(&self) -> &'static str {
-        match self {
-            Self::Public => "public",
-            Self::Members | Self::Groups(_) => "members",
-        }
     }
 
     /// The table that holds the live version of a page for this audience.

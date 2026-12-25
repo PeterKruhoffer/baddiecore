@@ -568,6 +568,10 @@ impl Query {
         )
         .map_err(db_error)?
         .into_iter()
+        .filter(|page: &Result<Candidate>| {
+            page.as_ref()
+                .map_or(true, |page| self.reader.may_read(&page.audience))
+        })
         .collect()
     }
 
@@ -602,7 +606,7 @@ impl Query {
         for table in self.reader.live_tables() {
             let narrowed = narrowed.as_ref().filter(|_| *table == "snapshots");
             let mut found = self.candidates(db, table, narrowed)?;
-            found.retain(|page| self.reader.may_read(&page.audience) && self.matches(page));
+            found.retain(|page| self.matches(page));
             if let Some(total) = narrowed.and_then(|narrowed| narrowed.total) {
                 // Content that changed in between makes the caller list again.
                 unread = total.saturating_sub(found.len());

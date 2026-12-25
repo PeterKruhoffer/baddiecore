@@ -47,7 +47,8 @@ pub(crate) fn save_pages(db: &mut Locked<'_>, pages: &[Page], by: Option<&str>) 
         } else {
             "INSERT INTO pages(slug,data,audience,id) VALUES(?,?,?,?)"
         };
-        if !page.audience.is_public() {
+        let stored_audience = page.stored_audience();
+        if stored_audience != "public" {
             // A version that an older server published stays live until the next publication.
             db.exec_drop(
                 "UPDATE snapshots SET older_server=NULL WHERE page_id=?",
@@ -57,11 +58,11 @@ pub(crate) fn save_pages(db: &mut Locked<'_>, pages: &[Page], by: Option<&str>) 
         }
         db.exec_drop(
             statement,
-            (&page.slug, json(page)?, page.audience.as_str(), &page.id),
+            (&page.slug, json(page)?, stored_audience, &page.id),
         )
         .map_err(constraint_error)?;
         db.exec_drop(
-            if page.audience.is_public() {
+            if stored_audience == "public" {
                 "DELETE FROM member_pages WHERE page_id=?"
             } else {
                 "INSERT IGNORE INTO member_pages(page_id) VALUES(?)"

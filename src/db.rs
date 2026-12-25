@@ -548,6 +548,10 @@ const MIGRATIONS: &[&str] = &[
     // from before them inserts has no rows and says so. See live_fields.
     "CREATE TABLE IF NOT EXISTS live_fields(name VARCHAR(64) COLLATE utf8mb4_bin NOT NULL, value VARCHAR(255) COLLATE utf8mb4_0900_bin NOT NULL, page_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, PRIMARY KEY(name, value, page_id), INDEX(page_id, name), FOREIGN KEY(page_id) REFERENCES snapshots(page_id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
     "ALTER TABLE snapshots ADD COLUMN indexed BOOLEAN NOT NULL DEFAULT FALSE, ADD INDEX(indexed)",
+    // 48: the whole live version of a public page with components that not everyone sees. Its row
+    // in `snapshots` has only what everyone sees, so public reads cannot show more. It goes when
+    // that row does, also when an older server deletes it. See audience.
+    "CREATE TABLE IF NOT EXISTS full_versions(page_id VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY, data LONGTEXT NOT NULL, FOREIGN KEY(page_id) REFERENCES snapshots(page_id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
 ];
 
 /// Migration 28. Renames the keys by their place in the document, because editors may
@@ -705,8 +709,10 @@ pub(crate) fn load_data(db: &mut impl Queryable, content: bool) -> Result<Stored
 
 /// Selects a page draft. A server from before audiences drops the audience from the JSON when
 /// it saves, so the column decides whether the page is public. Groups are only in the JSON, and
-/// a page that says `public` there but not in the column is for all members. Every query that loads a whole `Page` must use this.
-pub(crate) const PAGE_DATA: &str = "IF(audience='public' OR JSON_TYPE(JSON_EXTRACT(data, '$.audience'))<=>'OBJECT', data, JSON_SET(data, '$.audience', audience))";
+/// a page that says `public` there but not in the column is for all members. The column is
+/// `parts` for a public page with components that not everyone sees. When such a server has
+/// dropped who sees them, the page is for members until an editor looks at it. Every query that loads a whole `Page` must use this.
+pub(crate) const PAGE_DATA: &str = r#"IF(audience='public' OR (audience='parts' AND data LIKE '%"shown_to":%') OR JSON_TYPE(JSON_EXTRACT(data, '$.audience'))<=>'OBJECT', data, JSON_SET(data, '$.audience', 'members'))"#;
 
 /// What to select for the JSON of the rows of `table`.
 pub(crate) fn data_of(table: &str) -> &'static str {

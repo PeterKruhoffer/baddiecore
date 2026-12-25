@@ -752,6 +752,7 @@ fn page_users(
     }
     let mut contents: Vec<Content> = mentioning(db, "snapshots", ids)?;
     contents.extend(mentioning(db, "member_snapshots", ids)?);
+    contents.extend(mentioning(db, "full_versions", ids)?);
     contents.extend(mentioning(db, "scheduled_publications", ids)?);
     contents.extend(
         mentioning::<workflow::Review>(db, "reviews", ids)?

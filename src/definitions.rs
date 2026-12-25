@@ -772,6 +772,7 @@ impl Definitions {
             .map(|component| (component.id.as_str(), &component.type_id))
             .collect();
         let mut counts: HashMap<(Option<&str>, &str), usize> = HashMap::new();
+        let mut counted: HashSet<&str> = HashSet::new();
         let mut reasons: HashMap<String, String> = HashMap::new();
         for component in &page.components {
             let regions = match component.parent.as_deref() {
@@ -792,7 +793,8 @@ impl Definitions {
                     let count = counts
                         .entry((component.parent.as_deref(), name))
                         .or_default();
-                    *count += 1;
+                    // The versions of a component count as one; see `validate`.
+                    *count += usize::from(counted.insert(component.versions()));
                     if *count <= region.max_components {
                         continue;
                     }
@@ -935,6 +937,8 @@ impl Definitions {
         }
         // Two components may have regions of the same name, so a count belongs to one place.
         let mut counts: HashMap<(Option<&str>, &str), usize> = HashMap::new();
+        // A visitor gets one of the versions of a component, so together they count as one.
+        let mut places: HashMap<&str, (Option<&str>, &str)> = HashMap::new();
         for component in &page.components {
             let regions = match &component.parent {
                 None => &template.regions,
@@ -950,10 +954,17 @@ impl Definitions {
                     component.type_id, component.region
                 )));
             }
-            let count = counts
-                .entry((component.parent.as_deref(), &component.region))
-                .or_default();
-            *count += 1;
+            let place = (component.parent.as_deref(), component.region.as_str());
+            let count = counts.entry(place).or_default();
+            match places.insert(component.versions(), place) {
+                None => *count += 1,
+                Some(other) if other == place => {}
+                Some(_) => {
+                    return Err(ApiError::bad(
+                        "the versions of a component must be in the same region",
+                    ));
+                }
+            }
             if *count > region.max_components {
                 return Err(ApiError::bad(format!(
                     "region {} exceeds maximum",
