@@ -908,13 +908,7 @@ pub(crate) fn move_to_trash(
     store::delete_pages(db, pages)?;
     for (page, paths) in pages.iter().zip(live) {
         let id = &page.id;
-        let kind = trash::Kind::Page;
-        // An older server would bring the page back without who sees what.
-        let audience = match page.stored_audience() {
-            "public" => Audience::Public,
-            _ => Audience::Members,
-        };
-        trash::keep(db, kind, id.as_str(), page, audience, &access.id)?;
+        trash::keep_page(db, page, &access.id)?;
         let entry = history::Entry::of(page, history::Event::Deleted, &access.id);
         history::record(db, &entry, None)?;
         if !paths.is_empty() {

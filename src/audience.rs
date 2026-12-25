@@ -172,7 +172,9 @@ impl Page {
 
     /// Whether everyone who may read the page sees all of it.
     pub(crate) fn is_same_for_all(&self) -> bool {
-        self.components.iter().all(|c| c.shown_to.is_none())
+        self.components
+            .iter()
+            .all(|c| c.shown_to.is_none() && c.version_of.is_none())
     }
 
     /// What the `audience` column of `pages` holds. Servers from before audiences can publish

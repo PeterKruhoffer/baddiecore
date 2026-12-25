@@ -192,7 +192,7 @@ The page is gone from the site's address, its old addresses, the sitemap, listin
 
 If you go back to an older version of Baddiecore, which does not know this setting, these pages stay closed: that version cannot find them on the site, and it fails with an error when someone or a schedule tries to publish one. Its edits keep the setting, and the pages work again after you upgrade. It cannot delete such a page, and does not list one that is in the trash. Two cases are different. A copy that someone makes there is an unpublished draft for everyone. If you have set a page to **Everyone** but not published that yet, the older version treats the page as public, so a publication there, also one that was scheduled for members, is for everyone.
 
-A content package says whom each page is for. If a package does not say it, because it was made before this setting or by hand, a page that you already have, also one in the trash, keeps its setting, and a new page gets the setting of the nearest page above it. An older version refuses packages that name an audience.
+A content package says whom each page is for. If a package does not say it, because it was made before this setting or by hand, a page that you already have, also one in the trash, keeps its setting, and a new page gets the setting of the nearest page above it. The same goes for who sees a component: what a package does not say stays as it is. Version 0.1.0 refuses packages that this version exports.
 
 ### Pages for certain members
 
@@ -211,7 +211,13 @@ To show others something in its place, choose **Add a version for other visitors
 - The built-in site always shows the version for visitors who are not signed in.
 - The title, page fields and search description of a page are the same for everyone who can read it.
 
-**Going back to version 0.1.0** needs [the backup from before the upgrade](backup.md#go-back-after-a-failed-upgrade) once you use groups or versions. With the newer content, its site still shows nothing to the wrong visitor, but its admin does not open while a page for everyone has components that not everyone sees. Its member pages and lists fail with an error while a page for certain groups is live. It takes such a page for one that all members may read, so publishing it there opens it to all of them.
+**Going back to version 0.1.0** needs [the backup from before the upgrade](backup.md#go-back-after-a-failed-upgrade) once you use groups or versions, because that version does not know them. With the newer content:
+
+- Visitors who are not signed in still see only what is for them.
+- On a page for all members, **every member gets all versions of a component**, also the ones for certain groups.
+- A page for certain groups counts as one for all members, so publishing it there opens it to all of them. While one is live, member pages and lists fail with an error.
+- The admin does not open while a page for everyone has components that not everyone sees.
+- The trash does not list pages that use groups or versions. They are there again after you upgrade.
 
 ### Keep a PDF for members
 

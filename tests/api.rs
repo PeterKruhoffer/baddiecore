@@ -8764,6 +8764,15 @@ async fn a_visitor_gets_only_their_version_of_a_component() {
         app_reads(&app, &format!("{content}&audience=members&groups=retired")).await;
     assert_eq!(status, StatusCode::OK);
     sees(&body.to_string(), &["member", "retired"], "retired");
+
+    // A page in the trash still needs its group, or nobody could restore it.
+    let status = send(&app, "DELETE", &url, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let status = send(&app, "PUT", groups, Some(&fewer)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let restore = format!("/api/admin/trash/pages/{pay}/restore");
+    let status = send(&app, "POST", &restore, Some(&json!({}))).await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 /// A PDF for members has no public address, whatever the page that names it says.
@@ -9023,6 +9032,115 @@ async fn imports_and_exports_keep_a_pdf_for_members_closed() {
         std::fs::read(other_store.join("members").join(id)).unwrap(),
         PDF
     );
+}
+
+#[tokio::test]
+async fn versions_that_are_all_for_everyone_show_only_the_first() {
+    let app = headless_setup().await;
+    let id = create_test_page(&app, "/pay").await.id.to_string();
+    publish_changed(&app, &id, |page| {
+        page["components"] = json!([
+            {"id":"new", "type_id":"text", "region":"main", "version_of":"old", "fields":{"title":"Word-new", "body":""}},
+            {"id":"old", "type_id":"text", "region":"main", "fields":{"title":"Word-old", "body":""}},
+        ]);
+    })
+    .await;
+    // The draft is still whole and for everyone.
+    let page = find_page(&app, &id).await;
+    assert_eq!(
+        (page.components.len(), json!(page.audience)),
+        (2, json!("public"))
+    );
+    let headless = "/api/headless/content?slug=/pay";
+    for body in [
+        app_reads(&app, headless).await.1.to_string(),
+        app_reads(&app, &format!("{headless}&audience=members"))
+            .await
+            .1
+            .to_string(),
+        visitor_gets(&app, "/api/content?slug=/pay").await.1,
+    ] {
+        assert!(body.contains("Word-new"), "{body}");
+        assert!(
+            !body.contains("Word-old") && !body.contains("version_of"),
+            "{body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_package_that_does_not_say_who_sees_a_component_opens_nothing() {
+    let app = setup().await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("store");
+    let id = create_test_page(&app, "/pay").await.id.to_string();
+    let url = format!("/api/admin/pages/{id}");
+    let mut page = admin_call(&app, "GET", &url, None).await;
+    page["components"] = json!([
+        {"id":"m", "type_id":"text", "region":"main", "shown_to":"members", "version_of":"g", "fields":{"title":"M", "body":""}},
+        {"id":"g", "type_id":"text", "region":"main", "fields":{"title":"G", "body":""}},
+    ]);
+    admin_call(&app, "PUT", &url, Some(page)).await;
+    let exported = export_package(&app, "/pay").await;
+    let entry = |name: &str| {
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&exported)).unwrap();
+        let value: Value = serde_yaml_ng::from_reader(archive.by_name(name).unwrap()).unwrap();
+        value
+    };
+    let name = format!("pages/{id}.yaml");
+    let said = entry(&name);
+    // Null says "everyone", which a missing key does not.
+    let components = &said["data"]["components"];
+    assert_eq!(components[0]["shown_to"], "members");
+    assert_eq!(components[1].get("shown_to"), Some(&Value::Null));
+    let package = |title: &str, shown_to: Option<Value>| {
+        let mut value = said.clone();
+        value["data"]["title"] = title.into();
+        for component in value["data"]["components"].as_array_mut().unwrap() {
+            let component = component.as_object_mut().unwrap();
+            component.remove("shown_to");
+            component.remove("version_of");
+            component.extend(shown_to.clone().map(|to| ("shown_to".to_owned(), to)));
+        }
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file(&name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(
+            &mut zip,
+            serde_yaml_ng::to_string(&value).unwrap().as_bytes(),
+        )
+        .unwrap();
+        zip.finish().unwrap().into_inner()
+    };
+    let install = async |body: Vec<u8>| {
+        let answer = raw_call(&app.app, "POST", "/api/admin/package", &app.cookie, body).await;
+        assert_eq!(answer.status(), StatusCode::OK);
+    };
+    let kept = async |title: &str| {
+        let page = admin_call(&app, "GET", &url, None).await;
+        assert_eq!(page["title"], title);
+        assert_eq!(page["components"][0]["shown_to"], "members", "{title}");
+        assert_eq!(page["components"][0]["version_of"], "g", "{title}");
+    };
+    install(package("Browser", None)).await;
+    kept("Browser").await;
+    let file = dir.path().join("site.zip");
+    for (title, more) in [("Forced", &["--force"][..]), ("Later", &[])] {
+        std::fs::write(&file, package(title, None)).unwrap();
+        let args = [&["import", file.to_str().unwrap(), "--apply"], more].concat();
+        let (ok, text) = package_cli(&app, &store, &args);
+        assert!(ok, "{text}");
+        kept(title).await;
+    }
+    assert_eq!(
+        send(&app, "DELETE", &url, None).await,
+        StatusCode::NO_CONTENT
+    );
+    install(package("Trashed", None)).await;
+    kept("Trashed").await;
+    install(package("Opened", Some(Value::Null))).await;
+    let page = admin_call(&app, "GET", &url, None).await;
+    assert_eq!(page["components"][0].get("shown_to"), None);
 }
 
 /// The address of a page for members must not be confirmed by asking for it.
@@ -9532,6 +9650,21 @@ async fn an_older_server_shows_only_what_guests_see_of_a_page_with_versions() {
     assert!(refused.unwrap_err().to_string().contains("not_for_members"));
     let refused = old_server.exec_drop("DELETE FROM pages WHERE id=?", (&id,));
     assert!(refused.unwrap_err().to_string().contains("member_pages"));
+
+    // A server that knows pages for members but no versions does not list it in the trash.
+    let trashed = create_test_page(&app, "/pay/trashed").await.id.to_string();
+    let url = format!("/api/admin/pages/{trashed}");
+    let mut page = admin_call(&app, "GET", &url, None).await;
+    page["components"] = json!([{"id":"m", "type_id":"text", "region":"main", "shown_to":"members", "fields":{"title":"M", "body":""}}]);
+    admin_call(&app, "PUT", &url, Some(page)).await;
+    assert_eq!(
+        send(&app, "DELETE", &url, None).await,
+        StatusCode::NO_CONTENT
+    );
+    let listed: Option<i64> = old_server
+        .query_first("SELECT 1 FROM trash WHERE kind IN ('page','members')")
+        .unwrap();
+    assert_eq!(listed, None);
 
     // It writes back a draft without saying who sees what. Until someone looks at it, the page
     // is for members rather than all of it for everyone.

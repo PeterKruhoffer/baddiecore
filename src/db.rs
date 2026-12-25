@@ -712,7 +712,7 @@ pub(crate) fn load_data(db: &mut impl Queryable, content: bool) -> Result<Stored
 /// a page that says `public` there but not in the column is for all members. The column is
 /// `parts` for a public page with components that not everyone sees. When such a server has
 /// dropped who sees them, the page is for members until an editor looks at it. Every query that loads a whole `Page` must use this.
-pub(crate) const PAGE_DATA: &str = r#"IF(audience='public' OR (audience='parts' AND data LIKE '%"shown_to":%') OR JSON_TYPE(JSON_EXTRACT(data, '$.audience'))<=>'OBJECT', data, JSON_SET(data, '$.audience', 'members'))"#;
+pub(crate) const PAGE_DATA: &str = r#"IF(audience='public' OR (audience='parts' AND (data LIKE '%"shown_to":%' OR data LIKE '%"version_of":%')) OR JSON_TYPE(JSON_EXTRACT(data, '$.audience'))<=>'OBJECT', data, JSON_SET(data, '$.audience', 'members'))"#;
 
 /// What to select for the JSON of the rows of `table`.
 pub(crate) fn data_of(table: &str) -> &'static str {

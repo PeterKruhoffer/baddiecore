@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     ApiError, AppState, Audience, Item, ItemId, ItemTypeId, Json, Page, PageId, Result, SitePath,
     auth,
-    db::{Locked, db_error, json, parse},
+    db::{Locked, db_error, json, load_matching, parse},
     definitions::{DefinitionKind, Definitions},
     history, item_admin, items, path_id, schedule, store,
 };
@@ -27,36 +27,45 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    /// The stored kinds: usually the first, and the second for a page for members. A server from
-    /// before audiences would restore such a page for everyone, and it does not know that kind.
-    fn keys(self) -> [&'static str; 2] {
+    /// The stored kinds: usually the first, and for a page the one that `page_key` gives.
+    fn keys(self) -> [&'static str; 3] {
         match self {
-            Self::Page => ["page", "members"],
-            Self::Item => ["item", "item"],
+            Self::Page => ["page", "members", "groups"],
+            Self::Item => ["item", "item", "item"],
         }
     }
 }
 
+/// The stored kind of a page. Servers from before audiences know only `page`, and those from
+/// before groups and component versions also `members`. Neither lists a kind that it does not
+/// know, so it cannot restore a page and lose who sees what.
+fn page_key(page: &Page) -> &'static str {
+    match page.audience {
+        Audience::Groups(_) => "groups",
+        _ if !page.is_same_for_all() => "groups",
+        Audience::Members => "members",
+        Audience::Public => "page",
+    }
+}
+
+pub(crate) fn keep_page(db: &mut Locked<'_>, page: &Page, by: &str) -> Result<()> {
+    keep(db, Kind::Page, page_key(page), page.id.as_str(), page, by)
+}
+
+pub(crate) fn keep_item(db: &mut Locked<'_>, item: &Item, by: &str) -> Result<()> {
+    keep(db, Kind::Item, "item", item.id.as_str(), item, by)
+}
+
 /// Keeps a draft that the caller has just deleted in this transaction.
-pub(crate) fn keep(
+fn keep(
     db: &mut Locked<'_>,
     kind: Kind,
+    key: &str,
     id: &str,
     draft: &impl Serialize,
-    audience: Audience,
     by: &str,
 ) -> Result<()> {
-    let [public, members] = kind.keys();
-    db.exec_drop(
-        "DELETE FROM trash WHERE kind IN (?,?) AND id=?",
-        (public, members, id),
-    )
-    .map_err(db_error)?;
-    let key = if audience.is_public() {
-        public
-    } else {
-        members
-    };
+    remove(db, kind, id)?;
     db.exec_drop(
         "INSERT INTO trash(kind,id,data,deleted_by,deleted_at) VALUES(?,?,?,?,?)",
         (key, id, json(draft)?, by, schedule::now()),
@@ -77,7 +86,7 @@ fn load<T: serde::de::DeserializeOwned>(
 ) -> Result<Vec<Kept<T>>> {
     let rows: Vec<(String, String, i64)> = db
         .exec(
-            "SELECT data,deleted_by,deleted_at FROM trash WHERE kind IN (?,?) ORDER BY deleted_at DESC,id",
+            "SELECT data,deleted_by,deleted_at FROM trash WHERE kind IN (?,?,?) ORDER BY deleted_at DESC,id",
             kind.keys().to_vec(),
         )
         .map_err(db_error)?;
@@ -92,32 +101,31 @@ fn load<T: serde::de::DeserializeOwned>(
         .collect()
 }
 
-/// The audiences of the pages in the trash that are not public, by page ID. A package may bring
-/// one back without naming its audience.
-pub(crate) fn closed_pages(db: &mut impl Queryable) -> Result<HashMap<String, Audience>> {
-    let [_, members] = Kind::Page.keys();
-    let rows: Vec<(String, String)> = db
-        .exec(
-            "SELECT id,JSON_EXTRACT(data,'$.audience') FROM trash WHERE kind=?",
-            (members,),
-        )
-        .map_err(db_error)?;
-    rows.into_iter()
-        .map(|(id, audience)| Ok((id, parse(&audience)?)))
-        .collect()
+/// The pages in the trash that not everyone may see all of. A package may bring one back
+/// without saying who sees what.
+pub(crate) fn restricted_pages(db: &mut impl Queryable) -> Result<Vec<Page>> {
+    load_matching(
+        db,
+        "SELECT data FROM trash WHERE kind IN ('members','groups')",
+        |_| true,
+    )
 }
 
 fn take(db: &mut Locked<'_>, kind: Kind, id: &str) -> Result<()> {
-    let [public, members] = kind.keys();
-    db.exec_drop(
-        "DELETE FROM trash WHERE kind IN (?,?) AND id=?",
-        (public, members, id),
-    )
-    .map_err(db_error)?;
+    remove(db, kind, id)?;
     if db.affected_rows() == 0 {
         return Err(ApiError::not_found());
     }
     Ok(())
+}
+
+fn remove(db: &mut Locked<'_>, kind: Kind, id: &str) -> Result<()> {
+    let [a, b, c] = kind.keys();
+    db.exec_drop(
+        "DELETE FROM trash WHERE kind IN (?,?,?) AND id=?",
+        (a, b, c, id),
+    )
+    .map_err(db_error)
 }
 
 /// Names what in the trash uses a definition, for errors.

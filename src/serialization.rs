@@ -131,15 +131,34 @@ struct ComponentDraft {
     fields: Fields,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     hidden: bool,
-    // YAML would otherwise write groups with a tag instead of as in JSON.
-    #[serde(
-        with = "serde_yaml_ng::with::singleton_map_recursive",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    shown_to: Option<ShownTo>,
+    /// Always exported, as null for everyone. Missing in packages from before component versions
+    /// and in hand-written ones, where it means "leave it as it is"; see `settle_audiences`.
+    #[serde(with = "said", default, skip_serializing_if = "Option::is_none")]
+    shown_to: Option<Option<ShownTo>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     version_of: Option<String>,
+}
+
+/// A value that is null when it is there, so that a missing one differs.
+mod said {
+    use serde::{Deserializer, Serializer};
+    // YAML would otherwise write groups with a tag instead of as in JSON.
+    use serde_yaml_ng::with::singleton_map_recursive as plain;
+
+    use super::ShownTo;
+
+    pub(super) fn serialize<S: Serializer>(
+        value: &Option<Option<ShownTo>>,
+        output: S,
+    ) -> Result<S::Ok, S::Error> {
+        plain::serialize(&value.as_ref().and_then(Option::as_ref), output)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        input: D,
+    ) -> Result<Option<Option<ShownTo>>, D::Error> {
+        plain::deserialize(input).map(Some)
+    }
 }
 
 impl From<&Page> for PageDraft {
@@ -160,7 +179,7 @@ impl From<&Page> for PageDraft {
                     parent: b.parent.clone(),
                     fields: b.fields.clone(),
                     hidden: b.hidden,
-                    shown_to: b.shown_to.clone(),
+                    shown_to: Some(b.shown_to.clone()),
                     version_of: b.version_of.clone(),
                 })
                 .collect(),
@@ -189,7 +208,7 @@ impl PageDraft {
                     parent: b.parent,
                     fields: b.fields,
                     hidden: b.hidden,
-                    shown_to: b.shown_to,
+                    shown_to: b.shown_to.flatten(),
                     version_of: b.version_of,
                 })
                 .collect(),
@@ -299,6 +318,16 @@ pub(crate) fn media_files(drafts: &[MediaDraft]) -> Result<Vec<ExportFile<'_>>, 
 pub(crate) fn page_file(page: &Page) -> Result<ExportFile<'_>, Error> {
     let data = yaml("page", PageDraft::from(page))?;
     Ok(("pages", page.id.as_str(), data))
+}
+
+/// The file of a page that comes from another CMS. It says nothing about who sees a component,
+/// so importing it again leaves what editors chose here.
+pub(crate) fn converted_page_file(page: &Page) -> Result<ExportFile<'_>, Error> {
+    let mut draft = PageDraft::from(page);
+    for component in &mut draft.components {
+        component.shown_to = None;
+    }
+    Ok(("pages", page.id.as_str(), yaml("page", draft)?))
 }
 
 pub(crate) fn item_file(item: &Item) -> Result<ExportFile<'_>, Error> {
@@ -751,10 +780,11 @@ fn settle_audiences(
 ) -> crate::Result<()> {
     // Parents first, because a page may take its audience from one above it in the package.
     drafts.sort_by(|a, b| a.slug.as_str().cmp(b.slug.as_str()));
-    let trashed = trash::closed_pages(tx)?;
-    let known: HashMap<&str, Audience> = stored
+    let trashed = trash::restricted_pages(tx)?;
+    let known: HashMap<&str, &Page> = trashed
         .iter()
-        .map(|page| (page.id.as_str(), page.audience.clone()))
+        .chain(stored)
+        .map(|page| (page.id.as_str(), page))
         .collect();
     let imported: HashSet<String> = drafts.iter().map(|draft| draft.id.to_string()).collect();
     let mut by_path: HashMap<String, Audience> = stored
@@ -763,11 +793,17 @@ fn settle_audiences(
         .map(|page| (page.slug.to_string(), page.audience.clone()))
         .collect();
     for draft in drafts {
-        let id = draft.id.as_str();
+        let old = known.get(draft.id.as_str());
+        for component in draft.components.iter_mut().filter(|c| c.shown_to.is_none()) {
+            let old = old.and_then(|page| page.components.iter().find(|c| c.id == component.id));
+            component.shown_to = Some(old.and_then(|c| c.shown_to.clone()));
+            let version_of = component.version_of.take();
+            component.version_of = version_of.or_else(|| old.and_then(|c| c.version_of.clone()));
+        }
         let audience = draft
             .audience
             .take()
-            .or_else(|| known.get(id).or_else(|| trashed.get(id)).cloned())
+            .or_else(|| old.map(|page| page.audience.clone()))
             .unwrap_or_else(|| nearest_above(&by_path, draft.slug.as_str()));
         draft.audience = Some(audience.clone());
         by_path.insert(draft.slug.to_string(), audience);
@@ -823,8 +859,8 @@ impl Items {
         }
     }
 
-    /// Gives each page that does not say whom it is for an audience. `stored` is every draft
-    /// of the database.
+    /// Fills in what the package does not say about who sees a page and its components. `stored`
+    /// is every draft of the database.
     pub(crate) fn settle_audiences(
         &mut self,
         tx: &mut Locked<'_>,
@@ -875,8 +911,13 @@ impl Items {
         for page in &self.drafts {
             let label = format!("page {}", page.slug);
             // Without the usual audience, a page still has the hash that a server from before
-            // audiences stored for it.
+            // audiences stored for it. The same goes for components that everyone sees.
+            let mut components = page.components.clone();
+            for component in &mut components {
+                component.shown_to = component.shown_to.take().filter(Option::is_some);
+            }
             let page = PageDraft {
+                components,
                 audience: page
                     .audience
                     .clone()
@@ -1412,7 +1453,7 @@ mod tests {
                 parent: None,
                 fields: BTreeMap::from([("z".into(), "1".into()), ("a".into(), "2".into())]),
                 hidden: false,
-                shown_to: None,
+                shown_to: Some(None),
                 version_of: None,
             }],
             seo: Seo::default(),

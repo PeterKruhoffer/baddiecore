@@ -13,8 +13,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    ApiError, AppState, Audience, Fields, Item, ItemId, ItemTypeId, Json, PageId, PageLink, Result,
-    SitePath,
+    ApiError, AppState, Fields, Item, ItemId, ItemTypeId, Json, PageId, PageLink, Result, SitePath,
     audience::Reader,
     auth,
     db::{Locked, db_error, json, load_one, parse, require_page},
@@ -264,8 +263,7 @@ pub(crate) async fn delete(
             access.admin()?;
             let id: ItemId = path_id(&id)?;
             let item = items::delete(db, &id)?;
-            let kind = trash::Kind::Item;
-            trash::keep(db, kind, id.as_str(), &item, Audience::Public, &access.id)?;
+            trash::keep_item(db, &item, &access.id)?;
             record_event(db, &item, Event::Deleted, &access.id)?;
             if item.published_revision.is_some() {
                 // No page uses it, but the app may fetch it by ID.

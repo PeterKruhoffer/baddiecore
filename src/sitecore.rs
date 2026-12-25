@@ -471,7 +471,7 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
             published_revision: None,
         };
         self.report.pages += 1;
-        let file = serialization::page_file(&page)?;
+        let file = serialization::converted_page_file(&page)?;
         package::write(&mut self.zip, &[file]).map_err(|e| Error(e.1))
     }
 

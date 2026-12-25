@@ -46,7 +46,7 @@ fn in_use(db: &mut impl Queryable, gone: &HashSet<GroupId>) -> Result<BTreeSet<S
         load_matching(db, &format!("SELECT {PAGE_DATA} FROM pages"), mentions)?;
     pages.extend(load_matching::<Page>(
         db,
-        "SELECT data FROM trash WHERE kind='members'",
+        "SELECT data FROM trash WHERE kind='groups'",
         mentions,
     )?);
     for table in [
