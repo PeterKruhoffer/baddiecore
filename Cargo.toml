@@ -65,15 +65,9 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
-# Size-optimized: as fast as the default on this I/O-bound server, 39% smaller,
-# and quicker to build. Fat LTO saves 2 MB more but triples build time.
+# Speed over size. On 2 CPUs, "s" served 12 to 16% fewer requests when every answer was
+# built from the database. It made the binary 4 MB smaller and a rebuild 35 s shorter.
+# Memory use was the same.
 [profile.release]
-opt-level = "s"
+opt-level = 3
 strip = true
-
-# Sign-in hashes with Argon2id, which takes 30% longer at opt-level "s".
-[profile.release.package.argon2]
-opt-level = 3
-
-[profile.release.package.blake2]
-opt-level = 3
