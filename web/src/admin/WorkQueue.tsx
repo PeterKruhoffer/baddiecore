@@ -1,10 +1,13 @@
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
+import * as stylex from "@stylexjs/stylex";
 import type { Bootstrap, PageSummary } from "../types";
 import { api, mediaUrl } from "../lib/api";
 import { createRequest } from "../lib/resource";
 import { formatTime, timeZone } from "../lib/time";
 import { type AnyReview, reviewKey, submitted } from "../lib/reviews";
 import { Icon } from "./Icon";
+
+const styles = stylex.create({ action: { flexShrink: 0 } });
 
 /** The page's social image. A shared item has none and shows its icon. */
 function Cover(p: { page?: Pick<PageSummary, "seo"> }) {
@@ -210,7 +213,7 @@ export function WorkQueue(p: {
                         {submitted(r).detail} · {r.submitted_by}
                       </small>
                     </span>
-                    <b>
+                    <b {...stylex.attrs(styles.action)}>
                       Review <Icon name="arrow" />
                     </b>
                   </button>
@@ -239,7 +242,7 @@ export function WorkQueue(p: {
                           : `Rev. ${item.revision}`}
                       </small>
                     </span>
-                    <b>
+                    <b {...stylex.attrs(styles.action)}>
                       Edit <Icon name="arrow" />
                     </b>
                   </button>
@@ -261,7 +264,7 @@ export function WorkQueue(p: {
                           : `Rev. ${item.revision}`}
                       </small>
                     </span>
-                    <b>
+                    <b {...stylex.attrs(styles.action)}>
                       Edit <Icon name="arrow" />
                     </b>
                   </button>
