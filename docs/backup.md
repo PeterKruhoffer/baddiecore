@@ -94,10 +94,19 @@ To upgrade, back up, build or deploy the new version, and replace the running on
 
 ## Protect files in a bucket
 
-Uploaded files never change, and the CMS deletes one only when an administrator does. So it is enough that the storage keeps deleted files for a while:
+Uploaded files never change, and the CMS deletes one only when an administrator does. On S3 and Azure it is enough that the storage keeps deleted files for a while:
 
 - **S3:** `aws s3api put-bucket-versioning --bucket <bucket> --versioning-configuration Status=Enabled`. Add a lifecycle rule that removes old versions, or they stay, and cost money, forever.
 - **Azure:** `az storage account blob-service-properties update --resource-group <group> --account-name <account> --enable-delete-retention true --delete-retention-days 30`
+
+**Railway** has no such setting, and makes no backups of a bucket, so copy the files to another machine every night, after the database. In Railway, open the bucket's **Credentials** tab, add read-only credentials, and use them with the bucket name and endpoint shown there:
+
+```sh
+export AWS_ACCESS_KEY_ID=<key> AWS_SECRET_ACCESS_KEY=<secret> AWS_REGION=auto
+aws s3 sync s3://<bucket> media --endpoint-url https://t3.storageapi.dev
+```
+
+This copies only files that are new, and keeps files that were deleted from the bucket. To put the files back, run `aws s3 sync media s3://<bucket>` with the same endpoint and the read and write credentials.
 
 ## Move files to a bucket
 
