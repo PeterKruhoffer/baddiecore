@@ -3,7 +3,7 @@
 // leaves it open for you to try. Build the server and the admin first; both commands need Docker.
 // tests/sso.rs covers what an honest provider never does, such as sending forged tokens.
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -135,6 +135,8 @@ async function run() {
   docker("create", "--name", `${id}-keycloak`, "-p", `127.0.0.1:${keycloakPort}:8080`,
     "-e", "KC_BOOTSTRAP_ADMIN_USERNAME=admin", "-e", `KC_BOOTSTRAP_ADMIN_PASSWORD=${PASSWORD}`,
     "-e", "JAVA_OPTS_KC_HEAP=-Xms128m -Xmx512m", KEYCLOAK, "start-dev", "--import-realm");
+  // The copy keeps its owner, and Keycloak runs as another user than CI does.
+  chmodSync(dir, 0o755);
   docker("cp", dir, `${id}-keycloak:/opt/keycloak/data/import`);
   docker("start", `${id}-keycloak`);
   const sql = (statement) =>
