@@ -34,7 +34,10 @@ export interface Media {
   size: number;
   /** Describes an image. Empty for a PDF. */
   alt: string;
-  [field: string]: Json;
+  /** In pixels. Missing for a PDF, and for an image published before the CMS measured it. */
+  width?: number;
+  height?: number;
+  [field: string]: Json | undefined;
 }
 /** A field's definition, as an administrator made it. */
 export interface Field {
@@ -47,6 +50,8 @@ export interface Field {
   /** The fields of each entry in a group field. */
   fields?: Field[];
   item_types?: string[];
+  /** How large a media field's image is shown, in CSS pixels. A height cuts it to that shape. */
+  display_size?: { width: number; height?: number };
 }
 /** A shared item as readers see it, or its draft in the editor. */
 export interface SharedItem<Fields extends object = AnyFields> {

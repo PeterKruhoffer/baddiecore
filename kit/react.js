@@ -52,11 +52,21 @@ export function RichText({ as = "div", source, field, icons, cmsUrl, ...props })
   });
 }
 
-/** A media field, with its alt text from the library. Editors see a box while it is empty. */
-export function Image({ source, field, media, cmsUrl, ...props }) {
-  const { src, alt, attributes } = image(source, field, { media, cmsUrl });
-  return src
-    ? createElement("img", { src, alt, ...props, ...attributes })
+/**
+ * A media field, with its alt text from the library, as a WebP copy that suits the screen.
+ * Editors see a box while it is empty.
+ */
+export function Image({ source, field, media, cmsUrl, width, height, style, ...props }) {
+  const own = { width, height, loading: props.loading };
+  const { img, alt, attributes } = image(source, field, { media, cmsUrl, ...own });
+  return img
+    ? createElement("img", {
+        alt,
+        ...img,
+        ...props,
+        style: img.style ? { ...img.style, ...style } : style,
+        ...attributes,
+      })
     : createElement("span", attributes);
 }
 

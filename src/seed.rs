@@ -179,6 +179,7 @@ fn field(name: &str, required: bool, kind: FieldKind) -> Field {
         fields: Vec::new(),
         item_types: Vec::new(),
         templates: Vec::new(),
+        display_size: None,
         default: None,
     }
 }

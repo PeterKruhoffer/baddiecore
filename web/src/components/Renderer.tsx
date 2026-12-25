@@ -15,7 +15,8 @@ import type {
 import { RichText, RichTextNode } from "./RichText";
 import { richTextDocument, safeHref } from "../lib/richtext";
 import { common } from "../common.stylex";
-import { fileUrl, findMedia, mediaUrl } from "../lib/api";
+import { fileUrl, findMedia } from "../lib/api";
+import { imageAttributes, thumbnailUrl } from "../lib/images";
 import { formatDate, referencedIds, items, text } from "../lib/fields";
 const styles = stylex.create({
   render: { padding: "70px clamp(30px, 8vw, 90px)" },
@@ -85,16 +86,17 @@ const styles = stylex.create({
 export type Resolved = { media: Media[]; links?: PageLink[]; items?: Pick<Item, "id" | "name">[] };
 type Props = Resolved & { component: Component; definition: ComponentType };
 function Image(p: Props & { name: string; thumbnail?: boolean }) {
-  const item = () =>
-    p.definition.fields.some((f) => f.name === p.name && f.kind === "media")
-      ? findMedia(p.media, text(p.component.fields[p.name]))
-      : undefined;
+  const field = () => p.definition.fields.find((f) => f.name === p.name && f.kind === "media");
+  const item = () => field() && findMedia(p.media, text(p.component.fields[p.name]));
+  const small = () => p.thumbnail && !field()?.display_size;
   return (
     <Show when={item()}>
       {(item) => (
         <img
-          {...stylex.attrs(p.thumbnail ? styles.thumbnail : styles.image)}
-          src={mediaUrl(item().id)}
+          {...stylex.attrs(small() ? styles.thumbnail : styles.image)}
+          {...(small()
+            ? { src: thumbnailUrl(item()) }
+            : imageAttributes(item(), field()?.display_size))}
           alt={item().alt}
         />
       )}
@@ -186,7 +188,7 @@ export function Value(
       case "media": {
         const item = findMedia(p.media, raw);
         return item ? (
-          <img {...stylex.attrs(styles.thumbnail)} src={mediaUrl(item.id)} alt={item.alt} />
+          <img {...stylex.attrs(styles.thumbnail)} src={thumbnailUrl(item)} alt={item.alt} />
         ) : (
           p.fallback
         );

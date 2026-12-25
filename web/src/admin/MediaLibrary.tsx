@@ -245,8 +245,8 @@ export function MediaLibrary(p: {
           <p {...stylex.attrs(common.eyebrow)}>Content</p>
           <h1 {...stylex.attrs(common.heading)}>Media</h1>
           <p {...stylex.attrs(common.muted)}>
-            PDFs and PNG, JPEG, GIF, WebP or AVIF images up to 10 MB. You can also drop them on a
-            folder.
+            PDFs and PNG, JPEG, GIF, WebP or AVIF images up to 10 MB. PNG and JPEG are stored as
+            WebP. You can also drop files on a folder.
           </p>
         </div>
         <UploadButton

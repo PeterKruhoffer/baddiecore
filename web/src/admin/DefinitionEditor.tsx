@@ -4,6 +4,7 @@ import * as stylex from "@stylexjs/stylex";
 import { createAction } from "../lib/resource";
 import type {
   ComponentType,
+  DisplaySize,
   Field,
   FieldKind,
   FieldValue,
@@ -705,6 +706,7 @@ function FieldList(p: {
                           ? (f.item_types ?? [p.itemTypes[0].id])
                           : undefined,
                         templates: holdsPages(kind) ? f.templates : undefined,
+                        display_size: kind === "media" ? f.display_size : undefined,
                         default: undefined,
                       });
                     }}
@@ -753,6 +755,15 @@ function FieldList(p: {
                   <FieldStart
                     field={field()}
                     onChange={(value) => edit(index, { default: value })}
+                  />
+                </details>
+              </Show>
+              <Show when={field().kind === "media"}>
+                <details class="field-key">
+                  <summary>{sizeSummary(field().display_size)}</summary>
+                  <FieldSize
+                    size={field().display_size}
+                    onChange={(display_size) => edit(index, { display_size })}
                   />
                 </details>
               </Show>
@@ -874,6 +885,61 @@ function startSummary(field: Field) {
   if (field.kind === "date") return "Starts as the day it is created";
   const option = field.options?.find((option) => option.value === field.default);
   return `Starts as ${option?.label ?? field.default}`;
+}
+/** Says how large a field's image is shown, such as "Display size: 800 × 450 px, cropped". */
+function sizeSummary(size: DisplaySize | undefined) {
+  if (!size) return "Display size: as large as it fits";
+  return size.height
+    ? `Display size: ${size.width} × ${size.height} px, cropped`
+    : `Display size: ${size.width} px wide`;
+}
+/** Chooses how large the image in a media field is shown. */
+function FieldSize(p: {
+  size: DisplaySize | undefined;
+  onChange: (size: DisplaySize | undefined) => void;
+}) {
+  const pixels = (e: { currentTarget: HTMLInputElement }) =>
+    Number(e.currentTarget.value) || undefined;
+  return (
+    <>
+      <div {...stylex.attrs(styles.row)}>
+        <label {...stylex.attrs(common.label)}>
+          Width in pixels
+          <input
+            {...stylex.attrs(common.control)}
+            type="number"
+            min="1"
+            max="10000"
+            value={p.size?.width ?? ""}
+            onInput={(e) => {
+              const width = pixels(e);
+              if (width) p.onChange({ ...p.size, width });
+            }}
+            // Not while typing, or clearing the width to type another would lose the height.
+            onChange={(e) => {
+              if (!pixels(e)) p.onChange(undefined);
+            }}
+          />
+        </label>
+        <label {...stylex.attrs(common.label)}>
+          Height in pixels
+          <input
+            {...stylex.attrs(common.control)}
+            type="number"
+            min="1"
+            max="10000"
+            disabled={!p.size}
+            value={p.size?.height ?? ""}
+            onInput={(e) => p.size && p.onChange({ width: p.size.width, height: pixels(e) })}
+          />
+        </label>
+      </div>
+      <p {...stylex.attrs(styles.small)}>
+        Images shrink on small screens. Without a height, each image keeps its own shape. With one,
+        the edges are cut off to fit, and the uploaded file stays as it is.
+      </p>
+    </>
+  );
 }
 /** Chooses what a field starts with when an editor creates a page, component, shared item or entry. */
 function FieldStart(p: { field: Field; onChange: (value: FieldValue | undefined) => void }) {

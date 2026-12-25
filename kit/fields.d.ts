@@ -1,4 +1,4 @@
-import type { Component, Content, Media, PageLink, RegionNames, SharedItem } from "./server.js";
+import type { Component, Content, Field, Media, PageLink, RegionNames, SharedItem } from "./server.js";
 
 /** What a field is read from: a component, a group entry, a shared item or the page itself. */
 export interface FieldSource<Fields extends object = Component["fields"]> {
@@ -6,6 +6,8 @@ export interface FieldSource<Fields extends object = Component["fields"]> {
   path?: string;
   /** Set when the fields belong to the page itself. */
   page?: true;
+  /** The definitions of `fields`. An image reads its display size from them. */
+  definitions?: Field[];
 }
 /**
  * The names of the fields that hold a `Value`. With `Component<{title: string}>`, a
@@ -41,9 +43,25 @@ export interface RichTextOptions {
 }
 export interface ImageOptions {
   /** `content.media` */
-  media: (Pick<Media, "id" | "alt"> & Partial<Pick<Media, "content_type">>)[];
+  media: (Pick<Media, "id" | "alt"> & Partial<Pick<Media, "content_type" | "width" | "height">>)[];
   /** The CMS address images load from. */
   cmsUrl: string;
+}
+/** What your own code says about an `<img>`. It wins over the field's display size. */
+export interface OwnImageSize {
+  width?: number | string | null;
+  height?: number | string | null;
+  loading?: string | null;
+}
+/** Attributes of an `<img>` that loads a WebP copy that suits the screen. */
+export interface ImgAttributes {
+  src: string;
+  srcSet?: string;
+  sizes?: string;
+  width?: number | string;
+  height?: number | string;
+  /** Set when the field's display size cuts the image to a shape. */
+  style?: { aspectRatio: string; objectFit: "cover" };
 }
 
 export interface FileOptions {
@@ -77,12 +95,23 @@ export function richText<Fields extends object>(
   field: TextField<Fields>,
   options?: RichTextOptions,
 ): { html: string; attributes: FieldAttributes };
-/** A media field. `src` is undefined while no image is chosen. */
+/**
+ * A media field. `src` is undefined while no image is chosen. It leads to the file as it was
+ * uploaded, for a tool such as next/image that makes its own copies, and `width` and `height`
+ * are that file's. `img` holds the attributes of an `<img>` that loads a smaller copy instead.
+ */
 export function image<Fields extends object>(
   source: FieldSource<Fields>,
   field: TextField<Fields>,
-  options: ImageOptions,
-): { src: string | undefined; alt: string; attributes: FieldAttributes };
+  options: ImageOptions & OwnImageSize,
+): {
+  src: string | undefined;
+  alt: string;
+  width: number | undefined;
+  height: number | undefined;
+  img: ImgAttributes | undefined;
+  attributes: FieldAttributes;
+};
 /** A file field. `href` is undefined while no PDF is chosen. `size` is in bytes. */
 export function file<Fields extends object>(
   source: FieldSource<Fields>,

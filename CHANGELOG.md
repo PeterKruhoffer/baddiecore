@@ -5,6 +5,10 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 ## Unreleased
 
 - Lists of pages, such as the newest articles in a category, stay fast on sites with thousands of pages. The first start after the upgrade reads every published page once, which took 4 seconds for 5,000 pages and up to 30 seconds for 20,000.
+- **Uploaded PNG and JPEG images become WebP, and the uploaded file is no longer kept.** Uploading also removes the place, the camera and other information from PNG, JPEG and WebP. Images already in the library do not change. See [how images are stored](docs/settings.md#how-images-are-stored).
+- **Images load as small WebP copies.** The CMS makes them when a visitor first needs them, also for images that are already in the library. See [smaller copies of images](docs/settings.md#smaller-copies-of-images).
+- **If you use the kit's `Image`, check your stylesheet for `img { max-width: 100%; height: auto; }`.** `Image` now sets `width` and `height`, so pages do not jump while images load.
+- Administrators can set a display size on a media field, with a height to crop every image to the same shape. See [image sizes](docs/headless.md#image-sizes).
 
 ## 0.1.0
 

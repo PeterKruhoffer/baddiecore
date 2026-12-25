@@ -1329,6 +1329,21 @@ fn validate_field_definitions(fields: &[Field], in_group: bool) -> Result<()> {
         {
             return Err(ApiError::bad("only page and pages fields take templates"));
         }
+        if let Some(size) = &field.display_size {
+            if field.kind != FieldKind::Media {
+                return Err(ApiError::bad("only media fields take a display size"));
+            }
+            let sides = [Some(size.width), size.height];
+            if !sides
+                .iter()
+                .flatten()
+                .all(|side| (1..=10_000).contains(side))
+            {
+                return Err(ApiError::bad(
+                    "a display size is 1 to 10000 pixels wide and high",
+                ));
+            }
+        }
         if let Some(default) = &field.default {
             validate_default(field, default)?;
         }

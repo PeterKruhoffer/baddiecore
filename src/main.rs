@@ -20,8 +20,20 @@ use mysql::{Opts, Pool};
 /// How long requests may take to finish once the server is told to stop.
 const STOP_LIMIT: Duration = Duration::from_secs(3);
 
+/// Gives buffers of 1 MB and more back to the system as soon as they are free. glibc raises
+/// this limit by itself after the first few, and then each thread keeps what it used: 160 MB
+/// after 21 copies of large photos, against 19 MB with this.
+fn keep_memory_small() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: it takes no pointers.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 1024 * 1024);
+    }
+}
+
 #[tokio::main]
 async fn main() {
+    keep_memory_small();
     let args: Vec<String> = env::args().skip(1).collect();
     if args
         .first()
@@ -130,6 +142,7 @@ async fn main() {
     tokio::spawn(state.clone().publish_scheduled_pages());
     tokio::spawn(state.clone().deliver_webhooks());
     tokio::spawn(state.clone().confirm_members());
+    tokio::spawn(state.clone().measure_images());
     println!("listening on {address}");
     let server =
         axum::serve(listener, router(state, static_dir)).with_graceful_shutdown(shutdown_signal());

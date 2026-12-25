@@ -26,7 +26,8 @@ const renderers = {
 const tags = { "article-header": "header", picture: "figure", quote: "figure" };
 
 function regionElement(tag, content, name) {
-  const { components, attributes } = region(content, name);
+  // Only the page, because demo.js abbreviates the component types.
+  const { components, attributes } = region({ page: content.page }, name);
   return el(tag, { ...attributes, class: name }, ...components.map((component) => {
     const type = component.type_id;
     return el(tags[type] ?? "section", { ...componentAttributes(component), class: type }, ...renderers[type](component, content));

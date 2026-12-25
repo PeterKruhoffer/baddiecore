@@ -550,6 +550,23 @@
                 "default": {
                   "description": "What the admin fills in when an editor creates something with this field: a value of the field's kind, or today on a date field. Only for text, textarea, url, boolean, number, date and select. Tools do not fill it in."
                 },
+                "display_size": {
+                  "description": "How large a media field's image is shown, in CSS pixels. With a height, browsers crop the image to that shape. Omit to show it as large as it fits.",
+                  "properties": {
+                    "height": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "width": {
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "width"
+                  ],
+                  "type": "object"
+                },
                 "fields": {
                   "description": "The fields of each entry in a group field. Same shape; groups cannot nest.",
                   "items": {
@@ -725,6 +742,23 @@
                 "default": {
                   "description": "What the admin fills in when an editor creates something with this field: a value of the field's kind, or today on a date field. Only for text, textarea, url, boolean, number, date and select. Tools do not fill it in."
                 },
+                "display_size": {
+                  "description": "How large a media field's image is shown, in CSS pixels. With a height, browsers crop the image to that shape. Omit to show it as large as it fits.",
+                  "properties": {
+                    "height": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "width": {
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "width"
+                  ],
+                  "type": "object"
+                },
                 "fields": {
                   "description": "The fields of each entry in a group field. Same shape; groups cannot nest.",
                   "items": {
@@ -891,6 +925,23 @@
               "properties": {
                 "default": {
                   "description": "What the admin fills in when an editor creates something with this field: a value of the field's kind, or today on a date field. Only for text, textarea, url, boolean, number, date and select. Tools do not fill it in."
+                },
+                "display_size": {
+                  "description": "How large a media field's image is shown, in CSS pixels. With a height, browsers crop the image to that shape. Omit to show it as large as it fits.",
+                  "properties": {
+                    "height": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "width": {
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "width"
+                  ],
+                  "type": "object"
                 },
                 "fields": {
                   "description": "The fields of each entry in a group field. Same shape; groups cannot nest.",

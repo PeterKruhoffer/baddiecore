@@ -44,6 +44,16 @@ ring = "0.17"
 base64 = "0.22"
 # Already in the tree through axum and object_store; media::serve chains its streams.
 futures-util = { version = "0.3", default-features = false }
+# image::smaller: a PNG and JPEG reader and a WebP writer. mozjpeg's decoder skips detail that
+# the smaller copy does not need, which takes a third of the memory of zune-jpeg. image-webp,
+# the Rust writer, made files that were blurrier at the same size. The two C libraries need only
+# the compiler that ring needs too.
+imagesize = "0.15"
+png = "0.18"
+mozjpeg-sys = { version = "2.2", default-features = false, features = ["turbojpeg_api"] }
+libwebp-sys = { version = "0.14", default-features = false, features = ["std"] }
+# Already in the tree through tokio; main::keep_memory_small calls mallopt.
+libc = "0.2"
 
 [dev-dependencies]
 http-body-util = "0.1"

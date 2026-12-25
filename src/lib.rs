@@ -44,6 +44,7 @@ pub mod headless;
 pub mod history;
 pub mod html;
 pub mod ids;
+mod image;
 pub mod import;
 pub mod item_admin;
 pub mod items;
@@ -89,11 +90,23 @@ pub struct Field {
     /// every page. Saves accept any page, because a page can change template after it was chosen.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub templates: Vec<TemplateId>,
+    /// How large a media field's image is shown, unless the site's own code says otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_size: Option<DisplaySize>,
     /// What the admin fills in when it creates something with this field. On a date field it is
     /// `today`. Values are never changed by it later, and a request that leaves them out is not
     /// filled in, since the server does not know which day it is where the editor sits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<FieldValue>,
+}
+/// In CSS pixels. Images are never cut in the store: a browser crops to this shape.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DisplaySize {
+    pub width: u32,
+    /// Without it, the image keeps its own shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
 }
 /// A kind of shared item, such as a category, teacher or site footer.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

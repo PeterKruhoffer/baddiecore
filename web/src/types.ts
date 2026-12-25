@@ -36,6 +36,9 @@ export interface Media {
   uploaded_by: string;
   /** Unix seconds. */
   created_at: number;
+  /** In pixels. Missing for a PDF, and for an image the server has not measured. */
+  width?: number;
+  height?: number;
 }
 export type RichTextFeature =
   | "bold"
@@ -72,6 +75,13 @@ export interface Field {
   default?: FieldValue;
   /** The templates of the pages offered for a page or pages field; none offers every page. */
   templates?: string[];
+  /** How large a media field's image is shown, unless the site's own code says otherwise. */
+  display_size?: DisplaySize;
+}
+/** In CSS pixels. A height cuts the image to that shape. */
+export interface DisplaySize {
+  width: number;
+  height?: number;
 }
 /** A kind of shared item, such as a teacher or site footer. */
 export interface ItemType {

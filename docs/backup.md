@@ -137,7 +137,7 @@ This copies only files that are new, and keeps files that were deleted from the 
 
 ## Move files to a bucket
 
-`media.tar` in a backup holds the uploaded files, each named by its ID. To move from the `media_data` volume to a bucket, make a backup, unpack that file, copy its contents to the bucket, set `BADDIE_MEDIA_STORE`, and restart the CMS. For S3:
+`media.tar` in a backup holds the uploaded files, each named by its ID, and their [smaller copies](settings.md#smaller-copies-of-images). To move from the `media_data` volume to a bucket, make a backup, unpack that file, copy its contents to the bucket, set `BADDIE_MEDIA_STORE`, and restart the CMS. For S3:
 
 ```sh
 mkdir media && tar -x -C media -f backups/2026-12-24-030000/media.tar

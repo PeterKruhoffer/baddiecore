@@ -106,3 +106,19 @@ The storage library knows more `AWS_*` and `AZURE_*` settings, listed in its doc
 The bucket or container can stay private, because browsers get the files from the CMS, under `/media/`. A file never changes, so a CDN in front of the CMS, such as Cloudflare or Azure Front Door, can keep it for a year.
 
 The CMS does not move files when you change this setting. See [move files to a bucket](backup.md#move-files-to-a-bucket).
+
+### How images are stored
+
+**An uploaded PNG or JPEG becomes a WebP, and the uploaded file is not kept.** The WebP has the same width and height and looks the same, at about half the size for photos and less for most screenshots. Keep your own copy of files you may want to edit again. An image over 25 megapixels is made smaller, to 25.
+
+Uploading also removes what cameras and editing programs write into a file, such as the place, the time and the camera. Only the color profile stays, because without it colors look wrong.
+
+Some images keep their format: GIF, WebP and AVIF, animated PNG, CMYK JPEG, progressive JPEG over 25 megapixels, damaged files, and any PNG or JPEG that would be larger as WebP. They lose the same information, **except GIF and AVIF, which are stored exactly as uploaded**.
+
+Images that were in the library before the CMS converted uploads do not change, and neither do files that come with an imported package or Sitecore export. Visitors still get smaller copies of them. To convert one and remove its information, upload it again and choose the new file.
+
+### Smaller copies of images
+
+Visitors get PNG, JPEG and WebP images as WebP copies of 640, 1600 or 2400 pixels wide, whichever suits their screen. The CMS makes a copy the first time someone asks for it, which takes up to about a second, and keeps it beside the image as `<id>-640`, `<id>-1600` or `<id>-2400`. Deleting an image deletes its copies, and a copy that you delete yourself is made again. An animation, a damaged image and an image whose copy would not be smaller are served as they are.
+
+The CMS works on one image at a time, uploads included. An upload takes up to about 3.5 seconds and 100 to 200 MB of memory for that moment, and a progressive JPEG of 24 megapixels about 220 MB. A smaller copy takes 10 to 60 MB.

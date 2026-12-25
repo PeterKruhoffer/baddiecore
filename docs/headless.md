@@ -281,7 +281,7 @@ function Hero({ component, content, cmsUrl }) {
 }
 ```
 
-`as` picks the element or component to render, a `span` for `Text` and a `div` for `RichText` by default. Every other prop goes to that element, so `<Text as="a" href="/book" …>` is a link whose label is edited on the page. `Image` takes its alt text from the media library; pass `alt` to replace it. `File` is a link that downloads the PDF and shows its filename; give it children to show something else. `cmsUrl` is the public address of the CMS, because visitors' browsers load images and PDFs from there. **Pass it to `RichText` too**, or links to PDFs point at your app instead of the CMS. Pass `RichText` the field's `icons` when it has any.
+`as` picks the element or component to render, a `span` for `Text` and a `div` for `RichText` by default. Every other prop goes to that element, so `<Text as="a" href="/book" …>` is a link whose label is edited on the page. `Image` takes its alt text from the media library; pass `alt` to replace it. See [image sizes](#image-sizes) for what it loads. `File` is a link that downloads the PDF and shows its filename; give it children to show something else. `cmsUrl` is the public address of the CMS, because visitors' browsers load images and PDFs from there. **Pass it to `RichText` too**, or links to PDFs point at your app instead of the CMS. Pass `RichText` the field's `icons` when it has any.
 
 **An empty field is hidden from visitors and shown to editors**, as its label or as a box to put an image in.
 
@@ -331,6 +331,18 @@ import type { Component } from "@baddiecore/kit/server";
 
 type Hero = Component<{ title: string; body?: string; photo?: string; brochure?: string }, "hero">;
 ```
+
+### Image sizes
+
+`Image` loads a WebP copy that suits the visitor's screen, and sets `width` and `height`, so the page does not jump while the image loads. It is as large as the first of these that is set:
+
+1. The `width` or `height` that you pass. With one of them, the other follows from the image's shape.
+2. The field's **Display size**, which an administrator sets on the component type, item type or template.
+3. The image's own size.
+
+**Your stylesheet needs `img { max-width: 100%; height: auto; }`**, as the examples have. Without `height: auto`, an image that your CSS makes narrower keeps its full height. Pass `sizes` when your layout shows the image narrower than that size, and `loading="lazy"` for images further down.
+
+An image on a page that was published before the CMS recorded sizes has no `width` and `height` until the page is published again. It still loads a copy.
 
 ### Components inside components
 
@@ -393,7 +405,7 @@ The components above are thin wrappers around the functions in `@baddiecore/kit/
 | --- | --- |
 | `text(source, field)` | `{value, attributes}` |
 | `richText(source, field, {icons, cmsUrl})` | `{html, attributes}`, with all text escaped |
-| `image(source, field, {media, cmsUrl})` | `{src, alt, attributes}`; `src` is undefined while no image is chosen |
+| `image(source, field, {media, cmsUrl, width, height, loading})` | `{src, alt, width, height, img, attributes}`. `src`, `width` and `height` are those of the file in the library, for a tool that makes its own copies. `img` holds the attributes of an `<img>` that loads a WebP copy from the CMS, with `srcSet` spelled as in React. `src` and `img` are undefined while no image is chosen |
 | `file(source, field, {media, cmsUrl})` | `{href, filename, size, attributes}`, with `size` in bytes; `href` is undefined while no PDF is chosen |
 | `href(source, field, {links, cmsUrl})` | The address that a `url` or `page` field leads to, or undefined |
 | `groupEntries(source, field)` | A group's entries, each usable as a `source` above |
@@ -403,16 +415,16 @@ The components above are thin wrappers around the functions in `@baddiecore/kit/
 | `sharedItems(source, field, content.items)` | The live shared items a field names, each usable as a `source` above, with `id` and `media` |
 | `sharedItemAttributes(item)` | The attributes for the element that shows a shared item, instead of `SharedItem`'s `div` |
 
-For example, a picture that uses Next.js image optimization, with the CMS host allowed in `images.remotePatterns`:
+`Image` leaves the work to the CMS. To let Next.js or your host make the copies instead, use its own image component, with the CMS host allowed in `images.remotePatterns`:
 
 ```jsx
 import NextImage from "next/image";
 import { image } from "@baddiecore/kit/fields";
 
 function Photo({ source, field, media, cmsUrl }) {
-  const { src, alt, attributes } = image(source, field, { media, cmsUrl });
+  const { src, alt, width = 1200, height = 800, attributes } = image(source, field, { media, cmsUrl });
   if (!src) return <span {...attributes} />;
-  return <NextImage src={src} alt={alt} width={1200} height={800} {...attributes} />;
+  return <NextImage src={src} alt={alt} width={width} height={height} {...attributes} />;
 }
 ```
 

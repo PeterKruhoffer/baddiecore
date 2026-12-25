@@ -515,6 +515,7 @@ async fn rejects_schema_changes_that_break_drafts() {
         fields: vec![],
         item_types: vec![],
         templates: vec![],
+        display_size: None,
         default: None,
     });
     let response = call(
@@ -6527,6 +6528,258 @@ async fn media_uploads_are_sniffed_bounded_and_served_immutably() {
 }
 
 const PDF: &[u8] = b"%PDF-1.7\n%%EOF";
+
+/// 1000 by 500 as shown: red on the left, blue on the right, green in the bottom right corner.
+/// The camera held it turned, and its colors are in Display P3.
+const TURNED_PHOTO: &[u8] = include_bytes!("images/turned.jpg");
+
+fn contains(file: &[u8], text: &[u8]) -> bool {
+    file.windows(text.len()).any(|part| part == text)
+}
+
+/// The width, height and RGBA pixels of a WebP file.
+fn webp_pixels(file: &[u8]) -> (usize, usize, Vec<u8>) {
+    let (mut width, mut height) = (0, 0);
+    // SAFETY: libwebp reads `file.len()` bytes and gives width * height * 4 bytes, or null.
+    unsafe {
+        let pixels =
+            libwebp_sys::WebPDecodeRGBA(file.as_ptr(), file.len(), &mut width, &mut height);
+        assert!(!pixels.is_null());
+        let (width, height) = (width as usize, height as usize);
+        let copy = std::slice::from_raw_parts(pixels, width * height * 4).to_vec();
+        libwebp_sys::WebPFree(pixels.cast());
+        (width, height, copy)
+    }
+}
+
+#[tokio::test]
+async fn an_image_has_smaller_webp_copies_until_it_is_deleted() {
+    let app = setup().await;
+    let photo = upload(&app.app, &app.cookie, "photo.jpg", TURNED_PHOTO.to_vec()).await;
+    let photo: baddiecore::media::Media = read(photo).await;
+    assert_eq!((photo.width, photo.height), (Some(1000), Some(500)));
+    assert_eq!(
+        (photo.filename.as_str(), photo.content_type.as_str()),
+        ("photo.webp", "image/webp")
+    );
+    let uri = format!("/media/{}", photo.id.as_str());
+    let get = |uri: String| {
+        let app = app.app.clone();
+        async move { call(&app, "GET", &uri, None, None::<&Value>).await }
+    };
+
+    // Two visitors at once, and one who gets what was stored for them.
+    let (first, second) = tokio::join!(get(format!("{uri}?w=640")), get(format!("{uri}?w=640")));
+    let mut copies = Vec::new();
+    for response in [first, second, get(format!("{uri}?w=640")).await] {
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/webp");
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "public, max-age=31536000, immutable"
+        );
+        copies.push(body_bytes(response).await);
+    }
+    assert!(copies[0] == copies[1] && copies[0] == copies[2]);
+    assert!(contains(&copies[0], b"ICCP"));
+    let (width, height, pixels) = webp_pixels(&copies[0]);
+    assert_eq!((width, height), (640, 320));
+    let strongest = |x: usize, y: usize| {
+        let at = (y * width + x) * 4;
+        (0..3).max_by_key(|color| pixels[at + color]).unwrap()
+    };
+    assert_eq!([strongest(20, 20), strongest(20, 300)], [0, 0]);
+    assert_eq!([strongest(620, 20), strongest(620, 300)], [2, 1]);
+
+    // A copy is never larger than its image.
+    let (width, height, _) = webp_pixels(&body_bytes(get(format!("{uri}?w=2400")).await).await);
+    assert_eq!((width, height), (1000, 500));
+    // The library keeps the photo as WebP too, with its colors and without what the camera wrote.
+    let kept = body_bytes(get(uri.clone()).await).await;
+    let (width, height, _) = webp_pixels(&kept);
+    assert_eq!(
+        (width, height, kept.len()),
+        (1000, 500, photo.size as usize)
+    );
+    assert!(contains(&kept, b"ICCP") && !contains(&kept, b"EXIF"));
+    let other = get(format!("{uri}?w=641")).await;
+    assert_eq!(other.status(), StatusCode::BAD_REQUEST);
+
+    let gone = format!("/api/admin{uri}");
+    assert_eq!(
+        send(&app, "DELETE", &gone, None).await,
+        StatusCode::NO_CONTENT
+    );
+    for uri in [uri.clone(), format!("{uri}?w=640"), format!("{uri}?w=1600")] {
+        assert_eq!(get(uri).await.status(), StatusCode::NOT_FOUND);
+    }
+}
+
+#[tokio::test]
+async fn an_image_that_cannot_be_converted_is_kept_without_metadata() {
+    let app = setup().await;
+    let serve = |name: &'static str, bytes: Vec<u8>| {
+        let (app, cookie) = (app.app.clone(), app.cookie.clone());
+        async move {
+            let image: baddiecore::media::Media =
+                read(upload(&app, &cookie, name, bytes).await).await;
+            let uri = format!("/media/{}", image.id.as_str());
+            let kept = body_bytes(call(&app, "GET", &uri, None, None::<&Value>).await).await;
+            assert_eq!(kept.len(), image.size as usize, "{name}");
+            // Asked twice, because the first answer is remembered.
+            for _ in 0..2 {
+                let uri = format!("{uri}?w=640");
+                let copy = call(&app, "GET", &uri, None, None::<&Value>).await;
+                assert_eq!(copy.status(), StatusCode::OK, "{name}");
+                assert!(body_bytes(copy).await == kept, "{name}");
+            }
+            (image, kept)
+        }
+    };
+    for (name, bytes) in [("broken.png", PNG), ("moving.gif", b"GIF89a\x02\0\x02\0")] {
+        assert!(serve(name, bytes.to_vec()).await.1 == bytes, "{name}");
+    }
+
+    // Cut off after its size, so it can be measured but not read. It must still be shown turned.
+    let mut cut = b"\xff\xd8\xff\xe1\0\x08secret\xff\xfe\0\x08secret".to_vec();
+    cut.extend(&TURNED_PHOTO[2..TURNED_PHOTO.len() - 2000]);
+    let (image, kept) = serve("cut.jpg", cut).await;
+    assert_eq!(
+        (image.filename.as_str(), image.width, image.height),
+        ("cut.jpg", Some(1000), Some(500))
+    );
+    assert!(contains(&kept, b"ICC_PROFILE") && !contains(&kept, b"secret"));
+    assert!(kept.ends_with(&TURNED_PHOTO[TURNED_PHOTO.len() - 3000..TURNED_PHOTO.len() - 2000]));
+
+    // The animation chunk makes it one that is not converted.
+    let mut moving = b"\x89PNG\r\n\x1a\n".to_vec();
+    for (name, data) in [
+        (b"IHDR", &b"\0\0\0\x01\0\0\0\x01\x08\0\0\0\0"[..]),
+        (b"acTL", b"\0\0\0\x01\0\0\0\0"),
+        (b"tEXt", b"secret"),
+        (b"IEND", b""),
+    ] {
+        moving.extend((data.len() as u32).to_be_bytes());
+        moving.extend(name);
+        moving.extend(data);
+        moving.extend([0; 4]);
+    }
+    moving.extend(b"secret after the end");
+    let (_, kept) = serve("moving.png", moving).await;
+    assert!(contains(&kept, b"acTL") && kept.ends_with(b"IEND\0\0\0\0"));
+    assert!(!contains(&kept, b"secret"));
+}
+
+#[tokio::test]
+async fn an_uploaded_webp_keeps_its_picture_and_loses_its_metadata() {
+    let app = setup().await;
+    let first: baddiecore::media::Media =
+        read(upload(&app.app, &app.cookie, "a.jpg", TURNED_PHOTO.to_vec()).await).await;
+    let uri = |id: &str| format!("/media/{id}");
+    let response = call(
+        &app.app,
+        "GET",
+        &uri(first.id.as_str()),
+        None,
+        None::<&Value>,
+    )
+    .await;
+    let plain = body_bytes(response).await;
+    let mut described = plain.clone();
+    // VP8X says that there is EXIF, and the chunk has an odd length and so a byte of padding.
+    described[20] |= 0x08;
+    described.extend(b"EXIF\x07\0\0\0secret!\0");
+    let length = described.len() as u32 - 8;
+    described[4..8].copy_from_slice(&length.to_le_bytes());
+    let second: baddiecore::media::Media =
+        read(upload(&app.app, &app.cookie, "b.webp", described).await).await;
+    let response = call(
+        &app.app,
+        "GET",
+        &uri(second.id.as_str()),
+        None,
+        None::<&Value>,
+    )
+    .await;
+    assert!(body_bytes(response).await == plain);
+}
+
+#[tokio::test]
+async fn images_from_before_the_cms_measured_them_get_their_size() {
+    let app = setup().await;
+    upload(&app.app, &app.cookie, "photo.jpg", TURNED_PHOTO.to_vec()).await;
+    upload(&app.app, &app.cookie, "broken.png", PNG.to_vec()).await;
+    upload(&app.app, &app.cookie, "a.pdf", PDF.to_vec()).await;
+    // The CMS did not convert uploads then either.
+    let photo = bootstrap(&app).await.media;
+    let photo = photo
+        .iter()
+        .find(|item| item.media.width.is_some())
+        .unwrap();
+    let photo = photo.media.id.as_str().to_owned();
+    app.media
+        .put(&photo.as_str().into(), TURNED_PHOTO.to_vec().into())
+        .await
+        .unwrap();
+    let size = "UPDATE media SET data=JSON_REMOVE(data,'$.width','$.height')";
+    let mut db = Pool::new(app.db.url.as_str()).unwrap().get_conn().unwrap();
+    db.query_drop(size).unwrap();
+    let state = AppState::open(&app.db.url, None, false, app.media.clone()).unwrap();
+    state.measure_images().await;
+    let library = bootstrap(&app).await.media;
+    let mut sizes: Vec<_> = library
+        .iter()
+        .map(|item| {
+            (
+                item.media.filename.as_str(),
+                item.media.width,
+                item.media.height,
+            )
+        })
+        .collect();
+    sizes.sort_unstable();
+    assert_eq!(
+        sizes,
+        [
+            ("a.pdf", None, None),
+            ("broken.png", None, None),
+            ("photo.webp", Some(1000), Some(500))
+        ]
+    );
+    let uri = format!("/media/{photo}?w=640");
+    let copy = call(&app.app, "GET", &uri, None, None::<&Value>).await;
+    let (width, height, _) = webp_pixels(&body_bytes(copy).await);
+    assert_eq!((width, height), (640, 320));
+}
+
+#[tokio::test]
+async fn only_media_fields_take_a_display_size() {
+    let app = setup().await;
+    let define = |kind: &str, size: Value| {
+        json!({"id":"","name":"Banner","description":"","renderer":"external","fields":[
+            {"name":"field","label":"Field","kind":kind,"required":false,"display_size":size}]})
+    };
+    for (kind, size, expected) in [
+        ("media", json!({"width":800}), StatusCode::CREATED),
+        (
+            "media",
+            json!({"width":800,"height":450}),
+            StatusCode::CREATED,
+        ),
+        ("text", json!({"width":800}), StatusCode::BAD_REQUEST),
+        ("media", json!({"width":0}), StatusCode::BAD_REQUEST),
+        (
+            "media",
+            json!({"width":800,"height":10001}),
+            StatusCode::BAD_REQUEST,
+        ),
+        ("media", json!({"height":450}), StatusCode::BAD_REQUEST),
+    ] {
+        let body = define(kind, size.clone());
+        let status = send(&app, "POST", "/api/admin/component-types", Some(&body)).await;
+        assert_eq!(status, expected, "{kind} {size}");
+    }
+}
 
 #[tokio::test]
 async fn pdfs_download_under_their_filename_and_never_open_on_the_cms_origin() {

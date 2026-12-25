@@ -1307,6 +1307,8 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
             alt: String::new(),
             uploaded_by: String::new(),
             created_at: 0,
+            width: None,
+            height: None,
         };
         package::write_media(&mut self.zip, &media_id, &bytes).map_err(|e| e.1)?;
         self.drafts.insert(media_id.clone(), draft);
@@ -1529,6 +1531,7 @@ fn new_field(name: &str, label: &str, kind: FieldKind) -> Field {
         fields: Vec::new(),
         item_types: Vec::new(),
         templates: Vec::new(),
+        display_size: None,
         default: None,
     }
 }

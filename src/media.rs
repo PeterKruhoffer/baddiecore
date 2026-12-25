@@ -1,5 +1,5 @@
 //! Uploaded images and PDFs. MySQL holds their metadata; the bytes live in an object
-//! store (a local folder, S3 or Azure Blob) under the media ID. Bytes never
+//! store (a local folder, S3 or Azure Blob) under the media ID. Images are stored as WebP. Bytes never
 //! change after upload, so public responses are cacheable forever.
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -18,10 +18,11 @@ use axum::{
 use futures_util::{StreamExt, stream};
 use mysql::prelude::Queryable;
 use object_store::{
-    ObjectStore, ObjectStoreExt, ObjectStoreScheme, aws::AmazonS3Builder,
+    GetResult, ObjectStore, ObjectStoreExt, ObjectStoreScheme, aws::AmazonS3Builder,
     azure::MicrosoftAzureBuilder, local::LocalFileSystem, path::Path as Key, prefix::PrefixStore,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use tokio::sync::{Semaphore, SemaphorePermit};
 use url::Url;
 use uuid::Uuid;
 
@@ -29,6 +30,7 @@ use crate::{
     ApiError, AppState, ComponentType, ComponentTypeId, Content, FieldKind, Item, ItemType,
     ItemTypeId, Json, Page, Result, SitePath, Template, TemplateId, auth,
     db::{Locked, data_of, db_error, json, load_all, load_matching, parse},
+    image,
     item_admin::ItemReview,
     items::ItemContent,
     richtext, schedule, trash, workflow,
@@ -123,12 +125,26 @@ fn store_error_message(message: &str) -> ApiError {
     )
 }
 
-/// Deletes bytes no row points at. A failure leaves an unreachable orphan, so it
-/// is logged rather than returned.
+/// Where the copy of an image for `width` is, beside the original: a folder store cannot have
+/// a file and a folder of the same name.
+fn copy_key(id: &MediaId, width: u32) -> Key {
+    Key::from(format!("{}-{width}", id.as_str()))
+}
+
+/// Deletes bytes no row points at, with the copies made of them. A failure leaves an
+/// unreachable orphan, so it is logged rather than returned.
 pub(crate) async fn forget(store: &Store, id: &MediaId) {
-    match answered(store.delete(&key(id))).await {
+    // The original first: `make_copy` looks for it after it stored a copy.
+    delete_bytes(store, &key(id)).await;
+    for width in image::WIDTHS {
+        delete_bytes(store, &copy_key(id, width)).await;
+    }
+}
+
+async fn delete_bytes(store: &Store, key: &Key) {
+    match answered(store.delete(key)).await {
         Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
-        Err(error) => eprintln!("could not delete media bytes {}: {error}", id.as_str()),
+        Err(error) => eprintln!("could not delete media bytes {key}: {error}"),
     }
 }
 
@@ -203,6 +219,12 @@ pub struct Media {
     pub uploaded_by: String,
     /// Unix seconds.
     pub created_at: i64,
+    /// In pixels, as browsers show the image. Missing for PDFs, and for images that
+    /// `measure_images` has not reached or cannot read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
 }
 
 impl Media {
@@ -402,12 +424,33 @@ pub(super) async fn upload(
     let content_type = sniff(&bytes).ok_or_else(|| {
         ApiError::bad("only PDFs and PNG, JPEG, GIF, WebP and AVIF images are supported")
     })?;
-    let filename = library_name(&input.filename, content_type)?;
     let folder = library_folder(&input.folder)?;
+    library_name(&input.filename, content_type)?;
+    let (content_type, bytes) = if content_type == PDF {
+        (PDF, bytes)
+    } else {
+        let turn = image_turn().await;
+        let stored = tokio::task::spawn_blocking(move || {
+            // Held here, so that it counts when the client leaves before the work is done.
+            let _turn = turn;
+            Bytes::from(image::stored(&bytes))
+        })
+        .await
+        .map_err(|error| {
+            eprintln!("could not convert an uploaded image: {error}");
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the image could not be converted".into(),
+            )
+        })?;
+        (sniff(&stored).unwrap_or(content_type), stored)
+    };
+    let filename = library_name(&named_for(&input.filename, content_type), content_type)?;
     // Bytes first, then the row: a failure in between leaves an orphan, never a
     // row without bytes.
     let id = MediaId::new();
     let size = bytes.len() as i64;
+    let (width, height) = image::dimensions(&bytes).unzip();
     put(&state.media, &id, bytes).await?;
     let created = state
         .run_as(editor, {
@@ -422,6 +465,8 @@ pub(super) async fn upload(
                         alt: String::new(),
                         uploaded_by: access.id,
                         created_at: schedule::now(),
+                        width,
+                        height,
                     },
                     folder,
                 };
@@ -443,6 +488,21 @@ pub(super) async fn upload(
         }
     }
     created
+}
+
+/// `filename` with the ending of WebP when a PNG or JPEG became one.
+fn named_for(filename: &str, content_type: &str) -> String {
+    match filename.trim().rsplit_once('.') {
+        Some((name, ending))
+            if content_type == "image/webp"
+                && ["png", "jpg", "jpeg", "jfif"]
+                    .iter()
+                    .any(|known| ending.eq_ignore_ascii_case(known)) =>
+        {
+            format!("{name}.webp")
+        }
+        _ => filename.to_owned(),
+    }
 }
 
 /// The name the library keeps for an uploaded file.
@@ -475,10 +535,15 @@ pub(crate) fn save(
     draft: MediaDraft,
     content_type: &str,
     size: i64,
+    dimensions: Option<(u32, u32)>,
 ) -> Result<()> {
-    let old = library_item(db, &draft.id)?;
+    let old = library_item(db, &draft.id)?.map(|old| old.media);
+    let (width, height) = match &old {
+        Some(old) if dimensions.is_none() => (old.width, old.height),
+        _ => dimensions.unzip(),
+    };
     let (uploaded_by, created_at) = match old {
-        Some(old) => (old.media.uploaded_by, old.media.created_at),
+        Some(old) => (old.uploaded_by, old.created_at),
         None => ("import".into(), schedule::now()),
     };
     let item = LibraryItem {
@@ -490,6 +555,8 @@ pub(crate) fn save(
             alt: draft.alt,
             uploaded_by,
             created_at,
+            width,
+            height,
         },
         folder: draft.folder,
     };
@@ -729,11 +796,134 @@ fn item_users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<String>>
     Ok(users)
 }
 
+impl AppState {
+    /// Records the width and height of images that were uploaded before the CMS did so.
+    /// Published pages have them from their next publication on.
+    pub async fn measure_images(self) {
+        let unmeasured = self
+            .db
+            .read(|db| {
+                db.query("SELECT id FROM media WHERE JSON_VALUE(data,'$.width') IS NULL AND JSON_VALUE(data,'$.content_type') LIKE 'image/%'")
+                    .map_err(db_error)
+            })
+            .await;
+        let ids: Vec<String> = match unmeasured {
+            Ok(ids) => ids,
+            Err(error) => return eprintln!("could not list images to measure: {}", error.1),
+        };
+        for id in ids.iter().filter_map(|id| MediaId::parse(id)) {
+            if let Err(error) = self.measure(id.clone()).await {
+                eprintln!("could not measure image {}: {}", id.as_str(), error.1);
+            }
+        }
+    }
+
+    async fn measure(&self, id: MediaId) -> Result<()> {
+        // Enough for all but JPEGs with a large preview or profile in front.
+        const START: u64 = 64 * 1024;
+        let start = answered(self.media.get_range(&key(&id), 0..START))
+            .await
+            .map_err(store_error)?;
+        let found = match image::dimensions(&start) {
+            None if start.len() as u64 == START => {
+                image::dimensions(&read(&self.media, &id).await?)
+            }
+            found => found,
+        };
+        let Some((width, height)) = found else {
+            return Ok(());
+        };
+        self.db
+            .run(move |db| {
+                let Some(mut item) = library_item(db, &id)? else {
+                    return Ok(());
+                };
+                item.media.width = Some(width);
+                item.media.height = Some(height);
+                db.exec_drop(
+                    "UPDATE media SET data=? WHERE id=?",
+                    (json(&item)?, id.as_str()),
+                )
+                .map_err(db_error)
+            })
+            .await
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct Size {
+    w: Option<String>,
+}
+
+/// The file as the library keeps it, or with `w` a smaller copy of an image, made on first request.
 pub(super) async fn serve(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
+    Query(size): Query<Size>,
 ) -> Result<Response> {
-    respond(&state, &id, None).await
+    let Some(width) = size.w else {
+        return respond(&state, &id, None).await;
+    };
+    let id = MediaId::parse(&id).ok_or_else(ApiError::not_found)?;
+    // Fixed widths, so that nobody can fill the store with copies.
+    let width = image::WIDTHS
+        .into_iter()
+        .find(|known| known.to_string() == width)
+        .ok_or_else(|| ApiError::bad("w must be 640, 1600 or 2400"))?;
+    let copy = copy_key(&id, width);
+    let object = match open(&state.media, &copy).await? {
+        Some(object) => Some(object),
+        None => {
+            make_copy(&state.media, &id, width).await?;
+            open(&state.media, &copy).await?
+        }
+    };
+    match object {
+        Some(object) if object.meta.size > 0 => send(object, None).await,
+        _ => respond(&state, id.as_str(), None).await,
+    }
+}
+
+/// Images are read one at a time: a large progressive JPEG takes over 200 MB for that moment.
+async fn image_turn() -> SemaphorePermit<'static> {
+    static TURN: Semaphore = Semaphore::const_new(1);
+    TURN.acquire().await.expect("the semaphore is never closed")
+}
+
+/// Stores the copy of an image for `width`, or an empty one when the original serves better,
+/// so that it is not tried again.
+async fn make_copy(store: &Store, id: &MediaId, width: u32) -> Result<()> {
+    let turn = image_turn().await;
+    let copy = copy_key(id, width);
+    // Another visitor may have asked for the same one first.
+    if open(store, &copy).await?.is_some() {
+        return Ok(());
+    }
+    let (store, id) = (store.clone(), id.clone());
+    // On its own, so that the work is kept when the visitor leaves, and still counts as the one.
+    tokio::spawn(async move {
+        let _turn = turn;
+        let Some(original) = open(&store, &key(&id)).await? else {
+            return Err(ApiError::not_found());
+        };
+        let original = original.bytes().await.map_err(store_error)?;
+        let made = tokio::task::spawn_blocking(move || image::smaller(&original, width))
+            .await
+            .unwrap_or_else(|error| {
+                eprintln!("could not make a smaller copy of {}: {error}", id.as_str());
+                None
+            });
+        answered(store.put(&copy, made.unwrap_or_default().into()))
+            .await
+            .map_err(store_error)?;
+        // Deleted meanwhile, the image must not live on in its copy.
+        if stored_size(&store, &id).await?.is_none() {
+            delete_bytes(&store, &copy).await;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap_or_else(|error| Err(store_error_message(&error.to_string())))
 }
 
 /// A PDF under its filename. The name only tells the browser what to save it as,
@@ -746,19 +936,29 @@ pub(super) async fn serve_named(
 }
 
 /// Public, and served from the media store alone: media traffic never takes a
-/// database slot. The type comes from the bytes, the same check upload made.
-/// The bytes stream through as the store yields them, so each download holds
-/// one chunk in memory rather than the whole file.
+/// database slot.
 async fn respond(state: &AppState, id: &str, filename: Option<&str>) -> Result<Response> {
     if filename.is_some_and(|name| !is_pdf_name(name)) {
         return Err(ApiError::not_found());
     }
     let id = MediaId::parse(id).ok_or_else(ApiError::not_found)?;
-    let object = match answered(state.media.get(&key(&id))).await {
-        Ok(object) => object,
-        Err(object_store::Error::NotFound { .. }) => return Err(ApiError::not_found()),
-        Err(error) => return Err(store_error(error)),
-    };
+    let object = open(&state.media, &key(&id))
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    send(object, filename).await
+}
+
+async fn open(store: &Store, key: &Key) -> Result<Option<GetResult>> {
+    match answered(store.get(key)).await {
+        Ok(object) => Ok(Some(object)),
+        Err(object_store::Error::NotFound { .. }) => Ok(None),
+        Err(error) => Err(store_error(error)),
+    }
+}
+
+/// Streams `object`, so each download holds one chunk in memory rather than the whole file.
+/// The type comes from the bytes, the same check upload made.
+async fn send(object: GetResult, filename: Option<&str>) -> Result<Response> {
     let size = object.meta.size;
     let mut chunks = object.into_stream();
     let mut head = Vec::new();

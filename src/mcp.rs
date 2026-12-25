@@ -92,6 +92,7 @@ fn field_definitions(purpose: &str) -> Value {
                 "fields": {"type": "array", "description": "The fields of each entry in a group field. Same shape; groups cannot nest.", "items": {"type": "object"}},
                 "item_types": {"type": "array", "description": "The item type IDs an item or items field accepts.", "items": {"type": "string"}},
                 "templates": {"type": "array", "description": "The template IDs of the pages that the admin offers for a page or pages field. Omit to offer every page.", "items": {"type": "string"}},
+                "display_size": {"type": "object", "description": "How large a media field's image is shown, in CSS pixels. With a height, browsers crop the image to that shape. Omit to show it as large as it fits.", "properties": {"width": {"type": "integer", "minimum": 1}, "height": {"type": "integer", "minimum": 1}}, "required": ["width"]},
                 "default": {"description": "What the admin fills in when an editor creates something with this field: a value of the field's kind, or today on a date field. Only for text, textarea, url, boolean, number, date and select. Tools do not fill it in."},
                 "richtext": {"type": "object", "description": "Limits a richtext field: {features, icons}. Omit to allow all formatting."}
             },

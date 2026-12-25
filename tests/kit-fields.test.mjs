@@ -39,11 +39,15 @@ test("a field comes with the name the editor saves it under", () => {
   });
   assert.deepEqual(groupEntries(component, "missing"), []);
   assert.equal(richText(component, "body").html, "<p>&lt;b&gt;</p>");
-  assert.deepEqual(image(component, "photo", options), {
-    src: "https://cms.example/media/m2",
-    alt: "Two",
-    attributes: { "data-baddie-field": "photo" },
-  });
+  const { src, alt, attributes } = image(component, "photo", options);
+  assert.deepEqual(
+    { src, alt, attributes },
+    {
+      src: "https://cms.example/media/m2",
+      alt: "Two",
+      attributes: { "data-baddie-field": "photo" },
+    },
+  );
 });
 
 test("a page's own fields say that they belong to the page, also in a group entry", () => {
@@ -81,11 +85,8 @@ test("a field with nothing to show is hidden from visitors", () => {
   assert.deepEqual(text(component, "missing").attributes, hidden("missing"));
   assert.deepEqual(text(groupEntries(component, "cards")[1], "note").attributes, hidden("cards/1/note"));
   assert.deepEqual(richText(component, "blank"), { html: "", attributes: hidden("blank") });
-  assert.deepEqual(image(component, "gone", options), {
-    src: undefined,
-    alt: "",
-    attributes: hidden("gone"),
-  });
+  const gone = image(component, "gone", options);
+  assert.deepEqual([gone.src, gone.img, gone.attributes], [undefined, undefined, hidden("gone")]);
 });
 
 test("a field's shared items come in its order, without the ones that are not live", () => {
@@ -172,4 +173,66 @@ test("rich text links to email addresses and phone numbers, but not to scripts",
     link("/a", { new_tab: true }),
     '<p><a href="/a" target="_blank" rel="noopener">Go</a></p>',
   );
+});
+
+test("an image loads a copy that suits the screen, as large as the field or your code says", () => {
+  const photo = { id: "p", alt: "", content_type: "image/jpeg", width: 4000, height: 3000 };
+  const at = (w) => `https://cms.example/media/p?w=${w}`;
+  const show = (display_size, item = {}, own = {}) => {
+    const content = {
+      page: { components: [{ id: "c", type_id: "hero", region: "main", fields: { photo: "p" } }] },
+      component_types: [{ id: "hero", fields: [{ name: "photo", kind: "media", display_size }] }],
+    };
+    const [hero] = region(content, "main").components;
+    const media = [{ ...photo, ...item }];
+    return image(hero, "photo", { media, cmsUrl: options.cmsUrl, ...own });
+  };
+  const size = ({ img }) => [img.width, img.height];
+  const widths = ({ img }) => img.srcSet.match(/\S+w(?=,|$)/g);
+
+  const plain = show();
+  assert.deepEqual([plain.src, plain.width, plain.height], ["https://cms.example/media/p", 4000, 3000]);
+  assert.deepEqual(size(plain), [4000, 3000]);
+  assert.equal(plain.img.src, at(1600));
+  assert.equal(plain.img.srcSet, `${at(640)} 640w, ${at(1600)} 1600w, ${at(2400)} 2400w`);
+  // The copy for 1600 of a smaller image is as wide as that image.
+  assert.deepEqual(widths(show(undefined, { width: 1000, height: 500 })), ["640w", "1000w"]);
+  assert.deepEqual(widths(show(undefined, { width: 500, height: 250 })), ["500w"]);
+
+  // A field's width keeps the shape, and never blows an image up.
+  assert.deepEqual(size(show({ width: 800 })), [800, 600]);
+  assert.equal(show({ width: 800 }).img.sizes, "(max-width: 800px) 100vw, 800px");
+  assert.deepEqual(size(show({ width: 800 }, { width: 400, height: 300 })), [400, 300]);
+  // With a height it crops. A square of a 4:3 photo needs a copy wider than the square.
+  const square = show({ width: 600, height: 600 });
+  assert.deepEqual(size(square), [600, 600]);
+  assert.deepEqual(square.img.style, { aspectRatio: "600 / 600", objectFit: "cover" });
+  assert.equal(square.img.sizes, "(max-width: 800px) 100vw, 800px");
+  // Your own code wins.
+  assert.deepEqual(size(show({ width: 800 }, {}, { width: 160 })), [160, 120]);
+  assert.deepEqual(size(show(undefined, {}, { height: "300" })), [400, "300"]);
+  assert.deepEqual(size(show(undefined, {}, { width: "100%" })), ["100%", undefined]);
+  assert.equal(show({ width: 600, height: 600 }, {}, { width: 80, height: 60 }).img.style, undefined);
+  assert.match(show(undefined, {}, { loading: "lazy" }).img.sizes, /^auto, /);
+
+  // Published before the CMS measured images, or a kind that has no copies.
+  const unmeasured = { width: undefined, height: undefined };
+  assert.equal(show(undefined, unmeasured).img.src, at(1600));
+  assert.equal(show(undefined, unmeasured, { width: 160 }).img.src, at(640));
+  const { img: moving } = show(undefined, { content_type: "image/gif" });
+  assert.deepEqual([moving.src, moving.srcSet], ["https://cms.example/media/p", undefined]);
+});
+
+test("an image in a group entry, a shared item or the page itself has its field's size", () => {
+  const photo = { id: "p", alt: "", content_type: "image/png", width: 2000, height: 1000 };
+  const fields = [{ name: "photo", kind: "media", display_size: { width: 100 } }];
+  const width = (source) => image(source, "photo", { media: [photo], cmsUrl: "/" }).img.width;
+  const page = pageSource({
+    page: { title: "", fields: { photo: "p", list: [{ photo: "p" }] } },
+    template: { fields: [...fields, { name: "list", kind: "group", fields }] },
+  });
+  assert.equal(width(page), 100);
+  assert.equal(width(groupEntries(page, "list")[0]), 100);
+  const item = { id: "i", name: "", fields: { photo: "p" }, media: [photo], definitions: fields };
+  assert.equal(width(sharedItems({ fields: { of: "i" } }, "of", [item])[0]), 100);
 });

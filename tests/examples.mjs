@@ -205,7 +205,7 @@ function checkComponents(what, raw, { image, pdf }, title) {
   expect(
     `${what}'s images`,
     tags(html, "img").map(({ src, alt }) => [src, alt]),
-    [1, 2].map(() => [`${CMS_URL}/media/${image.id}`, "Sample image"]),
+    [1, 2].map(() => [`${CMS_URL}/media/${image.id}?w=640`, "Sample image"]),
   );
 }
 
@@ -234,7 +234,7 @@ async function checkSite(open, site, title) {
   expect("a page without a description has one", /name="description"/.test(about.html), false);
   for (const text of ["About us</h1>", "Page summary"])
     expect(`a page with a summary does not show ${text}`, unescape(about.html).includes(text));
-  expect("a page's picture", tags(about.html, "img").map(({ src }) => src), [`${CMS_URL}/media/${site.image.id}`]);
+  expect("a page's picture", tags(about.html, "img").map(({ src }) => src), [`${CMS_URL}/media/${site.image.id}?w=640`]);
   expect("a page two levels down", (await open("/about/team")).status, 200);
 
   const moved = await open("/about-old?utm_source=mail");

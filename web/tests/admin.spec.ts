@@ -2867,7 +2867,7 @@ test("editors upload an image from the page editor's picker, see it previewed an
   await showPreview(page);
   await expect(
     page.getByRole("main").getByRole("img", { name: "The team at work" }),
-  ).toHaveAttribute("src", `/media/${uploaded.id}`);
+  ).toHaveAttribute("src", `/media/${uploaded.id}?w=1600`);
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect
     .poll(
@@ -3962,11 +3962,32 @@ test("templates define page fields that editors fill in and save with the draft"
   await expect(page.getByRole("complementary", { name: "Structure preview" })).toContainText(
     "Date · date",
   );
+  await pageFields.getByRole("button", { name: "Add field", exact: true }).click();
+  await pageFields.getByRole("textbox", { name: "Label", exact: true }).last().fill("Picture");
+  await pageFields
+    .getByRole("combobox", { name: "Type", exact: true })
+    .last()
+    .selectOption("media");
+  await pageFields.getByText("Display size: as large as it fits").click();
+  const width = pageFields.getByRole("spinbutton", { name: "Width in pixels", exact: true });
+  await width.fill("800");
+  await pageFields.getByRole("spinbutton", { name: "Height in pixels", exact: true }).fill("450");
+  // Emptying the width to type another keeps the height.
+  await width.clear();
+  await width.pressSequentially("1200");
+  await expect(pageFields.getByText("Display size: 1200 × 450 px, cropped")).toBeVisible();
   await capture(page, "template-page-fields");
   await page.getByRole("button", { name: "Save template", exact: true }).first().click();
   const saved = state.writes.find((w) => w.url === "/api/admin/templates");
   expect(saved?.body.fields).toEqual([
     { name: "date", label: "Date", kind: "date", required: false },
+    {
+      name: "picture",
+      label: "Picture",
+      kind: "media",
+      required: false,
+      display_size: { width: 1200, height: 450 },
+    },
   ]);
 });
 

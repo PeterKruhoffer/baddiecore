@@ -18,6 +18,7 @@ use zip::ZipArchive;
 use crate::{
     ApiError, Page, SitePath,
     db::{Locked, StoredData, TransactionMode, db_error, load_data, transaction},
+    image,
     media::{self, MediaDraft, MediaId, Store},
     package::{self, Limits},
     serialization::{self, Change, DefinitionPolicy, Error, Hashes, Items, Side},
@@ -41,6 +42,8 @@ struct Bytes {
     index: usize,
     size: u64,
     content_type: &'static str,
+    /// Known once the bytes were read, which files that the store already has are not.
+    dimensions: Option<(u32, u32)>,
 }
 
 /// Installs the package at `file` as drafts, in one transaction. Without `apply` it makes
@@ -76,6 +79,7 @@ pub async fn import(
             index,
             size,
             content_type,
+            dimensions: None,
         };
         bytes.insert(id, found);
         Ok(())
@@ -132,7 +136,10 @@ pub async fn import(
         .iter()
         .filter(|m| !known.contains(m.id.as_str()))
     {
-        result = put(&mut archive, store, &draft.id, &bytes[&draft.id]).await;
+        let Some(found) = bytes.get_mut(&draft.id) else {
+            continue;
+        };
+        result = put(&mut archive, store, &draft.id, found).await;
         if result.is_err() {
             break;
         }
@@ -164,7 +171,7 @@ async fn put<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     store: &Store,
     id: &MediaId,
-    found: &Bytes,
+    found: &mut Bytes,
 ) -> Result<(), Error> {
     if media::stored_size(store, id)
         .await
@@ -184,6 +191,7 @@ async fn put<R: Read + Seek>(
     if data.len() as u64 != found.size {
         return Err(failed("it changed during the import".into()));
     }
+    found.dimensions = image::dimensions(&data);
     media::put(store, id, data.into())
         .await
         .map_err(|e| Error(e.1))
@@ -256,7 +264,13 @@ fn install(
     check_paths(tx, &items)?;
     for draft in std::mem::take(&mut items.media) {
         let found = &bytes[&draft.id];
-        media::save(tx, draft, found.content_type, found.size as i64)?;
+        media::save(
+            tx,
+            draft,
+            found.content_type,
+            found.size as i64,
+            found.dimensions,
+        )?;
     }
     serialization::merge_items(tx, items, DefinitionPolicy::Replace)?;
     // The CMS and the package now agree on these. Kept entries keep their older base.

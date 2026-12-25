@@ -1,5 +1,6 @@
 ---
-// A media field, with its alt text from the library. Editors see a box while it is empty.
+// A media field, with its alt text from the library, as a WebP copy that suits the screen.
+// Editors see a box while it is empty.
 import type { HTMLAttributes } from "astro/types";
 import { image } from "./fields.js";
 import type { FieldSource, ImageOptions, TextField } from "./fields.js";
@@ -9,8 +10,19 @@ type Props<Fields extends object> = Omit<HTMLAttributes<"img">, "src"> &
     source: FieldSource<Fields>;
     field: TextField<Fields>;
   };
-const { source, field, media, cmsUrl, ...props } = Astro.props;
-const { src, alt, attributes } = image(source, field, { media, cmsUrl });
+const { source, field, media, cmsUrl, width, height, style, ...props } = Astro.props;
+const own = { width, height, loading: props.loading };
+const { img, alt, attributes } = image(source, field, { media, cmsUrl, ...own });
+const { srcSet, style: shape, ...copy } = img ?? {};
+// Astro takes a style as text or as an object, and yours comes last.
+const cut = shape && `aspect-ratio:${shape.aspectRatio};object-fit:${shape.objectFit};`;
+const styled = cut && typeof style !== "object" ? cut + (style ?? "") : { ...shape, ...style };
 ---
 
-{src ? <img src={src} alt={alt} {...props} {...attributes} /> : <span {...attributes} />}
+{
+  img ? (
+    <img alt={alt} {...copy} srcset={srcSet} {...props} style={cut ? styled : style} {...attributes} />
+  ) : (
+    <span {...attributes} />
+  )
+}
