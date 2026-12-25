@@ -195,16 +195,6 @@ impl<'a> From<&'a Candidate> for Row<'a> {
     }
 }
 
-impl<'a> From<&'a PublishedItem> for Row<'a> {
-    fn from(item: &'a PublishedItem) -> Self {
-        Self {
-            title: &item.name,
-            key: item.id.as_str(),
-            fields: &item.fields,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Op {
     Gt,
@@ -434,6 +424,16 @@ impl Query {
             })
     }
 
+    /// The fields that filters and sort keys name.
+    fn compared(&self) -> BTreeSet<&String> {
+        let filtered = self.equals.keys().chain(self.ranges.iter().map(|r| &r.0));
+        let sorted = self.sort.iter().filter_map(|(by, _)| match by {
+            SortBy::Field(name) => Some(name),
+            SortBy::Title | SortBy::Slug => None,
+        });
+        filtered.chain(sorted).collect()
+    }
+
     fn keep_requested(&self, fields: &mut Fields) {
         if let Some(names) = &self.fields {
             fields.retain(|name, _| names.contains(name));
@@ -485,12 +485,7 @@ impl Query {
         } else {
             "JSON_UNQUOTE(JSON_EXTRACT(summary, '$.page.template_id'))"
         };
-        let filtered = self.equals.keys().chain(self.ranges.iter().map(|r| &r.0));
-        let sorted = self.sort.iter().filter_map(|(by, _)| match by {
-            SortBy::Field(name) => Some(name),
-            SortBy::Title | SortBy::Slug => None,
-        });
-        let names: BTreeSet<&String> = filtered.chain(sorted).collect();
+        let names = self.compared();
         let pairs = vec!["?,JSON_EXTRACT(summary, ?)"; names.len()].join(",");
         let mut params: Vec<String> = Vec::new();
         for name in names {
@@ -608,6 +603,8 @@ impl Query {
         for table in self.reader.live_tables() {
             let narrowed = narrowed.as_ref().filter(|_| *table == "snapshots");
             let mut found = self.candidates(db, table, narrowed)?;
+            let mut values: Vec<_> = found.iter_mut().map(|page| &mut page.fields).collect();
+            audience::hide_from_comparison(db, &self.reader, &mut values)?;
             found.retain(|page| self.matches(page));
             if let Some(total) = narrowed.and_then(|narrowed| narrowed.total) {
                 // Content that changed in between makes the caller list again.
@@ -681,12 +678,35 @@ impl Query {
     }
 
     fn list_items(&self, db: &mut impl Queryable, view: &View) -> Result<ItemListing> {
-        let mut found = items::of_types(db, view, &self.types)?;
-        found.retain(|item| self.matches_fields(&item.fields));
-        found.sort_by(|a, b| self.order(&Row::from(a), &Row::from(b)));
+        let names = self.compared();
+        let mut found: Vec<(Fields, PublishedItem)> = items::of_types(db, view, &self.types)?
+            .into_iter()
+            .map(|item| {
+                let compared = names.iter().filter_map(|name| {
+                    let value = item.fields.get(*name)?;
+                    Some(((*name).clone(), value.clone()))
+                });
+                (compared.collect(), item)
+            })
+            .collect();
+        // An editing preview hides nothing.
+        if *view == View::Live {
+            let mut values: Vec<_> = found.iter_mut().map(|(fields, _)| fields).collect();
+            audience::hide_from_comparison(db, &self.reader, &mut values)?;
+        }
+        found.retain(|(fields, _)| self.matches_fields(fields));
+        fn row((fields, item): &(Fields, PublishedItem)) -> Row<'_> {
+            Row {
+                title: &item.name,
+                key: item.id.as_str(),
+                fields,
+            }
+        }
+        found.sort_by(|a, b| self.order(&row(a), &row(b)));
         let total = found.len();
         let mut items: Vec<_> = found
             .into_iter()
+            .map(|(_, item)| item)
             .skip(self.offset)
             .take(self.limit)
             .collect();

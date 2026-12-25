@@ -270,7 +270,7 @@ pub(crate) fn hide_links(
     let mut paths = BTreeSet::new();
     for fields in &mut *values {
         each_text(fields, &mut |text| {
-            if text.starts_with('/') {
+            if text.trim_start().starts_with('/') {
                 paths.extend(page_path(text));
             } else if has_link(text) {
                 paths.extend(richtext::links(text).iter().filter_map(|l| page_path(l)));
@@ -312,6 +312,26 @@ pub(crate) fn hide_links(
         }
     }
     Ok(!paths.is_empty())
+}
+
+/// Makes `values` fit for filtering and sorting: whatever an answer hides from `reader` must not
+/// decide which pages match or in what order. Rich text is compared without any of its links,
+/// because an answer changes or hides some of them.
+pub(crate) fn hide_from_comparison(
+    db: &mut impl Queryable,
+    reader: &Reader,
+    values: &mut [&mut Fields],
+) -> Result<()> {
+    for fields in &mut *values {
+        each_text(fields, &mut |text| {
+            if has_link(text)
+                && let Some(without) = richtext::without_links(text, &|_| true)
+            {
+                *text = without;
+            }
+        });
+    }
+    hide_links(db, reader, values).map(|_queried| ())
 }
 
 /// Whether `text` can be a rich-text document with a link. Most values are not, and parsing costs more.

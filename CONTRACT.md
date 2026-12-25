@@ -169,6 +169,7 @@ All `/api/headless` routes require exactly one `Authorization: Bearer <key>` hea
   - `template=<id>` keeps pages using the template; repeat it to allow several.
   - `field.<name>=<value>` keeps pages whose page field equals the value; repeat it to allow several values. Strings compare exactly, numbers numerically, and booleans as `true` or `false`. An unset value, or a field the page's template lacks, equals only the empty value or `false`. A `pages` or `items` field matches when any of its IDs does. Group values never match.
   - `field.<name>.gt|gte|lt|lte=<value>` keeps pages whose set number or nonempty string compares so; strings compare by code point, so `YYYY-MM-DD` dates compare by date. Unset values never match.
+  - Filters and sorting see what the answer shows: a path to a page that the visitor may not read counts as an empty value, and rich text counts without its links. The same goes for `/items`.
   - `sort=<key>[,<key>...]`, each `title`, `slug` or `field.<name>`, with `-` for descending. Strings sort by code point, numbers numerically and false before true; unset values sort last in both directions. The slug breaks ties, and is the default order.
   - `fields=<name>[,<name>...]` returns only those page field values; empty returns none. Without it, pages carry all their page fields.
   - `limit` from 1 to 100, default 20, and `offset`, default 0, page through the sorted matches; `total` counts every match.

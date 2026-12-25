@@ -146,18 +146,32 @@ impl Query {
                 complete,
             );
         }
+        // `hide_from_comparison` may change a path, also one after a space, when there
+        // are pages to hide, and it changes rich text.
+        let compared = self.compared();
+        if compared.is_empty() {
+            facts.add(",FALSE", [""; 0]);
+        } else {
+            let marks = vec!["?"; compared.len()].join(",");
+            let condition = format!(
+                ",EXISTS(SELECT 1 FROM live_fields WHERE name IN ({marks}) AND (value>='/' AND value<'0' OR value>'' AND value<'!')) AND EXISTS(SELECT 1 FROM member_snapshots) \
+                 OR EXISTS(SELECT 1 FROM live_fields WHERE name IN ({marks}) AND value>='{{' AND value<'|')"
+            );
+            facts.add(&condition, compared.iter().chain(&compared));
+        }
         if exact {
             self.count(&mut facts, &path, &equal, &ranges);
         } else {
             facts.add(",0", [""; 0]);
         }
-        let (missing_pages, incomplete, total): (bool, bool, usize) = db
+        let (missing_pages, incomplete, hides, total): (bool, bool, bool, usize) = db
             .exec_first(facts.text, facts.params)
             .map_err(db_error)?
             .expect("one row");
         if missing_pages {
             return Ok(None);
         }
+        let incomplete = incomplete || hides;
 
         let mut within = Sql::default();
         for test in &equal {

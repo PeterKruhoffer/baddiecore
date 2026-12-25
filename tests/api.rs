@@ -9025,6 +9025,93 @@ async fn imports_and_exports_keep_a_pdf_for_members_closed() {
     );
 }
 
+/// The address of a page for members must not be confirmed by asking for it.
+#[tokio::test]
+async fn filters_and_sorting_do_not_tell_what_an_answer_hides() {
+    let app = headless_setup().await;
+    let fields = json!([
+        {"name":"u", "label":"U", "kind":"url", "required":false},
+        {"name":"r", "label":"R", "kind":"richtext", "required":false},
+    ]);
+    let mut template = serde_json::to_value(&bootstrap(&app).await.templates[0]).unwrap();
+    template["fields"] = fields.clone();
+    admin_call(&app, "PUT", "/api/admin/templates/homepage", Some(template)).await;
+    let kind = json!({"id":"tip", "name":"Tip", "description":"", "fields":fields});
+    admin_call(&app, "POST", "/api/admin/item-types", Some(kind)).await;
+    let secret = create_test_page(&app, "/closed").await.id.to_string();
+    publish_changed(&app, &secret, |page| page["audience"] = json!("members")).await;
+    let link = |href: &str, page: Option<&str>| {
+        let mut attrs = json!({"href":href});
+        if let Some(page) = page {
+            attrs["page"] = page.into();
+        }
+        json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"w","marks":[{"type":"link","attrs":attrs}]}]}]}).to_string()
+    };
+    for (slug, u, r) in [
+        ("/a", " /closed", link("/closed", Some(&secret))),
+        ("/b", "/c", link("/c", None)),
+        ("/c", "/b", String::new()),
+    ] {
+        let id = create_test_page(&app, slug).await.id.to_string();
+        let values = json!({"u":u, "r":r});
+        publish_changed(&app, &id, |page| page["fields"] = values.clone()).await;
+        let item = json!({"type_id":"tip", "name":slug, "fields":values});
+        let id = create_id(&app, "/api/admin/items", item).await;
+        let publish = format!("/api/admin/items/{id}/publish");
+        admin_call(&app, "POST", &publish, Some(json!({"revision":1}))).await;
+    }
+    let ask = async |list: &str, query: &str| {
+        let uri = format!("/api/headless/{list}?{query}");
+        let (status, body) = app_reads(&app, &uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+        assert!(!body.to_string().contains("/closed\""), "{uri}: {body}");
+        let rows = if list == "query" { "pages" } else { "items" };
+        let name = if list == "query" { "slug" } else { "name" };
+        let rows = body[rows].as_array().unwrap().iter();
+        let names: Vec<String> = rows.map(|row| row[name].as_str().unwrap().into()).collect();
+        assert_eq!(body["total"], names.len());
+        names
+            .into_iter()
+            .filter(|name| ["/a", "/b", "/c"].contains(&name.as_str()))
+            .collect::<Vec<_>>()
+    };
+    // `{"content"` is in every rich text, so only what follows could tell two addresses apart.
+    let guess = |href: &str| {
+        let encoded: String =
+            url::form_urlencoded::byte_serialize(link(href, Some(&secret)).as_bytes()).collect();
+        format!("field.r.gte={encoded}")
+    };
+    for list in ["query", "items"] {
+        assert_eq!(ask(list, "field.u=/b").await, ["/c"], "{list}");
+        for query in [
+            "field.u=/closed",
+            "field.u=%20/closed",
+            "field.u.gte=/closea&field.u.lt=/closez",
+        ] {
+            assert!(ask(list, query).await.is_empty(), "{list} {query}");
+        }
+        // Unset values go last, whichever way.
+        assert_eq!(
+            ask(list, "sort=field.u").await,
+            ["/c", "/b", "/a"],
+            "{list}"
+        );
+        assert_eq!(
+            ask(list, "sort=-field.u").await,
+            ["/b", "/c", "/a"],
+            "{list}"
+        );
+        assert_eq!(
+            ask(list, &guess("/closec")).await,
+            ask(list, &guess("/closez")).await,
+            "{list}"
+        );
+        // Whoever may read the page may ask for it.
+        let member = format!("/api/headless/{list}?audience=members&field.u=%20/closed");
+        assert_eq!(app_reads(&app, &member).await.1["total"], 1, "{list}");
+    }
+}
+
 /// Moves, copies, the trash and actions on many pages write live versions and addresses too.
 #[tokio::test]
 async fn a_page_for_members_stays_hidden_through_moves_copies_and_the_trash() {
