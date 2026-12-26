@@ -29,8 +29,9 @@ use uuid::Uuid;
 
 use crate::{
     ApiError, AppState, Audience, ComponentType, ComponentTypeId, Content, FieldKind, Item,
-    ItemType, ItemTypeId, Json, Page, Result, SitePath, Template, TemplateId, auth, cache,
+    ItemType, Json, Page, Result, SitePath, Template, auth, cache,
     db::{Locked, data_of, db_error, json, load_all, load_matching, parse},
+    definitions::load_by_id,
     image,
     item_admin::ItemReview,
     items::ItemContent,
@@ -816,15 +817,8 @@ fn page_users(
     db: &mut impl Queryable,
     ids: &HashSet<&MediaId>,
 ) -> Result<BTreeSet<(MediaId, SitePath)>> {
-    let component_types: HashMap<ComponentTypeId, ComponentType> =
-        load_all::<ComponentType>(db, "component_types")?
-            .into_iter()
-            .map(|component_type| (component_type.id.clone(), component_type))
-            .collect();
-    let templates: HashMap<TemplateId, Template> = load_all::<Template>(db, "templates")?
-        .into_iter()
-        .map(|template| (template.id.clone(), template))
-        .collect();
+    let component_types = load_by_id::<ComponentType>(db)?;
+    let templates = load_by_id::<Template>(db)?;
     let mut users = BTreeSet::new();
     for page in mentioning::<Page>(db, "pages", ids)? {
         let page_fields = templates
@@ -859,10 +853,7 @@ fn page_users(
 fn item_users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<String>> {
     let mut users = BTreeSet::new();
     let ids = &HashSet::from([id]);
-    let types: HashMap<ItemTypeId, ItemType> = load_all::<ItemType>(db, "item_types")?
-        .into_iter()
-        .map(|kind| (kind.id.clone(), kind))
-        .collect();
+    let types = load_by_id::<ItemType>(db)?;
     for item in mentioning::<Item>(db, "items", ids)? {
         let fields = types.get(&item.type_id).map_or(&[][..], |t| &t.fields);
         if referenced_values(fields, &item.fields).contains(id) {

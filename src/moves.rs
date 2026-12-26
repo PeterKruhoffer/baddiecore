@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ApiError, AppState, ComponentType, ComponentTypeId, Content, Field, FieldKind, Fields, Item,
-    ItemId, ItemType, ItemTypeId, Json, Page, PageId, Result, SitePath, Template, TemplateId, auth,
+    ItemId, ItemType, Json, Page, PageId, Result, SitePath, Template, TemplateId, auth,
     db::{Locked, db_error, load_all, parse, require_page},
-    definitions::{page_ids, visit_values},
+    definitions::{load_by_id, page_ids, visit_values},
     history::Via,
     items::ItemContent,
     pages::{Release, live_content, publish_all, relocate},
@@ -383,14 +383,8 @@ struct Definitions {
 impl Definitions {
     fn load(db: &mut impl Queryable) -> Result<Self> {
         Ok(Self {
-            templates: load_all::<Template>(db, "templates")?
-                .into_iter()
-                .map(|t| (t.id.clone(), t))
-                .collect(),
-            component_types: load_all::<ComponentType>(db, "component_types")?
-                .into_iter()
-                .map(|c| (c.id.clone(), c))
-                .collect(),
+            templates: load_by_id(db)?,
+            component_types: load_by_id(db)?,
         })
     }
 
@@ -542,8 +536,7 @@ fn dependents(
     }
     found.sort_by(|a, b| a.path.cmp(&b.path));
 
-    let types: Vec<ItemType> = load_all(db, "item_types")?;
-    let types: HashMap<&ItemTypeId, &ItemType> = types.iter().map(|t| (&t.id, t)).collect();
+    let types = load_by_id::<ItemType>(db)?;
     let mut live: HashMap<ItemId, ItemContent> = db
         .query_map("SELECT data FROM item_snapshots", |raw: String| {
             let content: ItemContent = parse(&raw)?;

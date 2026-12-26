@@ -7,11 +7,10 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use mysql::prelude::Queryable;
 
 use crate::{
-    ApiError, ComponentType, ComponentTypeId, Item, ItemType, ItemTypeId, Page, PageId, Result,
-    SitePath, Template, TemplateId, cache,
+    ApiError, ComponentType, Item, ItemType, Page, PageId, Result, SitePath, Template, cache,
     db::Locked,
     db::{PAGE_DATA, constraint_error, db_error, json, load_all, load_naming, parse, require_page},
-    definitions::{Definitions, page_ids, visit_page, visit_values},
+    definitions::{Definitions, load_by_id, page_ids, visit_page, visit_values},
     pages::Failures,
     uses::{self, Source, State},
 };
@@ -152,19 +151,9 @@ pub(crate) fn delete_pages(db: &mut Locked<'_>, pages: &[Page]) -> Result<()> {
 /// Names the pages and items outside `ids` whose page fields hold one of `ids`, by that ID.
 /// Drafts stay valid only while their page fields name existing pages.
 fn links_to(db: &mut impl Queryable, ids: &HashSet<&str>) -> Result<HashMap<String, Vec<String>>> {
-    let component_types: HashMap<ComponentTypeId, ComponentType> =
-        load_all::<ComponentType>(db, "component_types")?
-            .into_iter()
-            .map(|component_type| (component_type.id.clone(), component_type))
-            .collect();
-    let templates: HashMap<TemplateId, Template> = load_all::<Template>(db, "templates")?
-        .into_iter()
-        .map(|template| (template.id.clone(), template))
-        .collect();
-    let types: HashMap<ItemTypeId, ItemType> = load_all::<ItemType>(db, "item_types")?
-        .into_iter()
-        .map(|kind| (kind.id.clone(), kind))
-        .collect();
+    let component_types = load_by_id::<ComponentType>(db)?;
+    let templates = load_by_id::<Template>(db)?;
+    let types = load_by_id::<ItemType>(db)?;
     let mut found: HashMap<String, Vec<String>> = HashMap::new();
     let mut add = |linked: BTreeSet<&str>, user: String| {
         for id in linked {

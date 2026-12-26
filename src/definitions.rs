@@ -1,6 +1,9 @@
-//! Templates and component types: their admin handlers, and the validation that
-//! checks pages against them.
-use std::collections::{HashMap, HashSet};
+//! Templates, component types and item types: their admin handlers, and the validation that
+//! checks pages and items against them.
+use std::{
+    collections::{HashMap, HashSet},
+    hash::Hash,
+};
 
 use axum::{
     Extension,
@@ -8,7 +11,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
 };
 use mysql::prelude::Queryable;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -46,6 +49,46 @@ impl DefinitionKind {
             Self::ItemType => "item type",
         }
     }
+}
+
+/// A template, component type or item type. A site has few, so loading all of one kind stays
+/// fast as its content grows.
+pub(crate) trait Definition: DeserializeOwned {
+    type Id: Clone + Eq + Hash;
+    const KIND: DefinitionKind;
+    fn id(&self) -> &Self::Id;
+}
+
+impl Definition for Template {
+    type Id = TemplateId;
+    const KIND: DefinitionKind = DefinitionKind::Template;
+    fn id(&self) -> &TemplateId {
+        &self.id
+    }
+}
+
+impl Definition for ComponentType {
+    type Id = ComponentTypeId;
+    const KIND: DefinitionKind = DefinitionKind::ComponentType;
+    fn id(&self) -> &ComponentTypeId {
+        &self.id
+    }
+}
+
+impl Definition for ItemType {
+    type Id = ItemTypeId;
+    const KIND: DefinitionKind = DefinitionKind::ItemType;
+    fn id(&self) -> &ItemTypeId {
+        &self.id
+    }
+}
+
+/// Every stored definition of one kind.
+pub(crate) fn load_by_id<T: Definition>(db: &mut impl Queryable) -> Result<HashMap<T::Id, T>> {
+    Ok(load_all::<T>(db, T::KIND.table())?
+        .into_iter()
+        .map(|definition| (definition.id().clone(), definition))
+        .collect())
 }
 
 /// A definition about to replace its stored version.

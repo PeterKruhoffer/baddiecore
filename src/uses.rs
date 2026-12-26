@@ -10,7 +10,7 @@ use crate::{
     ApiError, ComponentType, ComponentTypeId, Content, Field, FieldKind, FieldValue, Fields, Item,
     ItemId, ItemType, Page, PageId, PageLink, Result, Template,
     db::{Locked, db_error, load_all, parse},
-    definitions::visit_values,
+    definitions::{load_by_id, visit_values},
 };
 
 /// The page or item that holds a reference.
@@ -156,19 +156,9 @@ pub(crate) fn fields_changed(db: &mut Locked<'_>, old: &[Field], new: &[Field]) 
 /// have become, or stopped being, a reference. Stored live versions, schedules
 /// and reviews keep the definitions they captured, so theirs never change.
 pub(crate) fn reindex_drafts(db: &mut Locked<'_>) -> Result<()> {
-    let templates: HashMap<_, Template> = load_all::<Template>(db, "templates")?
-        .into_iter()
-        .map(|t| (t.id.clone(), t))
-        .collect();
-    let component_types: HashMap<_, ComponentType> =
-        load_all::<ComponentType>(db, "component_types")?
-            .into_iter()
-            .map(|c| (c.id.clone(), c))
-            .collect();
-    let types: HashMap<_, ItemType> = load_all::<ItemType>(db, "item_types")?
-        .into_iter()
-        .map(|t| (t.id.clone(), t))
-        .collect();
+    let templates = load_by_id::<Template>(db)?;
+    let component_types = load_by_id::<ComponentType>(db)?;
+    let types = load_by_id::<ItemType>(db)?;
     let mut wanted: BTreeSet<(String, String, String)> = BTreeSet::new();
     for page in load_all::<Page>(db, "pages")? {
         let fields = templates

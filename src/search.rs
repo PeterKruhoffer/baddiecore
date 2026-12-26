@@ -1,7 +1,5 @@
 //! Finding draft content by its words: `GET /api/admin/search`, and the text and
 //! snippets that the MCP search tool shares with it.
-use std::collections::HashMap;
-
 use axum::{
     Extension,
     extract::{Query, State},
@@ -11,10 +9,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    ApiError, AppState, ComponentType, ComponentTypeId, Field, FieldKind, Fields, Json, Page,
-    PageId, Result, auth,
-    db::{db_error, load_all, parse},
-    definitions::visit_values,
+    ApiError, AppState, ComponentType, Field, FieldKind, Fields, Json, Page, PageId, Result, auth,
+    db::{db_error, parse},
+    definitions::{load_by_id, visit_values},
     richtext::Icon,
 };
 
@@ -59,10 +56,7 @@ pub(crate) async fn components(
     let terms = terms_of(&search.query)?;
     state
         .read_as(editor, move |db, access| {
-            let types: HashMap<ComponentTypeId, ComponentType> = load_all(db, "component_types")?
-                .into_iter()
-                .map(|kind: ComponentType| (kind.id.clone(), kind))
-                .collect();
+            let types = load_by_id::<ComponentType>(db)?;
             let mut found = FoundComponents {
                 total: 0,
                 components: Vec::new(),
