@@ -43,6 +43,8 @@ lint() {
     { fail "turn a caught error into text with errorMessage from web/src/lib/resource.ts; copies drifted into different texts for the same failure"; status=1; }
   grep -rnE '\[busy, *setBusy\] = createSignal\(false\)' web/src/admin &&
     { fail "run the action through createAction in web/src/lib/resource.ts, which owns busy and error state; hand-written copies differ in whether a second click runs twice"; status=1; }
+  grep -nE '/\$\{[A-Za-z_.]*[iI]d\}' web/src/lib/api.ts &&
+    { fail "wrap the ID in encodeURIComponent, or start the address with pageUrl or itemUrl; IDs from Git and packages may hold / or ?, which would reach another address"; status=1; }
   grep -rn --include='*.css' '\[aria-label' web/src &&
     { fail "move the style to stylex.create in the component, or give the element a data attribute, as [data-page-list] in web/src/admin/desk.css has; with aria-label, rewording a label changes the design"; status=1; }
   grep -rnE --include='*.tsx' ': "([^"]*#[0-9a-fA-F]{3,8}\b|[^"]*rgba?\(|(white|black)")' web/src/admin &&

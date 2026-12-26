@@ -114,6 +114,7 @@ export const ownFileUrl = (item: Media) =>
     : mediaKind(item) === "file"
       ? fileUrl(item)
       : mediaUrl(item.id);
+const pageUrl = (id: string) => `/api/admin/pages/${encodeURIComponent(id)}`;
 const itemUrl = (id: string) => `/api/admin/items/${encodeURIComponent(id)}`;
 const trashUrl = (kind: "pages" | "items", id: string) =>
   `/api/admin/trash/${kind}/${encodeURIComponent(id)}`;
@@ -151,7 +152,7 @@ export const api = {
     }),
   logout: () => request<{ redirect_url: string } | undefined>("/api/logout", { method: "POST" }),
   overview: () => request<Bootstrap>("/api/admin/overview"),
-  page: (id: string) => request<Page>(`/api/admin/pages/${encodeURIComponent(id)}`),
+  page: (id: string) => request<Page>(pageUrl(id)),
   searchComponents: (query: string) =>
     request<FoundComponents>(`/api/admin/search?query=${encodeURIComponent(query)}`),
   organization: () => request<Organization>("/api/admin/organization"),
@@ -166,7 +167,7 @@ export const api = {
       body: JSON.stringify(value),
     }),
   submit: (page: Page, message: string, publish_at?: number, unpublish_at?: number) =>
-    request<Review>(`/api/admin/pages/${encodeURIComponent(page.id)}/submit`, {
+    request<Review>(`${pageUrl(page.id)}/submit`, {
       method: "POST",
       body: JSON.stringify({ revision: page.revision, message, publish_at, unpublish_at }),
     }),
@@ -181,10 +182,8 @@ export const api = {
         feedback,
       }),
     }),
-  history: (id: string) =>
-    request<HistoryEntry[]>(`/api/admin/pages/${encodeURIComponent(id)}/history`),
-  version: (id: string, entryId: number) =>
-    request<Version>(`/api/admin/pages/${encodeURIComponent(id)}/history/${entryId}`),
+  history: (id: string) => request<HistoryEntry[]>(`${pageUrl(id)}/history`),
+  version: (id: string, entry: number) => request<Version>(`${pageUrl(id)}/history/${entry}`),
   content: (slug: string) => request<Content>(`/api/content?slug=${encodeURIComponent(slug)}`),
   createPage: (value: Pick<Page, "title" | "slug" | "template_id" | "fields">) =>
     request<Page>("/api/admin/pages", {
@@ -193,12 +192,12 @@ export const api = {
     }),
   /** With `descendants`, also copies the pages below it. Returns the copy of the page itself. */
   duplicatePage: (id: string, value: Pick<Page, "title" | "slug"> & { descendants: boolean }) =>
-    request<Page>(`/api/admin/pages/${encodeURIComponent(id)}/duplicate`, {
+    request<Page>(`${pageUrl(id)}/duplicate`, {
       method: "POST",
       body: JSON.stringify(value),
     }),
   savePage: (page: Page) =>
-    request<Page>(`/api/admin/pages/${page.id}`, {
+    request<Page>(pageUrl(page.id), {
       method: "PUT",
       // The server keeps who sees a component when that is missing, so everyone is null.
       body: JSON.stringify({
@@ -207,12 +206,10 @@ export const api = {
       }),
     }),
   planMove: (id: string, to: string) =>
-    request<MovePlan>(
-      `/api/admin/pages/${encodeURIComponent(id)}/move?to=${encodeURIComponent(to)}`,
-    ),
+    request<MovePlan>(`${pageUrl(id)}/move?to=${encodeURIComponent(to)}`),
   /** Carries out `plan`, unless a page was added, moved or deleted there since. With `live`, visitors see it at once. */
   movePage: (id: string, plan: MovePlan, live: boolean) =>
-    request<Page>(`/api/admin/pages/${encodeURIComponent(id)}/move`, {
+    request<Page>(`${pageUrl(id)}/move`, {
       method: "POST",
       body: JSON.stringify({
         to: plan.to,
@@ -221,24 +218,23 @@ export const api = {
       }),
     }),
   publish: (page: Page, unpublish_at?: number) =>
-    request<Page>(`/api/admin/pages/${page.id}/publish`, {
+    request<Page>(`${pageUrl(page.id)}/publish`, {
       method: "POST",
       body: JSON.stringify({ revision: page.revision, unpublish_at }),
     }),
-  unpublish: (id: string) =>
-    request<Page>(`/api/admin/pages/${encodeURIComponent(id)}/unpublish`, { method: "POST" }),
+  unpublish: (id: string) => request<Page>(`${pageUrl(id)}/unpublish`, { method: "POST" }),
   unpublishComponent: (page: Page, componentId: string) =>
-    request<Page>(
-      `/api/admin/pages/${encodeURIComponent(page.id)}/components/${encodeURIComponent(componentId)}/unpublish`,
-      { method: "POST", body: JSON.stringify({ revision: page.revision }) },
-    ),
+    request<Page>(`${pageUrl(page.id)}/components/${encodeURIComponent(componentId)}/unpublish`, {
+      method: "POST",
+      body: JSON.stringify({ revision: page.revision }),
+    }),
   /**
    * The draft in the connected app, as a visitor gets it, or as the site says when there is none.
    * With `edit`, it has every version and drafts of shared items. Never share that one.
    */
   preview: (id: string, as?: Visitor | "edit") =>
     request<PreviewLink>(
-      `/api/admin/pages/${encodeURIComponent(id)}/preview${as === "edit" ? "?edit=true" : previewQuery(as)}`,
+      `${pageUrl(id)}/preview${as === "edit" ? "?edit=true" : previewQuery(as)}`,
       { method: "POST" },
     ),
   /** Changes all of `pages` or none. An error names every page that stood in the way. */
@@ -251,17 +247,16 @@ export const api = {
       }),
     }),
   /** What readers see now. */
-  livePage: (id: string) => request<Content>(`/api/admin/pages/${encodeURIComponent(id)}/live`),
+  livePage: (id: string) => request<Content>(`${pageUrl(id)}/live`),
   liveItem: (id: string) => request<ItemContent>(`${itemUrl(id)}/live`),
   /** What readers see now, in the connected app. */
   previewLive: (id: string, visitor?: Visitor) =>
-    request<PreviewLink>(
-      `/api/admin/pages/${encodeURIComponent(id)}/preview${previewQuery(visitor, { live: "true" })}`,
-      { method: "POST" },
-    ),
+    request<PreviewLink>(`${pageUrl(id)}/preview${previewQuery(visitor, { live: "true" })}`, {
+      method: "POST",
+    }),
   /** One publication from the page's history, in the connected app. */
   previewVersion: (id: string, entry: number) =>
-    request<PreviewLink>(`/api/admin/pages/${encodeURIComponent(id)}/history/${entry}/preview`, {
+    request<PreviewLink>(`${pageUrl(id)}/history/${entry}/preview`, {
       method: "POST",
     }),
   /** Exactly the submitted version, in the connected app. */
@@ -278,7 +273,7 @@ export const api = {
     }),
   /** Has the CMS open the app's preview itself, to find out why it does not show. */
   checkPreview: (id: string) =>
-    request<PreviewCheck>(`/api/admin/pages/${encodeURIComponent(id)}/preview/check`, {
+    request<PreviewCheck>(`${pageUrl(id)}/preview/check`, {
       method: "POST",
     }),
   createItem: (value: NewItem) =>
@@ -309,8 +304,8 @@ export const api = {
     }),
   itemUses: (id: string) => request<ItemUses>(`${itemUrl(id)}/uses`),
   itemHistory: (id: string) => request<HistoryEvent[]>(`${itemUrl(id)}/history`),
-  itemVersion: (id: string, entryId: number) =>
-    request<ItemVersion>(`${itemUrl(id)}/history/${entryId}`),
+  itemVersion: (id: string, entry: number) =>
+    request<ItemVersion>(`${itemUrl(id)}/history/${entry}`),
   createItemType: (value: Omit<ItemType, "id">) =>
     request<ItemType>("/api/admin/item-types", { method: "POST", body: JSON.stringify(value) }),
   updateItemType: (value: ItemType, revision: string) =>
@@ -322,8 +317,7 @@ export const api = {
   deleteItemType: (id: string) =>
     request<void>(`/api/admin/item-types/${encodeURIComponent(id)}`, { method: "DELETE" }),
   webhooks: () => request<WebhookLog>("/api/admin/webhooks"),
-  pageDelivery: (id: string) =>
-    request<PageDelivery>(`/api/admin/pages/${encodeURIComponent(id)}/delivery`),
+  pageDelivery: (id: string) => request<PageDelivery>(`${pageUrl(id)}/delivery`),
   agents: () => request<Agents>("/api/admin/agents"),
   createAgentToken: (value: { name: string; write: boolean; days: number }) =>
     request<{ id: string; token: string; expires_at: number }>("/api/admin/agents", {
@@ -343,20 +337,18 @@ export const api = {
       body: JSON.stringify({ ...query, approve: true, write }),
     }),
   schedule: (page: Page, publish_at: number, unpublish_at?: number) =>
-    request<Schedule>(`/api/admin/pages/${encodeURIComponent(page.id)}/schedule`, {
+    request<Schedule>(`${pageUrl(page.id)}/schedule`, {
       method: "PUT",
       body: JSON.stringify({ revision: page.revision, publish_at, unpublish_at }),
     }),
-  cancelSchedule: (id: string) =>
-    request<void>(`/api/admin/pages/${encodeURIComponent(id)}/schedule`, { method: "DELETE" }),
+  cancelSchedule: (id: string) => request<void>(`${pageUrl(id)}/schedule`, { method: "DELETE" }),
   setExpiry: (id: string, unpublish_at: number) =>
-    request<Expiry>(`/api/admin/pages/${encodeURIComponent(id)}/expiry`, {
+    request<Expiry>(`${pageUrl(id)}/expiry`, {
       method: "PUT",
       body: JSON.stringify({ unpublish_at }),
     }),
-  removeExpiry: (id: string) =>
-    request<void>(`/api/admin/pages/${encodeURIComponent(id)}/expiry`, { method: "DELETE" }),
-  deletePage: (id: string) => request<void>(`/api/admin/pages/${id}`, { method: "DELETE" }),
+  removeExpiry: (id: string) => request<void>(`${pageUrl(id)}/expiry`, { method: "DELETE" }),
+  deletePage: (id: string) => request<void>(pageUrl(id), { method: "DELETE" }),
   trash: () => request<Trash>("/api/admin/trash"),
   checkPageRestore: (id: string, slug: string, descendants: boolean) =>
     request<PageRestore>(
@@ -382,7 +374,7 @@ export const api = {
       body: JSON.stringify(value),
     }),
   updateTemplate: (value: Template, revision: string) =>
-    request<Template>(`/api/admin/templates/${value.id}`, {
+    request<Template>(`/api/admin/templates/${encodeURIComponent(value.id)}`, {
       method: "PUT",
       headers: { "If-Match": revision },
       body: JSON.stringify(value),
@@ -429,7 +421,7 @@ export const api = {
   deleteMedia: (id: MediaId) =>
     request<void>(`/api/admin/media/${encodeURIComponent(id)}`, { method: "DELETE" }),
   updateComponentType: (value: ComponentType, revision: string) =>
-    request<ComponentType>(`/api/admin/component-types/${value.id}`, {
+    request<ComponentType>(`/api/admin/component-types/${encodeURIComponent(value.id)}`, {
       method: "PUT",
       headers: { "If-Match": revision },
       body: JSON.stringify(value),
