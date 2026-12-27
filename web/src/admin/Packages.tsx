@@ -9,6 +9,22 @@ import type { PackageResult } from "../types";
 const styles = stylex.create({
   compact: { padding: "5px 8px", whiteSpace: "nowrap" },
   file: { marginTop: 18 },
+  fileInput: {
+    padding: 14,
+    borderStyle: "dashed",
+    borderColor: "var(--accent)",
+    backgroundColor: "var(--surface)",
+    "::file-selector-button": {
+      borderWidth: 0,
+      padding: "8px 12px",
+      color: "var(--accent)",
+      backgroundColor: "var(--wash)",
+      borderRadius: "var(--radius-sm)",
+      fontWeight: 600,
+      marginRight: 10,
+      cursor: "pointer",
+    },
+  },
   summary: { margin: "14px 0 0", paddingLeft: 18, lineHeight: 1.7 },
   paths: { fontFamily: "monospace", overflowWrap: "anywhere" },
   actions: { display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: 8, marginTop: 22 },
@@ -120,7 +136,7 @@ export function PackageInstall(p: { onInstalled: () => Promise<void> }) {
               <label {...stylex.attrs(common.label, styles.file)}>
                 Package (.zip)
                 <input
-                  {...stylex.attrs(common.control)}
+                  {...stylex.attrs(common.control, styles.fileInput)}
                   type="file"
                   accept=".zip,application/zip"
                   onChange={(e) => setFile(e.currentTarget.files?.[0])}

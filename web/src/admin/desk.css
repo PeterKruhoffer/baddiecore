@@ -40,21 +40,6 @@
   background: var(--surface);
   color: var(--muted);
 }
-#canvas input[type="file"] {
-  padding: 14px;
-  border: 1px dashed var(--accent);
-  background: var(--surface);
-}
-#canvas input::file-selector-button {
-  border: 0;
-  padding: 8px 12px;
-  color: var(--accent);
-  background: var(--wash);
-  border-radius: var(--radius-sm);
-  font-weight: 600;
-  margin-right: 10px;
-  cursor: pointer;
-}
 #canvas [data-page-list] button:hover {
   color: var(--accent);
 }
