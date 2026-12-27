@@ -6,17 +6,9 @@ import { leaveForProvider } from "../lib/signIn";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import { Icon } from "./Icon";
+import { signIn } from "./signIn.stylex";
 const styles = stylex.create({
-  login: {
-    minHeight: "100dvh",
-    display: "grid",
-    placeItems: "center",
-    backgroundColor: "var(--rail)",
-  },
-  card: {
-    width: "min(426px, 92vw)",
-    padding: "clamp(24px, 5vw, 40px)",
-  },
+  card: { width: "min(426px, 92vw)" },
   heading: { fontSize: 30, letterSpacing: "-0.04em", margin: "30px 0 0", fontWeight: 650 },
   full: {
     marginTop: 14,
@@ -77,14 +69,14 @@ export function Login(p: { onSuccess: () => void; switchAccount?: boolean }) {
     });
   }
   return (
-    <main id="sign-in" {...stylex.attrs(styles.login)}>
-      <form {...stylex.attrs(common.panel, styles.card)} onSubmit={submit}>
-        <div class="wordmark">
-          <Icon name="brand" />
+    <main id="sign-in" {...stylex.attrs(signIn.screen)}>
+      <form {...stylex.attrs(common.panel, signIn.card, styles.card)} onSubmit={submit}>
+        <div {...stylex.attrs(common.wordmark)}>
+          <Icon name="brand" style={common.logo} />
           Baddiecore
         </div>
         <h1 {...stylex.attrs(styles.heading)}>Welcome back.</h1>
-        <p {...stylex.attrs(common.muted)}>Sign in to shape your site.</p>
+        <p {...stylex.attrs(common.muted, signIn.text)}>Sign in to shape your site.</p>
         <Show when={singleSignOn() && !asked()}>
           {error() && <ErrorAlert message={error()} screen="Sign in" />}
           <button
@@ -131,7 +123,7 @@ export function Login(p: { onSuccess: () => void; switchAccount?: boolean }) {
           </label>
         </Show>
         <Show when={config.error()}>
-          <p {...stylex.attrs(common.error)} role="alert">
+          <p {...stylex.attrs(common.error, signIn.text)} role="alert">
             Could not load sign-in options.
           </p>
           <button

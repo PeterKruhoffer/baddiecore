@@ -84,6 +84,23 @@ export const common = stylex.create({
   },
   textarea: { minHeight: 110 },
   danger: { color: "var(--danger)", backgroundColor: "transparent", borderWidth: 0 },
+  wordmark: {
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    fontSize: 20,
+    fontWeight: 680,
+    letterSpacing: "-0.7px",
+  },
+  /** The mark beside the wordmark. Its outline has the color of the background behind it. */
+  logo: {
+    width: 31,
+    height: 31,
+    color: "var(--mark)",
+    fill: "currentColor",
+    stroke: "var(--paper)",
+    transform: "skew(-9deg)",
+  },
   heading: { fontSize: 25, fontWeight: 650, letterSpacing: "-0.035em", margin: "0 0 8px" },
   notice: {
     backgroundColor: colors.soft,

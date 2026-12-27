@@ -1,9 +1,6 @@
-#desk,
-#sign-in {
+#desk {
   color: var(--ink);
   accent-color: var(--accent);
-}
-#desk {
   background: var(--canvas);
   font-family: Inter, system-ui, sans-serif;
   grid-template-columns: 238px minmax(0, 1fr);
@@ -15,8 +12,7 @@
   background: var(--rail);
   padding: 18px 23px;
 }
-#desk > header a,
-.wordmark {
+#desk > header a {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -24,24 +20,13 @@
   letter-spacing: -0.7px;
   font-weight: 680;
 }
-#desk > header svg,
-.wordmark svg {
+#desk > header svg {
   color: var(--mark);
   fill: currentColor;
   stroke: var(--rail);
   width: 31px;
   height: 31px;
   transform: skew(-9deg);
-}
-.wordmark svg {
-  color: var(--accent);
-  stroke: var(--paper);
-}
-#sign-in form {
-  box-shadow: 0 24px 70px #10101e55;
-}
-#sign-in form > p {
-  margin: 6px 0 24px;
 }
 #desk input[type="checkbox"] {
   accent-color: var(--accent);

@@ -6,16 +6,10 @@ import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import { Icon } from "./Icon";
 import { Login } from "./Login";
-import "./desk.css";
+import { signIn } from "./signIn.stylex";
 
 const styles = stylex.create({
-  page: {
-    minHeight: "100dvh",
-    display: "grid",
-    placeItems: "center",
-    backgroundColor: "var(--rail)",
-  },
-  card: { width: "min(460px, 92vw)", padding: "clamp(24px, 5vw, 40px)" },
+  card: { width: "min(460px, 92vw)" },
   heading: {
     fontSize: 26,
     letterSpacing: "-0.03em",
@@ -77,16 +71,16 @@ export function ApproveAgent() {
       when={!signedOut() && !switching()}
       fallback={<Login onSuccess={() => window.location.reload()} switchAccount={switching()} />}
     >
-      <main id="sign-in" {...stylex.attrs(styles.page)}>
+      <main id="sign-in" {...stylex.attrs(signIn.screen)}>
         <form
-          {...stylex.attrs(common.panel, styles.card)}
+          {...stylex.attrs(common.panel, signIn.card, styles.card)}
           onSubmit={(e) => {
             e.preventDefault();
             void allow();
           }}
         >
-          <div class="wordmark">
-            <Icon name="brand" />
+          <div {...stylex.attrs(common.wordmark)}>
+            <Icon name="brand" style={common.logo} />
             Baddiecore
           </div>
           <Show when={client.error()}>
@@ -100,7 +94,7 @@ export function ApproveAgent() {
                 fallback={
                   <>
                     <h1 {...stylex.attrs(styles.heading)}>{cancelled() ? "Cancelled" : "Done"}</h1>
-                    <p {...stylex.attrs(common.muted)} role="status">
+                    <p {...stylex.attrs(common.muted, signIn.text)} role="status">
                       {/* Cancel stays here: anyone can register an app, so its address may be a trap. */}
                       {cancelled()
                         ? "The app got no access. You can close this tab."
@@ -113,7 +107,7 @@ export function ApproveAgent() {
                 <h1 {...stylex.attrs(styles.heading)}>
                   Let {app().local ? app().name : app().host} work as you?
                 </h1>
-                <p {...stylex.attrs(common.muted)}>
+                <p {...stylex.attrs(common.muted, signIn.text)}>
                   <Show when={!app().local}>It calls itself {app().name}. </Show>
                   Signed in as <strong>{app().member}</strong>.{" "}
                   <button
@@ -160,7 +154,7 @@ export function ApproveAgent() {
                     </span>
                   </label>
                 </fieldset>
-                <p {...stylex.attrs(common.notice)}>
+                <p {...stylex.attrs(common.notice, signIn.text)}>
                   {app().local
                     ? "The sign-in goes to an app on this computer."
                     : `The sign-in goes to ${app().host}.`}{" "}
