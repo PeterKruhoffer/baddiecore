@@ -1,3 +1,5 @@
+import * as stylex from "@stylexjs/stylex";
+
 const paths = {
   brand: "M3 3h10a5 5 0 0 1 0 10H3z M3 13h14a4 4 0 0 1 0 8H3z",
   queue: "M2 14 6 4h12l4 10v6H2z M2 14h6l2 3h4l2-3h6",
@@ -23,9 +25,15 @@ const paths = {
   alert: "M12 2 1 21h22z M12 9v5 M12 17v.5",
 };
 
-export function Icon(p: { name: keyof typeof paths; size?: number; filled?: boolean }) {
+export function Icon(p: {
+  name: keyof typeof paths;
+  size?: number;
+  filled?: boolean;
+  style?: stylex.StyleXStyles;
+}) {
   return (
     <svg
+      {...stylex.attrs(p.style)}
       width={p.size ?? 18}
       height={p.size ?? 18}
       viewBox="0 0 24 24"
