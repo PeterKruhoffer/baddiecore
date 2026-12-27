@@ -103,7 +103,7 @@ The image build collects the license texts of everything it ships. `scripts/crat
 
 ## Frontend styles
 
-Component styles live beside their components in `stylex.create` declarations and use `stylex.attrs` for Solid's DOM attributes. Shared controls live in `web/src/common.stylex.ts`; `styles.css` contains only the document reset. `web/src/theme.css` holds the admin's colors as variables for light and dark mode. `web/src/admin/desk.css` holds the admin's older shared styles; write new ones with `stylex.create`, because the `lint` step fails when that file grows. Use explicit color and border properties, and compose conditional styles through `stylex.attrs`. The StyleX plugin runs before Solid and extracts production CSS. Run `pnpm --dir web run fmt` to format the frontend with Vite+.
+Component styles live beside their components in `stylex.create` declarations and use `stylex.attrs` for Solid's DOM attributes. Shared controls live in `web/src/common.stylex.ts`; `styles.css` contains only the document reset. `web/src/theme.css` holds the admin's colors as variables for light and dark mode. `web/src/admin/desk.css` holds defaults for elements that many admin screens have, such as headings and the hover of buttons. It is not in a CSS layer, so its rules beat StyleX; write new styles with `stylex.create`, because the `lint` step fails when that file grows. Use explicit color and border properties, and compose conditional styles through `stylex.attrs`. The StyleX plugin runs before Solid and extracts production CSS. Run `pnpm --dir web run fmt` to format the frontend with Vite+.
 
 ## Marketing and docs site
 

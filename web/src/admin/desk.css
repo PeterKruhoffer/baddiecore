@@ -1,3 +1,4 @@
+/* Element defaults that many screens share. Not in a CSS layer, so a rule here beats StyleX. */
 #desk input[type="checkbox"] {
   accent-color: var(--accent);
 }
@@ -43,8 +44,7 @@
 #canvas [data-page-list] button:hover {
   color: var(--accent);
 }
-#canvas > section > header h1,
-#canvas > section > h1 {
+#canvas > section > header h1 {
   font-size: 34px;
   font-weight: 680;
   letter-spacing: -1.4px;
