@@ -59,6 +59,8 @@ export function createPageDraft(
   const issues = createMemo(() =>
     rejected() ? fieldIssues(draft(), template(), p.componentTypes) : [],
   );
+  /** What is wrong with the field at a path, after the server refused the page. */
+  const problem = (path: string) => issues().find((issue) => issue.path === path)?.message;
   async function save() {
     setRejected(false);
     try {
@@ -232,6 +234,7 @@ export function createPageDraft(
     blocked,
     /** The fields to correct after the server refused the page. */
     issues,
+    problem,
     update,
     changeItem,
     replace,

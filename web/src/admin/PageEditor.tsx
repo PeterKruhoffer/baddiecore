@@ -6,7 +6,6 @@ import type {
   FieldValue,
   Media,
   MemberGroup,
-  MediaId,
   Page,
   PageSummary,
   ReviewSummary,
@@ -25,7 +24,7 @@ import { AppPreview, type PageAction } from "./AppPreview";
 import { common } from "../common.stylex";
 import { AudienceBadge, AudienceField, ShownToField } from "./Audience";
 import { ErrorAlert } from "./ErrorAlert";
-import { MovePage } from "./MovePage";
+import { PageSettings } from "./PageSettings";
 import { FieldInput } from "./FieldInput";
 import { editor } from "./pageEditor.stylex";
 import { PublishDialog, type Publication, type PublishDialogControls } from "./PublishDialog";
@@ -34,7 +33,7 @@ import { createPageDraft, type DraftSource } from "./pageDraft";
 import { fieldIssues, type FieldIssue } from "./fieldIssues";
 import { errorMessage } from "../lib/resource";
 import { reviewLabel } from "../lib/reviews";
-import { MediaField, MediaPicker } from "./MediaPicker";
+import { MediaPicker } from "./MediaPicker";
 import { AddComponent, type AddAt } from "./AddComponent";
 import { createComponentEdits } from "./componentEdits";
 import { ComponentTree } from "./ComponentTree";
@@ -132,14 +131,6 @@ const styles = stylex.create({
     borderRightColor: "var(--line)",
     overflow: { default: "auto", "@media (max-width: 1050px)": "visible" },
   },
-  sideHeading: { fontSize: 16, fontWeight: 650, margin: "0 0 12px" },
-  settings: {
-    backgroundColor: "var(--paper)",
-    padding: 14,
-    borderRadius: "var(--radius)",
-    marginBottom: 20,
-  },
-  summary: { cursor: "pointer", fontWeight: 600 },
   tabs: {
     display: "flex",
     flexWrap: { default: null, "@media (max-width: 1050px)": "wrap" },
@@ -178,8 +169,6 @@ const styles = stylex.create({
     padding: "1px 4px",
   },
   stepSelected: { color: "var(--ink)" },
-  pathHelp: { fontSize: 12, lineHeight: 1.45, color: "var(--muted)" },
-  pathPreview: { overflowWrap: "anywhere", color: "var(--accent)" },
   besidePanel: { gridTemplateColumns: "minmax(0, 1fr) min(380px, 45%)" },
   // As wide as the text it replaces, so the page below stays put while someone types.
   notSaved: { padding: "9px 6px", color: "var(--danger)", borderColor: "var(--danger)" },
@@ -278,10 +267,19 @@ export function PageEditor(p: Props) {
       setExperience(false);
     },
   });
-  const { draft, template, items, typeOf, dirty, unsaved, saving, blocked, issues, update } = edit;
-  const [aliasesText, setAliasesText] = createSignal(
-    untrack(() => (draft().aliases ?? []).join("\n")),
-  );
+  const {
+    draft,
+    template,
+    items,
+    typeOf,
+    dirty,
+    unsaved,
+    saving,
+    blocked,
+    issues,
+    problem,
+    update,
+  } = edit;
   const [selected, setSelected] = createSignal<string | undefined>(
     untrack(() => p.initialComponentId ?? (p.appPreview ? undefined : draft().components[0]?.id)),
   );
@@ -312,7 +310,6 @@ export function PageEditor(p: Props) {
   let askLink!: (link?: Link) => void;
   let answerLink!: (link?: Link | null) => void;
   const changedSince = (schedule: Schedule) => dirty() || schedule.revision !== draft().revision;
-  const message = (path: string) => issues().find((i) => i.path === path)?.message;
   function showField(issue: FieldIssue) {
     // The page itself shows the shared item; the message below names the field.
     if (issue.path.startsWith("item/")) return;
@@ -331,9 +328,7 @@ export function PageEditor(p: Props) {
       (target.matches(control) ? target : target.querySelector<HTMLElement>(control))?.focus();
     });
   }
-  const isRoot = () => p.page.slug === "/";
   const panelOpen = () => onPage() && panel() && !visitor();
-  const seo = () => draft().seo ?? { title: "", description: "", image: null };
   const components = createComponentEdits(edit, {
     componentTypes: () => p.componentTypes,
     onPage,
@@ -539,14 +534,6 @@ export function PageEditor(p: Props) {
   /** Changes a page field, a field in one of its entries, or the title from the page itself. */
   const changeOnPage = (path: string, value: string) =>
     update(setPageField(draft(), template(), path, value));
-  function changeTemplate(id: string) {
-    // Values of page fields the new template lacks would fail validation on save.
-    const names = new Set(p.templates.find((t) => t.id === id)?.fields?.map((f) => f.name));
-    const fields = Object.fromEntries(
-      Object.entries(draft().fields ?? {}).filter(([name]) => names.has(name)),
-    );
-    update({ ...draft(), template_id: id, fields });
-  }
   const shownToField = (id: string) => {
     const component = () => draft().components.find((c) => c.id === id);
     return (
@@ -661,12 +648,12 @@ export function PageEditor(p: Props) {
               aria-label="Page title"
               title={draft().title}
               data-field-path="title"
-              aria-invalid={message("title") ? "true" : "false"}
+              aria-invalid={problem("title") ? "true" : "false"}
               disabled={!!busy()}
               value={draft().title}
               onInput={(e) => update({ ...draft(), title: e.currentTarget.value })}
             />
-            <Show when={message("title")}>
+            <Show when={problem("title")}>
               {(text) => <small class="field-error">{text()}</small>}
             </Show>
           </div>
@@ -1068,136 +1055,19 @@ export function PageEditor(p: Props) {
       >
         <aside {...stylex.attrs(styles.side)} hidden={experience()}>
           {audienceField()}
-          <Show when={template()?.fields?.length}>
-            <details {...stylex.attrs(styles.settings)} open>
-              <summary {...stylex.attrs(styles.summary)}>Page fields</summary>
-              {pageFieldInputs()}
-              <p {...stylex.attrs(styles.pathHelp)}>
-                Listings and menus on the site filter and sort pages by these fields.
-              </p>
-            </details>
-          </Show>
-          <details {...stylex.attrs(styles.settings)}>
-            <summary {...stylex.attrs(styles.summary)}>Page details · {template()?.name}</summary>
-            <label {...stylex.attrs(common.label)}>
-              Template
-              <select
-                {...stylex.attrs(common.control)}
-                onChange={(e) => changeTemplate(e.currentTarget.value)}
-              >
-                {/* Chosen on the option, because a reload of the templates replaces the options. */}
-                <For each={p.templates}>
-                  {(t) => (
-                    <option value={t.id} selected={t.id === draft().template_id}>
-                      {t.name}
-                    </option>
-                  )}
-                </For>
-              </select>
-            </label>
-            <h3 {...stylex.attrs(styles.sideHeading)}>URL</h3>
-            <Show
-              when={!isRoot()}
-              fallback={
-                <p {...stylex.attrs(styles.pathHelp)}>
-                  The root page stays at <code>/</code> and cannot be moved or renamed.
-                </p>
-              }
-            >
-              <p {...stylex.attrs(styles.pathHelp)}>
-                <code {...stylex.attrs(styles.pathPreview)}>{draft().slug}</code>
-              </p>
-              <MovePage
-                page={draft()}
-                pages={p.pages}
-                paths={p.paths}
-                isAdmin={p.isAdmin}
-                blocked={
-                  busy() || saving() || unsaved() ? "Save your changes before you move" : undefined
-                }
-                onMoved={async (moved) => {
-                  edit.amend({
-                    slug: moved.slug,
-                    aliases: moved.aliases,
-                    revision: moved.revision,
-                    published_revision: moved.published_revision,
-                  });
-                  setAliasesText((moved.aliases ?? []).join("\n"));
-                  await p.onMoved(moved);
-                }}
-              />
-            </Show>
-            <label {...stylex.attrs(common.label)}>
-              Route aliases
-              <textarea
-                {...stylex.attrs(common.control)}
-                rows={3}
-                placeholder="/summer-sale"
-                data-field-path="aliases"
-                aria-invalid={message("aliases") ? "true" : "false"}
-                aria-describedby="route-alias-help"
-                value={aliasesText()}
-                onInput={(e) => {
-                  setAliasesText(e.currentTarget.value);
-                  update({
-                    ...draft(),
-                    aliases: e.currentTarget.value
-                      .split("\n")
-                      .map((path) => path.trim())
-                      .filter(Boolean),
-                  });
-                }}
-              />
-            </label>
-            <Show when={message("aliases")}>
-              {(text) => <small class="field-error">{text()}</small>}
-            </Show>
-            <p id="route-alias-help" {...stylex.attrs(styles.pathHelp)}>
-              One absolute path per line, using letters, numbers, hyphens or underscores. After
-              publication, each alias permanently redirects (301) to this page's published path.
-              Query parameters are preserved. The page path stays canonical and appears in the
-              browser. Clear this field and publish to remove aliases.
-            </p>
-          </details>
-          <details {...stylex.attrs(styles.settings)}>
-            <summary {...stylex.attrs(styles.summary)}>Search and sharing</summary>
-            <label {...stylex.attrs(common.label)}>
-              SEO title
-              <input
-                {...stylex.attrs(common.control)}
-                placeholder={draft().title}
-                value={draft().seo?.title ?? ""}
-                onInput={(e) =>
-                  update({ ...draft(), seo: { ...seo(), title: e.currentTarget.value } })
-                }
-              />
-            </label>
-            <label {...stylex.attrs(common.label)}>
-              Meta description
-              <textarea
-                {...stylex.attrs(common.control)}
-                rows={3}
-                value={draft().seo?.description ?? ""}
-                onInput={(e) =>
-                  update({ ...draft(), seo: { ...seo(), description: e.currentTarget.value } })
-                }
-              />
-            </label>
-            <MediaField
-              field={{ name: "seo-image", label: "Social image", kind: "media", required: false }}
-              value={draft().seo?.image ?? ""}
-              media={p.media}
-              onChange={(value) =>
-                update({ ...draft(), seo: { ...seo(), image: (value || null) as MediaId | null } })
-              }
-              onUploaded={p.onMediaUploaded}
-            />
-            <p {...stylex.attrs(styles.pathHelp)}>
-              Search engines and link previews show these after publication. An empty title uses the
-              page title.
-            </p>
-          </details>
-          <h3 {...stylex.attrs(styles.sideHeading)}>Page structure</h3>
+          <PageSettings
+            edit={edit}
+            busy={!!busy()}
+            templates={p.templates}
+            pages={p.pages}
+            paths={p.paths}
+            media={p.media}
+            isAdmin={p.isAdmin}
+            fields={pageFieldInputs}
+            onMoved={p.onMoved}
+            onMediaUploaded={p.onMediaUploaded}
+          />
+          <h3 {...stylex.attrs(editor.heading)}>Page structure</h3>
           <ComponentTree
             edit={edit}
             components={components}
@@ -1297,7 +1167,7 @@ export function PageEditor(p: Props) {
         <Show when={panelOpen()}>
           <section {...stylex.attrs(styles.panel)} aria-label="Settings">
             <div {...stylex.attrs(styles.panelHead)}>
-              <h3 {...stylex.attrs(styles.sideHeading)}>
+              <h3 {...stylex.attrs(editor.heading)}>
                 {selectedDefinition()?.name ?? "Page"} settings
               </h3>
               <button {...stylex.attrs(common.button)} onClick={() => setPanel(false)}>

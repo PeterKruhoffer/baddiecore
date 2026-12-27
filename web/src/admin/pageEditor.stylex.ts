@@ -8,5 +8,6 @@ export const editor = stylex.create({
     alignItems: "center",
     flexWrap: { default: null, "@media (max-width: 1050px)": "wrap" },
   },
+  heading: { fontSize: 16, fontWeight: 650, margin: "0 0 12px" },
   dialogActions: { marginTop: 16 },
 });
