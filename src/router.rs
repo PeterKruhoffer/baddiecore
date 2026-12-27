@@ -33,7 +33,8 @@ use crate::{
     preview_check, protected, schedule, search, seo, trash, webhooks, workflow,
 };
 
-pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
+/// Takes a plain `&Path`: a generic parameter makes `main.rs` and each test file compile every handler again.
+pub fn router(state: AppState, static_dir: &Path) -> Router {
     let admin = Router::new()
         .route("/bootstrap", get(bootstrap::read::<Box<RawValue>, Content>))
         .route(
@@ -144,7 +145,6 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         .layer(middleware::map_response(no_store))
         .layer(DefaultBodyLimit::max(media::MAX_BYTES))
         .with_state(state.clone());
-    let static_dir = static_dir.as_ref();
     // Vite names each build's assets by content hash, so they never change; the
     // build also writes .br and .gz copies. Other files, such as index.html, change
     // with each deploy and are always sent in full.

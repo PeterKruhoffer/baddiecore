@@ -11417,7 +11417,7 @@ async fn a_preview_check_reports_what_the_connected_site_answers() {
             .with_preview_url(Some(format!("{origin}{path}")))
             .unwrap();
         let state = AppState::open(&db.url, Some(PASSWORD.into()), false, memory()).unwrap();
-        let app = router(state.with_headless_keys(keys), std::env::temp_dir());
+        let app = router(state.with_headless_keys(keys), &std::env::temp_dir());
         async move {
             let login = json!({"username":"admin","password":PASSWORD});
             let response = call(&app, "POST", "/api/login", None, Some(&login)).await;

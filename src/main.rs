@@ -4,6 +4,7 @@ use std::{
     env,
     io::{BufRead, IsTerminal},
     net::SocketAddr,
+    path::Path,
     time::Duration,
 };
 
@@ -125,8 +126,8 @@ async fn main() {
     tokio::spawn(state.clone().measure_images());
     tokio::spawn(state.clone().keep_files_in_place());
     println!("listening on {address}");
-    let server =
-        axum::serve(listener, router(state, static_dir)).with_graceful_shutdown(shutdown_signal());
+    let server = axum::serve(listener, router(state, Path::new(&static_dir)))
+        .with_graceful_shutdown(shutdown_signal());
     tokio::select! {
         served = server => served.unwrap(),
         // One visitor who stopped reading would otherwise keep this server, which no longer
