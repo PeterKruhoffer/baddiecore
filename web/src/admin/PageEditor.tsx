@@ -15,7 +15,7 @@ import type {
   Schedule,
   Expiry,
 } from "../types";
-import { formatTime, timeZone } from "../lib/time";
+import { formatTime } from "../lib/time";
 import { PagePreview } from "./PagePreview";
 import type { Link } from "./LinkForm";
 import { LinkDialog } from "./LinkDialog";
@@ -25,6 +25,7 @@ import { common } from "../common.stylex";
 import { AudienceBadge, AudienceField, ShownToField } from "./Audience";
 import { ErrorAlert } from "./ErrorAlert";
 import { PageSettings } from "./PageSettings";
+import { PageStrips } from "./PageStrips";
 import { FieldInput } from "./FieldInput";
 import { editor } from "./pageEditor.stylex";
 import { PublishDialog, type Publication, type PublishDialogControls } from "./PublishDialog";
@@ -32,7 +33,6 @@ import { UnpublishDialog, type UnpublishDialogControls } from "./UnpublishDialog
 import { createPageDraft, type DraftSource } from "./pageDraft";
 import { fieldIssues, type FieldIssue } from "./fieldIssues";
 import { errorMessage } from "../lib/resource";
-import { reviewLabel } from "../lib/reviews";
 import { MediaPicker } from "./MediaPicker";
 import { AddComponent, type AddAt } from "./AddComponent";
 import { createComponentEdits } from "./componentEdits";
@@ -309,7 +309,6 @@ export function PageEditor(p: Props) {
   const site = untrack(() => createSiteDelivery(() => p.onDelivery(), p.previouslyPublished));
   let askLink!: (link?: Link) => void;
   let answerLink!: (link?: Link | null) => void;
-  const changedSince = (schedule: Schedule) => dirty() || schedule.revision !== draft().revision;
   function showField(issue: FieldIssue) {
     // The page itself shows the shared item; the message below names the field.
     if (issue.path.startsWith("item/")) return;
@@ -863,93 +862,20 @@ export function PageEditor(p: Props) {
           </div>
         </Show>
       </div>
-      <Show when={p.review}>
-        {(review) => (
-          <div class="review-strip" data-status={review().status} role="status">
-            <strong>{reviewLabel(review())}</strong>
-            <span>Submitted revision {review().content.page.revision}</span>
-            <Show when={review().publish_at}>
-              {(at) => <span>Requested publish time: {formatTime(at())}</span>}
-            </Show>
-            <Show when={dirty() || review().content.page.revision !== draft().revision}>
-              <span>Draft changed. Save your changes, then submit again for review.</span>
-            </Show>
-            <Show when={review().feedback}>
-              <p>{review().feedback}</p>
-            </Show>
-          </div>
-        )}
-      </Show>
-      <Show when={p.schedule}>
-        {(schedule) => (
-          <div
-            class="review-strip"
-            data-status={schedule().error || changedSince(schedule()) ? "failed" : undefined}
-            role="status"
-          >
-            <strong>
-              {schedule().error ? "Scheduled publication failed" : "Scheduled to publish"}
-            </strong>
-            <span>
-              Revision {schedule().revision} goes live {formatTime(schedule().publish_at)}
-              {schedule().unpublish_at
-                ? ` and expires ${formatTime(schedule().unpublish_at!)}`
-                : ""}
-              .
-            </span>
-            {/* One of the two always shows, so the page does not move down with the first edit. */}
-            <span>
-              {schedule().error
-                ? `${schedule().error} Schedule again or publish when it is resolved.`
-                : changedSince(schedule())
-                  ? "Later changes are not included until you schedule again."
-                  : "Changes from now on are not included."}
-            </span>
-            <Show when={p.isAdmin}>
-              <button
-                {...stylex.attrs(common.button)}
-                disabled={!!busy()}
-                onClick={() => publishDialog.open("publish")}
-              >
-                Change time
-              </button>
-            </Show>
-            <Show when={p.canCancelSchedule}>
-              <button
-                {...stylex.attrs(common.button)}
-                disabled={!!busy()}
-                onClick={() => void cancelSchedule()}
-              >
-                {schedule().error ? "Dismiss" : "Cancel schedule"}
-              </button>
-            </Show>
-          </div>
-        )}
-      </Show>
-      <Show when={p.expiry}>
-        {(expiry) => (
-          <div class="review-strip" role="status">
-            <strong>Expires {formatTime(expiry().unpublish_at)}</strong>
-            <span>The page goes offline by itself then. Time zone: {timeZone}.</span>
-            <button
-              {...stylex.attrs(common.button)}
-              disabled={!!busy()}
-              onClick={() => unpublishDialog.open()}
-            >
-              Change expiry
-            </button>
-            <Show when={p.canCancelSchedule}>
-              <button
-                {...stylex.attrs(common.button)}
-                disabled={!!busy()}
-                onClick={() => void changeExpiry()}
-              >
-                Remove expiry
-              </button>
-            </Show>
-          </div>
-        )}
-      </Show>
+      <PageStrips
+        page={draft()}
+        dirty={dirty()}
+        busy={!!busy()}
+        review={p.review}
+        schedule={p.schedule}
+        expiry={p.expiry}
+        isAdmin={p.isAdmin}
+        canCancel={p.canCancelSchedule}
+        onChangeTime={() => publishDialog.open("publish")}
+        onCancelSchedule={() => void cancelSchedule()}
+        onChangeExpiry={() => unpublishDialog.open()}
+        onRemoveExpiry={() => void changeExpiry()}
+      />
       <SiteDeliveryProblem site={site} onWebhooks={p.onWebhooks} />
       {error() && <ErrorAlert message={error()} screen="Page editor" />}
       <Show when={issues().length}>
