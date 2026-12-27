@@ -59,6 +59,15 @@ export const common = stylex.create({
     padding: 10,
     borderRadius: "var(--radius)",
   },
+  /** A field that cannot be saved, or the message about it. */
+  problem: {
+    color: "var(--error-ink)",
+    backgroundColor: "var(--error-wash)",
+    borderLeftWidth: 3,
+    borderLeftStyle: "solid",
+    borderLeftColor: "var(--error-line)",
+    padding: "8px 12px",
+  },
   label: {
     display: "grid",
     minWidth: 0,

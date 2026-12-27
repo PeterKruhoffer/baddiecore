@@ -59,8 +59,8 @@ lint() {
     { fail "move the style to stylex.create in the component, or give the element a data attribute, as [data-page-list] in web/src/admin/desk.css has; with aria-label, rewording a label changes the design"; status=1; }
   grep -rnE --include='*.tsx' ': "([^"]*#[0-9a-fA-F]{3,8}\b|[^"]*rgba?\(|(white|black)")' web/src/admin &&
     { fail "use a variable from web/src/theme.css, such as var(--paper), and add one there if none fits; a fixed color stays the same in dark mode"; status=1; }
-  [ "$(wc -l < web/src/admin/desk.css)" -le 230 ] ||
-    { fail "web/src/admin/desk.css grew past 230 lines; write new styles with stylex.create in the component that uses them, as web/src/admin/Trash.tsx does"; status=1; }
+  [ "$(wc -l < web/src/admin/desk.css)" -le 189 ] ||
+    { fail "web/src/admin/desk.css grew past 189 lines; write new styles with stylex.create in the component that uses them, as web/src/admin/Trash.tsx does"; status=1; }
   find src -name '*.rs' ! -name tests.rs -exec awk 'FNR == 1 && !/^\/\/!/ { print FILENAME; found = 1 } { nextfile } END { exit !found }' {} + &&
     { fail "start the file with a //! line that names its one subject, as src/store.rs does"; status=1; }
   [ -e web/vite.config.js ] &&

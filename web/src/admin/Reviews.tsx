@@ -223,6 +223,7 @@ const styles = stylex.create({
   },
   undecided: { margin: 0, lineHeight: 1.5 },
   consequence: { fontSize: 12, lineHeight: 1.5, color: "var(--muted)", margin: "0 0 10px" },
+  uses: { borderWidth: 1, borderStyle: "solid", borderColor: "var(--line)" },
   feedback: { minHeight: 64, marginBottom: 10 },
   actions: { display: "flex", gap: 8, flexWrap: "wrap" },
   grow: { flex: 1 },
@@ -1502,7 +1503,7 @@ function AffectedPages(p: { id: string }) {
       }
     >
       {(found) => (
-        <details {...stylex.attrs(styles.consequence)}>
+        <details {...stylex.attrs(styles.consequence, styles.uses)}>
           <summary>Approving changes {countPages(found())} at once.</summary>
           <UsesList uses={found()} />
         </details>

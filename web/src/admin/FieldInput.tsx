@@ -61,7 +61,7 @@ type Props = {
 export function FieldInput(p: Props) {
   const issue = () => p.issues?.find((i) => i.path === p.path);
   return (
-    <div data-field-path={p.path} class={issue() ? "field-error" : undefined}>
+    <div data-field-path={p.path} {...stylex.attrs(issue() ? common.problem : undefined)}>
       <FieldControl {...p} />
       <Show when={issue()}>{(i) => <small>{i().message}</small>}</Show>
     </div>

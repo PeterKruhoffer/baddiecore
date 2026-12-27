@@ -38,29 +38,6 @@
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-.issue-links,
-.field-error,
-#canvas [aria-invalid="true"] {
-  background: var(--error-wash);
-  color: var(--error-ink);
-  border-left: 3px solid var(--error-line);
-  padding: 8px 12px;
-}
-.issue-links {
-  max-height: 18vh;
-  overflow: auto;
-  flex-shrink: 0;
-}
-.issue-links button {
-  display: block;
-  color: inherit;
-  text-align: left;
-  text-decoration: underline;
-  cursor: pointer;
-  background: transparent;
-  border: 0;
-  padding: 5px;
-}
 .field-key summary,
 .format-picker summary {
   cursor: pointer;
@@ -87,13 +64,6 @@
 }
 .format-picker > div {
   padding: 8px 0;
-}
-#desk[data-screen="editor"] #canvas > section > header {
-  flex-shrink: 0;
-}
-#desk[data-screen="editor"] #canvas > section > div > aside > * {
-  max-width: 920px;
-  margin-inline: auto;
 }
 @container (max-width: 720px) {
   #canvas main [data-card-grid] {
@@ -206,17 +176,6 @@
 #desk[data-screen="pages"] #canvas > section > div:has(> ul) {
   border-radius: var(--radius-lg);
   border-color: var(--line);
-}
-#canvas [data-editing-mode] button {
-  font-size: 13px;
-  padding: 7px 12px;
-}
-#canvas [inert] > aside,
-#desk[data-screen="editor"] #canvas > section > div > aside {
-  background: var(--surface-editor);
-}
-#canvas aside details {
-  border: 1px solid var(--line);
 }
 #canvas nav[data-submissions] button[aria-pressed="true"] {
   background: var(--wash);

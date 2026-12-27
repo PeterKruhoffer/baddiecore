@@ -12,6 +12,9 @@ const styles = stylex.create({
   settings: {
     backgroundColor: "var(--paper)",
     padding: 14,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: "var(--line)",
     borderRadius: "var(--radius)",
     marginBottom: 20,
   },
@@ -113,7 +116,7 @@ export function PageSettings(p: {
         <label {...stylex.attrs(common.label)}>
           Route aliases
           <textarea
-            {...stylex.attrs(common.control)}
+            {...stylex.attrs(common.control, problem("aliases") ? common.problem : undefined)}
             rows={3}
             placeholder="/summer-sale"
             data-field-path="aliases"
@@ -133,7 +136,7 @@ export function PageSettings(p: {
           />
         </label>
         <Show when={problem("aliases")}>
-          {(text) => <small class="field-error">{text()}</small>}
+          {(text) => <small {...stylex.attrs(common.problem)}>{text()}</small>}
         </Show>
         <p id="route-alias-help" {...stylex.attrs(styles.pathHelp)}>
           One absolute path per line, using letters, numbers, hyphens or underscores. After

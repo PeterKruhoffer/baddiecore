@@ -175,7 +175,7 @@ export function MovePage(p: {
           <label {...stylex.attrs(common.label)}>
             URL segment
             <input
-              {...stylex.attrs(common.control)}
+              {...stylex.attrs(common.control, segment() && !valid() ? common.problem : undefined)}
               value={segment()}
               disabled={busy()}
               aria-invalid={segment() && !valid() ? "true" : "false"}

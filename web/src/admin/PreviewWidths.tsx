@@ -30,7 +30,12 @@ const styles = stylex.create({
   input: { width: 82, padding: "7px 8px" },
 });
 
-export function PreviewWidths(p: { width: number; onChange: (width: number) => void }) {
+export function PreviewWidths(p: {
+  width: number;
+  /** The look of its buttons in the bar that they are in. */
+  button?: stylex.StyleXStyles;
+  onChange: (width: number) => void;
+}) {
   let initial: number[] = [];
   let unavailable = false;
   try {
@@ -55,7 +60,7 @@ export function PreviewWidths(p: { width: number; onChange: (width: number) => v
         {(width, index) => (
           <button
             type="button"
-            {...stylex.attrs(common.button, p.width === width && common.selected)}
+            {...stylex.attrs(common.button, p.button, p.width === width && common.selected)}
             aria-pressed={p.width === width ? "true" : "false"}
             onClick={() => p.onChange(width)}
           >
@@ -94,11 +99,11 @@ export function PreviewWidths(p: { width: number; onChange: (width: number) => v
           max={3840}
           required
         />
-        <button {...stylex.attrs(common.button)}>Add width</button>
+        <button {...stylex.attrs(common.button, p.button)}>Add width</button>
         <Show when={saved().includes(p.width)}>
           <button
             type="button"
-            {...stylex.attrs(common.button)}
+            {...stylex.attrs(common.button, p.button)}
             onClick={() => {
               remember(saved().filter((n) => n !== p.width));
               p.onChange(0);

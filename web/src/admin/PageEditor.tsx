@@ -64,6 +64,7 @@ const styles = stylex.create({
     backgroundColor: "var(--paper)",
     display: "grid",
     gap: 4,
+    flexShrink: 0,
     padding: "10px 22px 8px",
   },
   headRow: {
@@ -109,12 +110,24 @@ const styles = stylex.create({
     flex: 1,
   },
   side: {
-    backgroundColor: "var(--surface)",
+    backgroundColor: "var(--surface-editor)",
     padding: 20,
     borderRightWidth: 1,
     borderRightStyle: "solid",
     borderRightColor: "var(--line)",
     overflow: { default: "auto", "@media (max-width: 1050px)": "visible" },
+  },
+  form: { maxWidth: 920, marginInline: "auto" },
+  issues: { maxHeight: "18vh", overflow: "auto", flexShrink: 0 },
+  issue: {
+    display: "block",
+    color: "inherit",
+    textAlign: "left",
+    textDecorationLine: "underline",
+    cursor: "pointer",
+    backgroundColor: "transparent",
+    borderWidth: 0,
+    padding: 5,
   },
   tabs: {
     display: "flex",
@@ -620,6 +633,7 @@ export function PageEditor(p: Props) {
                 styles.title,
                 draft().title.length > 50 && styles.longTitle,
                 draft().title.length > 75 && styles.longerTitle,
+                problem("title") ? common.problem : undefined,
               )}
               aria-label="Page title"
               title={draft().title}
@@ -630,7 +644,7 @@ export function PageEditor(p: Props) {
               onInput={(e) => update({ ...draft(), title: e.currentTarget.value })}
             />
             <Show when={problem("title")}>
-              {(text) => <small class="field-error">{text()}</small>}
+              {(text) => <small {...stylex.attrs(common.problem)}>{text()}</small>}
             </Show>
           </div>
           <div {...stylex.attrs(editor.actions)}>
@@ -769,16 +783,16 @@ export function PageEditor(p: Props) {
           </div>
         </div>
       </header>
-      <div {...stylex.attrs(styles.tabs)} role="group" aria-label="Editing mode" data-editing-mode>
+      <div {...stylex.attrs(styles.tabs)} role="group" aria-label="Editing mode">
         <button
-          {...stylex.attrs(common.button, !experience() && common.selected)}
+          {...stylex.attrs(common.button, editor.tool, !experience() && common.selected)}
           aria-pressed={!experience() ? "true" : "false"}
           onClick={() => setExperience(false)}
         >
           {p.appPreview ? "Form" : "Content"}
         </button>
         <button
-          {...stylex.attrs(common.button, experience() && common.selected)}
+          {...stylex.attrs(common.button, editor.tool, experience() && common.selected)}
           aria-pressed={experience() ? "true" : "false"}
           onClick={() => {
             setExperience(true);
@@ -790,21 +804,21 @@ export function PageEditor(p: Props) {
         <Show when={onPage()}>
           <div {...stylex.attrs(styles.tools)} role="group" aria-label="Page tools">
             <button
-              {...stylex.attrs(common.button)}
+              {...stylex.attrs(common.button, editor.tool)}
               disabled={!!visitor() || !edit.canUndo()}
               onClick={edit.undo}
             >
               Undo
             </button>
             <button
-              {...stylex.attrs(common.button)}
+              {...stylex.attrs(common.button, editor.tool)}
               disabled={!!visitor() || !edit.canRedo()}
               onClick={edit.redo}
             >
               Redo
             </button>
             <button
-              {...stylex.attrs(common.button)}
+              {...stylex.attrs(common.button, editor.tool)}
               disabled={!!visitor()}
               onClick={() => setAdding({ after: selected() })}
             >
@@ -813,6 +827,7 @@ export function PageEditor(p: Props) {
             <button
               {...stylex.attrs(
                 common.button,
+                editor.tool,
                 styles.settingsButton,
                 panelOpen() && common.selected,
               )}
@@ -835,7 +850,7 @@ export function PageEditor(p: Props) {
                 onChange={setVisitor}
               />
             </Show>
-            <PreviewWidths width={width()} onChange={setWidth} />
+            <PreviewWidths width={width()} button={editor.tool} onChange={setWidth} />
           </div>
         </Show>
       </div>
@@ -856,10 +871,18 @@ export function PageEditor(p: Props) {
       <SiteDeliveryProblem site={site} onWebhooks={p.onWebhooks} />
       {error() && <ErrorAlert message={error()} screen="Page editor" />}
       <Show when={issues().length}>
-        <div class="issue-links" aria-label="Fields to correct" role="group">
+        <div
+          {...stylex.attrs(common.problem, styles.issues)}
+          aria-label="Fields to correct"
+          role="group"
+        >
           <For each={issues()}>
             {(issue) => (
-              <button type="button" onClick={() => showField(issue)}>
+              <button
+                type="button"
+                {...stylex.attrs(styles.issue)}
+                onClick={() => showField(issue)}
+              >
                 {issue.label}: {issue.message}
               </button>
             )}
@@ -886,43 +909,45 @@ export function PageEditor(p: Props) {
         inert={!!busy()}
       >
         <aside {...stylex.attrs(styles.side)} hidden={experience()}>
-          {audienceField()}
-          <PageSettings
-            edit={edit}
-            busy={!!busy()}
-            templates={p.templates}
-            pages={p.pages}
-            paths={p.paths}
-            media={p.media}
-            isAdmin={p.isAdmin}
-            fields={pageFieldInputs}
-            onMoved={p.onMoved}
-            onMediaUploaded={p.onMediaUploaded}
-          />
-          <h3 {...stylex.attrs(editor.heading)}>Page structure</h3>
-          <ComponentTree
-            edit={edit}
-            components={components}
-            componentTypes={p.componentTypes}
-            memberGroups={p.memberGroups}
-            selected={selected()}
-            busy={!!busy()}
-            fields={(id) => (
-              <>
-                {shownToField(id)}
-                {componentFields(id)}
-              </>
-            )}
-            onSelect={setSelected}
-            onAdd={(place) => setAdding({ place })}
-            onUnpublish={(id) =>
-              void act("unpublish-component", async () => {
-                const saved = await p.onUnpublishComponent(draft(), id);
-                site.changed();
-                return saved;
-              })
-            }
-          />
+          <div {...stylex.attrs(styles.form)}>
+            {audienceField()}
+            <PageSettings
+              edit={edit}
+              busy={!!busy()}
+              templates={p.templates}
+              pages={p.pages}
+              paths={p.paths}
+              media={p.media}
+              isAdmin={p.isAdmin}
+              fields={pageFieldInputs}
+              onMoved={p.onMoved}
+              onMediaUploaded={p.onMediaUploaded}
+            />
+            <h3 {...stylex.attrs(editor.heading)}>Page structure</h3>
+            <ComponentTree
+              edit={edit}
+              components={components}
+              componentTypes={p.componentTypes}
+              memberGroups={p.memberGroups}
+              selected={selected()}
+              busy={!!busy()}
+              fields={(id) => (
+                <>
+                  {shownToField(id)}
+                  {componentFields(id)}
+                </>
+              )}
+              onSelect={setSelected}
+              onAdd={(place) => setAdding({ place })}
+              onUnpublish={(id) =>
+                void act("unpublish-component", async () => {
+                  const saved = await p.onUnpublishComponent(draft(), id);
+                  site.changed();
+                  return saved;
+                })
+              }
+            />
+          </div>
         </aside>
         <Show
           when={p.appPreview}
