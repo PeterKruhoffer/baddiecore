@@ -3,6 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import { api, ApiError } from "../lib/api";
 import { itemStatus } from "../lib/fields";
 import { createAction, createRequest, errorMessage } from "../lib/resource";
+import { reviewLabel } from "../lib/reviews";
 import { formatTime } from "../lib/time";
 import { common } from "../common.stylex";
 import { FieldValues } from "../components/Renderer";
@@ -423,13 +424,7 @@ function ItemEditor(p: Props & { item: Item }) {
             data-status={review().status}
             role="status"
           >
-            <strong>
-              {review().status === "submitted"
-                ? "In review"
-                : review().status === "approved"
-                  ? "Approved and published"
-                  : "Changes requested"}
-            </strong>
+            <strong>{reviewLabel(review())}</strong>
             <span>Submitted revision {review().content.item.revision}</span>
             <Show when={dirty() || review().content.item.revision !== draft().revision}>
               <span>Draft changed. Submit it again to have the changes reviewed.</span>

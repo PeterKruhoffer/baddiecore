@@ -38,6 +38,7 @@ import { NotLiveNotice, type SharedContent } from "./ItemField";
 import { fieldIssues, itemIssues, type FieldIssue } from "./fieldIssues";
 import { ApiError } from "../lib/api";
 import { errorMessage } from "../lib/resource";
+import { reviewLabel } from "../lib/reviews";
 import { MediaField, MediaPicker } from "./MediaPicker";
 import { Picker } from "./Picker";
 import {
@@ -1513,15 +1514,7 @@ export function PageEditor(p: Props) {
       <Show when={p.review}>
         {(review) => (
           <div class="review-strip" data-status={review().status} role="status">
-            <strong>
-              {review().status === "submitted"
-                ? "In review"
-                : review().status === "approved"
-                  ? review().publish_at
-                    ? "Approved"
-                    : "Approved and published"
-                  : "Changes requested"}
-            </strong>
+            <strong>{reviewLabel(review())}</strong>
             <span>Submitted revision {review().content.page.revision}</span>
             <Show when={review().publish_at}>
               {(at) => <span>Requested publish time: {formatTime(at())}</span>}

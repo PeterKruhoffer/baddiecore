@@ -23,6 +23,16 @@ export const submitted = (review: AnyReview) =>
       };
 export const publishAt = (review: AnyReview) =>
   isItemReview(review) ? null : (review.publish_at ?? null);
+/** Names of the statuses for a filter. `reviewLabel` names the status of one review. */
+export const reviewStatuses: Record<Review["status"], string> = {
+  submitted: "In review",
+  changes_requested: "Changes requested",
+  approved: "Approved",
+};
+export const reviewLabel = (review: AnyReview) =>
+  review.status === "approved" && !publishAt(review)
+    ? "Approved and published"
+    : reviewStatuses[review.status];
 export const unpublishAt = (review: AnyReview) =>
   isItemReview(review) ? null : (review.unpublish_at ?? null);
 export const allReviews = (data: Bootstrap): AnyReview[] => [...data.reviews, ...data.item_reviews];

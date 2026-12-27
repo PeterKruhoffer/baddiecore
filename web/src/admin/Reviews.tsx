@@ -46,6 +46,8 @@ import {
   isItemReview,
   publishAt,
   reviewKey,
+  reviewLabel,
+  reviewStatuses,
   submitted,
   unpublishAt,
 } from "../lib/reviews";
@@ -250,17 +252,12 @@ const Key = (p: { name: string }) => (
 );
 
 const filters = [
-  { value: "submitted", label: "In review" },
-  { value: "changes_requested", label: "Changes requested" },
-  { value: "approved", label: "Approved" },
+  { value: "submitted", label: reviewStatuses.submitted },
+  { value: "changes_requested", label: reviewStatuses.changes_requested },
+  { value: "approved", label: reviewStatuses.approved },
   { value: "all", label: "All" },
 ] as const;
 
-const statusLabel = (review: AnyReview) => {
-  if (review.status === "submitted") return "In review";
-  if (review.status === "changes_requested") return "Changes requested";
-  return publishAt(review) ? "Approved" : "Approved and published";
-};
 const isTyping = (target: EventTarget | null) =>
   target instanceof Element && !!target.closest("input, textarea, select, [contenteditable]");
 
@@ -1276,7 +1273,7 @@ function About(p: {
           {...stylex.attrs(common.badge, p.review.status === "approved" && common.live)}
           data-status={p.review.status}
         >
-          {statusLabel(p.review)}
+          {reviewLabel(p.review)}
         </span>
       </p>
       <p {...stylex.attrs(styles.meta)}>
