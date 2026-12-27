@@ -21,18 +21,17 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    ApiError, AppState, ComponentType, ComponentTypeId, Item, ItemType, ItemTypeId, Json, Result,
-    Template, TemplateId,
+    ApiError, AppState, ComponentType, ComponentTypeId, Item, Json, Result,
     agents::{self, Caller},
     auth,
-    db::{StoredData, load_data, load_whole_table},
-    definitions::{self, Base},
+    db::{load_data, load_whole_table},
     media,
     search::{snippet, terms_of, text_of, visit_drafts},
     workflow::Access,
 };
 
 mod catalog;
+mod definitions;
 mod items;
 mod pages;
 
@@ -312,10 +311,7 @@ async fn run(state: &AppState, caller: &Caller, tool: &Tool, arguments: Value) -
                 .read_as(editor, move |db, access| search(db, &access, &input))
                 .await
         }
-        "get_schema" => {
-            let data = state.read_as(editor, |db, _| load_data(db, false)).await?;
-            get_schema(data, input(arguments)?)
-        }
+        "get_schema" => definitions::get_schema(state, caller, arguments).await,
         "list_media" => {
             let media = state.read_as(editor, |db, _| media::list(db)).await?;
             list_media(&media, input(arguments)?)
@@ -331,32 +327,9 @@ async fn run(state: &AppState, caller: &Caller, tool: &Tool, arguments: Value) -
         "set_fields" => pages::set_fields(state, caller, arguments).await,
         "preview_link" => pages::preview_link(state, caller, arguments).await,
         "submit_for_review" => pages::submit_for_review(state, caller, arguments).await,
-        "save_component_type" => {
-            let (item, base, dry_run) =
-                definition::<ComponentType>(arguments, || ComponentTypeId::new().to_string())?;
-            let item = definitions::save(state, editor, item, base, dry_run).await?;
-            Ok(
-                json!({"saved": !dry_run, "revision": definitions::revision(&item)?, "component_type": item}),
-            )
-        }
-        "save_template" => {
-            let (item, base, dry_run) =
-                definition::<Template>(arguments, || TemplateId::new().to_string())?;
-            let item = definitions::save(state, editor, item, base, dry_run).await?;
-            Ok(
-                json!({"saved": !dry_run, "revision": definitions::revision(&item)?, "template": item}),
-            )
-        }
-        "save_item_type" => {
-            let id = arguments["name"].as_str().map(ItemTypeId::from_name);
-            let (item, base, dry_run) = definition::<ItemType>(arguments, || {
-                id.unwrap_or_else(ItemTypeId::new).to_string()
-            })?;
-            let item = definitions::save(state, editor, item, base, dry_run).await?;
-            Ok(
-                json!({"saved": !dry_run, "revision": definitions::revision(&item)?, "item_type": item}),
-            )
-        }
+        "save_component_type" => definitions::save_component_type(state, caller, arguments).await,
+        "save_template" => definitions::save_template(state, caller, arguments).await,
+        "save_item_type" => definitions::save_item_type(state, caller, arguments).await,
         name => Err(ApiError(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("{name} is not implemented"),
@@ -461,70 +434,6 @@ fn search(db: &mut impl Queryable, access: &Access, input: &SearchQuery) -> Resu
 }
 
 #[derive(Deserialize)]
-struct SchemaQuery {
-    #[serde(default)]
-    template_id: Option<TemplateId>,
-}
-
-fn get_schema(mut data: StoredData, query: SchemaQuery) -> Result<Value> {
-    if let Some(id) = query.template_id {
-        data.templates.retain(|template| template.id == id);
-        let template = data.templates.first().ok_or_else(ApiError::not_found)?;
-        let allowed = definitions::with_nested_types(
-            template
-                .regions
-                .iter()
-                .flat_map(|region| &region.allowed_component_types),
-            &data.component_types,
-        );
-        data.component_types
-            .retain(|component_type| allowed.contains(&component_type.id));
-    }
-    fn with_revision<T: serde::Serialize>(items: &[T]) -> Result<Vec<Value>> {
-        items
-            .iter()
-            .map(|item| {
-                let mut value = output(item)?;
-                value["revision"] = definitions::revision(item)?.into();
-                // Stored templates omit an empty list, but save_template requires one.
-                if value.get("fields").is_none() {
-                    value["fields"] = json!([]);
-                }
-                Ok(value)
-            })
-            .collect()
-    }
-    let mut component_types = with_revision(&data.component_types)?;
-    for component_type in &mut component_types {
-        // As for fields: stored without an empty list, which save_component_type requires.
-        if component_type.get("regions").is_none() {
-            component_type["regions"] = json!([]);
-        }
-    }
-    Ok(json!({
-        "templates": with_revision(&data.templates)?,
-        "component_types": component_types,
-        "item_types": with_revision(&data.item_types)?,
-        "values": {
-            "text": "String. textarea may hold line breaks.",
-            "url": "String: a path such as /about, the path of a file from list_media, an http(s) URL, or a mailto: or tel: address.",
-            "richtext": "A Tiptap document, such as {\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Hello\",\"marks\":[{\"type\":\"bold\"}]}]}]}. Nodes: paragraph, heading (attrs.level 2 or 3), bulletList, orderedList, listItem, blockquote, hardBreak. Marks: bold, italic, underline, strike, link (attrs.href, which takes what a url field takes, attrs.new_tab, true to open it in a new tab, and attrs.page, the ID of the page it leads to, so the link follows the page when it moves). A field's richtext.features limits these. get_page returns the document as a string.",
-            "media": "String: an image id from list_media.",
-            "file": "String: a PDF id from list_media.",
-            "boolean": "true or false.",
-            "number": "A JSON number.",
-            "date": "String such as 2026-12-31.",
-            "select": "String: the value, not the label, of one of the field's options.",
-            "page": "String: a page id from get_site. Choose one whose template is in the field's templates, when it has any.",
-            "pages": "An ordered list of such page ids, each once.",
-            "item": "String: the id, from list_items, of an item whose type the field's item_types include.",
-            "items": "An ordered list of such item ids, each once.",
-            "group": "A list of objects, each holding the group's own fields.",
-        },
-    }))
-}
-
-#[derive(Deserialize)]
 struct MediaQuery {
     #[serde(default)]
     query: Option<String>,
@@ -573,29 +482,4 @@ fn list_media(media: &[media::LibraryItem], input: MediaQuery) -> Result<Value> 
     let total = found.len();
     found.truncate(MAX_RESULTS);
     Ok(json!({"total": total, "media": found}))
-}
-
-/// Splits a definition from the arguments about saving it.
-fn definition<T: DeserializeOwned>(
-    mut arguments: Value,
-    new_id: impl FnOnce() -> String,
-) -> Result<(T, Base, bool)> {
-    #[derive(Deserialize)]
-    struct Saving {
-        #[serde(default)]
-        id: Option<String>,
-        #[serde(default)]
-        revision: Option<String>,
-        #[serde(default)]
-        dry_run: bool,
-    }
-    let saving: Saving = input(arguments.clone())?;
-    if saving.id.is_none() {
-        if saving.revision.is_some() {
-            return Err(ApiError::bad("send the id that the revision belongs to"));
-        }
-        arguments["id"] = new_id().into();
-    }
-    let base = saving.revision.map_or(Base::New, Base::Revision);
-    Ok((input(arguments)?, base, saving.dry_run))
 }
