@@ -9,6 +9,16 @@ import { ErrorAlert } from "./ErrorAlert";
 import { MemberGroupsEditor } from "./MemberGroupsEditor";
 
 const styles = stylex.create({
+  member: {
+    backgroundColor: "var(--paper)",
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: "var(--line)",
+    marginBottom: 8,
+    overflowWrap: "anywhere",
+  },
+  memberName: { padding: "14px 16px" },
+  memberDetail: { color: "var(--muted)", marginLeft: 8, fontWeight: 400 },
   card: { marginBottom: 18 },
   row: {
     display: "grid",
@@ -159,7 +169,7 @@ export function OrganizationEditor(p: {
             placeholder="/news, /about/team"
             value={member?.paths.join(", ") || ""}
           />
-          <small {...stylex.attrs(common.muted)}>
+          <small {...stylex.attrs(common.muted, member && styles.memberDetail)}>
             For editors, leave blank to use group access only. No grants means no drafts. Use / for
             all pages. Administrators and reviewers already have access to all pages.
           </small>
@@ -322,10 +332,10 @@ export function OrganizationEditor(p: {
       <Show when={request.value()}>
         <div inert={busy()}>
           <h2>Members</h2>
-          <div class="collection-tools">
+          <div {...stylex.attrs(common.filters)}>
             <input
               type="search"
-              {...stylex.attrs(common.control)}
+              {...stylex.attrs(common.control, common.filter)}
               aria-label="Search members"
               placeholder="Search by name or user ID"
               onInput={(e) => setSearch(e.currentTarget.value)}
@@ -336,10 +346,10 @@ export function OrganizationEditor(p: {
           </Show>
           <For each={request.value()?.members}>
             {(member) => (
-              <details class="member-row" hidden={!matches(member)}>
-                <summary>
+              <details {...stylex.attrs(styles.member)} hidden={!matches(member)}>
+                <summary {...stylex.attrs(styles.memberName)}>
                   {member.name}{" "}
-                  <small>
+                  <small {...stylex.attrs(styles.memberDetail)}>
                     {member.id} · {member.role}
                     {signedOn(member.id) &&
                       (signedOn(member.id)!.confirmed_at

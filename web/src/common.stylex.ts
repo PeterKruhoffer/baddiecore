@@ -59,6 +59,17 @@ export const common = stylex.create({
     padding: 10,
     borderRadius: "var(--radius)",
   },
+  /** The search field and the menus above a list. */
+  filters: {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: 10,
+    alignItems: "center",
+    margin: "16px 0",
+    color: "var(--muted)",
+    fontSize: 13,
+  },
+  filter: { flex: "1 1 170px", minWidth: 0, maxWidth: 320 },
   /** A field that cannot be saved, or the message about it. */
   problem: {
     color: "var(--error-ink)",

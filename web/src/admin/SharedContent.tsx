@@ -168,16 +168,16 @@ function ItemList(p: Props) {
           </p>
         }
       >
-        <div class="collection-tools">
+        <div {...stylex.attrs(common.filters)}>
           <input
-            {...stylex.attrs(common.control)}
+            {...stylex.attrs(common.control, common.filter)}
             type="search"
             aria-label="Search shared items"
             placeholder="Search by name or ID"
             onInput={(e) => setSearch(e.currentTarget.value)}
           />
           <select
-            {...stylex.attrs(common.control)}
+            {...stylex.attrs(common.control, common.filter)}
             aria-label="Filter by type"
             onChange={(e) => setType(e.currentTarget.value)}
           >

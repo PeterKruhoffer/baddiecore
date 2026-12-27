@@ -125,10 +125,10 @@ export function Webhooks() {
                 when={value().deliveries.length}
                 fallback={<p {...stylex.attrs(common.muted)}>Nothing has been sent yet.</p>}
               >
-                <div class="collection-tools">
+                <div {...stylex.attrs(common.filters)}>
                   <select
                     aria-label="Outcome"
-                    {...stylex.attrs(common.control)}
+                    {...stylex.attrs(common.control, common.filter)}
                     onChange={(e) => setResult(e.currentTarget.value)}
                   >
                     <option value="">All outcomes</option>
@@ -138,7 +138,7 @@ export function Webhooks() {
                   </select>
                   <select
                     aria-label="Event type"
-                    {...stylex.attrs(common.control)}
+                    {...stylex.attrs(common.control, common.filter)}
                     onChange={(e) => setEvent(e.currentTarget.value)}
                   >
                     <option value="">All events</option>

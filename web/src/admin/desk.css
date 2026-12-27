@@ -1,38 +1,6 @@
 #desk input[type="checkbox"] {
   accent-color: var(--accent);
 }
-#canvas .collection-tools {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
-  margin: 16px 0;
-  color: var(--muted);
-  font-size: 13px;
-}
-#canvas .collection-tools :is(input, select) {
-  flex: 1 1 170px;
-  max-width: 320px;
-  min-width: 0;
-  margin: 0;
-}
-.member-row {
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  margin-bottom: 8px;
-  overflow-wrap: anywhere;
-}
-.member-row summary {
-  cursor: pointer;
-  padding: 14px 16px;
-  font-weight: 600;
-}
-.member-row small {
-  color: var(--muted);
-  margin-left: 8px;
-  font-weight: 400;
-}
 .field-key {
   font-size: 12px;
   color: var(--muted);
