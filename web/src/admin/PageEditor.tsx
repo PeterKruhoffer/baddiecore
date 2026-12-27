@@ -3,7 +3,6 @@ import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import type {
   Audience,
-  Component,
   FieldKind,
   FieldValue,
   Media,
@@ -37,31 +36,24 @@ import { fieldIssues, type FieldIssue } from "./fieldIssues";
 import { errorMessage } from "../lib/resource";
 import { reviewLabel } from "../lib/reviews";
 import { MediaField, MediaPicker } from "./MediaPicker";
-import { Picker } from "./Picker";
+import { AddComponent, type AddAt } from "./AddComponent";
+import { createComponentEdits } from "./componentEdits";
 import {
   shownToLabel,
-  emptyFields,
   itemPageFields,
   ownPageFields,
   pageFields,
   fieldKey,
   setField,
   setPageField,
-  secondHalf,
-  starterFields,
 } from "../lib/fields";
 import {
   componentsIn,
   countIn,
   hasVersions,
   neverShown,
-  versionsOf,
   hasRoom,
-  placeKey,
-  placesFor,
-  placesOf,
   without,
-  type Place,
 } from "../lib/components";
 import {
   canRead,
@@ -344,8 +336,8 @@ export function PageEditor(p: Props) {
   /** The settings panel beside the page: the selected component's fields, or the page's. */
   const [panel, setPanel] = createSignal(false);
   let added: string | undefined;
-  /** Asks what to add: below a component or inside it, in one region, or anywhere on the page. */
-  const [adding, setAdding] = createSignal<{ place?: string; after?: string }>();
+  /** Where the add dialog offers to add a component, while it is open. */
+  const [adding, setAdding] = createSignal<AddAt>();
   /** The media or file field on the page that the picker is choosing for. */
   const [choosing, setChoosing] = createSignal<{
     component?: string;
@@ -381,79 +373,17 @@ export function PageEditor(p: Props) {
   const isRoot = () => p.page.slug === "/";
   const panelOpen = () => onPage() && panel() && !visitor();
   const seo = () => draft().seo ?? { title: "", description: "", image: null };
-  /** Every region on the page, with those inside its components. */
-  const places = createMemo(() => placesOf(draft().components, template(), p.componentTypes));
+  const components = createComponentEdits(edit, {
+    componentTypes: () => p.componentTypes,
+    onPage,
+    onSelect: setSelected,
+    onError: setError,
+  });
+  const { places, changeField, move, remove } = components;
   /** The components that publishing would include. */
   const shown = createMemo(
     () => new Set(without(draft().components, (b) => b.hidden === true).map((b) => b.id)),
   );
-  function add({ region, parent }: Place, id: string, after?: string) {
-    if (countIn(draft().components, region.name, parent) >= region.max_components)
-      return setError(`${region.name} allows up to ${region.max_components} components.`);
-    const def = p.componentTypes.find((c) => c.id === id);
-    if (!def || !region.allowed_component_types.includes(id))
-      return setError("That component is not allowed in this region.");
-    const component: Component = {
-      id: crypto.randomUUID(),
-      type_id: id,
-      region: region.name,
-      ...(parent && { parent }),
-      fields: onPage() ? starterFields(def.fields) : emptyFields(def.fields),
-    };
-    const list = [...draft().components];
-    const at = list.findIndex((b) => b.id === after);
-    list.splice(at < 0 ? list.length : at + 1, 0, component);
-    update({ ...draft(), components: list });
-    setSelected(component.id);
-    setError("");
-    added = component.id;
-  }
-  /**
-   * Adds a copy for members, above the versions for all members and everyone else, which would
-   * otherwise take the visitors of any group that the editor chooses for it.
-   */
-  function addVersion(id: string) {
-    edit.startStep(); // its own step to undo
-    const copy = crypto.randomUUID();
-    const list = [...draft().components];
-    const component = list.find((c) => c.id === id);
-    if (!component) return;
-    const version_of = versionsOf(component);
-    const same = list.filter((c) => versionsOf(c) === version_of);
-    const below = same.find((c) => !c.shown_to || c.shown_to === "members");
-    const at = below ? list.indexOf(below) : list.indexOf(same[same.length - 1]) + 1;
-    list.splice(at, 0, { ...component, id: copy, shown_to: "members", version_of });
-    update({ ...draft(), components: list });
-    setSelected(copy);
-    setError("");
-  }
-  /** Puts the second part of a component's rich text in a component of its own below it. */
-  function split(id: string, field: string, [before, after]: [string, string]) {
-    const component = draft().components.find((b) => b.id === id);
-    const def = p.componentTypes.find((c) => c.id === component?.type_id);
-    if (!component || !def || !hasRoom(component, draft().components, places())) return;
-    edit.startStep(); // its own step to undo
-    update({
-      ...draft(),
-      components: draft().components.flatMap((b) =>
-        b !== component
-          ? [b]
-          : [
-              { ...b, fields: { ...b.fields, [field]: before } },
-              {
-                ...b,
-                id: crypto.randomUUID(),
-                // As another version, visitors would never get it beside the first part.
-                version_of: undefined,
-                fields: secondHalf(def.fields, b.fields, field, after),
-              },
-            ],
-      ),
-    });
-    // The upper one stays selected, so what is added next lands in between.
-    setSelected(id);
-    setError("");
-  }
   /** Lets an editor type in the component they just added. */
   function focusAdded() {
     const id = added;
@@ -473,32 +403,6 @@ export function PageEditor(p: Props) {
     const field = "[data-field-path] :is(input,textarea,select,[contenteditable=true],button)";
     (row.querySelector<HTMLElement>(field) ?? row.querySelector("button"))?.focus();
   }
-  /** The places that the add dialog offers. */
-  const offered = createMemo(() => {
-    const to = adding();
-    if (!to) return [];
-    if (to.place) return places().filter(({ key }) => key === to.place);
-    const after = draft().components.find((b) => b.id === to.after);
-    if (!after) return places().filter(({ parent }) => !parent);
-    const own = placeKey(after);
-    return places().filter(({ key, parent }) => key === own || parent === after.id);
-  });
-  /** What can be added there: each component once for every place that allows it. */
-  const additions = createMemo(() =>
-    offered().flatMap((place) => {
-      // Only the component's own region puts the new one below it; its others are inside it.
-      const after = adding()?.after !== place.parent ? adding()?.after : undefined;
-      return p.componentTypes
-        .filter((c) => place.region.allowed_component_types.includes(c.id))
-        .map((c) => ({
-          id: JSON.stringify([place.key, c.id]),
-          title: c.name,
-          detail: c.description,
-          group: after ? "Below the selected component" : `At the end of ${place.label}`,
-          add: () => add(place, c.id, after),
-        }));
-    }),
-  );
   /** Runs a tool the editor used on the page. */
   function actOnPage({ action, component, item, page, region, field, link, halves }: PageAction) {
     edit.startStep(); // each tool is its own step to undo
@@ -540,7 +444,7 @@ export function PageEditor(p: Props) {
       case "settings":
         return setPanel(true);
       case "split":
-        return field && halves && split(component, field, halves);
+        return field && halves && components.split(component, field, halves);
       case "image":
       case "file": {
         const values = draft().components.find((b) => b.id === component);
@@ -551,56 +455,6 @@ export function PageEditor(p: Props) {
       }
     }
   }
-  function move(id: string, delta: number) {
-    const component = draft().components.find((b) => b.id === id);
-    if (!component) return;
-    const own = placeKey(component);
-    const indexes = draft()
-        .components.map((b, i) => (placeKey(b) === own ? i : -1))
-        .filter((i) => i >= 0),
-      at = indexes.findIndex((i) => draft().components[i].id === id),
-      swap = indexes[at + delta];
-    if (swap === undefined) return;
-    const copy = [...draft().components],
-      from = indexes[at];
-    [copy[from], copy[swap]] = [copy[swap], copy[from]];
-    update({ ...draft(), components: copy });
-  }
-  /** Puts a dragged component before or after another one, or last in the region with a key. */
-  function drop(id: string, to: { target: string; after: boolean } | { region: string }) {
-    const component = draft().components.find((b) => b.id === id);
-    const target = "target" in to && draft().components.find((b) => b.id === to.target);
-    const key = "region" in to ? to.region : target && placeKey(target);
-    if (!component || !key || (target && target.id === id)) return;
-    const place = placesFor(component, draft().components, places()).find((x) => x.key === key);
-    if (!place) {
-      const label = places().find((x) => x.key === key)?.label ?? "that region";
-      return setError(
-        hasVersions(component, draft().components)
-          ? "That component has versions for other visitors, and they all stay in the same region."
-          : `That component is not allowed in ${label}, or ${label} is full or too deep.`,
-      );
-    }
-    const { parent: _, ...moved } = component;
-    const list = draft().components.filter((b) => b.id !== id);
-    const at =
-      "target" in to ? list.findIndex((b) => b.id === to.target) + (to.after ? 1 : 0) : list.length;
-    list.splice(at, 0, {
-      ...moved,
-      region: place.region.name,
-      ...(place.parent && { parent: place.parent }),
-    });
-    const order = (all: Component[]) =>
-      all
-        .filter((b) => placeKey(b) === key)
-        .map((b) => b.id)
-        .join();
-    if (order(list) === order(draft().components)) return;
-    edit.startStep(); // its own step to undo
-    update({ ...draft(), components: list });
-    setSelected(id);
-    setError("");
-  }
   /** Selects a component clicked on the canvas and brings its fields into view. */
   function selectOnCanvas(id: string) {
     setExperience(false);
@@ -609,18 +463,6 @@ export function PageEditor(p: Props) {
       document
         .querySelector(`[data-component-id="${CSS.escape(id)}"]`)
         ?.scrollIntoView({ block: "nearest" }),
-    );
-  }
-  function remove(id: string) {
-    const component = draft().components.find((b) => b.id === id);
-    const beside = component
-      ? componentsIn(draft().components, component.region, component.parent)
-      : [];
-    const at = beside.findIndex((b) => b.id === id);
-    update({ ...draft(), components: without(draft().components, (b) => b.id === id) });
-    // On the page, the next one is selected, so work goes on from there by keyboard.
-    setSelected(
-      onPage() ? ((beside[at + 1] ?? beside[at - 1])?.id ?? component?.parent) : undefined,
     );
   }
   async function act(name: string, fn: () => Promise<Page>) {
@@ -718,12 +560,6 @@ export function PageEditor(p: Props) {
       setBusy("");
     }
   }
-  function showComponent(id: string) {
-    update({
-      ...draft(),
-      components: draft().components.map((b) => (b.id === id ? { ...b, hidden: false } : b)),
-    });
-  }
   async function deletePage() {
     if (
       !confirm(
@@ -754,14 +590,6 @@ export function PageEditor(p: Props) {
     );
     update({ ...draft(), template_id: id, fields });
   }
-  function changeField(id: string, name: string, value: FieldValue | undefined) {
-    update({
-      ...draft(),
-      components: draft().components.map((b) =>
-        b.id === id ? { ...b, fields: setField(b.fields, name, value) } : b,
-      ),
-    });
-  }
   const shownToField = (id: string) => {
     const component = () => draft().components.find((c) => c.id === id);
     return (
@@ -772,13 +600,8 @@ export function PageEditor(p: Props) {
             groups={p.memberGroups}
             versions={hasVersions(component(), draft().components)}
             never={neverShown(component(), draft().components)}
-            onChange={(shown_to) =>
-              update({
-                ...draft(),
-                components: draft().components.map((c) => (c.id === id ? { ...c, shown_to } : c)),
-              })
-            }
-            onAddVersion={() => addVersion(id)}
+            onChange={(shown_to) => components.change(id, { shown_to })}
+            onAddVersion={() => components.addVersion(id)}
           />
         )}
       </Show>
@@ -812,7 +635,7 @@ export function PageEditor(p: Props) {
                 draft().components,
                 places(),
               )
-                ? (halves) => split(id, field.name, halves)
+                ? (halves) => components.split(id, field.name, halves)
                 : undefined
             }
           />
@@ -870,7 +693,7 @@ export function PageEditor(p: Props) {
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.stopPropagation();
-              if (dragged) drop(dragged, { region: key });
+              if (dragged) components.drop(dragged, { region: key });
             }}
           >
             <div {...stylex.attrs(styles.between)}>
@@ -909,7 +732,7 @@ export function PageEditor(p: Props) {
                           if (!dragged) return;
                           const ids = inPlace().map((b) => b.id);
                           const from = ids.indexOf(dragged);
-                          drop(dragged, {
+                          components.drop(dragged, {
                             target: id,
                             after: from >= 0 && from < ids.indexOf(id),
                           });
@@ -959,7 +782,7 @@ export function PageEditor(p: Props) {
                           type="button"
                           disabled={!!busy()}
                           aria-label={`Show ${def?.name} on live site`}
-                          onClick={() => showComponent(id)}
+                          onClick={() => components.change(id, { hidden: false })}
                         >
                           Show on live site
                         </button>
@@ -1622,7 +1445,7 @@ export function PageEditor(p: Props) {
             onEditItem={edit.changeItem}
             onEditPage={changeOnPage}
             onAction={actOnPage}
-            onMove={drop}
+            onMove={components.drop}
             places={places()}
             onPreview={(page) => p.onPreview(page, "edit")}
             onCheck={p.onCheckPreview}
@@ -1767,17 +1590,12 @@ export function PageEditor(p: Props) {
         onAnswer={(link) => answerLink(link)}
         controls={(open) => (askLink = open)}
       />
-      <Picker
-        title="Add a component"
-        searchLabel="Search components"
-        empty="No component is allowed here."
-        choices={additions()}
-        open={!!adding()}
-        onChoose={([id]) =>
-          additions()
-            .find((addition) => addition.id === id)
-            ?.add()
-        }
+      <AddComponent
+        at={adding()}
+        components={draft().components}
+        componentTypes={p.componentTypes}
+        places={places()}
+        onAdd={(place, id, after) => (added = components.add(place, id, after))}
         onClose={() => {
           setAdding();
           // Closing gives the focus back to the button that opened the dialog, so this comes after.
