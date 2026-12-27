@@ -4,6 +4,7 @@ import type { Expiry, Page, ReviewSummary, Schedule } from "../types";
 import { common } from "../common.stylex";
 import { reviewLabel } from "../lib/reviews";
 import { formatTime, timeZone } from "../lib/time";
+import { StatusStrip } from "./StatusStrip";
 
 /** What is under way for a page: its review, its scheduled publication and its expiry. */
 export function PageStrips(p: {
@@ -26,7 +27,10 @@ export function PageStrips(p: {
     <>
       <Show when={p.review}>
         {(review) => (
-          <div class="review-strip" data-status={review().status} role="status">
+          <StatusStrip
+            warning={review().status === "changes_requested"}
+            feedback={review().feedback}
+          >
             <strong>{reviewLabel(review())}</strong>
             <span>Submitted revision {review().content.page.revision}</span>
             <Show when={review().publish_at}>
@@ -35,19 +39,12 @@ export function PageStrips(p: {
             <Show when={p.dirty || review().content.page.revision !== p.page.revision}>
               <span>Draft changed. Save your changes, then submit again for review.</span>
             </Show>
-            <Show when={review().feedback}>
-              <p>{review().feedback}</p>
-            </Show>
-          </div>
+          </StatusStrip>
         )}
       </Show>
       <Show when={p.schedule}>
         {(schedule) => (
-          <div
-            class="review-strip"
-            data-status={schedule().error || changedSince(schedule()) ? "failed" : undefined}
-            role="status"
-          >
+          <StatusStrip warning={!!schedule().error || changedSince(schedule())}>
             <strong>
               {schedule().error ? "Scheduled publication failed" : "Scheduled to publish"}
             </strong>
@@ -80,12 +77,12 @@ export function PageStrips(p: {
                 {schedule().error ? "Dismiss" : "Cancel schedule"}
               </button>
             </Show>
-          </div>
+          </StatusStrip>
         )}
       </Show>
       <Show when={p.expiry}>
         {(expiry) => (
-          <div class="review-strip" role="status">
+          <StatusStrip>
             <strong>Expires {formatTime(expiry().unpublish_at)}</strong>
             <span>The page goes offline by itself then. Time zone: {timeZone}.</span>
             <button {...stylex.attrs(common.button)} disabled={p.busy} onClick={p.onChangeExpiry}>
@@ -96,7 +93,7 @@ export function PageStrips(p: {
                 Remove expiry
               </button>
             </Show>
-          </div>
+          </StatusStrip>
         )}
       </Show>
     </>

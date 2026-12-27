@@ -4,6 +4,7 @@ import { common } from "../common.stylex";
 import { formatClock, formatTime } from "../lib/time";
 import { outcome } from "../lib/webhooks";
 import type { PageDelivery } from "../types";
+import { StatusStrip } from "./StatusStrip";
 
 const styles = stylex.create({
   line: {
@@ -96,7 +97,7 @@ export function SiteDeliveryProblem(p: { site: SiteDelivery; onWebhooks?: () => 
   return (
     <Show when={failing()}>
       {(delivery) => (
-        <div class="review-strip" data-status="failed" role="status">
+        <StatusStrip warning>
           <strong>Your site does not know about the latest change yet.</strong>
           <span>
             The webhook failed: {delivery().error}.{" "}
@@ -109,7 +110,7 @@ export function SiteDeliveryProblem(p: { site: SiteDelivery; onWebhooks?: () => 
               Open webhooks
             </button>
           </Show>
-        </div>
+        </StatusStrip>
       )}
     </Show>
   );

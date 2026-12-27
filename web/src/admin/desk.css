@@ -88,28 +88,6 @@
 .format-picker > div {
   padding: 8px 0;
 }
-.review-strip {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  font-size: 13px;
-  background: var(--wash);
-  padding: 12px 22px;
-  overflow-wrap: anywhere;
-  max-height: 24vh;
-  overflow: auto;
-  flex-shrink: 0;
-}
-.review-strip:is([data-status="changes_requested"], [data-status="failed"]) {
-  background: var(--warn-wash);
-  color: var(--warn-ink);
-}
-.review-strip p {
-  margin: 0;
-  width: 100%;
-  white-space: pre-wrap;
-}
 #desk[data-screen="editor"] #canvas > section > header {
   flex-shrink: 0;
 }

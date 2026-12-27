@@ -415,12 +415,7 @@ function ItemEditor(p: Props & { item: Item }) {
       </header>
       <Show when={review()}>
         {(review) => (
-          <div
-            class="review-strip"
-            {...stylex.attrs(styles.strip)}
-            data-status={review().status}
-            role="status"
-          >
+          <div {...stylex.attrs(styles.strip)} role="status">
             <strong>{reviewLabel(review())}</strong>
             <span>Submitted revision {review().content.item.revision}</span>
             <Show when={dirty() || review().content.item.revision !== draft().revision}>
