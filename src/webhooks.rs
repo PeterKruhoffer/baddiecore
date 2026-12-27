@@ -204,30 +204,27 @@ pub struct Event {
 
 impl Event {
     pub(crate) fn new(event: &str, page_id: &PageId, paths: Vec<String>) -> Self {
-        let mut paths = paths;
-        paths.sort();
-        paths.dedup();
-        Self {
-            event: event.into(),
-            page_id: Some(page_id.clone()),
-            item_id: None,
-            revision: None,
-            slug: None,
-            paths,
-            component_id: None,
-            review: None,
-        }
+        Self::about(event, Some(page_id.clone()), None, paths)
     }
 
     /// `paths` are those of the live pages that show the item. Listings and
     /// layouts that fetch it themselves are unknown to the CMS.
-    pub(crate) fn item(event: &str, item_id: &ItemId, mut paths: Vec<String>) -> Self {
+    pub(crate) fn item(event: &str, item_id: &ItemId, paths: Vec<String>) -> Self {
+        Self::about(event, None, Some(item_id.clone()), paths)
+    }
+
+    fn about(
+        event: &str,
+        page_id: Option<PageId>,
+        item_id: Option<ItemId>,
+        mut paths: Vec<String>,
+    ) -> Self {
         paths.sort();
         paths.dedup();
         Self {
             event: event.into(),
-            page_id: None,
-            item_id: Some(item_id.clone()),
+            page_id,
+            item_id,
             revision: None,
             slug: None,
             paths,
@@ -378,6 +375,11 @@ pub(crate) fn paths_of(db: &mut impl Queryable, pages: &BTreeSet<String>) -> Res
     .map_err(db_error)
 }
 
+/// The published slug and aliases that currently serve the page.
+pub(crate) fn live_paths(db: &mut impl Queryable, page_id: &PageId) -> Result<Vec<String>> {
+    paths_of(db, &BTreeSet::from([page_id.to_string()]))
+}
+
 /// The JSON body of each POST.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Payload {
@@ -387,15 +389,6 @@ pub struct Payload {
     pub occurred_at: i64,
     #[serde(flatten)]
     pub event: Event,
-}
-
-/// The published slug and aliases that currently serve the page.
-pub(crate) fn live_paths(db: &mut impl Queryable, page_id: &PageId) -> Result<Vec<String>> {
-    db.exec(
-        "SELECT slug FROM snapshots WHERE page_id=? UNION ALL SELECT slug FROM member_snapshots WHERE page_id=? UNION ALL SELECT slug FROM route_aliases WHERE page_id=?",
-        (page_id, page_id, page_id),
-    )
-    .map_err(db_error)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
