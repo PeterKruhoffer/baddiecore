@@ -3104,6 +3104,30 @@ async fn the_page_at_404_answers_for_missing_pages_and_stays_out_of_listings() {
 }
 
 #[tokio::test]
+async fn a_visitor_gets_the_site_and_no_server_error_text_while_the_database_fails() {
+    let app = setup().await;
+    let shell = "<html><head><title>Baddiecore</title></head><body>app</body></html>";
+    std::fs::write(app._dir.path().join("index.html"), shell).unwrap();
+    let mut conn = app.db.admin.get_conn().unwrap();
+    let name = &app.db.name;
+    conn.query_drop(format!("RENAME TABLE `{name}`.snapshots TO `{name}`.away"))
+        .unwrap();
+    // A path that is looked up as an old address first, and one that no page can have.
+    for path in ["/news", "/logo.png"] {
+        let response = call(&app.app, "GET", path, None, None::<&Value>).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{path}"
+        );
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "text/html");
+        let html = String::from_utf8(body_bytes(response).await).unwrap();
+        assert!(html.contains("<body>app</body>"), "{path}: {html}");
+        assert!(!html.contains("database"), "{path}: {html}");
+    }
+}
+
+#[tokio::test]
 async fn moving_a_branch_updates_only_descendant_drafts_and_invalidates_stale_saves() {
     let app = setup().await;
     let mut parent = create_test_page(&app, "/about").await;

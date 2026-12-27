@@ -679,7 +679,8 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         .precompressed_br()
         .precompressed_gzip();
     // Files in the build are served as they are; every other path gets the shell.
-    let shell = get(seo::shell).with_state((state.clone(), static_dir.join("index.html")));
+    let index = static_dir.join("index.html");
+    let shell = get(seo::shell).with_state((state.clone(), index.clone()));
     let site = ServeDir::new(static_dir)
         .append_index_html_on_directories(false)
         .fallback(shell);
@@ -722,7 +723,7 @@ pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
         .with_state(state.clone())
         .merge(state.auth.routes())
         .layer(middleware::from_fn_with_state(
-            state.clone(),
+            (state.clone(), index),
             redirect_alias,
         ))
         .layer(RequestBodyLimitLayer::new(1024 * 1024))
@@ -803,7 +804,11 @@ async fn send_in_full(mut request: Request, next: Next) -> Response {
     response
 }
 
-async fn redirect_alias(State(state): State<AppState>, request: Request, next: Next) -> Response {
+async fn redirect_alias(
+    State((state, index)): State<(AppState, std::path::PathBuf)>,
+    request: Request,
+    next: Next,
+) -> Response {
     if state.has_built_in_site()
         && matches!(*request.method(), Method::GET | Method::HEAD)
         && let Some(path) = SitePath::parse(request.uri().path())
@@ -826,7 +831,7 @@ async fn redirect_alias(State(state): State<AppState>, request: Request, next: N
                 ];
                 return (StatusCode::MOVED_PERMANENTLY, headers).into_response();
             }
-            Err(error) => return error.into_response(),
+            Err(error) => return seo::failed(&state, &index, error).await,
             Ok(None) => {}
         }
     }

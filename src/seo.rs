@@ -1,7 +1,7 @@
 //! What search engines and link previews see: per-page SEO fields, the public
 //! HTML shell with those fields in its head, `/sitemap.xml` and `/robots.txt`.
 //! Components still render in the browser; only the head is written on the server.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use axum::{
     extract::{Request, State},
@@ -69,21 +69,38 @@ impl AppState {
     }
 }
 
+async fn read_shell(index: &Path) -> Result<String> {
+    tokio::fs::read_to_string(index).await.map_err(|error| {
+        eprintln!("could not read {}: {error}", index.display());
+        ApiError(StatusCode::NOT_FOUND, "not found".into())
+    })
+}
+
+fn html_response(status: StatusCode, html: String) -> Response {
+    (status, [(header::CONTENT_TYPE, "text/html")], html).into_response()
+}
+
+/// The shell for an address that the server could not look up, with the error's status. Its
+/// script tells visitors what happened; the JSON error would show them the server's own text.
+pub(crate) async fn failed(state: &AppState, index: &Path, error: ApiError) -> Response {
+    match read_shell(index).await {
+        Ok(html) => {
+            let head = "<title>The page could not be shown</title>";
+            html_response(error.0, render(&html, &state.lang, head))
+        }
+        Err(unreadable) => unreadable.into_response(),
+    }
+}
+
 /// The SPA fallback. `/admin` gets the shell unchanged. A published path gets
-/// the shell with the page's head; any other path gets it with status 404 and the 404 page's title. Without
-/// the built-in site no path is published here, and `/` leads to the editor.
+/// the shell with the page's head; any other path gets it with status 404 and the 404 page's title. When
+/// the lookup fails, see `failed`. Without the built-in site no path is published here, and `/` leads to the editor.
 pub(crate) async fn shell(
     State((state, index)): State<(AppState, PathBuf)>,
     request: Request,
 ) -> Result<Response> {
     let path = request.uri().path();
-    let html = tokio::fs::read_to_string(&index).await.map_err(|error| {
-        eprintln!("could not read {}: {error}", index.display());
-        ApiError(StatusCode::NOT_FOUND, "not found".into())
-    })?;
-    let html_response = |status: StatusCode, html: String| {
-        (status, [(header::CONTENT_TYPE, "text/html")], html).into_response()
-    };
+    let html = read_shell(&index).await?;
     if path == "/admin" || path.starts_with("/admin/") {
         // Another site must not frame the editor and trick a member into clicking in it.
         let mut response = html_response(StatusCode::OK, html);
@@ -101,7 +118,7 @@ pub(crate) async fn shell(
     }
     let slug = SitePath::parse(path).filter(|slug| *slug != SitePath::NOT_FOUND);
     let content = if built_in_site {
-        state
+        let found = state
             .db
             .read(move |db| {
                 // The page at this address, or else the 404 page.
@@ -113,7 +130,11 @@ pub(crate) async fn shell(
                     .map_err(db_error)?;
                 raw.map(|raw| parse::<Summary>(&raw)).transpose()
             })
-            .await?
+            .await;
+        match found {
+            Ok(content) => content,
+            Err(error) => return Ok(failed(&state, &index, error).await),
+        }
     } else {
         None
     };
