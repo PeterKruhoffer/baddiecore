@@ -35,7 +35,7 @@ lint() {
     { fail "import test and expect from ./admin-fixture, which fails a test on console errors and Solid dev warnings"; status=1; }
   grep -rnE 'serde\(transparent\)' src &&
     { fail "derive serde with #[serde(try_from = \"String\", into = \"String\")] and parse in TryFrom, as src/ids.rs does; serde(transparent) lets any string bypass the type's parse"; status=1; }
-  grep -rnE --exclude=search.rs 'SELECT [^"]*\bdata\b[^"]*FROM pages\b' src &&
+  grep -rnE 'SELECT [^"]*\bdata\b[^"]*FROM pages\b' src | grep -v '^src/search.rs:' &&
     { fail "select {PAGE_DATA} from src/db.rs, not data; the plain JSON of a page that an older server saved can say public when the page is for members. To skip its cost, read a type without the audience, as SearchedPage in src/search.rs is"; status=1; }
   perl -0777 -ne 'while (/\b(\w+)\.data\b[^;]*?\b(?:FROM|JOIN) pages (?:AS )?\1\b/g) { print "$ARGV: reads $1.data of pages\n" }' $(find src -name '*.rs') | grep . &&
     { fail "join (SELECT id, {PAGE_DATA} AS draft FROM pages) instead of pages, as planned_pages in src/uses.rs does; the plain JSON of a page that an older server saved can say public when the page is for members"; status=1; }

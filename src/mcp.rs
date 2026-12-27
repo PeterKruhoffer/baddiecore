@@ -6,8 +6,9 @@
 //! Tools call the admin's own handlers, so an agent meets the same validation,
 //! grants and revision checks as the member it acts for. No tool publishes,
 //! schedules, deletes, or manages members and keys: a person makes those changes.
-use std::collections::HashMap;
-
+//!
+//! This file speaks the protocol and hands each call to its tool. `catalog` describes the
+//! tools; each other module has those for one subject, as functions with the tools' names.
 use axum::{
     Extension,
     body::Bytes,
@@ -16,24 +17,21 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use mysql::prelude::Queryable;
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use crate::{
-    ApiError, AppState, ComponentType, ComponentTypeId, Item, Json, Result,
+    ApiError, AppState, Json, Result,
     agents::{self, Caller},
     auth,
-    db::{load_data, load_whole_table},
-    media,
-    search::{snippet, terms_of, text_of, visit_drafts},
-    workflow::Access,
 };
 
 mod catalog;
 mod definitions;
 mod items;
+mod media;
 mod pages;
+mod search;
 
 use catalog::{INSTRUCTIONS, Needs, TOOLS, Tool};
 
@@ -302,20 +300,11 @@ async fn run(state: &AppState, caller: &Caller, tool: &Tool, arguments: Value) -
     tool.check(&arguments)?;
     arguments.values_mut().for_each(encode_richtext);
     let arguments = Value::Object(arguments);
-    let editor = caller.editor.clone();
     match tool.name {
         "get_site" => pages::get_site(state, caller).await,
-        "search" => {
-            let input = input(arguments)?;
-            state
-                .read_as(editor, move |db, access| search(db, &access, &input))
-                .await
-        }
+        "search" => search::search(state, caller, arguments).await,
         "get_schema" => definitions::get_schema(state, caller, arguments).await,
-        "list_media" => {
-            let media = state.read_as(editor, |db, _| media::list(db)).await?;
-            list_media(&media, input(arguments)?)
-        }
+        "list_media" => media::list_media(state, caller, arguments).await,
         "get_page" => pages::get_page(state, caller, arguments).await,
         "list_items" => items::list_items(state, caller, arguments).await,
         "get_item" => items::get_item(state, caller, arguments).await,
@@ -366,120 +355,4 @@ fn encode_richtext(value: &mut Value) {
         Value::Array(items) => items.iter_mut().for_each(encode_richtext),
         _ => {}
     }
-}
-
-#[derive(Deserialize)]
-struct SearchQuery {
-    query: String,
-}
-
-fn search(db: &mut impl Queryable, access: &Access, input: &SearchQuery) -> Result<Value> {
-    let terms = terms_of(&input.query)?;
-    let matches = |text: &str| {
-        let text = text.to_lowercase();
-        terms.iter().all(|term| text.contains(term))
-    };
-    let data = load_data(db, false)?;
-    let component_types: HashMap<&ComponentTypeId, &ComponentType> =
-        data.component_types.iter().map(|c| (&c.id, c)).collect();
-    let mut total = 0;
-    let mut results = Vec::new();
-    // Writing a result costs more than finding it, so only returned ones are written.
-    let mut found = |result: &dyn Fn() -> Value| {
-        total += 1;
-        if results.len() < MAX_RESULTS {
-            results.push(result());
-        }
-    };
-    visit_drafts(db, access, "id", |page| {
-        let template = data.templates.iter().find(|t| t.id == page.template_id);
-        let text = text_of(template.map_or(&[], |t| &t.fields), &page.fields);
-        if matches(&format!("{} {} {text}", page.title, page.slug)) {
-            found(&|| {
-                json!({
-                    "page_id": page.id, "slug": page.slug, "title": page.title,
-                    "revision": page.revision, "component_id": null, "snippet": snippet(&text, &terms),
-                })
-            });
-        }
-        for component in &page.components {
-            let Some(component_type) = component_types.get(&component.type_id) else {
-                continue;
-            };
-            let text = text_of(&component_type.fields, &component.fields);
-            if matches(&text) {
-                found(&|| {
-                    json!({
-                        "page_id": page.id, "slug": page.slug, "title": page.title,
-                        "revision": page.revision, "component_id": component.id,
-                        "component_type": component_type.name, "snippet": snippet(&text, &terms),
-                    })
-                });
-            }
-        }
-    })?;
-    for item in &load_whole_table::<Item>(db, "items")? {
-        let kind = data.item_types.iter().find(|t| t.id == item.type_id);
-        let text = text_of(kind.map_or(&[], |t| &t.fields), &item.fields);
-        if matches(&format!("{} {text}", item.name)) {
-            found(&|| {
-                json!({
-                    "item_id": item.id, "name": item.name, "type_id": item.type_id,
-                    "revision": item.revision, "snippet": snippet(&text, &terms),
-                })
-            });
-        }
-    }
-    Ok(json!({"total": total, "results": results}))
-}
-
-#[derive(Deserialize)]
-struct MediaQuery {
-    #[serde(default)]
-    query: Option<String>,
-    #[serde(default)]
-    kind: Option<MediaKind>,
-}
-
-/// The kind of field that accepts a file.
-#[derive(Deserialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
-enum MediaKind {
-    Media,
-    File,
-}
-
-fn list_media(media: &[media::LibraryItem], input: MediaQuery) -> Result<Value> {
-    let query = input.query.unwrap_or_default().trim().to_lowercase();
-    let mut found: Vec<Value> = media
-        .iter()
-        .filter(|item| {
-            input
-                .kind
-                .as_ref()
-                .is_none_or(|kind| (*kind == MediaKind::Media) == item.media.is_image())
-        })
-        .filter(|item| {
-            format!(
-                "{}\n{}\n{}",
-                item.media.filename, item.media.alt, item.folder
-            )
-            .to_lowercase()
-            .contains(&query)
-        })
-        .map(|item| {
-            json!({
-                "id": item.media.id,
-                "filename": item.media.filename,
-                "alt": item.media.alt,
-                "folder": item.folder,
-                "content_type": item.media.content_type,
-                "path": item.media.path(),
-                "audience": item.media.audience,
-            })
-        })
-        .collect();
-    let total = found.len();
-    found.truncate(MAX_RESULTS);
-    Ok(json!({"total": total, "media": found}))
 }
