@@ -4,6 +4,7 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 
 ## Unreleased
 
+- Changing or deleting an image or PDF stays fast on large sites, and no longer holds up everyone else who saves. The first start after the upgrade reads every page once, which took 8 seconds for 5,000 pages and 30 seconds for 20,000. Nobody can save meanwhile.
 - Lists of pages, such as the newest articles in a category, stay fast on sites with thousands of pages. The first start after the upgrade reads every published page once, which took 4 seconds for 5,000 pages and up to 30 seconds for 20,000.
 - **Uploaded PNG and JPEG images become WebP, and the uploaded file is no longer kept.** Uploading also removes the place, the camera and other information from PNG, JPEG and WebP. Images already in the library do not change. See [how images are stored](docs/settings.md#how-images-are-stored).
 - **Images load as small WebP copies.** The CMS makes them when a visitor first needs them, also for images that are already in the library. See [smaller copies of images](docs/settings.md#smaller-copies-of-images).

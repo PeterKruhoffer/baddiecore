@@ -2320,13 +2320,29 @@ async fn opening_an_older_database_indexes_existing_draft_aliases() {
         .get_conn()
         .unwrap();
     conn.query_drop(
-        "DROP TABLE page_paths, scheduled_publications, media, page_history, item_history, webhook_deliveries, member_pages, member_snapshots, live_fields",
+        "DROP TABLE page_paths, scheduled_publications, media, page_history, item_history, webhook_deliveries, member_pages, member_snapshots, live_fields, media_definitions",
     )
     .unwrap();
     conn.query_drop("ALTER TABLE snapshots DROP FOREIGN KEY snapshots_not_for_members, DROP COLUMN older_server, DROP COLUMN indexed, DROP COLUMN summary, DROP COLUMN unpublish_at, DROP COLUMN expiry_set_by")
         .unwrap();
     conn.query_drop("ALTER TABLE pages DROP INDEX id_audience, DROP COLUMN audience")
         .unwrap();
+    for table in [
+        "snapshots",
+        "full_versions",
+        "reviews",
+        "item_snapshots",
+        "item_reviews",
+        "pages",
+        "items",
+    ] {
+        conn.query_drop(format!("ALTER TABLE {table} DROP INDEX media"))
+            .unwrap();
+    }
+    for table in ["pages", "items"] {
+        conn.query_drop(format!("ALTER TABLE {table} DROP COLUMN media_outdated, DROP COLUMN media, DROP COLUMN media_revision"))
+            .unwrap();
+    }
     conn.query_drop("ALTER TABLE draft_edits DROP COLUMN edited_by")
         .unwrap();
     conn.query_drop(
@@ -6980,6 +6996,248 @@ async fn pdfs_fit_file_fields_and_links_and_stay_while_anything_points_to_them()
         send(&app, "DELETE", &uri, None).await,
         StatusCode::NO_CONTENT
     );
+}
+
+/// Every version of a page or item keeps its files, each under the path or name it had. Text
+/// that MySQL holds decides, whichever server wrote it.
+#[tokio::test]
+async fn a_file_stays_while_any_version_of_a_page_or_item_uses_it() {
+    let app = setup().await;
+    let image = async || -> String {
+        let media: Value = read(upload(&app.app, &app.cookie, "a.png", PNG.to_vec()).await).await;
+        media["id"].as_str().unwrap().into()
+    };
+    let used_by = async |id: &str| -> String {
+        let uri = format!("/api/admin/media/{id}");
+        let (status, error) = ask(&app, "DELETE", &uri, Value::Null).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{error}");
+        let error = error["error"].as_str().unwrap();
+        error
+            .strip_prefix("media is still used by ")
+            .unwrap()
+            .into()
+    };
+    let save = async |url: &str, change: &dyn Fn(&mut Value)| -> Value {
+        let mut draft = admin_call(&app, "GET", url, None).await;
+        change(&mut draft);
+        admin_call(&app, "PUT", url, Some(draft)).await
+    };
+    let at = |saved: &Value| json!({"revision": saved["revision"]});
+    let rejected = |review: &Value, content: &str| {
+        json!({"revision": review["content"][content]["revision"], "approve": false,
+            "submission_id": review["submission_id"], "feedback": "No"})
+    };
+    let page = |id: &baddiecore::PageId| format!("/api/admin/pages/{id}");
+
+    let url = page(&create_test_page(&app, "/new").await.id);
+    let [live, reviewed, scheduled, draft] =
+        [image().await, image().await, image().await, image().await];
+    let version = async |path: &str, image: &str| {
+        save(&url, &|page| {
+            page["slug"] = json!(path);
+            page["seo"]["image"] = json!(image);
+        })
+        .await
+    };
+    let saved = version("/live", &live).await;
+    admin_call(&app, "POST", &format!("{url}/publish"), Some(at(&saved))).await;
+    let saved = version("/reviewed", &reviewed).await;
+    let review = admin_call(&app, "POST", &format!("{url}/submit"), Some(at(&saved))).await;
+    let decision = format!("/api/admin/reviews/{}", review["id"].as_str().unwrap());
+    admin_call(&app, "POST", &decision, Some(rejected(&review, "page"))).await;
+    let saved = version("/scheduled", &scheduled).await;
+    let schedule = json!({"revision": saved["revision"], "publish_at": unix_now() + 3600});
+    admin_call(&app, "PUT", &format!("{url}/schedule"), Some(schedule)).await;
+    version("/draft", &draft).await;
+    for (image, path) in [
+        (&live, "/live"),
+        (&reviewed, "/reviewed"),
+        (&scheduled, "/scheduled"),
+        (&draft, "/draft"),
+    ] {
+        assert_eq!(used_by(image).await, path);
+    }
+
+    let photo = json!({"name":"photo", "label":"Photo", "kind":"media", "required":false});
+    let kind = json!({"name":"Teacher", "description":"", "fields":[photo]});
+    admin_call(&app, "POST", "/api/admin/item-types", Some(kind)).await;
+    let [live, reviewed, draft] = [image().await, image().await, image().await];
+    let new = json!({"type_id":"teacher", "name":"Live", "fields":{"photo":live}});
+    let mut item = admin_call(&app, "POST", "/api/admin/items", Some(new)).await;
+    let url = format!("/api/admin/items/{}", item["id"].as_str().unwrap());
+    admin_call(&app, "POST", &format!("{url}/publish"), Some(at(&item))).await;
+    item["name"] = json!("Reviewed");
+    item["fields"]["photo"] = json!(reviewed);
+    let mut item = admin_call(&app, "PUT", &url, Some(item)).await;
+    let review = admin_call(&app, "POST", &format!("{url}/submit"), Some(at(&item))).await;
+    let decision = rejected(&review, "item");
+    admin_call(&app, "POST", &format!("{url}/review"), Some(decision)).await;
+    item["name"] = json!("Draft");
+    item["fields"]["photo"] = json!(draft);
+    admin_call(&app, "PUT", &url, Some(item)).await;
+    for (image, name) in [(live, "Live"), (reviewed, "Reviewed"), (draft, "Draft")] {
+        assert_eq!(used_by(&image).await, format!("item {name}"));
+    }
+
+    // Only members see the first page, and only they see the second page's component.
+    let link = |ids: &[String]| {
+        let links = ids.iter().map(|id| {
+            json!({"type":"paragraph", "content":[{"type":"text", "text":"a", "marks":[
+                {"type":"link", "attrs":{"href":format!("/media/{id}")}}]}]})
+        });
+        json!({"type":"doc", "content":links.collect::<Vec<_>>()}).to_string()
+    };
+    let text = |ids: &[String]| {
+        json!([{"id":"a", "type_id":"text", "region":"main",
+            "fields":{"title":"Files", "body":link(ids)}}])
+    };
+    // MySQL cannot index this many files of one page.
+    let mut many = Vec::new();
+    for _ in 0..150 {
+        many.push(image().await);
+    }
+    for (path, ids, change) in [
+        ("/members", &many[..1], json!({"audience":"members"})),
+        ("/parts", &many[1..2], json!({"shown_to":"members"})),
+        ("/many", &many[2..], json!({})),
+    ] {
+        let url = page(&create_test_page(&app, path).await.id);
+        let saved = save(&url, &|page| {
+            page["components"] = text(ids);
+            if let Some(audience) = change.get("audience") {
+                page["audience"] = audience.clone();
+            }
+            if let Some(shown_to) = change.get("shown_to") {
+                page["components"][0]["shown_to"] = shown_to.clone();
+            }
+        })
+        .await;
+        assert_eq!(used_by(ids.last().unwrap()).await, path);
+        admin_call(&app, "POST", &format!("{url}/publish"), Some(at(&saved))).await;
+        save(&url, &|page| page["components"] = json!([])).await;
+        assert_eq!(used_by(ids.last().unwrap()).await, path);
+    }
+
+    // A server from before the index saves a draft without telling it.
+    let mut sql = Pool::new(Opts::from_url(&app.db.url).unwrap())
+        .unwrap()
+        .get_conn()
+        .unwrap();
+    let id = create_test_page(&app, "/older").await.id;
+    let older = image().await;
+    sql.exec_drop(
+        "UPDATE pages SET data=JSON_SET(data,'$.seo.image',?,'$.revision',2) WHERE id=?",
+        (&older, &id),
+    )
+    .unwrap();
+    assert_eq!(used_by(&older).await, "/older");
+
+    // A stored text becomes a link when its field does.
+    let notes = json!({"name":"Note", "description":"", "renderer":"text",
+        "fields":[{"name":"link", "label":"Link", "kind":"text", "required":false}]});
+    let mut notes = admin_call(&app, "POST", "/api/admin/component-types", Some(notes)).await;
+    let mut template =
+        admin_call(&app, "GET", "/api/admin/bootstrap", None).await["templates"][0].take();
+    template["regions"][0]["allowed_component_types"]
+        .as_array_mut()
+        .unwrap()
+        .push(notes["id"].clone());
+    let uri = format!("/api/admin/templates/{}", template["id"].as_str().unwrap());
+    admin_call(&app, "PUT", &uri, Some(template)).await;
+    let linked = image().await;
+    let url = page(&create_test_page(&app, "/note").await.id);
+    save(&url, &|page| {
+        page["components"] = json!([{"id":"a", "type_id":notes["id"], "region":"main",
+            "fields":{"link":format!("/media/{linked}")}}]);
+    })
+    .await;
+    notes["fields"][0]["kind"] = json!("url");
+    let uri = format!(
+        "/api/admin/component-types/{}",
+        notes["id"].as_str().unwrap()
+    );
+    admin_call(&app, "PUT", &uri, Some(notes)).await;
+    assert_eq!(used_by(&linked).await, "/note");
+
+    let unused = format!("/api/admin/media/{}", image().await);
+    let (status, _) = ask(&app, "DELETE", &unused, Value::Null).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+/// A server from before the index changes a field's type during an upgrade or after a rollback.
+/// Its drafts keep their text and revision, but what they use differs.
+#[tokio::test]
+async fn a_file_stays_after_an_older_server_turns_the_text_that_names_it_into_a_link() {
+    let app = setup().await;
+    let mut sql = Pool::new(Opts::from_url(&app.db.url).unwrap())
+        .unwrap()
+        .get_conn()
+        .unwrap();
+    let mut older_server_makes_it = |table: &str, id: &str, kind: &str| {
+        sql.exec_drop(
+            format!("UPDATE {table} SET data=JSON_SET(data,'$.fields[0].kind',?) WHERE id=?"),
+            (kind, id),
+        )
+        .unwrap();
+        assert_eq!(sql.affected_rows(), 1);
+    };
+    let field = json!([{"name":"link", "label":"Link", "kind":"text", "required":false}]);
+    let regions = json!([{"name":"main", "allowed_component_types":["text"], "max_components":3}]);
+    let upgrade = async || drop(AppState::open(&app.db.url, None, false, memory()).unwrap());
+
+    for (case, table) in [
+        ("overlap", "templates"),
+        ("overlap", "item_types"),
+        ("rollback", "templates"),
+        ("rollback", "item_types"),
+        ("and back", "templates"),
+        ("and back", "item_types"),
+    ] {
+        let media: Value = read(upload(&app.app, &app.cookie, "a.png", PNG.to_vec()).await).await;
+        let media = format!("/api/admin/media/{}", media["id"].as_str().unwrap());
+        let fields = json!({"link": media.replace("/api/admin", "")});
+        let is_page = table == "templates";
+        let (types, drafts, type_key) = if is_page {
+            ("templates", "pages", "template_id")
+        } else {
+            ("item-types", "items", "type_id")
+        };
+        let kind = json!({"name":case, "description":"", "fields":field, "regions":regions});
+        let kind = create_id(&app, &format!("/api/admin/{types}"), kind).await;
+        let mut draft = json!({"title":case, "name":case, "slug":format!("/{}", kind)});
+        draft[type_key] = json!(kind);
+        let mut draft =
+            admin_call(&app, "POST", &format!("/api/admin/{drafts}"), Some(draft)).await;
+        let url = format!("/api/admin/{drafts}/{}", draft["id"].as_str().unwrap());
+        draft["fields"] = fields;
+        let save = || admin_call(&app, "PUT", &url, Some(draft.clone()));
+        if case == "and back" {
+            // This server saves the draft while the text is no link, and nobody asks meanwhile.
+            older_server_makes_it(table, &kind, "url");
+            upgrade().await;
+            older_server_makes_it(table, &kind, "text");
+            save().await;
+        } else {
+            save().await;
+        }
+        older_server_makes_it(table, &kind, "url");
+        if case == "rollback" {
+            upgrade().await;
+        }
+        let (status, error) = ask(&app, "DELETE", &media, Value::Null).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{case} {table}");
+        let user = if is_page {
+            format!("/{kind}")
+        } else {
+            format!("item {case}")
+        };
+        assert_eq!(error["error"], format!("media is still used by {user}"));
+
+        // Nothing uses the file once the field is text again.
+        older_server_makes_it(table, &kind, "text");
+        let (status, error) = ask(&app, "DELETE", &media, Value::Null).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{case} {table}: {error}");
+    }
 }
 
 #[tokio::test]

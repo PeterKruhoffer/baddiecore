@@ -134,7 +134,7 @@ impl SchemaChange<'_> {
         }
     }
 
-    fn fields(&self) -> &[Field] {
+    pub(crate) fn fields(&self) -> &[Field] {
         match self {
             Self::Template(item) => &item.fields,
             Self::ComponentType(item) => &item.fields,
@@ -142,7 +142,7 @@ impl SchemaChange<'_> {
         }
     }
 
-    fn kind(self) -> DefinitionKind {
+    pub(crate) fn kind(self) -> DefinitionKind {
         match self {
             Self::Template(_) => DefinitionKind::Template,
             Self::ComponentType(_) => DefinitionKind::ComponentType,
@@ -150,7 +150,7 @@ impl SchemaChange<'_> {
         }
     }
 
-    fn id(&self) -> &str {
+    pub(crate) fn id(&self) -> &str {
         match self {
             Self::Template(item) => item.id.as_str(),
             Self::ComponentType(item) => item.id.as_str(),

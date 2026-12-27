@@ -11,6 +11,7 @@ use crate::{
     ItemId, ItemType, Page, PageId, PageLink, Result, Template,
     db::{Locked, db_error, load_whole_table, parse},
     definitions::{load_by_id, visit_values},
+    media_uses,
 };
 
 /// The page or item that holds a reference.
@@ -144,12 +145,15 @@ pub(crate) fn clear_all(db: &mut Locked<'_>, source: Source<'_>) -> Result<()> {
 }
 
 /// Keeps the uses of drafts right after a stored definition's fields changed from `old` to
-/// `new`. Most changes leave its item fields alone, and then no draft's uses change.
+/// `new`. Most changes leave its item and media fields alone, and then no draft's uses change.
 pub(crate) fn fields_changed(db: &mut Locked<'_>, old: &[Field], new: &[Field]) -> Result<()> {
-    if item_fields(old) == item_fields(new) {
-        return Ok(());
+    if item_fields(old) != item_fields(new) {
+        return reindex_drafts(db);
     }
-    reindex_drafts(db)
+    if media_uses::media_fields(old) != media_uses::media_fields(new) {
+        media_uses::list_outdated(db)?;
+    }
+    Ok(())
 }
 
 /// Recomputes every draft's uses after definitions changed, since a field may
@@ -191,7 +195,8 @@ pub(crate) fn reindex_drafts(db: &mut Locked<'_>) -> Result<()> {
         "INSERT INTO item_uses(item_id,source_kind,source_id,state) VALUES(?,?,?,'draft')",
         wanted.difference(&stored),
     )
-    .map_err(db_error)
+    .map_err(db_error)?;
+    media_uses::list_outdated(db)
 }
 
 /// The IDs of live pages that show `item`, directly or through other live items.

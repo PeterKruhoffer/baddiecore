@@ -52,6 +52,7 @@ pub mod items;
 mod live_fields;
 mod mcp;
 pub mod media;
+mod media_uses;
 pub mod member_groups;
 pub mod moves;
 mod package;
@@ -137,7 +138,7 @@ pub struct SelectOption {
     pub value: String,
     pub label: String,
 }
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum FieldKind {
     Text,
@@ -540,6 +541,18 @@ fn prepare(db: &Pool) -> std::result::Result<(), String> {
         audience::drop_replaced(tx)?;
         live_fields::add_missing(tx)?;
         workflow::initialize(tx)
+    })
+    .map_err(|e| e.1)?;
+    db::transaction(db, TransactionMode::Commit, |tx| {
+        // A draft or definition that cannot be read must not keep the site down. What is
+        // left is tried again before each answer about a file, which then fails.
+        if let Err(error) = media_uses::list_outdated(tx) {
+            eprintln!(
+                "could not list the files that every draft uses: {}",
+                error.1
+            );
+        }
+        Ok(())
     })
     .map_err(|e| e.1)?;
     seed(db).map_err(|e| e.1)

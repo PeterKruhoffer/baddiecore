@@ -13,7 +13,9 @@ use crate::{
         PAGE_DATA, constraint_error, db_error, json, load_naming, load_whole_table, parse,
         require_page,
     },
-    definitions::{Definitions, load_by_id, page_ids, visit_page, visit_values},
+    definitions::{Definitions, SchemaChange, load_by_id, page_ids, visit_page, visit_values},
+    media::{self, MediaId},
+    media_uses,
     pages::Failures,
     uses::{self, Source, State},
 };
@@ -43,6 +45,9 @@ pub(crate) fn save_pages(db: &mut Locked<'_>, pages: &[Page], by: Option<&str>) 
             .map_err(db_error)?;
         }
     }
+    let templates = definitions.templates.values().map(SchemaChange::from);
+    let component_types = definitions.component_types.values().map(SchemaChange::from);
+    let follows = media_uses::follow(db, templates.chain(component_types))?;
     for (page, slug) in pages.iter().zip(&stored) {
         let statement = if slug.is_some() {
             "UPDATE pages SET slug=?,data=?,audience=? WHERE id=?"
@@ -83,8 +88,26 @@ pub(crate) fn save_pages(db: &mut Locked<'_>, pages: &[Page], by: Option<&str>) 
             .map_or(&[][..], |t| &t.fields);
         let items = uses::of_page(page, page_fields, &definitions.component_types);
         uses::replace(db, Source::Page(&page.id), State::Draft, &items)?;
+        let media = media::referenced(page, page_fields, &definitions.component_types);
+        let revision = follows.then_some(page.revision);
+        list_media(db, page.id.as_str(), revision, &media.into_iter().collect())?;
     }
     claim_paths(db, pages)
+}
+
+/// Records which media the stored draft uses at `revision`; see `media_uses`. Without one, the
+/// draft is listed again before anyone asks.
+pub(crate) fn list_media(
+    db: &mut Locked<'_>,
+    id: &str,
+    revision: Option<i64>,
+    media: &BTreeSet<MediaId>,
+) -> Result<()> {
+    db.exec_drop(
+        "UPDATE pages SET media=?,media_revision=? WHERE id=?",
+        (json(media)?, revision, id),
+    )
+    .map_err(db_error)
 }
 
 /// The drafts whose path is below `path`, sorted by path.

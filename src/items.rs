@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 use crate::{
     ApiError, Field, Fields, Item, ItemId, ItemType, ItemTypeId, Page, Result, cache,
     db::{Locked, db_error, json, load_one, load_whole_table, parse},
-    definitions::{Definitions, load_by_id, visit_values},
+    definitions::{Definitions, SchemaChange, load_by_id, visit_values},
     item_admin::ItemReview,
-    media,
+    media, media_uses,
     pages::linked_in,
     uses::{self, Source, State},
 };
@@ -90,11 +90,31 @@ pub(crate) fn save_items(db: &mut Locked<'_>, items: &[Item], pages: &[Page]) ->
         db.exec_drop(statement, (json(item)?, &item.type_id, &item.id))
             .map_err(db_error)?;
     }
+    let follows = media_uses::follow(db, types.values().map(SchemaChange::from))?;
     // Every row exists now, so references between the items satisfy the foreign key.
     for item in items {
-        replace_uses(db, State::Draft, item, &types[&item.type_id])?;
+        let kind = &types[&item.type_id];
+        replace_uses(db, State::Draft, item, kind)?;
+        let media = media::referenced_values(&kind.fields, &item.fields);
+        let revision = follows.then_some(item.revision);
+        list_media(db, item.id.as_str(), revision, &media.into_iter().collect())?;
     }
     Ok(())
+}
+
+/// Records which media the stored draft uses at `revision`; see `media_uses`. Without one, the
+/// draft is listed again before anyone asks.
+pub(crate) fn list_media(
+    db: &mut Locked<'_>,
+    id: &str,
+    revision: Option<i64>,
+    media: &BTreeSet<media::MediaId>,
+) -> Result<()> {
+    db.exec_drop(
+        "UPDATE items SET media=?,media_revision=? WHERE id=?",
+        (json(media)?, revision, id),
+    )
+    .map_err(db_error)
 }
 
 /// What is wrong with each of `items`, which are about to be saved with `pages`.

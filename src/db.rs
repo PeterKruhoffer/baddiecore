@@ -552,6 +552,21 @@ const MIGRATIONS: &[&str] = &[
     // in `snapshots` has only what everyone sees, so public reads cannot show more. It goes when
     // that row does, also when an older server deletes it. See audience.
     "CREATE TABLE IF NOT EXISTS full_versions(page_id VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY, data LONGTEXT NOT NULL, FOREIGN KEY(page_id) REFERENCES snapshots(page_id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+    // 49-55: finds the stored versions that use a media file. MySQL keeps these indexes, also when an
+    // older server writes. See media_uses.
+    "ALTER TABLE snapshots ADD INDEX media((CAST(IF(JSON_LENGTH(JSON_EXTRACT(data,'$.media[*].id'))>100,JSON_ARRAY('many'),JSON_EXTRACT(data,'$.media[*].id')) AS CHAR(36) ARRAY)))",
+    "ALTER TABLE member_snapshots ADD INDEX media((CAST(IF(JSON_LENGTH(JSON_EXTRACT(data,'$.media[*].id'))>100,JSON_ARRAY('many'),JSON_EXTRACT(data,'$.media[*].id')) AS CHAR(36) ARRAY)))",
+    "ALTER TABLE full_versions ADD INDEX media((CAST(IF(JSON_LENGTH(JSON_EXTRACT(data,'$.media[*].id'))>100,JSON_ARRAY('many'),JSON_EXTRACT(data,'$.media[*].id')) AS CHAR(36) ARRAY)))",
+    "ALTER TABLE scheduled_publications ADD INDEX media((CAST(IF(JSON_LENGTH(JSON_EXTRACT(data,'$.media[*].id'))>100,JSON_ARRAY('many'),JSON_EXTRACT(data,'$.media[*].id')) AS CHAR(36) ARRAY)))",
+    "ALTER TABLE item_snapshots ADD INDEX media((CAST(IF(JSON_LENGTH(JSON_EXTRACT(data,'$.media[*].id'))>100,JSON_ARRAY('many'),JSON_EXTRACT(data,'$.media[*].id')) AS CHAR(36) ARRAY)))",
+    "ALTER TABLE reviews ADD INDEX media((CAST(IF(JSON_LENGTH(JSON_EXTRACT(data,'$.content.media[*].id'))>100,JSON_ARRAY('many'),JSON_EXTRACT(data,'$.content.media[*].id')) AS CHAR(36) ARRAY)))",
+    "ALTER TABLE item_reviews ADD INDEX media((CAST(IF(JSON_LENGTH(JSON_EXTRACT(data,'$.content.media[*].id'))>100,JSON_ARRAY('many'),JSON_EXTRACT(data,'$.content.media[*].id')) AS CHAR(36) ARRAY)))",
+    // 56-57: the media that each draft uses, and whether an older server has saved it since. See media_uses.
+    "ALTER TABLE pages ADD COLUMN media JSON NULL, ADD COLUMN media_revision BIGINT NULL, ADD COLUMN media_outdated BOOLEAN AS (NOT (JSON_VALUE(data,'$.revision' RETURNING SIGNED)<=>media_revision)) VIRTUAL, ADD INDEX media((CAST(IF(JSON_LENGTH(media)>100,JSON_ARRAY('many'),media) AS CHAR(36) ARRAY))), ADD INDEX(media_outdated)",
+    "ALTER TABLE items ADD COLUMN media JSON NULL, ADD COLUMN media_revision BIGINT NULL, ADD COLUMN media_outdated BOOLEAN AS (NOT (JSON_VALUE(data,'$.revision' RETURNING SIGNED)<=>media_revision)) VIRTUAL, ADD INDEX media((CAST(IF(JSON_LENGTH(media)>100,JSON_ARRAY('many'),media) AS CHAR(36) ARRAY))), ADD INDEX(media_outdated)",
+    // 58: the media fields of each definition as the lists of 56-57 were made with. An older server
+    // may change a definition without listing the drafts again. See media_uses.
+    "CREATE TABLE IF NOT EXISTS media_definitions(kind VARCHAR(32) COLLATE utf8mb4_bin NOT NULL, id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, fields LONGTEXT NOT NULL, PRIMARY KEY(kind, id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
 ];
 
 /// Migration 28. Renames the keys by their place in the document, because editors may

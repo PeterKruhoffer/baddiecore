@@ -3,7 +3,7 @@
 //! change after upload, so public responses are cacheable forever. A PDF can be for members;
 //! see protected.
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     future::Future,
     sync::Arc,
     time::Duration,
@@ -22,20 +22,16 @@ use object_store::{
     GetResult, ObjectStore, ObjectStoreExt, ObjectStoreScheme, aws::AmazonS3Builder,
     azure::MicrosoftAzureBuilder, local::LocalFileSystem, path::Path as Key, prefix::PrefixStore,
 };
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use tokio::sync::{Semaphore, SemaphorePermit};
 use url::Url;
 use uuid::Uuid;
 
 use crate::{
-    ApiError, AppState, Audience, ComponentType, ComponentTypeId, Content, FieldKind, Item,
-    ItemType, Json, Page, Result, SitePath, Template, auth, cache,
-    db::{Locked, data_of, db_error, json, load_matching, load_whole_table, parse},
-    definitions::load_by_id,
-    image,
-    item_admin::ItemReview,
-    items::ItemContent,
-    protected, richtext, schedule, trash, workflow,
+    ApiError, AppState, Audience, ComponentType, ComponentTypeId, FieldKind, Json, Page, Result,
+    auth, cache,
+    db::{Locked, db_error, json, load_whole_table, parse},
+    image, media_uses, protected, richtext, schedule, trash, workflow,
 };
 
 /// Where uploaded bytes live, keyed by media ID.
@@ -661,7 +657,7 @@ pub(super) async fn update(
         .run_as(editor, move |db, access| {
             let mut media = library_item(db, &id)?.ok_or_else(ApiError::not_found)?;
             if access.role == workflow::Role::Editor
-                && !page_users(db, &HashSet::from([&id]))?
+                && !media_uses::pages(db, &HashSet::from([&id]))?
                     .iter()
                     .all(|(_, path)| access.allows(path))
             {
@@ -732,7 +728,7 @@ pub(super) async fn move_together(
         .run_as(editor, move |db, access| {
             let mut refused = HashSet::new();
             if access.role == workflow::Role::Editor {
-                for (id, path) in page_users(db, &input.media.iter().collect())? {
+                for (id, path) in media_uses::pages(db, &input.media.iter().collect())? {
                     if !access.allows(&path) {
                         refused.insert(id);
                     }
@@ -772,10 +768,13 @@ pub(super) async fn delete(
             move |db, access| {
                 access.admin()?;
                 find(db, &id)?.ok_or_else(ApiError::not_found)?;
-                let pages = page_users(db, &HashSet::from([&id]))?
+                let pages = media_uses::pages(db, &HashSet::from([&id]))?
                     .into_iter()
                     .map(|(_, path)| String::from(path));
-                let mut users: Vec<String> = pages.chain(item_users(db, &id)?).collect();
+                let items = media_uses::items(db, &id)?
+                    .into_iter()
+                    .map(|name| format!("item {name}"));
+                let mut users: Vec<String> = pages.chain(items).collect();
                 users.extend(trash::users_of_media(db, id.as_str())?);
                 if !users.is_empty() {
                     return Err(ApiError::conflict(format!(
@@ -792,86 +791,6 @@ pub(super) async fn delete(
     // The row is gone first, so no page can reference bytes that are missing.
     forget(&state.media, &id).await;
     Ok(StatusCode::NO_CONTENT)
-}
-
-/// The rows of `table` that may reference one of `ids`. The text of a rich-text link may
-/// spell any character as an escape, so a row with such escapes counts as well.
-fn mentioning<T: DeserializeOwned>(
-    db: &mut impl Queryable,
-    table: &str,
-    ids: &HashSet<&MediaId>,
-) -> Result<Vec<T>> {
-    let ids: HashSet<&[u8]> = ids.iter().map(|id| id.as_str().as_bytes()).collect();
-    let data = data_of(table);
-    load_matching(db, &format!("SELECT {data} FROM {table}"), |raw| {
-        raw.as_bytes()
-            .windows(uuid::fmt::Hyphenated::LENGTH)
-            .any(|text| text[8] == b'-' && ids.contains(text))
-            || raw.contains("\\u00")
-    })
-}
-
-/// Which of `ids` a page uses in its draft, published snapshot, scheduled snapshot or review,
-/// each with the path of that page.
-fn page_users(
-    db: &mut impl Queryable,
-    ids: &HashSet<&MediaId>,
-) -> Result<BTreeSet<(MediaId, SitePath)>> {
-    let component_types = load_by_id::<ComponentType>(db)?;
-    let templates = load_by_id::<Template>(db)?;
-    let mut users = BTreeSet::new();
-    for page in mentioning::<Page>(db, "pages", ids)? {
-        let page_fields = templates
-            .get(&page.template_id)
-            .map_or(&[][..], |t| &t.fields);
-        for id in referenced(&page, page_fields, &component_types) {
-            if ids.contains(&id) {
-                users.insert((id, page.slug.clone()));
-            }
-        }
-    }
-    let mut contents: Vec<Content> = mentioning(db, "snapshots", ids)?;
-    contents.extend(mentioning(db, "member_snapshots", ids)?);
-    contents.extend(mentioning(db, "full_versions", ids)?);
-    contents.extend(mentioning(db, "scheduled_publications", ids)?);
-    contents.extend(
-        mentioning::<workflow::Review>(db, "reviews", ids)?
-            .into_iter()
-            .map(|review| review.content),
-    );
-    for content in contents {
-        for media in content.media {
-            if ids.contains(&media.id) {
-                users.insert((media.id, content.page.slug.clone()));
-            }
-        }
-    }
-    Ok(users)
-}
-
-/// Shared items whose draft, live version or review uses `id`, as `item <name>`.
-fn item_users(db: &mut impl Queryable, id: &MediaId) -> Result<BTreeSet<String>> {
-    let mut users = BTreeSet::new();
-    let ids = &HashSet::from([id]);
-    let types = load_by_id::<ItemType>(db)?;
-    for item in mentioning::<Item>(db, "items", ids)? {
-        let fields = types.get(&item.type_id).map_or(&[][..], |t| &t.fields);
-        if referenced_values(fields, &item.fields).contains(id) {
-            users.insert(format!("item {}", item.name));
-        }
-    }
-    let mut contents: Vec<ItemContent> = mentioning(db, "item_snapshots", ids)?;
-    contents.extend(
-        mentioning::<ItemReview>(db, "item_reviews", ids)?
-            .into_iter()
-            .map(|review| review.content),
-    );
-    for content in contents {
-        if content.media.iter().any(|media| &media.id == id) {
-            users.insert(format!("item {}", content.item.name));
-        }
-    }
-    Ok(users)
 }
 
 impl AppState {
