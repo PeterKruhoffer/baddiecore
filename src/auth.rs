@@ -6,7 +6,7 @@ use std::{
     future::Future,
     pin::Pin,
     sync::{Arc, LazyLock, Mutex},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use argon2::{
@@ -36,6 +36,7 @@ use crate::{
     ApiError, Json, Result, agents,
     db::db_error,
     db::{Database, Locked},
+    schedule::now,
 };
 
 mod id_token;
@@ -211,7 +212,7 @@ impl Auth {
         let hashed = digest(&token);
         self.db
             .sessions(move |db| {
-                let now = unix_now();
+                let now = now();
                 db.exec_drop("DELETE FROM sessions WHERE expires_at<=?", (now,))
                     .map_err(db_error)?;
                 if let Some(old) = old {
@@ -325,7 +326,7 @@ impl AuthProvider for Auth {
                 .sessions(move |db| {
                     db.exec_first(
                         "SELECT s.account_id FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=? AND s.expires_at>? AND (a.verified_at IS NULL OR a.verified_at>?)",
-                        (hashed, unix_now(), sso::confirmed_since()),
+                        (hashed, now(), sso::confirmed_since()),
                     )
                     .map_err(db_error)
                 })
@@ -530,13 +531,6 @@ pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
     }
     let (scheme, token) = value.to_str().ok()?.split_once(' ')?;
     scheme.eq_ignore_ascii_case("Bearer").then_some(token)
-}
-
-fn unix_now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64
 }
 
 fn set_cookie(response: &mut Response, cookie: Cookie<'_>) {

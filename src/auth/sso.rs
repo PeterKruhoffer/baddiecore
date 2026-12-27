@@ -27,11 +27,12 @@ use url::{Url, form_urlencoded};
 use super::{
     Auth, SESSION_LIFETIME, cookie_value, digest,
     id_token::{self, Expected, KeySet},
-    is_account, parse_origin, random_token, unix_now,
+    is_account, parse_origin, random_token,
 };
 use crate::{
     ApiError, AppState, Result, agents,
     db::{Locked, db_error},
+    schedule::now,
     workflow::{self, Role},
 };
 
@@ -372,7 +373,7 @@ impl Provider {
             issuer: &self.issuer,
             client_id: &self.client_id,
             nonce,
-            now: unix_now(),
+            now: now(),
         };
         let claims = id_token::verify(token, &keys, &expected).map_err(Failure::provider)?;
         let subject = claims["sub"].as_str().expect("verified").to_owned();
@@ -717,9 +718,9 @@ fn admit(
     db.exec_drop(
         "UPDATE accounts SET verified_at=?, refresh_token=?, check_at=? WHERE id=?",
         (
-            unix_now(),
+            now(),
             refresh_token,
-            refresh_token.map(|_| unix_now() + CHECK_SECONDS),
+            refresh_token.map(|_| now() + CHECK_SECONDS),
             &id,
         ),
     )
@@ -759,7 +760,7 @@ fn end_unconfirmed(db: &mut impl Queryable) -> Result<()> {
 
 /// The oldest `accounts.verified_at` that still counts. Local accounts have none.
 pub(crate) fn confirmed_since() -> i64 {
-    unix_now() - CONFIRMED_FOR
+    now() - CONFIRMED_FOR
 }
 
 /// Ends access for members of any provider but the current one, at startup.
@@ -808,7 +809,7 @@ impl AppState {
             .unlocked(|db| {
                 db.exec(
                     "SELECT id FROM accounts WHERE check_at<=? ORDER BY check_at LIMIT 100",
-                    (unix_now(),),
+                    (now(),),
                 )
                 .map_err(db_error)
             })
@@ -859,7 +860,7 @@ impl AppState {
 }
 
 fn claim(db: &mut PooledConn, id: String) -> Result<Option<Due>> {
-    let now = unix_now();
+    let now = now();
     db.exec_drop(
         "UPDATE accounts SET check_at=? WHERE id=? AND check_at<=?",
         (now + RETRY_SECONDS, &id, now),
@@ -916,9 +917,9 @@ fn record(db: &mut Locked<'_>, due: &Due, answer: Option<Confirmation>) -> Resul
     db.exec_drop(
         "UPDATE accounts SET verified_at=COALESCE(?, verified_at), refresh_token=?, check_at=? WHERE id=?",
         (
-            identity.as_ref().map(|_| unix_now()),
+            identity.as_ref().map(|_| now()),
             refresh_token.as_ref().unwrap_or(&due.refresh_token),
-            unix_now() + CHECK_SECONDS,
+            now() + CHECK_SECONDS,
             &due.id,
         ),
     )

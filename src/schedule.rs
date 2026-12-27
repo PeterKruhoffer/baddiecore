@@ -50,10 +50,12 @@ pub struct Expiry {
     pub set_by: String,
 }
 
+/// Unix time in seconds. Panics before 1970, because with 0 no session or key would expire.
 pub(crate) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
+        .expect("the system clock is before 1970")
+        .as_secs() as i64
 }
 
 const TEN_YEARS: i64 = 10 * 366 * 24 * 60 * 60;
