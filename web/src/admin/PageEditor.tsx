@@ -24,7 +24,8 @@ import type {
 import { formatTime, localInputSeconds, localInputValue, timeZone } from "../lib/time";
 import { chosenSeconds, daysAhead, WhenField } from "./WhenField";
 import { PagePreview } from "./PagePreview";
-import { LinkForm, type Link } from "./LinkForm";
+import type { Link } from "./LinkForm";
+import { LinkDialog } from "./LinkDialog";
 import { PreviewWidths } from "./PreviewWidths";
 import { AppPreview, type PageAction } from "./AppPreview";
 import { common } from "../common.stylex";
@@ -380,8 +381,6 @@ export function PageEditor(p: Props) {
     value: string;
     kind: FieldKind;
   }>();
-  /** The link on the page that the link form is open for. */
-  const [linking, setLinking] = createSignal<{ link?: Link }>();
   const [saving, setSaving] = createSignal(false);
   const [past, setPast] = createSignal<Step[]>([]);
   const [future, setFuture] = createSignal<Step[]>([]);
@@ -393,9 +392,7 @@ export function PageEditor(p: Props) {
   const site = untrack(() => createSiteDelivery(() => p.onDelivery(), p.previouslyPublished));
   const unsaved = () => dirty() || Object.keys(itemEdits()).length > 0;
   let publishDialog!: HTMLDialogElement;
-  let linkDialog!: HTMLDialogElement;
-  /** What the link form ended with; closing it otherwise leaves the text as it was. */
-  let linkAnswer: Link | null | undefined;
+  let askLink!: (link?: Link) => void;
   let answerLink!: (link?: Link | null) => void;
   let unpublishDialog!: HTMLDialogElement;
   /** The schedule that is still to come. */
@@ -726,10 +723,7 @@ export function PageEditor(p: Props) {
     lastEdit = 0; // each tool is its own step to undo
     if (action === "undo") return undo();
     if (action === "redo") return redo();
-    if (action === "link") {
-      setLinking({ link });
-      return linkDialog.showModal();
-    }
+    if (action === "link") return askLink(link);
     if (page) {
       if (action === "settings") {
         setSelected(undefined);
@@ -2004,38 +1998,13 @@ export function PageEditor(p: Props) {
         }}
         onUploaded={p.onMediaUploaded}
       />
-      <dialog
-        ref={(element) => {
-          linkDialog = element;
-        }}
-        {...stylex.attrs(common.dialog)}
-        aria-label="Edit link"
-        onClose={() => {
-          setLinking();
-          answerLink(linkAnswer);
-          linkAnswer = undefined;
-        }}
-      >
-        <Show when={linking()}>
-          {(open) => {
-            const close = (answer?: Link | null) => {
-              linkAnswer = answer;
-              linkDialog.close();
-            };
-            return (
-              <LinkForm
-                link={open().link}
-                pages={p.pages}
-                media={p.media}
-                onMediaUploaded={p.onMediaUploaded}
-                onApply={close}
-                onRemove={() => close(null)}
-                onCancel={() => close()}
-              />
-            );
-          }}
-        </Show>
-      </dialog>
+      <LinkDialog
+        pages={p.pages}
+        media={p.media}
+        onMediaUploaded={p.onMediaUploaded}
+        onAnswer={(link) => answerLink(link)}
+        controls={(open) => (askLink = open)}
+      />
       <Picker
         title="Add a component"
         searchLabel="Search components"
