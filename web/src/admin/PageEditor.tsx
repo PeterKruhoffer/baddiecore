@@ -15,7 +15,6 @@ import type {
   Schedule,
   Expiry,
 } from "../types";
-import { formatTime } from "../lib/time";
 import { PagePreview } from "./PagePreview";
 import type { Link } from "./LinkForm";
 import { LinkDialog } from "./LinkDialog";
@@ -26,6 +25,7 @@ import { AudienceBadge, AudienceField, ShownToField } from "./Audience";
 import { ErrorAlert } from "./ErrorAlert";
 import { PageSettings } from "./PageSettings";
 import { PageStrips } from "./PageStrips";
+import { PreviewLinkNotice } from "./PreviewLinkNotice";
 import { FieldInput } from "./FieldInput";
 import { editor } from "./pageEditor.stylex";
 import { PublishDialog, type Publication, type PublishDialogControls } from "./PublishDialog";
@@ -47,7 +47,6 @@ import {
 } from "../lib/fields";
 import { hasVersions, neverShown, hasRoom } from "../lib/components";
 import {
-  canRead,
   isPersonalized,
   previewQuery,
   readerOf,
@@ -109,14 +108,6 @@ const styles = stylex.create({
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
-  previewNotice: {
-    margin: "12px 20px 0",
-    display: "flex",
-    gap: 12,
-    alignItems: "center",
-    flexWrap: "wrap",
-  },
-  previewToken: { flex: "1 1 260px", fontFamily: "monospace", fontSize: 12 },
   grid: {
     display: "grid",
     gridTemplateColumns: "minmax(0, 1fr)",
@@ -891,87 +882,16 @@ export function PageEditor(p: Props) {
       </Show>
       <Show when={preview()}>
         {(shown) => (
-          <div {...stylex.attrs(common.notice, styles.previewNotice)} role="status">
-            <Show when={shown().as}>
-              {(visitor) => (
-                <VisitorChoice
-                  visitor={visitor()}
-                  groups={p.memberGroups}
-                  disabled={!!busy()}
-                  onChange={(as) => void openPreview(as)}
-                />
-              )}
-            </Show>
-            <Show
-              when={canRead(shown().as ?? readerOf(draft().audience), draft().audience)}
-              fallback={
-                <span>
-                  This page is not for {visitorLabel(shown().as!, p.memberGroups)}, so there is
-                  nothing to open.
-                </span>
-              }
-            >
-              <Show
-                when={shown().link}
-                fallback={
-                  <Show when={busy() !== "preview"} fallback={<span>Preparing the link…</span>}>
-                    <span>The link could not be made.</span>
-                    <button
-                      {...stylex.attrs(common.button)}
-                      disabled={!!busy()}
-                      onClick={() => void openPreview(shown().as)}
-                    >
-                      Try again
-                    </button>
-                  </Show>
-                }
-              >
-                {(link) => (
-                  <Show
-                    when={link().url}
-                    fallback={
-                      <>
-                        <span>
-                          Preview token for your app, valid until {formatTime(link().expires_at)}:
-                        </span>
-                        <input
-                          {...stylex.attrs(common.control, styles.previewToken)}
-                          aria-label="Preview token"
-                          readonly
-                          value={link().token}
-                          onFocus={(e) => e.currentTarget.select()}
-                        />
-                      </>
-                    }
-                  >
-                    {(url) => (
-                      <>
-                        <a
-                          {...stylex.attrs(common.button, common.primary)}
-                          href={url()}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          Open preview ↗
-                        </a>
-                        <span>
-                          Shows saved changes. The link works until {formatTime(link().expires_at)}
-                          <Show when={shown().as && shown().as !== "guests"}>
-                            {" "}
-                            and shows anyone who has it what is for members
-                          </Show>
-                          .
-                        </span>
-                      </>
-                    )}
-                  </Show>
-                )}
-              </Show>
-            </Show>
-            <button {...stylex.attrs(common.button)} onClick={() => setPreview()}>
-              Dismiss
-            </button>
-          </div>
+          <PreviewLinkNotice
+            visitor={shown().as}
+            link={shown().link}
+            audience={draft().audience}
+            groups={p.memberGroups}
+            busy={!!busy()}
+            preparing={busy() === "preview"}
+            onOpen={(as) => void openPreview(as)}
+            onDismiss={() => setPreview()}
+          />
         )}
       </Show>
       <div
