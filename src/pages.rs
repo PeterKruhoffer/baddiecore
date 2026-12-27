@@ -405,7 +405,7 @@ fn may_save(access: &Access, old: &Page, new: &Page) -> Result<()> {
         access.page(path)?;
     }
     if new.revision != old.revision {
-        return Err(ApiError::conflict("stale revision"));
+        return Err(ApiError::stale_revision());
     }
     if new.slug != old.slug && old.slug == SitePath::root() {
         return Err(ApiError::bad("the root page cannot be moved"));
@@ -417,7 +417,7 @@ fn may_save(access: &Access, old: &Page, new: &Page) -> Result<()> {
 }
 #[derive(Deserialize)]
 pub(crate) struct Revision {
-    revision: i64,
+    pub(crate) revision: i64,
 }
 #[derive(Deserialize)]
 pub(crate) struct NewPublication {
@@ -438,7 +438,7 @@ pub(crate) async fn publish_page(
             access.admin()?;
             let page = require_page(db, &path_id(&id)?)?;
             if page.revision != input.revision {
-                return Err(ApiError::conflict("stale revision"));
+                return Err(ApiError::stale_revision());
             }
             schedule::validate_expiry(input.unpublish_at, None)?;
             let snapshot = workflow::current_content(db, page)?;
@@ -560,7 +560,7 @@ pub(crate) async fn unpublish_component(
                 access.page(&live.page.slug)?;
             }
             if page.revision != input.revision {
-                return Err(ApiError::conflict("stale revision"));
+                return Err(ApiError::stale_revision());
             }
             page.components
                 .iter_mut()

@@ -395,6 +395,10 @@ pub struct AppState {
 #[derive(Debug)]
 struct ApiError(StatusCode, String);
 impl ApiError {
+    /// The admin (`web/src/lib/api.ts`) and `explain` in `src/mcp.rs` recognize this text
+    /// and tell the reader what to do next.
+    const STALE_REVISION: &str = "stale revision";
+
     fn bad(message: impl Into<String>) -> Self {
         Self(StatusCode::BAD_REQUEST, message.into())
     }
@@ -403,6 +407,10 @@ impl ApiError {
     }
     fn conflict(message: impl Into<String>) -> Self {
         Self(StatusCode::CONFLICT, message.into())
+    }
+    /// Someone saved a newer revision than the one this change was made from.
+    fn stale_revision() -> Self {
+        Self::conflict(Self::STALE_REVISION)
     }
 }
 impl IntoResponse for ApiError {

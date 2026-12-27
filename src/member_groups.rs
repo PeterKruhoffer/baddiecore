@@ -91,7 +91,7 @@ pub(super) async fn save(
             access.admin()?;
             let old = load(db)?;
             if new.revision != old.revision {
-                return Err(ApiError::conflict("stale revision"));
+                return Err(ApiError::stale_revision());
             }
             let mut ids = HashSet::new();
             let mut names = HashSet::new();

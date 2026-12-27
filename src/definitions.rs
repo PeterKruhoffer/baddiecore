@@ -285,7 +285,7 @@ fn check_save(
         }
         Base::Revision(expected) => {
             if change.stored_revision(db)? != *expected {
-                return Err(ApiError::conflict("stale revision"));
+                return Err(ApiError::stale_revision());
             }
         }
     }

@@ -20,13 +20,13 @@ use crate::{
     headless::{PreviewLink, PreviewVersion},
     history::{Event, Via},
     items::{self, ItemContent, require_item},
-    pages::{self, live_content},
+    pages::{self, Revision, live_content},
     path_id,
     schedule::now,
     trash,
     uses::{self, Source},
     webhooks::{self, News, Webhooks},
-    workflow::ReviewStatus,
+    workflow::{Decision, ReviewStatus},
 };
 
 /// The latest review of an item. Its history keeps every decision.
@@ -194,7 +194,7 @@ fn publish(
 fn at_revision(db: &mut Locked<'_>, id: &str, revision: i64) -> Result<Item> {
     let item = require_item(db, &path_id(id)?)?;
     if item.revision != revision {
-        return Err(ApiError::conflict("stale revision"));
+        return Err(ApiError::stale_revision());
     }
     Ok(item)
 }
@@ -272,11 +272,6 @@ pub(crate) async fn delete(
             Ok(StatusCode::NO_CONTENT)
         })
         .await
-}
-
-#[derive(Deserialize)]
-pub(crate) struct Revision {
-    revision: i64,
 }
 
 pub(crate) async fn publish_item(
@@ -426,14 +421,6 @@ pub(crate) async fn read_live(
         .await
 }
 
-#[derive(Deserialize)]
-pub(crate) struct Decision {
-    revision: i64,
-    submission_id: String,
-    feedback: String,
-    approve: bool,
-}
-
 pub(crate) async fn decide(
     State(state): State<AppState>,
     Extension(editor): Extension<auth::Editor>,
@@ -446,14 +433,8 @@ pub(crate) async fn decide(
         .run_as(editor, move |db, access| {
             access.reviewer()?;
             let mut review: ItemReview = load_one(db, "item_reviews", &id)?;
-            if review.status != ReviewStatus::Submitted
-                || review.content.item.revision != input.revision
-                || review.submission_id != input.submission_id
-            {
-                return Err(ApiError::conflict(
-                    "submission is no longer pending at this revision",
-                ));
-            }
+            let revision = review.content.item.revision;
+            input.check_pending(&review.status, &review.submission_id, revision)?;
             let item = require_item(db, &review.id)?;
             let current = items::current_content(db, item)?;
             // The same item and type reference the same media; only alt text can differ.
@@ -463,11 +444,7 @@ pub(crate) async fn decide(
                     "draft or item type changed; submit again before reviewing",
                 ));
             }
-            if !input.approve && input.feedback.trim().is_empty() {
-                return Err(ApiError::bad(
-                    "feedback is required when requesting changes",
-                ));
-            }
+            input.check_feedback()?;
             let (event, status) = if input.approve {
                 (Event::Approved, ReviewStatus::Approved)
             } else {

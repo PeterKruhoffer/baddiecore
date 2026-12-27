@@ -297,7 +297,7 @@ pub(super) async fn schedule_page(
             access.admin()?;
             let page = require_page(db, &path_id(&id)?)?;
             if page.revision != input.revision {
-                return Err(ApiError::conflict("stale revision"));
+                return Err(ApiError::stale_revision());
             }
             validate_time("publish time", input.publish_at)?;
             validate_expiry(input.unpublish_at, Some(input.publish_at))?;

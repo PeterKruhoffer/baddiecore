@@ -693,7 +693,7 @@ async fn call_tool(
 /// Adds the next step to errors whose message only makes sense in the admin.
 fn explain(ApiError(status, message): ApiError) -> String {
     match (status, message.as_str()) {
-        (StatusCode::CONFLICT, "stale revision") => "Not saved: someone saved a newer revision after you read it. Read it again with get_page, get_item, or get_schema for a definition, then apply your change to that version.".into(),
+        (StatusCode::CONFLICT, ApiError::STALE_REVISION) => "Not saved: someone saved a newer revision after you read it. Read it again with get_page, get_item, or get_schema for a definition, then apply your change to that version.".into(),
         (StatusCode::NOT_FOUND, "not found") => "Not found. get_site lists pages, list_items lists shared items, and get_schema lists templates, component types and item types.".into(),
         (StatusCode::FORBIDDEN, _) => "Permission denied. get_site returns your role and the paths you may edit; an administrator can change them.".into(),
         _ => message,

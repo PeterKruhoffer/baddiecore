@@ -517,7 +517,7 @@ pub(super) async fn submit(
             let page = require_page(db, &path_id(&id)?)?;
             access.page(&page.slug)?;
             if page.revision != input.revision {
-                return Err(ApiError::conflict("stale revision"));
+                return Err(ApiError::stale_revision());
             }
             let origin = origin.as_deref();
             Ok(Json(submit_draft(
@@ -637,12 +637,42 @@ pub(super) async fn preview(
         .await
 }
 
+/// A reviewer's answer to the submission of a page or a shared item.
 #[derive(Deserialize)]
-pub(super) struct Decision {
+pub(crate) struct Decision {
     revision: i64,
     submission_id: String,
-    feedback: String,
-    approve: bool,
+    pub(crate) feedback: String,
+    pub(crate) approve: bool,
+}
+
+impl Decision {
+    /// Fails unless the stored review still waits for an answer to what the reviewer saw.
+    pub(crate) fn check_pending(
+        &self,
+        status: &ReviewStatus,
+        submission_id: &str,
+        revision: i64,
+    ) -> Result<()> {
+        if *status != ReviewStatus::Submitted
+            || revision != self.revision
+            || submission_id != self.submission_id
+        {
+            return Err(ApiError::conflict(
+                "submission is no longer pending at this revision",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_feedback(&self) -> Result<()> {
+        if !self.approve && self.feedback.trim().is_empty() {
+            return Err(ApiError::bad(
+                "feedback is required when requesting changes",
+            ));
+        }
+        Ok(())
+    }
 }
 
 pub(super) async fn decide(
@@ -657,14 +687,8 @@ pub(super) async fn decide(
         .run_as(editor, move |db, access| {
             access.reviewer()?;
             let mut review: Review = load_one(db, "reviews", &id)?;
-            if review.status != ReviewStatus::Submitted
-                || review.content.page.revision != input.revision
-                || review.submission_id != input.submission_id
-            {
-                return Err(ApiError::conflict(
-                    "submission is no longer pending at this revision",
-                ));
-            }
+            let revision = review.content.page.revision;
+            input.check_pending(&review.status, &review.submission_id, revision)?;
             let page = require_page(db, &path_id(&id)?)?;
             let current = current_content(db, page)?;
             // Media is compared by ID: its bytes never change, and alt text edits apply to every page.
@@ -691,11 +715,7 @@ pub(super) async fn decide(
                     "draft or schema changed; submit again before reviewing",
                 ));
             }
-            if !input.approve && input.feedback.trim().is_empty() {
-                return Err(ApiError::bad(
-                    "feedback is required when requesting changes",
-                ));
-            }
+            input.check_feedback()?;
             let now = schedule::now();
             if input.approve && review.unpublish_at.is_some_and(|at| at <= now) {
                 return Err(ApiError::conflict(
