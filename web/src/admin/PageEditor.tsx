@@ -46,16 +46,10 @@ import {
   setPageField,
 } from "../lib/fields";
 import { hasVersions, neverShown, hasRoom } from "../lib/components";
-import {
-  isPersonalized,
-  previewQuery,
-  readerOf,
-  type Visitor,
-  visitorLabel,
-} from "../lib/visitors";
+import { isPersonalized, readerOf, type Visitor } from "../lib/visitors";
 import { PageHistory } from "./PageHistory";
-import { SiteFrame } from "./SiteFrame";
-import { ForVisitor, VisitorChoice } from "./VisitorChoice";
+import { VisitorPage } from "./VisitorPage";
+import { VisitorChoice } from "./VisitorChoice";
 import { createSiteDelivery, SiteDeliveryLine, SiteDeliveryProblem } from "./SiteDelivery";
 const styles = stylex.create({
   editor: {
@@ -191,14 +185,6 @@ const styles = stylex.create({
     flex: { default: "1 1 0", "@media (max-width: 1050px)": "1 1 100%" },
     minWidth: 0,
   },
-  asVisitor: {
-    display: "grid",
-    gridTemplate: "minmax(0, 1fr) / minmax(0, 1fr)",
-    backgroundColor: "var(--surface)",
-    overflow: "hidden",
-    minHeight: { default: null, "@media (max-width: 1050px)": "80vh" },
-  },
-  waiting: { gridArea: "1 / 1", padding: 24 },
   panelHead: { display: "flex", justifyContent: "space-between", alignItems: "center" },
 });
 type Props = DraftSource & {
@@ -980,33 +966,14 @@ export function PageEditor(p: Props) {
           />
           <Show when={experience() && visitor()}>
             {(visitor) => (
-              <main aria-label="Page" {...stylex.attrs(styles.asVisitor)}>
-                <ForVisitor visitor={visitor()} audience={draft().audience} groups={p.memberGroups}>
-                  <Show
-                    when={!unsaved()}
-                    fallback={
-                      <p {...stylex.attrs(common.muted, styles.waiting)} role="status">
-                        {blocked()
-                          ? `Not saved. ${blocked()!.label}: ${blocked()!.message}`
-                          : "Saving the draft…"}
-                      </p>
-                    }
-                  >
-                    {/* A frame shows one version for one visitor, so another choice takes a new one. */}
-                    <For each={[`${draft().revision}${previewQuery(visitor())}`]}>
-                      {() => (
-                        <SiteFrame
-                          load={() => p.onPreview(draft(), visitor())}
-                          title={`The page for ${visitorLabel(visitor(), p.memberGroups)}`}
-                          shown
-                          changed={[]}
-                          onKey={() => {}}
-                        />
-                      )}
-                    </For>
-                  </Show>
-                </ForVisitor>
-              </main>
+              <VisitorPage
+                page={draft()}
+                visitor={visitor()}
+                groups={p.memberGroups}
+                unsaved={unsaved()}
+                blocked={blocked()}
+                onPreview={(visitor) => p.onPreview(draft(), visitor)}
+              />
             )}
           </Show>
         </Show>
