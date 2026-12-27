@@ -22,7 +22,10 @@ use crate::{
     media::{self, MediaDraft, MediaId, Store},
     package::{self, Limits},
     protected,
-    serialization::{self, Change, DefinitionPolicy, Error, Hashes, Items, Side},
+    serialization::{
+        self, Change, Error, Hashes, Items, Side,
+        merge::{DefinitionPolicy, first_lines, merge},
+    },
 };
 
 /// How many GB a package may unpack to unless the operator allows more.
@@ -296,7 +299,7 @@ fn install(
             found.dimensions,
         )?;
     }
-    serialization::merge(tx, items, DefinitionPolicy::Replace)?;
+    merge(tx, items, DefinitionPolicy::Replace)?;
     // The CMS and the package now agree on these. Kept entries keep their older base.
     let agreed = incoming
         .iter()
@@ -347,7 +350,7 @@ fn check_paths(tx: &mut Locked<'_>, items: &Items) -> crate::Result<()> {
     }
     Err(ApiError::conflict(format!(
         "other pages already use these paths; move or delete them first:\n  {}",
-        serialization::first_lines(&conflicts)
+        first_lines(&conflicts)
     )))
 }
 
