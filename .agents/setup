@@ -43,10 +43,11 @@ database() {
 
 rust() {
   if [ ! -x "$HOME/.cargo/bin/cargo" ]; then
-    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+    # No default toolchain: rust-toolchain.toml pins one, and stable would be a second download.
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
   fi
   source "$HOME/.cargo/env"
-  rustup component add clippy rustfmt
+  rustup toolchain install # the version and components in rust-toolchain.toml
   # Build what scripts/check builds, so a check after an edit compiles only this crate.
   cargo clippy --all-targets --locked -- -D warnings
   cargo test --locked --no-run
