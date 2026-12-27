@@ -49,7 +49,7 @@ test("CONTRACT.md lists the routes and methods that the server has", () => {
   const routes = new Set();
   for (const file of globSync("**/*.rs", { cwd: join(repo, "src") })) {
     const source = read(`src/${file}`);
-    // Two routers are nested below a path: all of src/headless.rs, and `admin` in src/lib.rs.
+    // Two routers are nested below a path: all of src/headless.rs, and `admin` in src/router.rs.
     const admin = source.indexOf("let admin = ");
     const adminEnd = source.indexOf(";", admin);
     const prefix = (at) =>
