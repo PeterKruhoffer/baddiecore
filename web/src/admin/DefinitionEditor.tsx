@@ -91,6 +91,30 @@ const styles = stylex.create({
     padding: 16,
     margin: "14px 0",
   },
+  /** What few fields need, such as another key. */
+  more: { fontSize: 12, color: "var(--muted)", overflowWrap: "anywhere" },
+  moreSummary: { paddingBlock: 8 },
+  formats: {
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: "var(--line)",
+    backgroundColor: "var(--paper)",
+    padding: "4px 12px",
+    fontSize: 13,
+    lineHeight: 1.6,
+  },
+  formatButtons: { padding: "8px 0" },
+  /** The fields in each entry of a group field. */
+  group: {
+    margin: "16px 0 0",
+    padding: "8px 0 0 16px",
+    borderWidth: 0,
+    borderLeftWidth: 3,
+    borderLeftStyle: "solid",
+    borderLeftColor: "var(--tint)",
+    minWidth: 0,
+  },
+  groupLegend: { color: "var(--accent)", fontWeight: 600 },
   checks: { display: "flex", flexWrap: "wrap", gap: "4px 16px" },
   check: { display: "flex", alignItems: "center", gap: 6 },
   autoWidth: { width: "auto" },
@@ -733,8 +757,8 @@ function FieldList(p: {
                   Remove
                 </button>
               </div>
-              <details class="field-key">
-                <summary>
+              <details {...stylex.attrs(styles.more)}>
+                <summary {...stylex.attrs(styles.moreSummary)}>
                   Key: <code>{field().name || "Generated from label"}</code>
                 </summary>
                 <label {...stylex.attrs(common.label)}>
@@ -750,8 +774,8 @@ function FieldList(p: {
                 </label>
               </details>
               <Show when={startKinds.includes(field().kind)}>
-                <details class="field-key">
-                  <summary>{startSummary(field())}</summary>
+                <details {...stylex.attrs(styles.more)}>
+                  <summary {...stylex.attrs(styles.moreSummary)}>{startSummary(field())}</summary>
                   <FieldStart
                     field={field()}
                     onChange={(value) => edit(index, { default: value })}
@@ -759,8 +783,10 @@ function FieldList(p: {
                 </details>
               </Show>
               <Show when={field().kind === "media"}>
-                <details class="field-key">
-                  <summary>{sizeSummary(field().display_size)}</summary>
+                <details {...stylex.attrs(styles.more)}>
+                  <summary {...stylex.attrs(styles.moreSummary)}>
+                    {sizeSummary(field().display_size)}
+                  </summary>
                   <FieldSize
                     size={field().display_size}
                     onChange={(display_size) => edit(index, { display_size })}
@@ -770,12 +796,14 @@ function FieldList(p: {
               <Show when={field().kind === "richtext"}>
                 <RichTextOptions
                   field={field()}
+                  inGroup={p.inGroup}
                   onChange={(richtext) => edit(index, { richtext })}
                 />
               </Show>
               <Show when={field().kind === "select"}>
                 <SelectOptions
                   options={field().options ?? []}
+                  inGroup={p.inGroup}
                   onChange={(options) =>
                     edit(index, {
                       options,
@@ -788,7 +816,9 @@ function FieldList(p: {
               </Show>
               <Show when={holdsItems(field().kind)}>
                 <fieldset {...stylex.attrs(styles.fieldset)}>
-                  <legend {...stylex.attrs(styles.small)}>Item types editors can choose</legend>
+                  <legend {...stylex.attrs(styles.small, p.inGroup && styles.groupLegend)}>
+                    Item types editors can choose
+                  </legend>
                   <div {...stylex.attrs(styles.checks)}>
                     <For each={p.itemTypes}>
                       {(type) => {
@@ -824,7 +854,7 @@ function FieldList(p: {
               </Show>
               <Show when={holdsPages(field().kind)}>
                 <fieldset {...stylex.attrs(styles.fieldset)}>
-                  <legend {...stylex.attrs(styles.small)}>
+                  <legend {...stylex.attrs(styles.small, p.inGroup && styles.groupLegend)}>
                     Templates editors can choose pages of. None offers every page
                   </legend>
                   <div {...stylex.attrs(styles.checks)}>
@@ -853,8 +883,10 @@ function FieldList(p: {
                 </fieldset>
               </Show>
               <Show when={field().kind === "group"}>
-                <fieldset class="nested-fields">
-                  <legend>Fields in each {field().label || "group"} entry</legend>
+                <fieldset {...stylex.attrs(styles.group)}>
+                  <legend {...stylex.attrs(styles.groupLegend)}>
+                    Fields in each {field().label || "group"} entry
+                  </legend>
                   <FieldList
                     fields={field().fields ?? []}
                     itemTypes={p.itemTypes}
@@ -999,13 +1031,15 @@ function FieldStart(p: { field: Field; onChange: (value: FieldValue | undefined)
 }
 function SelectOptions(p: {
   options: SelectOption[];
+  /** Whether the field is part of a group field. */
+  inGroup?: boolean;
   onChange: (options: SelectOption[]) => void;
 }) {
   const edit = (index: number, change: Partial<SelectOption>) =>
     p.onChange(p.options.map((o, n) => (n === index ? { ...o, ...change } : o)));
   return (
     <fieldset {...stylex.attrs(styles.fieldset)}>
-      <legend {...stylex.attrs(styles.small)}>Options</legend>
+      <legend {...stylex.attrs(styles.small, p.inGroup && styles.groupLegend)}>Options</legend>
       <For each={p.options.map((_, index) => index)}>
         {(index) => (
           <div {...stylex.attrs(styles.row)}>
@@ -1050,23 +1084,30 @@ function SelectOptions(p: {
     </fieldset>
   );
 }
-function RichTextOptions(p: { field: Field; onChange: (config: RichTextConfig) => void }) {
+function RichTextOptions(p: {
+  field: Field;
+  /** Whether the field is part of a group field. */
+  inGroup?: boolean;
+  onChange: (config: RichTextConfig) => void;
+}) {
   const features = () => p.field.richtext?.features ?? defaultRichTextFeatures;
   const icons = () => p.field.richtext?.icons ?? [];
   return (
     <fieldset {...stylex.attrs(styles.fieldset)}>
-      <legend {...stylex.attrs(common.label)}>{p.field.label} rich text options</legend>
+      <legend {...stylex.attrs(common.label, p.inGroup && styles.groupLegend)}>
+        {p.field.label} rich text options
+      </legend>
       <p {...stylex.attrs(styles.small)}>
         Choose the formatting editors can use. Remove formatting from drafts before disabling it.
       </p>
-      <details class="format-picker">
-        <summary>
+      <details {...stylex.attrs(styles.formats)}>
+        <summary {...stylex.attrs(styles.moreSummary)}>
           {richTextFeatures
             .filter((f) => features().includes(f.id))
             .map((f) => f.label)
             .join(", ") || "No formatting"}
         </summary>
-        <div {...stylex.attrs(styles.checks)}>
+        <div {...stylex.attrs(styles.checks, styles.formatButtons)}>
           <For each={richTextFeatures}>
             {(feature) => (
               <button
