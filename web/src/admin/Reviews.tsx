@@ -112,6 +112,13 @@ const styles = stylex.create({
     backgroundColor: "transparent",
     overflowWrap: "anywhere",
   },
+  current: {
+    color: "var(--accent-strong)",
+    backgroundColor: "var(--wash)",
+    borderBottomColor: "var(--accent)",
+    boxShadow: "inset 4px 0 0 var(--cut)",
+    "--hover-shadow": "inset 4px 0 0 var(--cut)",
+  },
   meta: { fontSize: 12, color: "var(--muted)", overflowWrap: "anywhere" },
   page: {
     display: "grid",
@@ -596,11 +603,15 @@ export function Reviews(p: {
         }
       >
         <div {...stylex.attrs(styles.workspace)}>
-          <nav {...stylex.attrs(styles.queue)} aria-label="Submissions" data-submissions>
+          <nav {...stylex.attrs(styles.queue)} aria-label="Submissions">
             <For each={visible()}>
               {(review) => (
                 <button
-                  {...stylex.attrs(common.button, styles.item)}
+                  {...stylex.attrs(
+                    common.button,
+                    styles.item,
+                    current()?.submission_id === review.submission_id && styles.current,
+                  )}
                   aria-pressed={
                     current()?.submission_id === review.submission_id ? "true" : "false"
                   }

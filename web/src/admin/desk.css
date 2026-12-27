@@ -55,10 +55,6 @@
   margin-right: 10px;
   cursor: pointer;
 }
-#canvas [data-page-history] > li {
-  padding: 12px 0;
-  border-top: 1px solid var(--line);
-}
 #canvas [data-page-list] button:hover {
   color: var(--accent);
 }
@@ -82,11 +78,6 @@
 #canvas :is(header, footer) button {
   font-weight: 550;
   font-size: 13px;
-}
-#canvas nav[data-submissions] button[aria-pressed="true"] {
-  background: var(--wash);
-  border-color: var(--accent);
-  color: var(--accent-strong);
 }
 @media (max-width: 720px) {
   #canvas > section > header h1 {

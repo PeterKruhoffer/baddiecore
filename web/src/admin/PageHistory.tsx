@@ -11,7 +11,16 @@ import { SiteFrame } from "./SiteFrame";
 const narrow = "@media (max-width: 900px)";
 const styles = stylex.create({
   list: { listStyle: "none", padding: 0, margin: "12px 0 0", display: "grid", gap: 10 },
-  entry: { fontSize: 13, lineHeight: 1.5, display: "grid", gap: 4 },
+  entry: {
+    fontSize: 13,
+    lineHeight: 1.5,
+    display: "grid",
+    gap: 4,
+    padding: "12px 0",
+    borderTopWidth: 1,
+    borderTopStyle: "solid",
+    borderTopColor: "var(--line)",
+  },
   meta: { color: "var(--muted)", fontSize: 12 },
   feedback: { margin: 0, fontStyle: "italic" },
   row: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 },
@@ -137,7 +146,7 @@ export function PageHistory(p: Props) {
                     when={list().length}
                     fallback={<p {...stylex.attrs(styles.meta)}>Not published or reviewed yet.</p>}
                   >
-                    <ul {...stylex.attrs(styles.list)} aria-label="Page history" data-page-history>
+                    <ul {...stylex.attrs(styles.list)} aria-label="Page history">
                       <For each={list()} keyed={(entry) => entry.id}>
                         {(entry) => (
                           <li {...stylex.attrs(styles.entry)}>
