@@ -1,13 +1,11 @@
-import { createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
+import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import type {
   Audience,
   Component,
-  ComponentType,
   FieldKind,
   FieldValue,
-  Item,
   Media,
   MemberGroup,
   MediaId,
@@ -19,7 +17,6 @@ import type {
   PreviewLink,
   Schedule,
   Expiry,
-  Template,
 } from "../types";
 import { formatTime, timeZone } from "../lib/time";
 import { PagePreview } from "./PagePreview";
@@ -35,9 +32,8 @@ import { FieldInput } from "./FieldInput";
 import { editor } from "./pageEditor.stylex";
 import { PublishDialog, type Publication, type PublishDialogControls } from "./PublishDialog";
 import { UnpublishDialog, type UnpublishDialogControls } from "./UnpublishDialog";
-import type { SharedContent } from "./ItemField";
-import { fieldIssues, itemIssues, type FieldIssue } from "./fieldIssues";
-import { ApiError } from "../lib/api";
+import { createPageDraft, type DraftSource } from "./pageDraft";
+import { fieldIssues, type FieldIssue } from "./fieldIssues";
 import { errorMessage } from "../lib/resource";
 import { reviewLabel } from "../lib/reviews";
 import { MediaField, MediaPicker } from "./MediaPicker";
@@ -50,7 +46,6 @@ import {
   pageFields,
   fieldKey,
   setField,
-  setItemField,
   setPageField,
   secondHalf,
   starterFields,
@@ -272,8 +267,7 @@ const styles = stylex.create({
   shownTo: { marginLeft: 10, fontWeight: 400, color: "var(--muted)" },
   panelHead: { display: "flex", justifyContent: "space-between", alignItems: "center" },
 });
-type Props = {
-  page: Page;
+type Props = DraftSource & {
   previouslyPublished: boolean;
   /** Who can read the live version, unless that is everyone. */
   liveAudience?: Audience;
@@ -281,10 +275,7 @@ type Props = {
   memberGroups: MemberGroup[];
   initialComponentId?: string;
   pages: PageSummary[];
-  templates: Template[];
-  componentTypes: ComponentType[];
   media: Media[];
-  shared: SharedContent;
   onMediaUploaded: () => Promise<void>;
   isAdmin: boolean;
   paths: string[];
@@ -294,11 +285,6 @@ type Props = {
   expiry?: Expiry;
   /** Sets the live page's expiry, or removes it without a time. */
   onChangeExpiry: (p: Page, unpublishAt?: number) => Promise<void>;
-  onSave: (p: Page) => Promise<Page>;
-  /** Saves an edit made on the page, without reloading the workspace. */
-  onAutosave: (p: Page) => Promise<Page>;
-  /** Saves the draft of a shared item that was edited on the page. */
-  onSaveItem: (item: Item) => Promise<Item>;
   onPublish: (p: Page, unpublishAt?: number) => Promise<Page>;
   onUnpublish: (p: Page) => Promise<Page>;
   onUnpublishComponent: (p: Page, componentId: string) => Promise<Page>;
@@ -320,19 +306,31 @@ type Props = {
   onDelete: (p: Page) => Promise<void>;
   /** Follows a move that has already happened, of this page and those below it. */
   onMoved: (p: Page) => Promise<void>;
-  onDirty: (dirty: boolean) => void;
 };
-/** The content before an edit, so it can be undone: this page's, or that of a shared item on it. */
-type Step = { page: Page } | { item: Item };
 export function PageEditor(p: Props) {
   // The editor is remounted per page, so it seeds its draft from props once.
-  const page = untrack(() => structuredClone(p.page));
-  const [draft, setDraft] = createSignal(page);
-  const [aliasesText, setAliasesText] = createSignal((page.aliases ?? []).join("\n"));
-  const [selected, setSelected] = createSignal<string | undefined>(
-    untrack(() => p.initialComponentId ?? (p.appPreview ? undefined : page.components[0]?.id)),
-  );
   const [experience, setExperience] = createSignal(untrack(() => p.appPreview));
+  const onPage = () => p.appPreview && experience();
+  const [busy, setBusy] = createSignal("");
+  const [error, setError] = createSignal("");
+  let publishDialog!: PublishDialogControls;
+  let unpublishDialog!: UnpublishDialogControls;
+  const edit = createPageDraft(p, {
+    autosaves: onPage,
+    busy: () => !!busy(),
+    onError: setError,
+    onRejected() {
+      publishDialog.close();
+      setExperience(false);
+    },
+  });
+  const { draft, template, items, typeOf, dirty, unsaved, saving, blocked, issues, update } = edit;
+  const [aliasesText, setAliasesText] = createSignal(
+    untrack(() => (draft().aliases ?? []).join("\n")),
+  );
+  const [selected, setSelected] = createSignal<string | undefined>(
+    untrack(() => p.initialComponentId ?? (p.appPreview ? undefined : draft().components[0]?.id)),
+  );
   const [width, setWidth] = createSignal(0);
   /** Whom the canvas shows the page as. It only shows then; without anyone it has every version. */
   const [visitor, setVisitor] = createSignal<Visitor>();
@@ -341,9 +339,6 @@ export function PageEditor(p: Props) {
     p.memberGroups.length > 0 ||
     draft().audience !== "public" ||
     isPersonalized(draft().components);
-  const [busy, setBusy] = createSignal("");
-  const [error, setError] = createSignal("");
-  const [dirty, setDirty] = createSignal(false);
   /** The link to the app and whom it shows the page as. It has no link until that arrives. */
   const [preview, setPreview] = createSignal<{ as?: Visitor; link?: PreviewLink }>();
   /** The settings panel beside the page: the selected component's fields, or the page's. */
@@ -359,27 +354,11 @@ export function PageEditor(p: Props) {
     value: string;
     kind: FieldKind;
   }>();
-  const [saving, setSaving] = createSignal(false);
-  const [past, setPast] = createSignal<Step[]>([]);
-  const [future, setFuture] = createSignal<Step[]>([]);
-  /** Shared items edited on the page and not saved yet, by ID. */
-  const [itemEdits, setItemEdits] = createSignal<Record<string, Item>>({});
-  const [itemSaves, setItemSaves] = createSignal(0);
-  const items = createMemo(() => p.shared.items.map((item) => itemEdits()[item.id] ?? item));
-  const typeOf = (item: Item) => p.shared.types.find((type) => type.id === item.type_id);
   const site = untrack(() => createSiteDelivery(() => p.onDelivery(), p.previouslyPublished));
-  const unsaved = () => dirty() || Object.keys(itemEdits()).length > 0;
-  let publishDialog!: PublishDialogControls;
   let askLink!: (link?: Link) => void;
   let answerLink!: (link?: Link | null) => void;
-  let unpublishDialog!: UnpublishDialogControls;
   const changedSince = (schedule: Schedule) => dirty() || schedule.revision !== draft().revision;
   let dragged: string | undefined;
-  const template = () => p.templates.find((t) => t.id === draft().template_id);
-  const [rejected, setRejected] = createSignal(false);
-  const issues = createMemo(() =>
-    rejected() ? fieldIssues(draft(), template(), p.componentTypes) : [],
-  );
   const message = (path: string) => issues().find((i) => i.path === path)?.message;
   function showField(issue: FieldIssue) {
     // The page itself shows the shared item; the message below names the field.
@@ -399,163 +378,8 @@ export function PageEditor(p: Props) {
       (target.matches(control) ? target : target.querySelector<HTMLElement>(control))?.focus();
     });
   }
-  async function saveDraft() {
-    setRejected(false);
-    try {
-      return await p.onSave(draft());
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 400) {
-        setRejected(true);
-        // Signal writes are batched, so issues() is still empty here.
-        if (fieldIssues(draft(), template(), p.componentTypes).length) {
-          publishDialog.close();
-          setExperience(false);
-        }
-      }
-      throw e;
-    }
-  }
   const isRoot = () => p.page.slug === "/";
-  const onPage = () => p.appPreview && experience();
   const panelOpen = () => onPage() && panel() && !visitor();
-  function apply(value: Page) {
-    if (rejected()) setError("");
-    setDraft(value);
-    setDirty(true);
-    p.onDirty(true);
-    if (onPage()) autosaveSoon();
-  }
-  let lastEdit = 0;
-  let lastTarget: string | undefined;
-  /** Remembers the content before an edit. Typing in one place without a pause is one step. */
-  function remember(before: Step) {
-    const target = "item" in before ? before.item.id : undefined;
-    if (Date.now() - lastEdit > 1000 || target !== lastTarget)
-      setPast([...past().slice(-99), before]);
-    lastEdit = Date.now();
-    lastTarget = target;
-    setFuture([]);
-  }
-  const update = (value: Page) => {
-    remember({ page: draft() });
-    apply(value);
-  };
-  function applyItem(value: Item) {
-    setItemEdits({ ...itemEdits(), [value.id]: value });
-    p.onDirty(true);
-    autosaveSoon();
-  }
-  function changeItem(id: string, field: string, value: string) {
-    const item = items().find((item) => item.id === id);
-    const type = item && typeOf(item);
-    if (!item || !type) return;
-    remember({ item });
-    applyItem(setItemField(item, type, field, value));
-  }
-  /** Swaps content with the last step of `from`; paths and revisions stay. */
-  function step(
-    from: Step[],
-    setFrom: (v: Step[]) => void,
-    to: Step[],
-    setTo: (v: Step[]) => void,
-  ) {
-    const before = from.at(-1);
-    if (!before) return;
-    setFrom(from.slice(0, -1));
-    lastEdit = 0;
-    if ("item" in before) {
-      const current = items().find((item) => item.id === before.item.id);
-      if (!current) return;
-      setTo([...to, { item: current }]);
-      return applyItem({ ...current, name: before.item.name, fields: before.item.fields });
-    }
-    const { title, template_id, components, seo, fields, audience } = before.page;
-    setTo([...to, { page: draft() }]);
-    apply({ ...draft(), title, template_id, components, seo, fields, audience });
-  }
-  const undo = () => step(past(), setPast, future(), setFuture);
-  const redo = () => step(future(), setFuture, past(), setPast);
-
-  // Edits on the page save themselves. A draft is private until someone publishes it, and
-  // the app can only show what the server has.
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let autosaving: Promise<void> | undefined;
-  onCleanup(() => clearTimeout(timer));
-  function autosaveSoon() {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      autosaving ??= saveItems()
-        .then(autosave)
-        .finally(() => (autosaving = undefined));
-    }, 500);
-  }
-  /** Why the draft cannot be saved yet, such as a required field that is still empty. */
-  const blocked = createMemo(() =>
-    onPage()
-      ? (dirty() ? fieldIssues(draft(), template(), p.componentTypes) : []).concat(
-          Object.values(itemEdits()).flatMap((item) => itemIssues(item, typeOf(item))),
-        )[0]
-      : undefined,
-  );
-  /** Saves the shared items edited on the page, each to its own draft. */
-  async function saveItems() {
-    for (const sent of Object.values(itemEdits())) {
-      if (itemIssues(sent, typeOf(sent)).length) continue;
-      setSaving(true);
-      try {
-        const saved = await p.onSaveItem(sent);
-        const { [sent.id]: current, ...rest } = itemEdits();
-        // Keep what was typed while the request ran, and save that next.
-        if (current === sent) {
-          setItemEdits(rest);
-          if (!dirty() && !Object.keys(rest).length) p.onDirty(false);
-        } else {
-          const { revision, published_revision } = saved;
-          setItemEdits({ ...rest, [sent.id]: { ...current, revision, published_revision } });
-          autosaveSoon();
-        }
-        setItemSaves(itemSaves() + 1);
-        setError("");
-      } catch (e) {
-        setError(`${sent.name}: ${errorMessage(e)}`);
-      } finally {
-        setSaving(false);
-      }
-    }
-  }
-  async function autosave() {
-    if (!dirty()) return;
-    const sent = draft();
-    if (busy() || fieldIssues(sent, template(), p.componentTypes).length) return;
-    setSaving(true);
-    try {
-      const saved = await p.onAutosave(sent);
-      const current = draft();
-      // Keep what was typed while the request ran, and save that next.
-      setDraft({
-        ...current,
-        revision: saved.revision,
-        published_revision: saved.published_revision,
-      });
-      if (current === sent) {
-        setDirty(false);
-        p.onDirty(Object.keys(itemEdits()).length > 0);
-      } else autosaveSoon();
-      setError("");
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setSaving(false);
-    }
-  }
-  /** Finishes saving shared items and waits for a running autosave, so revisions are current. */
-  async function settle() {
-    clearTimeout(timer);
-    await autosaving;
-    clearTimeout(timer);
-    await saveItems();
-    clearTimeout(timer);
-  }
   const seo = () => draft().seo ?? { title: "", description: "", image: null };
   /** Every region on the page, with those inside its components. */
   const places = createMemo(() => placesOf(draft().components, template(), p.componentTypes));
@@ -589,7 +413,7 @@ export function PageEditor(p: Props) {
    * otherwise take the visitors of any group that the editor chooses for it.
    */
   function addVersion(id: string) {
-    lastEdit = 0; // its own step to undo
+    edit.startStep(); // its own step to undo
     const copy = crypto.randomUUID();
     const list = [...draft().components];
     const component = list.find((c) => c.id === id);
@@ -608,7 +432,7 @@ export function PageEditor(p: Props) {
     const component = draft().components.find((b) => b.id === id);
     const def = p.componentTypes.find((c) => c.id === component?.type_id);
     if (!component || !def || !hasRoom(component, draft().components, places())) return;
-    lastEdit = 0; // its own step to undo
+    edit.startStep(); // its own step to undo
     update({
       ...draft(),
       components: draft().components.flatMap((b) =>
@@ -677,9 +501,9 @@ export function PageEditor(p: Props) {
   );
   /** Runs a tool the editor used on the page. */
   function actOnPage({ action, component, item, page, region, field, link, halves }: PageAction) {
-    lastEdit = 0; // each tool is its own step to undo
-    if (action === "undo") return undo();
-    if (action === "redo") return redo();
+    edit.startStep(); // each tool is its own step to undo
+    if (action === "undo") return edit.undo();
+    if (action === "redo") return edit.redo();
     if (action === "link") return askLink(link);
     if (page) {
       if (action === "settings") {
@@ -695,7 +519,7 @@ export function PageEditor(p: Props) {
       const shown = items().find((i) => i.id === item);
       const type = shown && typeOf(shown);
       if (!shown || !type) return;
-      if (action === "settings") return void settle().then(() => p.shared.open(item));
+      if (action === "settings") return void edit.settle().then(() => p.shared.open(item));
       const target = field && itemPageFields(shown, type)[field];
       if ((action === "image" || action === "file") && target)
         setChoosing({ item, field, value: target.value, kind: target.kind });
@@ -772,7 +596,7 @@ export function PageEditor(p: Props) {
         .map((b) => b.id)
         .join();
     if (order(list) === order(draft().components)) return;
-    lastEdit = 0; // its own step to undo
+    edit.startStep(); // its own step to undo
     update({ ...draft(), components: list });
     setSelected(id);
     setError("");
@@ -800,14 +624,11 @@ export function PageEditor(p: Props) {
     );
   }
   async function act(name: string, fn: () => Promise<Page>) {
-    await settle();
+    await edit.settle();
     setBusy(name);
     setError("");
     try {
-      const saved = await fn();
-      setDraft(structuredClone(saved));
-      setDirty(false);
-      p.onDirty(false);
+      edit.replace(await fn());
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -816,22 +637,18 @@ export function PageEditor(p: Props) {
   }
   async function publish({ mode, message, publishAt, unpublishAt }: Publication) {
     const submit = mode === "submit";
-    await settle();
+    await edit.settle();
     setBusy(submit ? "submit" : "publish");
     setError("");
     try {
-      const saved = dirty() ? await saveDraft() : draft();
-      setDraft(structuredClone(saved));
-      setDirty(false);
-      p.onDirty(false);
-      setDraft(
-        structuredClone(
-          await (submit
-            ? p.onSubmit(saved, message, publishAt, unpublishAt)
-            : publishAt !== undefined
-              ? p.onSchedule(saved, publishAt, unpublishAt)
-              : p.onPublish(saved, unpublishAt)),
-        ),
+      const saved = dirty() ? await edit.save() : draft();
+      edit.replace(saved);
+      edit.replace(
+        await (submit
+          ? p.onSubmit(saved, message, publishAt, unpublishAt)
+          : publishAt !== undefined
+            ? p.onSchedule(saved, publishAt, unpublishAt)
+            : p.onPublish(saved, unpublishAt)),
       );
       if (!submit && publishAt === undefined) site.changed();
       publishDialog.close();
@@ -849,15 +666,11 @@ export function PageEditor(p: Props) {
   ) {
     // The link for the visitor before must not stand beside the name of this one.
     setPreview({ as });
-    await settle();
+    await edit.settle();
     setBusy("preview");
     setError("");
     try {
-      if (dirty()) {
-        setDraft(structuredClone(await saveDraft()));
-        setDirty(false);
-        p.onDirty(false);
-      }
+      if (dirty()) edit.replace(await edit.save());
       setPreview({ as, link: await p.onPreview(draft(), as) });
     } catch (e) {
       setError(errorMessage(e));
@@ -890,13 +703,13 @@ export function PageEditor(p: Props) {
   }
   async function unpublish(at?: number) {
     if (at !== undefined) return changeExpiry(at);
-    await settle();
+    await edit.settle();
     setBusy("unpublish");
     setError("");
     try {
       const result = await p.onUnpublish(draft());
       // Unpublishing never changes draft content, so unsaved edits stay in place.
-      setDraft({ ...draft(), published_revision: result.published_revision });
+      edit.amend({ published_revision: result.published_revision });
       site.changed();
       unpublishDialog.close();
     } catch (e) {
@@ -1316,7 +1129,7 @@ export function PageEditor(p: Props) {
               <button
                 {...stylex.attrs(common.button)}
                 disabled={!!busy()}
-                onClick={() => act("save", saveDraft)}
+                onClick={() => act("save", edit.save)}
               >
                 {busy() === "save" ? "Saving…" : "Save draft"}
               </button>
@@ -1396,7 +1209,7 @@ export function PageEditor(p: Props) {
           aria-pressed={experience() ? "true" : "false"}
           onClick={() => {
             setExperience(true);
-            if (p.appPreview && dirty()) autosaveSoon();
+            if (p.appPreview && dirty()) edit.autosaveSoon();
           }}
         >
           {p.appPreview ? "Edit on page" : "Preview"}
@@ -1405,15 +1218,15 @@ export function PageEditor(p: Props) {
           <div {...stylex.attrs(styles.tools)} role="group" aria-label="Page tools">
             <button
               {...stylex.attrs(common.button)}
-              disabled={!!visitor() || !past().length}
-              onClick={undo}
+              disabled={!!visitor() || !edit.canUndo()}
+              onClick={edit.undo}
             >
               Undo
             </button>
             <button
               {...stylex.attrs(common.button)}
-              disabled={!!visitor() || !future().length}
-              onClick={redo}
+              disabled={!!visitor() || !edit.canRedo()}
+              onClick={edit.redo}
             >
               Redo
             </button>
@@ -1693,8 +1506,7 @@ export function PageEditor(p: Props) {
                   busy() || saving() || unsaved() ? "Save your changes before you move" : undefined
                 }
                 onMoved={async (moved) => {
-                  setDraft({
-                    ...draft(),
+                  edit.amend({
                     slug: moved.slug,
                     aliases: moved.aliases,
                     revision: moved.revision,
@@ -1800,14 +1612,14 @@ export function PageEditor(p: Props) {
             page={draft()}
             items={items()}
             itemTypes={p.shared.types}
-            itemSaves={itemSaves()}
+            itemSaves={edit.itemSaves()}
             dirty={unsaved()}
             componentTypes={p.componentTypes}
             template={template()}
             selected={selected()}
             onSelect={setSelected}
             onEdit={changeField}
-            onEditItem={changeItem}
+            onEditItem={edit.changeItem}
             onEditPage={changeOnPage}
             onAction={actOnPage}
             onMove={drop}
@@ -1942,7 +1754,7 @@ export function PageEditor(p: Props) {
         onClose={() => setChoosing()}
         onChoose={({ id }) => {
           const target = choosing();
-          if (target?.item) changeItem(target.item, target.field, id);
+          if (target?.item) edit.changeItem(target.item, target.field, id);
           else if (target?.component) changeField(target.component, target.field, id);
           else if (target) changeOnPage(target.field, id);
         }}
