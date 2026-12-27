@@ -24,7 +24,7 @@ use serde_json::Value;
 
 use crate::{
     ApiError, ComponentType, ComponentTypeId, Item, ItemType, Page, PageId, Result, Template,
-    TemplateId,
+    TemplateId, definitions::load_all,
 };
 
 /// Limit on editorial jobs per Database.
@@ -694,16 +694,19 @@ pub(crate) fn migrate(db: &Pool) -> Result<()> {
 /// Every definition, and the page and item drafts too when `content` is set.
 pub(crate) fn load_data(db: &mut impl Queryable, content: bool) -> Result<StoredData> {
     let (pages, items) = if content {
-        (load_all(db, "pages")?, load_all(db, "items")?)
+        (
+            load_whole_table(db, "pages")?,
+            load_whole_table(db, "items")?,
+        )
     } else {
         Default::default()
     };
     Ok(StoredData {
         pages,
         items,
-        item_types: load_all(db, "item_types")?,
-        templates: load_all(db, "templates")?,
-        component_types: load_all(db, "component_types")?,
+        item_types: load_all(db)?,
+        templates: load_all(db)?,
+        component_types: load_all(db)?,
     })
 }
 
@@ -719,7 +722,9 @@ pub(crate) fn data_of(table: &str) -> &'static str {
     if table == "pages" { PAGE_DATA } else { "data" }
 }
 
-pub(crate) fn load_all<T: serde::de::DeserializeOwned>(
+/// Every row of a table that grows with the site, such as `pages`, `items` or `reviews`, so
+/// each call gets slower with it. `definitions::load_all` loads the few definitions.
+pub(crate) fn load_whole_table<T: serde::de::DeserializeOwned>(
     db: &mut impl Queryable,
     table: &str,
 ) -> Result<Vec<T>> {

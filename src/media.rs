@@ -30,7 +30,7 @@ use uuid::Uuid;
 use crate::{
     ApiError, AppState, Audience, ComponentType, ComponentTypeId, Content, FieldKind, Item,
     ItemType, Json, Page, Result, SitePath, Template, auth, cache,
-    db::{Locked, data_of, db_error, json, load_all, load_matching, parse},
+    db::{Locked, data_of, db_error, json, load_matching, load_whole_table, parse},
     definitions::load_by_id,
     image,
     item_admin::ItemReview,
@@ -423,7 +423,7 @@ pub(crate) fn library_item(db: &mut impl Queryable, id: &MediaId) -> Result<Opti
 
 /// Every media item, newest first, without bytes.
 pub(crate) fn list(db: &mut impl Queryable) -> Result<Vec<LibraryItem>> {
-    let mut media: Vec<LibraryItem> = load_all(db, "media")?;
+    let mut media: Vec<LibraryItem> = load_whole_table(db, "media")?;
     media.sort_unstable_by(|a, b| {
         let (a, b) = (&a.media, &b.media);
         b.created_at

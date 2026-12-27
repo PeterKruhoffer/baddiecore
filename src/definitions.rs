@@ -20,7 +20,10 @@ use crate::{
     TemplateId,
     audience::{Audience, GroupId, ShownTo},
     auth,
-    db::{Locked, db_error, json, load_all, load_naming, require_component_type, require_template},
+    db::{
+        Locked, db_error, json, load_matching, load_naming, require_component_type,
+        require_template,
+    },
     items, media, member_groups, richtext, search, trash, uses,
     workflow::Access,
 };
@@ -83,9 +86,14 @@ impl Definition for ItemType {
     }
 }
 
-/// Every stored definition of one kind.
+/// Every stored definition of one kind, in ID order.
+pub(crate) fn load_all<T: Definition>(db: &mut impl Queryable) -> Result<Vec<T>> {
+    let query = format!("SELECT data FROM {} ORDER BY id", T::KIND.table());
+    load_matching(db, &query, |_| true)
+}
+
 pub(crate) fn load_by_id<T: Definition>(db: &mut impl Queryable) -> Result<HashMap<T::Id, T>> {
-    Ok(load_all::<T>(db, T::KIND.table())?
+    Ok(load_all::<T>(db)?
         .into_iter()
         .map(|definition| (definition.id().clone(), definition))
         .collect())
@@ -388,17 +396,17 @@ fn accepting(
 ) -> Result<Vec<String>> {
     let any = |fields: &[Field]| with_entry_fields(fields).any(&accepts);
     let mut users = Vec::new();
-    for item in load_all::<Template>(db, "templates")? {
+    for item in load_all::<Template>(db)? {
         if any(&item.fields) && !(kind == DefinitionKind::Template && item.id == own) {
             users.push(format!("template {}", item.name));
         }
     }
-    for item in load_all::<ComponentType>(db, "component_types")? {
+    for item in load_all::<ComponentType>(db)? {
         if any(&item.fields) {
             users.push(format!("component type {}", item.name));
         }
     }
-    for item in load_all::<ItemType>(db, "item_types")? {
+    for item in load_all::<ItemType>(db)? {
         if any(&item.fields) && !(kind == DefinitionKind::ItemType && item.id == own) {
             users.push(format!("item type {}", item.name));
         }
@@ -428,7 +436,7 @@ pub(crate) fn delete_definition(db: &mut Locked<'_>, kind: DefinitionKind, id: &
             );
         }
         DefinitionKind::ComponentType => {
-            let templates: Vec<Template> = load_all(db, "templates")?;
+            let templates: Vec<Template> = load_all(db)?;
             let allows = |regions: &[Region]| {
                 regions
                     .iter()
@@ -441,7 +449,7 @@ pub(crate) fn delete_definition(db: &mut Locked<'_>, kind: DefinitionKind, id: &
                     .map(|t| format!("template {}", t.name)),
             );
             users.extend(
-                load_all::<ComponentType>(db, "component_types")?
+                load_all::<ComponentType>(db)?
                     .iter()
                     .filter(|c| c.id != id && allows(&c.regions))
                     .map(|c| format!("component type {}", c.name)),

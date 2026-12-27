@@ -9,7 +9,10 @@ use mysql::prelude::Queryable;
 use crate::{
     ApiError, ComponentType, Item, ItemType, Page, PageId, Result, SitePath, Template, cache,
     db::Locked,
-    db::{PAGE_DATA, constraint_error, db_error, json, load_all, load_naming, parse, require_page},
+    db::{
+        PAGE_DATA, constraint_error, db_error, json, load_naming, load_whole_table, parse,
+        require_page,
+    },
     definitions::{Definitions, load_by_id, page_ids, visit_page, visit_values},
     pages::Failures,
     uses::{self, Source, State},
@@ -209,7 +212,7 @@ pub(crate) fn alias_is_free(db: &mut impl Queryable, path: &SitePath) -> Result<
 
 /// One-time index of existing drafts for databases created before page_paths existed.
 pub(crate) fn backfill_paths(db: &mut Locked<'_>) -> Result<()> {
-    let pages: Vec<Page> = load_all(db, "pages")?;
+    let pages: Vec<Page> = load_whole_table(db, "pages")?;
     claim_paths(db, &pages)
 }
 

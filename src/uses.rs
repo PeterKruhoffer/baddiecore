@@ -9,7 +9,7 @@ use mysql::prelude::Queryable;
 use crate::{
     ApiError, ComponentType, ComponentTypeId, Content, Field, FieldKind, FieldValue, Fields, Item,
     ItemId, ItemType, Page, PageId, PageLink, Result, Template,
-    db::{Locked, db_error, load_all, parse},
+    db::{Locked, db_error, load_whole_table, parse},
     definitions::{load_by_id, visit_values},
 };
 
@@ -160,7 +160,7 @@ pub(crate) fn reindex_drafts(db: &mut Locked<'_>) -> Result<()> {
     let component_types = load_by_id::<ComponentType>(db)?;
     let types = load_by_id::<ItemType>(db)?;
     let mut wanted: BTreeSet<(String, String, String)> = BTreeSet::new();
-    for page in load_all::<Page>(db, "pages")? {
+    for page in load_whole_table::<Page>(db, "pages")? {
         let fields = templates
             .get(&page.template_id)
             .map_or(&[][..], |t| &t.fields);
@@ -168,7 +168,7 @@ pub(crate) fn reindex_drafts(db: &mut Locked<'_>) -> Result<()> {
             wanted.insert((item, "page".into(), page.id.to_string()));
         }
     }
-    for item in load_all::<Item>(db, "items")? {
+    for item in load_whole_table::<Item>(db, "items")? {
         let mut found = BTreeSet::new();
         if let Some(kind) = types.get(&item.type_id) {
             collect(&kind.fields, &item.fields, &mut found);

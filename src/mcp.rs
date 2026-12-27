@@ -24,7 +24,7 @@ use crate::{
     ApiError, AppState, Bootstrap, ComponentType, ComponentTypeId, FieldValue, Item, ItemType,
     ItemTypeId, Json, Omitted, Page, PageId, Result, SitePath, Template, TemplateId,
     agents::{self, Caller},
-    db::{StoredData, db_error, load_all, load_data, parse, require_page},
+    db::{StoredData, db_error, load_data, load_whole_table, parse, require_page},
     definitions::{self, Base},
     headless, history, item_admin, items, media, pages, path_id,
     search::{snippet, terms_of, text_of},
@@ -752,7 +752,10 @@ async fn run(state: &AppState, caller: &Caller, tool: &Tool, arguments: Value) -
         "list_items" => {
             let (items, reviews) = state
                 .read_as(editor, |db, _| {
-                    Ok((load_all(db, "items")?, load_all(db, "item_reviews")?))
+                    Ok((
+                        load_whole_table(db, "items")?,
+                        load_whole_table(db, "item_reviews")?,
+                    ))
                 })
                 .await?;
             list_items(&items, &reviews, input(arguments)?)
@@ -1189,7 +1192,7 @@ fn search(db: &mut impl Queryable, access: &Access, input: &SearchQuery) -> Resu
             }
         }
     }
-    for item in &load_all::<Item>(db, "items")? {
+    for item in &load_whole_table::<Item>(db, "items")? {
         let kind = data.item_types.iter().find(|t| t.id == item.type_id);
         let text = text_of(kind.map_or(&[], |t| &t.fields), &item.fields);
         if matches(&format!("{} {text}", item.name)) {

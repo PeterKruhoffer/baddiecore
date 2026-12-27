@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     ApiError, AppState, ComponentType, ComponentTypeId, Content, Field, FieldKind, Fields, Item,
     ItemId, ItemType, Json, Page, PageId, Result, SitePath, Template, TemplateId, auth,
-    db::{Locked, db_error, load_all, parse, require_page},
+    db::{Locked, db_error, load_whole_table, parse, require_page},
     definitions::{load_by_id, page_ids, visit_values},
     history::Via,
     items::ItemContent,
@@ -91,7 +91,7 @@ pub(crate) async fn plan(
     state
         .read_as(editor, move |db, access| {
             let id: PageId = path_id(&id)?;
-            let drafts: Vec<Page> = load_all(db, "pages")?;
+            let drafts: Vec<Page> = load_whole_table(db, "pages")?;
             let root = drafts
                 .iter()
                 .find(|page| page.id == id)
@@ -546,7 +546,7 @@ fn dependents(
         .into_iter()
         .collect::<Result<_>>()?;
     let mut items: Vec<Dependent> = Vec::new();
-    for item in load_all::<Item>(db, "items")? {
+    for item in load_whole_table::<Item>(db, "items")? {
         let mut reference = Reference::default();
         if let Some(kind) = types.get(&item.type_id) {
             reference.add(targets, &kind.fields, &item.fields);

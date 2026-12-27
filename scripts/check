@@ -39,6 +39,8 @@ lint() {
     { fail "take path parameters as String and convert with path_id in src/lib.rs; a typed Path extractor answers a bad ID with axum's plain-text 400 instead of a JSON 404"; status=1; }
   perl -0777 -ne 'print "$ARGV: imports axum Json\n" if /use axum::(\{[^;]*\bJson\b|(extract::)?Json\b)/ || /\baxum::(extract::)?Json</' $(find src -name '*.rs') | grep . &&
     { fail "use crate::Json from src/lib.rs, not axum::Json; axum's rejection is a plain-text 422, not the contract's {error} 400"; status=1; }
+  [ "$(grep -rhoE '\bload_whole_table(::<[^(]*>)?\(' src | wc -l)" -le 18 ] ||
+    { fail "src calls load_whole_table more than 18 times; select the rows you need, as uses::users in src/uses.rs does, because reading every page, item, review or file gets slower as the site grows"; status=1; }
   grep -rnE 'instanceof Error\b' web/src/admin &&
     { fail "turn a caught error into text with errorMessage from web/src/lib/resource.ts; copies drifted into different texts for the same failure"; status=1; }
   grep -rnE '\[busy, *setBusy\] = createSignal\(false\)' web/src/admin &&

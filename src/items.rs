@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ApiError, Field, Fields, Item, ItemId, ItemType, ItemTypeId, Page, Result, cache,
-    db::{Locked, db_error, json, load_all, load_one, parse},
+    db::{Locked, db_error, json, load_one, load_whole_table, parse},
     definitions::{Definitions, load_by_id, visit_values},
     item_admin::ItemReview,
     media,
@@ -145,7 +145,7 @@ fn load_definitions(
 
 /// Checks every stored draft against its type, after definitions changed.
 pub(crate) fn validate_all(db: &mut impl Queryable) -> Result<()> {
-    let items: Vec<Item> = load_all(db, "items")?;
+    let items: Vec<Item> = load_whole_table(db, "items")?;
     let types = load_by_id::<ItemType>(db)?;
     let definitions = Definitions::load_for_items(db, &items, &types)?;
     for item in &items {

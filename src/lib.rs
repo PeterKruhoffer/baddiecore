@@ -22,7 +22,7 @@ use tower_http::{limit::RequestBodyLimitLayer, services::ServeDir};
 pub use audience::Audience;
 use audience::GroupId;
 pub use db::wait_for_mysql;
-use db::{Database, TransactionMode, db_error, load_all, load_data, migrate, parse};
+use db::{Database, TransactionMode, db_error, load_data, load_whole_table, migrate, parse};
 use definitions::{
     create_component_type, create_item_type, create_template, delete_component_type,
     delete_item_type, delete_template, update_component_type, update_item_type, update_template,
@@ -870,10 +870,10 @@ where
     state
         .read_as(editor, move |db, access| {
             let data = load_data(db, false)?;
-            let mut pages: Vec<Page<Components>> = load_all(db, "pages")?;
+            let mut pages: Vec<Page<Components>> = load_whole_table(db, "pages")?;
             pages.retain(|page| access.allows(&page.slug));
             let visible: HashSet<&str> = pages.iter().map(|page| page.id.as_str()).collect();
-            let reviews: Vec<workflow::Review<Submitted>> = load_all(db, "reviews")?;
+            let reviews: Vec<workflow::Review<Submitted>> = load_whole_table(db, "reviews")?;
             let reviews = reviews
                 .into_iter()
                 .filter(|review| {
@@ -944,8 +944,8 @@ where
             }
             Ok(Json(Bootstrap {
                 item_types: data.item_types,
-                items: load_all(db, "items")?,
-                item_reviews: load_all(db, "item_reviews")?,
+                items: load_whole_table(db, "items")?,
+                item_reviews: load_whole_table(db, "item_reviews")?,
                 pages,
                 previously_published,
                 edits,

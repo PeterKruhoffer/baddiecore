@@ -1086,7 +1086,7 @@ fn merge(
     for change in written {
         check_accepted_types(tx, change)?;
     }
-    let old: Vec<Page> = crate::db::load_all(tx, "pages")?;
+    let old: Vec<Page> = crate::db::load_whole_table(tx, "pages")?;
     let old_by_id: HashMap<_, _> = old.iter().map(|p| (p.id.as_str(), p)).collect();
     let mut desired: Vec<Page> = Vec::new();
     let mut slugs = HashSet::new();
@@ -1164,7 +1164,7 @@ fn merge(
             delete_definition(tx, kind, id)?;
         }
     }
-    let pages = crate::db::load_all::<Page>(tx, "pages")?;
+    let pages = crate::db::load_whole_table::<Page>(tx, "pages")?;
     let definitions = Definitions::load(tx, &pages)?;
     for page in &pages {
         definitions.validate(page)?;
