@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { api, ApiError } from "../lib/api";
-import { itemStatus } from "../lib/fields";
+import { itemStatus, setField } from "../lib/fields";
 import { createAction, createRequest, errorMessage } from "../lib/resource";
 import { reviewLabel } from "../lib/reviews";
 import { formatTime } from "../lib/time";
@@ -303,10 +303,7 @@ function ItemEditor(p: Props & { item: Item }) {
     markDirty(true);
   }
   function changeField(name: string, value: FieldValue | undefined) {
-    const fields = { ...draft().fields };
-    if (value === undefined) delete fields[name];
-    else fields[name] = value;
-    update({ ...draft(), fields });
+    update({ ...draft(), fields: setField(draft().fields, name, value) });
   }
   async function save() {
     setRejected(false);

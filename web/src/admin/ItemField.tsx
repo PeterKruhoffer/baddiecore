@@ -16,6 +16,7 @@ import {
   fieldKey,
   itemStatus,
   referencedIds,
+  setField,
   shortDate,
 } from "../lib/fields";
 import { common } from "../common.stylex";
@@ -286,12 +287,7 @@ export function NewItemDialog(p: {
                 media={p.media}
                 shared={p.shared}
                 onMediaUploaded={p.onMediaUploaded}
-                onChange={(value) => {
-                  const next = { ...fields() };
-                  if (value === undefined) delete next[field.name];
-                  else next[field.name] = value;
-                  setFields(next);
-                }}
+                onChange={(value) => setFields(setField(fields(), field.name, value))}
               />
             );
           }}

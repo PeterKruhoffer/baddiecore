@@ -2,7 +2,7 @@ import { createSignal, For, lazy, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type { Field, FieldValue, Fields, Media, PageSummary } from "../types";
 import { common } from "../common.stylex";
-import { emptyFields, items, referencedIds, text } from "../lib/fields";
+import { emptyFields, items, referencedIds, setField, text } from "../lib/fields";
 import { pathNotice } from "../lib/richtext";
 import { MediaField } from "./MediaPicker";
 import { ItemField, ItemPicker, type SharedContent } from "./ItemField";
@@ -205,15 +205,7 @@ function GroupInput(p: Props) {
   const list = () => items(p.value);
   const set = (next: Fields[]) => p.onChange(next);
   const change = (index: number, name: string, value: FieldValue | undefined) =>
-    set(
-      list().map((item, n) => {
-        if (n !== index) return item;
-        const copy = { ...item };
-        if (value === undefined) delete copy[name];
-        else copy[name] = value;
-        return copy;
-      }),
-    );
+    set(list().map((item, n) => (n === index ? setField(item, name, value) : item)));
   const move = (index: number, delta: number) => {
     const copy = [...list()];
     [copy[index], copy[index + delta]] = [copy[index + delta], copy[index]];

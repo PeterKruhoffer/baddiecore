@@ -992,10 +992,7 @@ export function PageEditor(p: Props) {
     }
   }
   function changePageField(name: string, value: FieldValue | undefined) {
-    const fields = { ...draft().fields };
-    if (value === undefined) delete fields[name];
-    else fields[name] = value;
-    update({ ...draft(), fields });
+    update({ ...draft(), fields: setField(draft().fields ?? {}, name, value) });
   }
   /** Changes a page field, a field in one of its entries, or the title from the page itself. */
   const changeOnPage = (path: string, value: string) =>
