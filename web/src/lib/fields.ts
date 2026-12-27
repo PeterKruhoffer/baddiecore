@@ -146,6 +146,12 @@ export function pageFields(
   return found;
 }
 
+/**
+ * Keys an editor row by its field's definition, so that a reload keeps the row and what the editor
+ * is doing in it, while a changed definition still makes a new one.
+ */
+export const fieldKey = (field: Field) => JSON.stringify(field);
+
 /** `values` with the field at `path` changed; `undefined` removes it. */
 export function setField(values: Fields, path: string, value: FieldValue | undefined): Fields {
   const [name, index, rest] = path.split("/");

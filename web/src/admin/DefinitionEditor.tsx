@@ -354,11 +354,11 @@ export function DefinitionEditor(p: Props) {
                     Renderer: {(draft() as ComponentType).renderer}
                   </p>
                 </Show>
-                <For each={(draft() as ComponentType | ItemType).fields}>
+                <For each={(draft() as ComponentType | ItemType).fields} keyed={false}>
                   {(field) => (
                     <p {...stylex.attrs(styles.previewType)}>
-                      {field.label || field.name} · {field.kind}
-                      {field.required ? " · Required" : ""}
+                      {field().label || field().name} · {field().kind}
+                      {field().required ? " · Required" : ""}
                     </p>
                   )}
                 </For>
@@ -374,21 +374,21 @@ export function DefinitionEditor(p: Props) {
             <p {...stylex.attrs(styles.small)}>
               A region map, not the page design. These are allowed types, not default components.
             </p>
-            <For each={(draft() as Template).regions}>
+            <For each={(draft() as Template).regions} keyed={false}>
               {(region) => (
                 <section {...stylex.attrs(styles.regionPreview)}>
-                  <strong>{region.name || "Unnamed region"}</strong>
-                  <p {...stylex.attrs(styles.small)}>Up to {region.max_components} components</p>
+                  <strong>{region().name || "Unnamed region"}</strong>
+                  <p {...stylex.attrs(styles.small)}>Up to {region().max_components} components</p>
                   <For
                     each={p.componentTypes.filter((c) =>
-                      region.allowed_component_types.includes(c.id),
+                      region().allowed_component_types.includes(c.id),
                     )}
                   >
                     {(componentType) => (
                       <span {...stylex.attrs(styles.previewType)}>{componentType.name}</span>
                     )}
                   </For>
-                  <Show when={!region.allowed_component_types.length}>
+                  <Show when={!region().allowed_component_types.length}>
                     <p {...stylex.attrs(styles.small)}>No component types allowed</p>
                   </Show>
                 </section>
@@ -396,11 +396,11 @@ export function DefinitionEditor(p: Props) {
             </For>
             <Show when={(draft() as Template).fields?.length}>
               <h3>Page fields</h3>
-              <For each={(draft() as Template).fields}>
+              <For each={(draft() as Template).fields} keyed={false}>
                 {(field) => (
                   <p {...stylex.attrs(styles.previewType)}>
-                    {field.label || field.name} · {field.kind}
-                    {field.required ? " · Required" : ""}
+                    {field().label || field().name} · {field().kind}
+                    {field().required ? " · Required" : ""}
                   </p>
                 )}
               </For>

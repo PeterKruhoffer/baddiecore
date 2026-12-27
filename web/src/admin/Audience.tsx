@@ -122,22 +122,22 @@ function GroupChoice(p: {
 }) {
   return (
     <fieldset {...stylex.attrs(styles.groups)} aria-label="Member groups">
-      <For each={p.groups}>
+      <For each={p.groups} keyed={(group) => group.id}>
         {(group) => (
           <label {...stylex.attrs(styles.group)}>
             <input
               type="checkbox"
-              checked={p.chosen.includes(group.id)}
-              disabled={!p.chosen.includes(group.id) && p.canAdd?.(group.id) === false}
+              checked={p.chosen.includes(group().id)}
+              disabled={!p.chosen.includes(group().id) && p.canAdd?.(group().id) === false}
               onChange={(e) =>
                 p.onChange(
                   e.currentTarget.checked
-                    ? [...p.chosen, group.id]
-                    : p.chosen.filter((id) => id !== group.id),
+                    ? [...p.chosen, group().id]
+                    : p.chosen.filter((id) => id !== group().id),
                 )
               }
             />
-            {group.name}
+            {group().name}
           </label>
         )}
       </For>

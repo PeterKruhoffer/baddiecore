@@ -49,6 +49,7 @@ import {
   ownPageFields,
   pageFields,
   pageItems,
+  fieldKey,
   setField,
   setItemField,
   setPageField,
@@ -1044,29 +1045,33 @@ export function PageEditor(p: Props) {
           (c) => c.id === untrack(() => draft().components.find((b) => b.id === id)?.type_id),
         )?.fields
       }
+      keyed={fieldKey}
     >
-      {(field) => (
-        <FieldInput
-          path={`component/${id}/${field.name}`}
-          issues={issues()}
-          field={field}
-          value={draft().components.find((b) => b.id === id)?.fields[field.name]}
-          pages={p.pages}
-          media={p.media}
-          shared={p.shared}
-          onMediaUploaded={p.onMediaUploaded}
-          onChange={(value) => changeField(id, field.name, value)}
-          onSplit={
-            hasRoom(
-              draft().components.find((b) => b.id === id),
-              draft().components,
-              places(),
-            )
-              ? (halves) => split(id, field.name, halves)
-              : undefined
-          }
-        />
-      )}
+      {(row) => {
+        const field = untrack(row);
+        return (
+          <FieldInput
+            path={`component/${id}/${field.name}`}
+            issues={issues()}
+            field={field}
+            value={draft().components.find((b) => b.id === id)?.fields[field.name]}
+            pages={p.pages}
+            media={p.media}
+            shared={p.shared}
+            onMediaUploaded={p.onMediaUploaded}
+            onChange={(value) => changeField(id, field.name, value)}
+            onSplit={
+              hasRoom(
+                draft().components.find((b) => b.id === id),
+                draft().components,
+                places(),
+              )
+                ? (halves) => split(id, field.name, halves)
+                : undefined
+            }
+          />
+        );
+      }}
     </For>
   );
   const pageFieldInputs = () => (

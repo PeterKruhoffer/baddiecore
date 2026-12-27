@@ -233,16 +233,16 @@ export function UsesList(p: {
   return (
     <>
       <ul {...stylex.attrs(styles.list)} aria-label={p.label ?? "Live pages"}>
-        <For each={p.uses.pages}>
+        <For each={p.uses.pages} keyed={(page) => page.id}>
           {(page) => (
             <li {...stylex.attrs(styles.row, styles.sideRow)}>
               <span>
-                {page.title}
-                <span {...stylex.attrs(styles.detail)}>{page.slug}</span>
-                <Show when={page.publish_at !== undefined}>
+                {page().title}
+                <span {...stylex.attrs(styles.detail)}>{page().slug}</span>
+                <Show when={page().publish_at !== undefined}>
                   <span {...stylex.attrs(styles.detail)}>
-                    {page.publish_at
-                      ? `Goes live ${formatTime(page.publish_at)}`
+                    {page().publish_at
+                      ? `Goes live ${formatTime(page().publish_at!)}`
                       : "Draft, no date"}
                   </span>
                 </Show>
@@ -252,8 +252,8 @@ export function UsesList(p: {
                   <button
                     {...stylex.attrs(common.button)}
                     type="button"
-                    aria-label={`Open ${page.title}`}
-                    onClick={() => open()(page.id)}
+                    aria-label={`Open ${page().title}`}
+                    onClick={() => open()(page().id)}
                   >
                     Open
                   </button>
@@ -627,23 +627,25 @@ function ItemHistory(p: {
         <p {...stylex.attrs(common.muted)}>Not published or reviewed yet.</p>
       </Show>
       <ul {...stylex.attrs(styles.list)} aria-label="Shared item history">
-        <For each={entries()}>
+        <For each={entries()} keyed={(entry) => entry.id}>
           {(entry) => (
             <li {...stylex.attrs(styles.row, styles.sideRow)}>
               <span>
-                {eventLabel(entry)}
+                {eventLabel(entry())}
                 <span {...stylex.attrs(styles.detail)}>
-                  Revision {entry.revision} · {entry.by} · {formatTime(entry.at)}
+                  Revision {entry().revision} · {entry().by} · {formatTime(entry().at)}
                 </span>
-                <Show when={entry.message || entry.feedback}>
-                  <span {...stylex.attrs(styles.detail)}>{entry.message || entry.feedback}</span>
+                <Show when={entry().message || entry().feedback}>
+                  <span {...stylex.attrs(styles.detail)}>
+                    {entry().message || entry().feedback}
+                  </span>
                 </Show>
               </span>
-              <Show when={entry.event === "published"}>
+              <Show when={entry().event === "published"}>
                 <button
                   {...stylex.attrs(common.button)}
-                  aria-label={`View revision ${entry.revision} published ${formatTime(entry.at)}`}
-                  onClick={() => void view(entry)}
+                  aria-label={`View revision ${entry().revision} published ${formatTime(entry().at)}`}
+                  onClick={() => void view(entry())}
                 >
                   View
                 </button>

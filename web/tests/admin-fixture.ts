@@ -8,7 +8,7 @@ export { expect } from "@playwright/test";
 // Error-severity diagnostics already arrive as console errors. Timing advisories such as
 // HOT_SCOPE_TIME and SILENT_HOLD are left out because they depend on machine speed.
 const solidWarnings =
-  /^\[(STRICT_READ_UNTRACKED|UNTRACKED_READ_AFTER_AWAIT|FLUSH_IN_EFFECT_CALLBACK|PENDING_ASYNC_FORBIDDEN_SCOPE|RUN_WITH_DISPOSED_OWNER)\]/;
+  /^\[(STRICT_READ_UNTRACKED|UNTRACKED_READ_AFTER_AWAIT|FLUSH_IN_EFFECT_CALLBACK|PENDING_ASYNC_FORBIDDEN_SCOPE|RUN_WITH_DISPOSED_OWNER|UNSTABLE_LIST_IDENTITY)\]/;
 
 export const test = base.extend<{ consoleProblems: void }>({
   consoleProblems: [

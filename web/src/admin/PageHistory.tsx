@@ -143,46 +143,48 @@ export function PageHistory(p: Props) {
                     fallback={<p {...stylex.attrs(styles.meta)}>Not published or reviewed yet.</p>}
                   >
                     <ul {...stylex.attrs(styles.list)} aria-label="Page history" data-page-history>
-                      <For each={list()}>
+                      <For each={list()} keyed={(entry) => entry.id}>
                         {(entry) => (
                           <li {...stylex.attrs(styles.entry)}>
                             <div {...stylex.attrs(styles.row)}>
-                              <strong>{eventLabel(entry)}</strong>
-                              <Show when={entry.event === "published"}>
+                              <strong>{eventLabel(entry())}</strong>
+                              <Show when={entry().event === "published"}>
                                 <button
                                   {...stylex.attrs(
                                     common.button,
-                                    version()?.entry.id === entry.id && common.selected,
+                                    version()?.entry.id === entry().id && common.selected,
                                   )}
-                                  aria-pressed={version()?.entry.id === entry.id ? "true" : "false"}
-                                  aria-label={`View revision ${entry.revision} published ${formatTime(entry.at)}`}
-                                  onClick={() => void view(entry)}
+                                  aria-pressed={
+                                    version()?.entry.id === entry().id ? "true" : "false"
+                                  }
+                                  aria-label={`View revision ${entry().revision} published ${formatTime(entry().at)}`}
+                                  onClick={() => void view(entry())}
                                 >
                                   View
                                 </button>
                               </Show>
                             </div>
                             <span {...stylex.attrs(styles.meta)}>
-                              Revision {entry.revision} · {entry.by} · {formatTime(entry.at)}
+                              Revision {entry().revision} · {entry().by} · {formatTime(entry().at)}
                             </span>
-                            <Show when={entry.publish_at}>
+                            <Show when={entry().publish_at}>
                               {(at) => (
                                 <span {...stylex.attrs(styles.meta)}>
-                                  {entry.event === "approved" ? "Scheduled for" : "Requested for"}{" "}
+                                  {entry().event === "approved" ? "Scheduled for" : "Requested for"}{" "}
                                   {formatTime(at())}
                                 </span>
                               )}
                             </Show>
-                            <Show when={entry.unpublish_at || entry.event === "expiry_changed"}>
+                            <Show when={entry().unpublish_at || entry().event === "expiry_changed"}>
                               <span {...stylex.attrs(styles.meta)}>
-                                {entry.unpublish_at
-                                  ? `Expiry: ${formatTime(entry.unpublish_at)}`
+                                {entry().unpublish_at
+                                  ? `Expiry: ${formatTime(entry().unpublish_at!)}`
                                   : "Expiry removed"}
                               </span>
                             </Show>
-                            <Show when={entry.message || entry.feedback}>
+                            <Show when={entry().message || entry().feedback}>
                               <p {...stylex.attrs(styles.feedback)}>
-                                {entry.message || entry.feedback}
+                                {entry().message || entry().feedback}
                               </p>
                             </Show>
                           </li>

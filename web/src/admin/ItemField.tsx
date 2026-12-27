@@ -10,7 +10,14 @@ import {
 import * as stylex from "@stylexjs/stylex";
 import { api } from "../lib/api";
 import { createAction } from "../lib/resource";
-import { defaultFields, emptyFields, itemStatus, referencedIds, shortDate } from "../lib/fields";
+import {
+  defaultFields,
+  emptyFields,
+  fieldKey,
+  itemStatus,
+  referencedIds,
+  shortDate,
+} from "../lib/fields";
 import { common } from "../common.stylex";
 import type { Field, FieldValue, Item, ItemType, Media, PageSummary } from "../types";
 import { ChosenList } from "./ChosenList";
@@ -268,23 +275,26 @@ export function NewItemDialog(p: {
             onInput={(e) => setName(e.currentTarget.value)}
           />
         </label>
-        <For each={required()}>
-          {(field) => (
-            <FieldInput
-              field={field}
-              value={fields()[field.name]}
-              pages={p.pages}
-              media={p.media}
-              shared={p.shared}
-              onMediaUploaded={p.onMediaUploaded}
-              onChange={(value) => {
-                const next = { ...fields() };
-                if (value === undefined) delete next[field.name];
-                else next[field.name] = value;
-                setFields(next);
-              }}
-            />
-          )}
+        <For each={required()} keyed={fieldKey}>
+          {(row) => {
+            const field = untrack(row);
+            return (
+              <FieldInput
+                field={field}
+                value={fields()[field.name]}
+                pages={p.pages}
+                media={p.media}
+                shared={p.shared}
+                onMediaUploaded={p.onMediaUploaded}
+                onChange={(value) => {
+                  const next = { ...fields() };
+                  if (value === undefined) delete next[field.name];
+                  else next[field.name] = value;
+                  setFields(next);
+                }}
+              />
+            );
+          }}
         </For>
         <Show when={error()}>
           <ErrorAlert message={error()} screen="Shared content: new item dialog" />

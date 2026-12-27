@@ -11,10 +11,10 @@ export function PlaceholderNotice(p: { components: Component[]; componentTypes: 
     <Show when={left().length}>
       <div {...stylex.attrs(common.notice, common.warning)} role="status">
         <strong>Placeholder text is still on the page</strong>
-        <For each={left()}>
-          {({ component, text }) => (
+        <For each={left()} keyed={false}>
+          {(found) => (
             <p>
-              “{text}” in {component}
+              “{found().text}” in {found().component}
             </p>
           )}
         </For>

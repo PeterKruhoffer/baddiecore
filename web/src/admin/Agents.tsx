@@ -267,30 +267,32 @@ export function Agents(p: { id: string; isAdmin: boolean }) {
               <ul {...stylex.attrs(styles.list)} aria-label="Connected agents">
                 <For
                   each={value().agents}
+                  keyed={(agent) => agent.id}
                   fallback={<li {...stylex.attrs(styles.row, common.muted)}>None yet.</li>}
                 >
                   {(agent) => (
                     <li {...stylex.attrs(styles.row)}>
                       <span>
-                        <strong>{agent.name}</strong>
+                        <strong>{agent().name}</strong>
                         <span {...stylex.attrs(styles.detail)}>
-                          {p.isAdmin && `${agent.member_id === p.id ? "You" : agent.member_id} · `}
-                          {agent.kind === "token" ? "Token" : "Browser sign-in"} ·{" "}
-                          {agent.write ? "Read and write" : "Read only"}
+                          {p.isAdmin &&
+                            `${agent().member_id === p.id ? "You" : agent().member_id} · `}
+                          {agent().kind === "token" ? "Token" : "Browser sign-in"} ·{" "}
+                          {agent().write ? "Read and write" : "Read only"}
                         </span>
                         <span {...stylex.attrs(styles.detail)}>
-                          {agent.last_used_at === null
+                          {agent().last_used_at === null
                             ? "Never used"
-                            : `Last used ${formatTime(agent.last_used_at)}`}{" "}
-                          · Expires {formatTime(agent.expires_at)}
+                            : `Last used ${formatTime(agent().last_used_at!)}`}{" "}
+                          · Expires {formatTime(agent().expires_at)}
                         </span>
                       </span>
                       <button
                         {...stylex.attrs(common.button)}
                         type="button"
-                        aria-label={`Disconnect ${agent.name}`}
+                        aria-label={`Disconnect ${agent().name}`}
                         disabled={busy()}
-                        onClick={() => disconnect(agent)}
+                        onClick={() => disconnect(agent())}
                       >
                         Disconnect
                       </button>
