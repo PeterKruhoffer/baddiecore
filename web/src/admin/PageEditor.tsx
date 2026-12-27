@@ -1,5 +1,4 @@
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
-import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import type {
   Audience,
@@ -38,8 +37,8 @@ import { reviewLabel } from "../lib/reviews";
 import { MediaField, MediaPicker } from "./MediaPicker";
 import { AddComponent, type AddAt } from "./AddComponent";
 import { createComponentEdits } from "./componentEdits";
+import { ComponentTree } from "./ComponentTree";
 import {
-  shownToLabel,
   itemPageFields,
   ownPageFields,
   pageFields,
@@ -47,14 +46,7 @@ import {
   setField,
   setPageField,
 } from "../lib/fields";
-import {
-  componentsIn,
-  countIn,
-  hasVersions,
-  neverShown,
-  hasRoom,
-  without,
-} from "../lib/components";
+import { hasVersions, neverShown, hasRoom } from "../lib/components";
 import {
   canRead,
   isPersonalized,
@@ -141,34 +133,6 @@ const styles = stylex.create({
     overflow: { default: "auto", "@media (max-width: 1050px)": "visible" },
   },
   sideHeading: { fontSize: 16, fontWeight: 650, margin: "0 0 12px" },
-  region: {
-    borderTopWidth: 1,
-    borderTopStyle: "solid",
-    borderTopColor: "var(--line)",
-    padding: "15px 0",
-  },
-  between: { display: "flex", justifyContent: "space-between" },
-  small: { color: "var(--muted)" },
-  componentRow: { display: "flex", backgroundColor: "var(--surface)", gap: 4 },
-  componentMain: {
-    flex: 1,
-    textAlign: "left",
-    backgroundColor: "color-mix(in srgb, var(--level) 9%, var(--paper))",
-  },
-  component: {
-    margin: "10px 0",
-    backgroundColor: "var(--paper)",
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: "var(--line)",
-    borderLeftWidth: 4,
-    borderLeftColor: "var(--level)",
-    borderRadius: "var(--radius)",
-    overflow: "hidden",
-  },
-  selectedComponent: { borderColor: "var(--accent)" },
-  fields: { padding: "4px 16px 14px" },
-  inside: { padding: "0 8px 0 14px" },
   settings: {
     backgroundColor: "var(--paper)",
     padding: 14,
@@ -214,7 +178,6 @@ const styles = stylex.create({
     padding: "1px 4px",
   },
   stepSelected: { color: "var(--ink)" },
-  componentStatus: { display: "flex", alignItems: "center", gap: 6, padding: "6px 8px" },
   pathHelp: { fontSize: 12, lineHeight: 1.45, color: "var(--muted)" },
   pathPreview: { overflowWrap: "anywhere", color: "var(--accent)" },
   besidePanel: { gridTemplateColumns: "minmax(0, 1fr) min(380px, 45%)" },
@@ -256,7 +219,6 @@ const styles = stylex.create({
     minHeight: { default: null, "@media (max-width: 1050px)": "80vh" },
   },
   waiting: { gridArea: "1 / 1", padding: 24 },
-  shownTo: { marginLeft: 10, fontWeight: 400, color: "var(--muted)" },
   panelHead: { display: "flex", justifyContent: "space-between", alignItems: "center" },
 });
 type Props = DraftSource & {
@@ -350,7 +312,6 @@ export function PageEditor(p: Props) {
   let askLink!: (link?: Link) => void;
   let answerLink!: (link?: Link | null) => void;
   const changedSince = (schedule: Schedule) => dirty() || schedule.revision !== draft().revision;
-  let dragged: string | undefined;
   const message = (path: string) => issues().find((i) => i.path === path)?.message;
   function showField(issue: FieldIssue) {
     // The page itself shows the shared item; the message below names the field.
@@ -380,10 +341,6 @@ export function PageEditor(p: Props) {
     onError: setError,
   });
   const { places, changeField, move, remove } = components;
-  /** The components that publishing would include. */
-  const shown = createMemo(
-    () => new Set(without(draft().components, (b) => b.hidden === true).map((b) => b.id)),
-  );
   /** Lets an editor type in the component they just added. */
   function focusAdded() {
     const id = added;
@@ -672,176 +629,6 @@ export function PageEditor(p: Props) {
       groups={p.memberGroups}
       onChange={(audience) => update({ ...draft(), audience })}
     />
-  );
-  /** The regions of the page, or of one component, with their components and tools. */
-  const structure = (parent?: string): JSX.Element => (
-    // Rows follow keys, since every edit makes new places.
-    <For
-      each={places()
-        .filter((place) => place.parent === parent)
-        .map(({ key }) => key)}
-    >
-      {(key) => {
-        const place = () => places().find((place) => place.key === key);
-        const { region, label, level } = untrack(place)!;
-        const inPlace = () => componentsIn(draft().components, region.name, parent);
-        return (
-          <div
-            {...stylex.attrs(styles.region)}
-            role="group"
-            aria-label={label}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.stopPropagation();
-              if (dragged) components.drop(dragged, { region: key });
-            }}
-          >
-            <div {...stylex.attrs(styles.between)}>
-              <strong>{region.name}</strong>
-              <small {...stylex.attrs(styles.small)}>
-                {countIn(draft().components, region.name, parent)}/{region.max_components}
-              </small>
-            </div>
-            <For each={inPlace().map((b) => b.id)}>
-              {(id) => {
-                const component = () => draft().components.find((b) => b.id === id)!;
-                const def = untrack(() =>
-                  p.componentTypes.find((c) => c.id === component().type_id)!,
-                );
-                return (
-                  <div
-                    {...stylex.attrs(
-                      styles.component,
-                      selected() === id && styles.selectedComponent,
-                    )}
-                    style={{ "--level": `var(--level-${level})` }}
-                    data-component-id={id}
-                  >
-                    <div {...stylex.attrs(styles.componentRow)}>
-                      <button
-                        {...stylex.attrs(
-                          common.button,
-                          styles.componentMain,
-                          selected() === id && common.selected,
-                        )}
-                        draggable="true"
-                        onDragStart={() => (dragged = id)}
-                        onDragOver={(e) => e.preventDefault()}
-                        onDrop={(e) => {
-                          e.stopPropagation();
-                          if (!dragged) return;
-                          const ids = inPlace().map((b) => b.id);
-                          const from = ids.indexOf(dragged);
-                          components.drop(dragged, {
-                            target: id,
-                            after: from >= 0 && from < ids.indexOf(id),
-                          });
-                        }}
-                        aria-expanded={selected() === id ? "true" : "false"}
-                        onClick={() => setSelected(selected() === id ? undefined : id)}
-                      >
-                        <span>⠿</span>
-                        {def?.name}
-                        <Show
-                          when={
-                            component().shown_to || hasVersions(component(), draft().components)
-                          }
-                        >
-                          <small {...stylex.attrs(styles.shownTo)}>
-                            {shownToLabel(
-                              component().shown_to,
-                              p.memberGroups,
-                              hasVersions(component(), draft().components),
-                            )}
-                            {neverShown(component(), draft().components) && " · nobody gets it"}
-                          </small>
-                        </Show>
-                      </button>
-                      <button
-                        {...stylex.attrs(common.button)}
-                        type="button"
-                        onClick={() => move(id, -1)}
-                        aria-label={`Move ${def?.name} up`}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        {...stylex.attrs(common.button)}
-                        type="button"
-                        onClick={() => move(id, 1)}
-                        aria-label={`Move ${def?.name} down`}
-                      >
-                        ↓
-                      </button>
-                    </div>
-                    <Show when={component().hidden}>
-                      <div {...stylex.attrs(styles.componentStatus)}>
-                        <span {...stylex.attrs(common.badge)}>Hidden</span>
-                        <button
-                          {...stylex.attrs(common.button)}
-                          type="button"
-                          disabled={!!busy()}
-                          aria-label={`Show ${def?.name} on live site`}
-                          onClick={() => components.change(id, { hidden: false })}
-                        >
-                          Show on live site
-                        </button>
-                      </div>
-                    </Show>
-                    <Show when={shown().has(id) && draft().published_revision != null}>
-                      <div {...stylex.attrs(styles.componentStatus)}>
-                        <button
-                          {...stylex.attrs(common.button)}
-                          type="button"
-                          disabled={!!busy() || dirty()}
-                          title={dirty() ? "Save the draft first" : undefined}
-                          aria-label={`Unpublish ${def?.name}`}
-                          onClick={() =>
-                            act("unpublish-component", async () => {
-                              const saved = await p.onUnpublishComponent(draft(), id);
-                              site.changed();
-                              return saved;
-                            })
-                          }
-                        >
-                          Unpublish component
-                        </button>
-                      </div>
-                    </Show>
-                    <Show when={selected() === id}>
-                      <div {...stylex.attrs(styles.fields)}>
-                        {shownToField(id)}
-                        {componentFields(id)}
-                        <button
-                          {...stylex.attrs(common.button, common.danger)}
-                          onClick={() => remove(id)}
-                        >
-                          Remove component
-                          {draft().components.some((b) => b.parent === id)
-                            ? " and what is inside"
-                            : ""}
-                        </button>
-                      </div>
-                    </Show>
-                    <Show when={places().some((place) => place.parent === id)}>
-                      <div {...stylex.attrs(styles.inside)}>{structure(id)}</div>
-                    </Show>
-                  </div>
-                );
-              }}
-            </For>
-            <button
-              {...stylex.attrs(common.button)}
-              type="button"
-              aria-label={`Add component to ${label}`}
-              onClick={() => setAdding({ place: place()!.key })}
-            >
-              + Add component
-            </button>
-          </div>
-        );
-      }}
-    </For>
   );
   /** The selected component and those it is inside, outermost first. */
   const path = createMemo(() => {
@@ -1411,7 +1198,29 @@ export function PageEditor(p: Props) {
             </p>
           </details>
           <h3 {...stylex.attrs(styles.sideHeading)}>Page structure</h3>
-          {structure()}
+          <ComponentTree
+            edit={edit}
+            components={components}
+            componentTypes={p.componentTypes}
+            memberGroups={p.memberGroups}
+            selected={selected()}
+            busy={!!busy()}
+            fields={(id) => (
+              <>
+                {shownToField(id)}
+                {componentFields(id)}
+              </>
+            )}
+            onSelect={setSelected}
+            onAdd={(place) => setAdding({ place })}
+            onUnpublish={(id) =>
+              void act("unpublish-component", async () => {
+                const saved = await p.onUnpublishComponent(draft(), id);
+                site.changed();
+                return saved;
+              })
+            }
+          />
         </aside>
         <Show
           when={p.appPreview}

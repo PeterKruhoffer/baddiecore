@@ -182,3 +182,4 @@ export function createComponentEdits(
   }
   return { places, add, addVersion, change, changeField, split, move, drop, remove };
 }
+export type ComponentEdits = ReturnType<typeof createComponentEdits>;
