@@ -27,7 +27,7 @@ use crate::{
     db::{StoredData, db_error, load_data, load_whole_table, parse, require_page},
     definitions::{self, Base},
     headless, history, item_admin, items, media, pages, path_id,
-    search::{snippet, terms_of, text_of},
+    search::{snippet, terms_of, text_of, visit_drafts},
     workflow::{self, Access},
 };
 
@@ -1156,16 +1156,7 @@ fn search(db: &mut impl Queryable, access: &Access, input: &SearchQuery) -> Resu
             results.push(result());
         }
     };
-    // One page at a time, so the drafts are never all in memory.
-    let pages = db
-        .query_iter("SELECT data FROM pages ORDER BY id")
-        .map_err(db_error)?;
-    for row in pages {
-        let raw: String = mysql::from_row(row.map_err(db_error)?);
-        let page: Page = parse(&raw)?;
-        if !access.allows(&page.slug) {
-            continue;
-        }
+    visit_drafts(db, access, "id", |page| {
         let template = data.templates.iter().find(|t| t.id == page.template_id);
         let text = text_of(template.map_or(&[], |t| &t.fields), &page.fields);
         if matches(&format!("{} {} {text}", page.title, page.slug)) {
@@ -1191,7 +1182,7 @@ fn search(db: &mut impl Queryable, access: &Access, input: &SearchQuery) -> Resu
                 });
             }
         }
-    }
+    })?;
     for item in &load_whole_table::<Item>(db, "items")? {
         let kind = data.item_types.iter().find(|t| t.id == item.type_id);
         let text = text_of(kind.map_or(&[], |t| &t.fields), &item.fields);

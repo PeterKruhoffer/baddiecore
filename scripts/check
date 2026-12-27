@@ -35,6 +35,8 @@ lint() {
     { fail "import test and expect from ./admin-fixture, which fails a test on console errors and Solid dev warnings"; status=1; }
   grep -rnE 'serde\(transparent\)' src &&
     { fail "derive serde with #[serde(try_from = \"String\", into = \"String\")] and parse in TryFrom, as src/ids.rs does; serde(transparent) lets any string bypass the type's parse"; status=1; }
+  grep -rnE --exclude=search.rs 'SELECT [^"]*\bdata\b[^"]*FROM pages\b' src &&
+    { fail "select {PAGE_DATA} from src/db.rs, not data; the plain JSON of a page that an older server saved can say public when the page is for members. To skip its cost, read a type without the audience, as SearchedPage in src/search.rs is"; status=1; }
   grep -rnE '\b(Axum)?Path<\(?(PageId|TemplateId|ComponentTypeId|MediaId|SitePath)\b' src &&
     { fail "take path parameters as String and convert with path_id in src/lib.rs; a typed Path extractor answers a bad ID with axum's plain-text 400 instead of a JSON 404"; status=1; }
   grep -rnE --exclude=ids.rs "b?'-' *\| *b?'_'|b?'_' *\| *b?'-'" src &&

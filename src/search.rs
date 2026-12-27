@@ -9,10 +9,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    ApiError, AppState, ComponentType, Field, FieldKind, Fields, Json, Page, PageId, Result, auth,
+    ApiError, AppState, Component, ComponentType, Field, FieldKind, Fields, Json, PageId, Result,
+    SitePath, TemplateId, auth,
     db::{db_error, parse},
     definitions::{load_by_id, visit_values},
     richtext::Icon,
+    workflow::Access,
 };
 
 const MAX_COMPONENTS: usize = 100;
@@ -61,16 +63,7 @@ pub(crate) async fn components(
                 total: 0,
                 components: Vec::new(),
             };
-            // One page at a time, so the drafts are never all in memory.
-            let pages = db
-                .query_iter("SELECT data FROM pages ORDER BY slug")
-                .map_err(db_error)?;
-            for row in pages {
-                let raw: String = mysql::from_row(row.map_err(db_error)?);
-                let page: Page = parse(&raw)?;
-                if !access.allows(&page.slug) {
-                    continue;
-                }
+            visit_drafts(db, &access, "slug", |page| {
                 let around = format!("{} {}", page.title, page.slug).to_lowercase();
                 for component in page.components {
                     let kind = types.get(&component.type_id);
@@ -95,10 +88,46 @@ pub(crate) async fn components(
                         });
                     }
                 }
-            }
+            })?;
             Ok(Json(found))
         })
         .await
+}
+
+/// What the searches read of a page draft. Only `PAGE_DATA` gives its audience correctly, so
+/// that is left out. With `PAGE_DATA`, a search of pages for members took three times as long,
+/// because MySQL rewrites the JSON of each.
+#[derive(Deserialize)]
+pub(crate) struct SearchedPage {
+    pub(crate) id: PageId,
+    pub(crate) title: String,
+    pub(crate) slug: SitePath,
+    pub(crate) template_id: TemplateId,
+    pub(crate) components: Vec<Component>,
+    #[serde(default)]
+    pub(crate) fields: Fields,
+    pub(crate) revision: i64,
+}
+
+/// Gives `visit` each page draft that `access` may open, in the order of the column `order`.
+/// One page at a time, so the drafts are never all in memory.
+pub(crate) fn visit_drafts(
+    db: &mut impl Queryable,
+    access: &Access,
+    order: &str,
+    mut visit: impl FnMut(SearchedPage),
+) -> Result<()> {
+    let rows = db
+        .query_iter(format!("SELECT data FROM pages ORDER BY {order}"))
+        .map_err(db_error)?;
+    for row in rows {
+        let raw: String = mysql::from_row(row.map_err(db_error)?);
+        let page: SearchedPage = parse(&raw)?;
+        if access.allows(&page.slug) {
+            visit(page);
+        }
+    }
+    Ok(())
 }
 
 /// The words a reader would see in these values: no media, file, page or item values.
