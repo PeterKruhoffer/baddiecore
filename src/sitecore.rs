@@ -33,7 +33,7 @@ use crate::{
     ids,
     media::{self, Media, MediaDraft, MediaId},
     package,
-    serialization::{self, Error},
+    serialization::{Error, format},
 };
 use access::Readers;
 use export::{Export, Item, parse_id, parse_ids};
@@ -308,7 +308,7 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
         self.write_definitions()?;
         let drafts: Vec<MediaDraft> = std::mem::take(&mut self.drafts).into_values().collect();
         self.report.media = drafts.len();
-        let files = serialization::media_files(&drafts)?;
+        let files = format::media_files(&drafts)?;
         package::write(&mut self.zip, &files).map_err(|e| Error(e.1))?;
         self.zip
             .finish()
@@ -472,7 +472,7 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
             published_revision: None,
         };
         self.report.pages += 1;
-        let file = serialization::converted_page_file(&page)?;
+        let file = format::converted_page_file(&page)?;
         package::write(&mut self.zip, &[file]).map_err(|e| Error(e.1))
     }
 
@@ -508,7 +508,7 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
             published_revision: None,
         };
         self.report.items += 1;
-        let file = serialization::item_file(&item)?;
+        let file = format::item_file(&item)?;
         package::write(&mut self.zip, &[file]).map_err(|e| Error(e.1))
     }
 
@@ -1451,7 +1451,7 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
                 }),
             }
         }
-        let files = serialization::export_files(&data)?;
+        let files = format::export_files(&data)?;
         package::write(&mut self.zip, &files).map_err(|e| Error(e.1))
     }
 

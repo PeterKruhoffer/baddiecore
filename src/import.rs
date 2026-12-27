@@ -23,7 +23,8 @@ use crate::{
     package::{self, Limits},
     protected,
     serialization::{
-        self, Change, Error, Hashes, Items, Side,
+        self, Change, Error, Hashes, Side,
+        format::{self, Items},
         merge::{DefinitionPolicy, first_lines, merge},
     },
 };
@@ -377,8 +378,8 @@ pub async fn export(
     let written = async {
         let mut zip = zip::ZipWriter::new(BufWriter::new(output));
         let pages = data.pages.len();
-        let mut files = serialization::export_files(&data)?;
-        files.extend(serialization::media_files(&media)?);
+        let mut files = format::export_files(&data)?;
+        files.extend(format::media_files(&media)?);
         package::write(&mut zip, &files).map_err(|e| Error(e.1))?;
         for draft in &media {
             let id = &draft.id;

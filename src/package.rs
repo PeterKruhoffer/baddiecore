@@ -26,7 +26,8 @@ use crate::{
     definitions,
     media::{self, MediaId},
     serialization::{
-        self, Items, MAX_FILE_SIZE, export_files, export_path,
+        self,
+        format::{ExportFile, Items, MAX_FILE_SIZE, export_files, export_path},
         merge::{DefinitionPolicy, Merged, merge},
     },
     uses, workflow,
@@ -239,7 +240,7 @@ fn failed(error: ZipError) -> ApiError {
 
 pub(crate) fn write<W: Write + Seek>(
     zip: &mut ZipWriter<W>,
-    files: &[serialization::ExportFile<'_>],
+    files: &[ExportFile<'_>],
 ) -> Result<()> {
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     for (group, id, bytes) in files {
@@ -262,7 +263,7 @@ pub(crate) fn write_media<W: Write + Seek>(
     zip.write_all(bytes).map_err(|e| failed(e.into()))
 }
 
-fn zip_files(files: &[serialization::ExportFile<'_>]) -> Result<Vec<u8>> {
+fn zip_files(files: &[ExportFile<'_>]) -> Result<Vec<u8>> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     write(&mut zip, files)?;
     Ok(zip.finish().map_err(failed)?.into_inner())

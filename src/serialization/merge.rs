@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use mysql::prelude::Queryable;
 use serde::Serialize;
 
-use super::{ItemDraft, Items, PageDraft};
+use super::format::{ItemDraft, Items, PageDraft};
 use crate::{
     ApiError, Audience, Item, Page, Result,
     db::{Locked, db_error, load_whole_table, parse},
