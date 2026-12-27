@@ -15,9 +15,9 @@ import type {
 import { componentsIn } from "./components.ts";
 import {
   audienceLabel,
+  entries,
   formatDate,
   isUnset,
-  items,
   referencedIds,
   shownToLabel,
   text,
@@ -169,7 +169,7 @@ function valueText(field: Field, value: FieldValue | undefined, names: Names): s
   if (field.kind === "boolean") return value === true ? "Yes" : "No";
   if (typeof value === "number") return String(value);
   if (field.kind === "group")
-    return items(value)
+    return entries(value)
       .map((entry) =>
         (field.fields ?? [])
           .filter((sub) => !isUnset(sub, entry[sub.name]))

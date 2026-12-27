@@ -1,5 +1,5 @@
 import type { ComponentType, Field, Fields, Item, ItemType, Page, Template } from "../types";
-import { items, text } from "../lib/fields";
+import { entries, text } from "../lib/fields";
 import { richTextPlainText, safeHref } from "../lib/richtext";
 
 export type FieldIssue = { path: string; label: string; message: string; component?: string };
@@ -34,11 +34,11 @@ export function valueIssues(
           "Use a path starting with /, an http:// or https:// URL, or a mailto: or tel: address.",
       });
     if (field.kind === "group")
-      items(value).forEach((item, index) =>
+      entries(value).forEach((entry, index) =>
         issues.push(
           ...valueIssues(
             field.fields ?? [],
-            item,
+            entry,
             `${path}/${index}`,
             `${label} ${index + 1}`,
             component,

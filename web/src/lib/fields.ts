@@ -26,8 +26,8 @@ import { localDay } from "./time.ts";
 export const text = (value: FieldValue | undefined) => (typeof value === "string" ? value : "");
 
 /** The entries of a group field, or none. */
-export const items = (value: FieldValue | undefined): Fields[] =>
-  Array.isArray(value) ? value.filter((item) => typeof item !== "string") : [];
+export const entries = (value: FieldValue | undefined): Fields[] =>
+  Array.isArray(value) ? value.filter((entry) => typeof entry !== "string") : [];
 
 /** The IDs in a page, pages, item or items field, in order. */
 export function referencedIds(value: FieldValue | undefined): string[] {
@@ -131,8 +131,8 @@ export function pageFields(
   for (const field of fields) {
     const path = prefix + field.name;
     if (field.kind === "group")
-      items(values[field.name]).forEach((item, index) =>
-        Object.assign(found, pageFields(field.fields ?? [], item, `${path}/${index}/`)),
+      entries(values[field.name]).forEach((entry, index) =>
+        Object.assign(found, pageFields(field.fields ?? [], entry, `${path}/${index}/`)),
       );
     else if (pageFieldKinds.includes(field.kind))
       found[path] = {
@@ -158,8 +158,8 @@ export function setField(values: Fields, path: string, value: FieldValue | undef
   if (rest !== undefined)
     return {
       ...values,
-      [name]: items(values[name]).map((item, n) =>
-        n === Number(index) ? setField(item, rest, value) : item,
+      [name]: entries(values[name]).map((entry, n) =>
+        n === Number(index) ? setField(entry, rest, value) : entry,
       ),
     };
   const copy = { ...values };
@@ -203,7 +203,7 @@ export const usedItems = (fields: Field[], values: Fields): string[] =>
     const value = values[field.name];
     if (field.kind === "item" || field.kind === "items") return referencedIds(value);
     if (field.kind === "group")
-      return items(value).flatMap((item) => usedItems(field.fields ?? [], item));
+      return entries(value).flatMap((entry) => usedItems(field.fields ?? [], entry));
     return [];
   });
 

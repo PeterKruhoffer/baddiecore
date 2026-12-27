@@ -47,7 +47,7 @@ pub(crate) fn add(
     for (name, value) in fields.iter().filter(|(name, _)| holds_name(name)) {
         match value {
             FieldValue::Text(text) if text.is_empty() => {}
-            FieldValue::Items(entries) if entries.is_empty() => {}
+            FieldValue::Entries(entries) if entries.is_empty() => {}
             FieldValue::Text(text) if holds_value(text) => {
                 rows.insert((name, text));
             }
@@ -59,7 +59,7 @@ pub(crate) fn add(
             FieldValue::Text(_)
             | FieldValue::Boolean(_)
             | FieldValue::Number(_)
-            | FieldValue::Items(_) => {
+            | FieldValue::Entries(_) => {
                 rows.insert((name, ""));
             }
         }

@@ -744,7 +744,7 @@ fn equals(value: Option<&FieldValue>, wanted: &str) -> bool {
             .zip(wanted.parse::<f64>().ok())
             .is_some_and(|(number, wanted)| number == wanted),
         Some(FieldValue::Ids(ids)) => ids.iter().any(|id| id == wanted),
-        Some(FieldValue::Items(items)) => items.is_empty() && wanted.is_empty(),
+        Some(FieldValue::Entries(entries)) => entries.is_empty() && wanted.is_empty(),
     }
 }
 
@@ -782,7 +782,7 @@ fn sort_key(value: Option<&FieldValue>) -> Option<SortKey<'_>> {
         Some(FieldValue::Text(text)) => (!text.is_empty()).then_some(SortKey::Text(text)),
         Some(FieldValue::Number(number)) => number.as_f64().map(SortKey::Number),
         Some(FieldValue::Boolean(value)) => Some(SortKey::Boolean(*value)),
-        Some(FieldValue::Items(_) | FieldValue::Ids(_)) => None,
+        Some(FieldValue::Entries(_) | FieldValue::Ids(_)) => None,
     }
 }
 

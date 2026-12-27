@@ -2,7 +2,7 @@ import { createSignal, For, lazy, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type { Field, FieldValue, Fields, Media, PageSummary } from "../types";
 import { common } from "../common.stylex";
-import { emptyFields, items, referencedIds, setField, text } from "../lib/fields";
+import { emptyFields, entries, referencedIds, setField, text } from "../lib/fields";
 import { pathNotice } from "../lib/richtext";
 import { MediaField } from "./MediaPicker";
 import { ItemField, ItemPicker, type SharedContent } from "./ItemField";
@@ -22,7 +22,7 @@ const styles = stylex.create({
     margin: "12px 0",
   },
   legend: { fontSize: 12, fontWeight: 600, padding: "0 4px" },
-  item: {
+  entry: {
     backgroundColor: "var(--surface)",
     borderWidth: 1,
     borderStyle: "solid",
@@ -31,7 +31,7 @@ const styles = stylex.create({
     padding: "2px 12px 10px",
     marginTop: 10,
   },
-  itemHead: {
+  entryHead: {
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
@@ -40,7 +40,7 @@ const styles = stylex.create({
     fontSize: 12,
     fontWeight: 600,
   },
-  itemActions: { display: "flex", gap: 4 },
+  entryActions: { display: "flex", gap: 4 },
   add: { display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 },
 });
 type Props = {
@@ -202,10 +202,10 @@ function FieldControl(p: Props) {
   }
 }
 function GroupInput(p: Props) {
-  const list = () => items(p.value);
+  const list = () => entries(p.value);
   const set = (next: Fields[]) => p.onChange(next);
   const change = (index: number, name: string, value: FieldValue | undefined) =>
-    set(list().map((item, n) => (n === index ? setField(item, name, value) : item)));
+    set(list().map((entry, n) => (n === index ? setField(entry, name, value) : entry)));
   const move = (index: number, delta: number) => {
     const copy = [...list()];
     [copy[index], copy[index + delta]] = [copy[index + delta], copy[index]];
@@ -229,10 +229,10 @@ function GroupInput(p: Props) {
       </legend>
       <For each={list().map((_, index) => index)}>
         {(index) => (
-          <div {...stylex.attrs(styles.item)} role="group" aria-label={`Entry ${index + 1}`}>
-            <div {...stylex.attrs(styles.itemHead)}>
+          <div {...stylex.attrs(styles.entry)} role="group" aria-label={`Entry ${index + 1}`}>
+            <div {...stylex.attrs(styles.entryHead)}>
               <span>Entry {index + 1}</span>
-              <div {...stylex.attrs(styles.itemActions)}>
+              <div {...stylex.attrs(styles.entryActions)}>
                 <button
                   {...stylex.attrs(common.button)}
                   type="button"

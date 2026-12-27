@@ -757,7 +757,7 @@ impl<'a, W: Write + Seek> Converter<'a, W> {
                     }
                 }
                 if !values.is_empty() {
-                    fields.insert(entries.name.clone(), FieldValue::Items(values));
+                    fields.insert(entries.name.clone(), FieldValue::Entries(values));
                 }
             }
         } else if !rendering.source.trim().is_empty() {

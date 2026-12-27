@@ -928,7 +928,7 @@ impl Definitions {
                     }
                     None
                 }
-                (FieldKind::Group, FieldValue::Items(entries)) => {
+                (FieldKind::Group, FieldValue::Entries(entries)) => {
                     for (index, entry) in entries.iter_mut().enumerate() {
                         let place = format!("{place}, {} entry {}", field.label, index + 1);
                         self.leave_out_missing_values(&field.fields, entry, &place, left_out);
@@ -1121,9 +1121,9 @@ pub(crate) fn visit_values<'f, 'v>(
             continue;
         };
         visit(field, value);
-        if let FieldValue::Items(items) = value {
-            for item in items {
-                visit_values(&field.fields, item, visit);
+        if let FieldValue::Entries(entries) = value {
+            for entry in entries {
+                visit_values(&field.fields, entry, visit);
             }
         }
     }
@@ -1158,7 +1158,7 @@ fn relink_values(fields: &[Field], values: &mut Fields, ids: &HashMap<String, Pa
                     }
                 }
             }
-            Some(FieldValue::Items(entries)) => {
+            Some(FieldValue::Entries(entries)) => {
                 for entry in entries {
                     relink_values(&field.fields, entry, ids);
                 }
@@ -1217,17 +1217,17 @@ fn validate_fields(
             (FieldKind::Boolean, Some(_)) => return Err(wrong_type("true or false")),
             (FieldKind::Number, Some(FieldValue::Number(_))) => false,
             (FieldKind::Number, Some(_)) => return Err(wrong_type("a number")),
-            (FieldKind::Group, Some(FieldValue::Items(items))) => {
-                for (index, item) in items.iter().enumerate() {
+            (FieldKind::Group, Some(FieldValue::Entries(entries))) => {
+                for (index, entry) in entries.iter().enumerate() {
                     let prefix = format!("{name} entry {} ", index + 1);
-                    validate_fields(&field.fields, item, definitions, &prefix)?;
+                    validate_fields(&field.fields, entry, definitions, &prefix)?;
                 }
-                items.is_empty()
+                entries.is_empty()
             }
             (FieldKind::Group, Some(_)) => return Err(wrong_type("a list of entries")),
             // JSON cannot tell an empty list of IDs from an empty group.
-            (FieldKind::Pages | FieldKind::Items, Some(FieldValue::Items(items)))
-                if items.is_empty() =>
+            (FieldKind::Pages | FieldKind::Items, Some(FieldValue::Entries(entries)))
+                if entries.is_empty() =>
             {
                 true
             }

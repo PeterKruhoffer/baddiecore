@@ -356,7 +356,7 @@ pub(crate) fn each_text(fields: &mut Fields, visit: &mut impl FnMut(&mut String)
     for value in fields.values_mut() {
         match value {
             FieldValue::Text(text) => visit(text),
-            FieldValue::Items(entries) => {
+            FieldValue::Entries(entries) => {
                 for entry in entries {
                     each_text(entry, visit);
                 }

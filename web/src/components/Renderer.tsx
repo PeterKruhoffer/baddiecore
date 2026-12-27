@@ -17,7 +17,7 @@ import { richTextDocument, safeHref } from "../lib/richtext";
 import { common } from "../common.stylex";
 import { fileUrl, findMedia } from "../lib/api";
 import { imageAttributes, thumbnailUrl } from "../lib/images";
-import { formatDate, referencedIds, items, text } from "../lib/fields";
+import { entries, formatDate, referencedIds, text } from "../lib/fields";
 const styles = stylex.create({
   render: { padding: "70px clamp(30px, 8vw, 90px)" },
   heading: {
@@ -129,21 +129,21 @@ export function Value(
     if (field?.kind === "boolean") return value === true ? "Yes" : "No";
     if (typeof value === "number") return String(value);
     if (field?.kind === "group") {
-      const list = items(value);
+      const list = entries(value);
       if (!list.length) return p.fallback;
       return (
         <ol>
           <For each={list}>
-            {(item) => (
+            {(entry) => (
               <li>
                 <For each={field.fields ?? []}>
                   {(sub) => (
-                    <Show when={item[sub.name] !== undefined && item[sub.name] !== ""}>
+                    <Show when={entry[sub.name] !== undefined && entry[sub.name] !== ""}>
                       <div>
                         <strong>{sub.label}: </strong>
                         <Value
                           field={sub}
-                          value={item[sub.name]}
+                          value={entry[sub.name]}
                           media={p.media}
                           links={p.links}
                           items={p.items}
@@ -329,7 +329,7 @@ const renderers: Record<RendererName, (p: Props) => JSX.Element> = {
           <Show
             when={!group()}
             fallback={
-              <For each={items(p.component.fields[group()!.name])} fallback={<p>Add a card</p>}>
+              <For each={entries(p.component.fields[group()!.name])} fallback={<p>Add a card</p>}>
                 {(card) => <Card {...p} card={card} group={group()!} />}
               </For>
             }

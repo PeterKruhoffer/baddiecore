@@ -179,8 +179,8 @@ pub enum FieldValue {
     Text(String),
     Boolean(bool),
     Number(serde_json::Number),
-    Items(Vec<Fields>),
-    /// The IDs of a `pages` or `items` field. An empty array always parses as `Items`,
+    Entries(Vec<Fields>),
+    /// The IDs of a `pages` or `items` field. An empty array always parses as `Entries`,
     /// so read either kind of list through its field definition.
     Ids(Vec<String>),
 }

@@ -1142,7 +1142,7 @@ pub(crate) fn follow_links(fields: &[Field], values: &mut Fields, live: &[PageLi
                     *text = followed;
                 }
             }
-            Some(FieldValue::Items(entries)) => {
+            Some(FieldValue::Entries(entries)) => {
                 for entry in entries {
                     follow_links(&field.fields, entry, live, view);
                 }
