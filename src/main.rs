@@ -66,39 +66,28 @@ async fn main() {
         cli_fail("unknown command; use --help, or no arguments to start the server");
     }
     let bind = bind_address(setting("BADDIE_BIND"), setting("PORT"));
-    let address: SocketAddr = bind.parse().unwrap_or_else(|_| {
-        eprintln!("BADDIE_BIND is invalid");
-        std::process::exit(2)
-    });
-    let db = setting("DATABASE_URL").unwrap_or_else(|| {
-        eprintln!("DATABASE_URL is required and must be a MySQL URL");
-        std::process::exit(2)
-    });
+    let address: SocketAddr = bind
+        .parse()
+        .unwrap_or_else(|_| cli_fail("BADDIE_BIND is invalid"));
+    let db = setting("DATABASE_URL")
+        .unwrap_or_else(|| cli_fail("DATABASE_URL is required and must be a MySQL URL"));
     let static_dir = setting("BADDIE_STATIC").unwrap_or_else(|| "web/dist".into());
     let headless = ApiKeys::new(
         setting("BADDIE_CONTENT_API_KEY"),
         setting("BADDIE_COMPONENT_API_KEY"),
     )
     .and_then(|keys| keys.with_preview_url(setting("BADDIE_PREVIEW_URL")))
-    .unwrap_or_else(|e| {
-        eprintln!("headless configuration failed: {e}");
-        std::process::exit(2)
-    });
+    .unwrap_or_else(|e| cli_fail(&format!("headless configuration failed: {e}")));
     let webhooks = Webhooks::new(
         setting("BADDIE_WEBHOOK_URL"),
         setting("BADDIE_WEBHOOK_SECRET"),
         setting("BADDIE_REVIEW_WEBHOOK_URL"),
     )
-    .unwrap_or_else(|e| {
-        eprintln!("webhook configuration failed: {e}");
-        std::process::exit(2)
-    });
+    .unwrap_or_else(|e| cli_fail(&format!("webhook configuration failed: {e}")));
     let admin_password = setting("BADDIE_ADMIN_PASSWORD");
     let media = media_store();
-    let sso = Sso::new(setting).unwrap_or_else(|e| {
-        eprintln!("single sign-on configuration failed: {e}");
-        std::process::exit(2)
-    });
+    let sso = Sso::new(setting)
+        .unwrap_or_else(|e| cli_fail(&format!("single sign-on configuration failed: {e}")));
     if let Some(sso) = &sso {
         println!(
             "single sign-on is on; its redirect URI is {}",
@@ -111,26 +100,17 @@ async fn main() {
     }
     let secure_cookie = auth::secure_cookie_from_env();
     let state = AppState::open_with_sso(&db, admin_password, secure_cookie, media, sso)
-        .unwrap_or_else(|e| {
-            eprintln!("startup failed: {e}");
-            std::process::exit(2)
-        })
+        .unwrap_or_else(|e| cli_fail(&format!("startup failed: {e}")))
         .with_headless_keys(headless)
         .with_language(setting("BADDIE_LANG").as_deref().unwrap_or("en"))
-        .unwrap_or_else(|e| {
-            eprintln!("{e}");
-            std::process::exit(2)
-        })
+        .unwrap_or_else(|e| cli_fail(&e))
         .with_webhooks(webhooks)
         .with_mcp(
             setting("BADDIE_MCP").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")),
         );
     let listener = tokio::net::TcpListener::bind(address)
         .await
-        .unwrap_or_else(|e| {
-            eprintln!("bind failed: {e}");
-            std::process::exit(2)
-        })
+        .unwrap_or_else(|e| cli_fail(&format!("bind failed: {e}")))
         // Streamed bodies such as static files are written after their headers.
         // Without TCP_NODELAY, Nagle holds those writes for the client's delayed
         // ACK, adding about 40 ms to every such response on a reused connection.
