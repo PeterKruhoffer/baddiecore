@@ -10,7 +10,7 @@ use super::{as_member, input, output};
 use crate::{
     ApiError, AppState, Bootstrap, FieldValue, Json, Omitted, Page, PageId, Result, SitePath,
     agents::Caller,
-    dates,
+    bootstrap, dates,
     db::{db_error, parse, require_page},
     headless, history, pages, path_id, workflow,
 };
@@ -38,7 +38,7 @@ async fn find_page(state: &AppState, caller: &Caller, input: PageArgument) -> Re
 
 pub(super) async fn get_site(state: &AppState, caller: &Caller) -> Result<Value> {
     let (cms, member) = as_member(state, caller);
-    let data: Bootstrap<Omitted, workflow::SubmittedPage> = crate::bootstrap(cms, member).await?.0;
+    let data: Bootstrap<Omitted, workflow::SubmittedPage> = bootstrap::read(cms, member).await?.0;
     let pages: Vec<Value> = data
         .pages
         .iter()

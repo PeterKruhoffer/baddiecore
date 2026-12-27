@@ -35,10 +35,10 @@ use crate::{
 
 pub fn router(state: AppState, static_dir: impl AsRef<Path>) -> Router {
     let admin = Router::new()
-        .route("/bootstrap", get(bootstrap::<Box<RawValue>, Content>))
+        .route("/bootstrap", get(bootstrap::read::<Box<RawValue>, Content>))
         .route(
             "/overview",
-            get(bootstrap::<Omitted, workflow::SubmittedPage>),
+            get(bootstrap::read::<Omitted, workflow::SubmittedPage>),
         )
         .route("/search", get(search::components))
         .route("/pages", post(create_page))
