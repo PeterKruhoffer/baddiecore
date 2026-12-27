@@ -123,15 +123,6 @@
   padding: 12px 0;
   border-top: 1px solid var(--line);
 }
-#canvas [data-page-list] code {
-  display: block;
-  color: var(--muted);
-  font: 12px system-ui;
-  margin-top: 4px;
-}
-#canvas [data-page-list] li > div {
-  font-size: 13px;
-}
 #canvas [data-page-list] button:hover {
   color: var(--accent);
 }
@@ -155,13 +146,6 @@
 #canvas :is(header, footer) button {
   font-weight: 550;
   font-size: 13px;
-}
-#canvas [data-page-list] li > div:hover {
-  background: var(--row-hover);
-}
-#desk[data-screen="pages"] #canvas > section > div:has(> ul) {
-  border-radius: var(--radius-lg);
-  border-color: var(--line);
 }
 #canvas nav[data-submissions] button[aria-pressed="true"] {
   background: var(--wash);

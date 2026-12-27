@@ -192,7 +192,7 @@ const styles = stylex.create({
     borderWidth: 1,
     borderStyle: "solid",
     borderColor: "var(--line)",
-    borderRadius: "var(--radius)",
+    borderRadius: "var(--radius-lg)",
     // Not "hidden", which would keep the selection bar from sticking to the top.
     overflow: "clip",
     backgroundColor: "var(--paper)",
@@ -217,6 +217,7 @@ const styles = stylex.create({
     borderTopStyle: "solid",
     borderTopColor: "var(--line)",
   },
+  pageRow: { fontSize: 13, backgroundColor: { default: null, ":hover": "var(--row-hover)" } },
   moreRow: {
     padding: "10px 18px",
     borderTopWidth: 1,
@@ -243,6 +244,14 @@ const styles = stylex.create({
     backgroundColor: "transparent",
     textAlign: "left",
     overflowWrap: "anywhere",
+  },
+  slug: {
+    display: "block",
+    marginTop: 4,
+    color: "var(--muted)",
+    fontFamily: "system-ui",
+    fontSize: 12,
+    lineHeight: "normal",
   },
   virtualFolder: { color: "var(--muted)", fontStyle: "italic" },
   link: {
@@ -529,11 +538,7 @@ export function AdminApp() {
       }
     >
       <SitePagesProvider data={data()}>
-        <div
-          {...stylex.attrs(styles.shell)}
-          id="desk"
-          data-screen={pageId() ? "editor" : section()}
-        >
+        <div {...stylex.attrs(styles.shell)} id="desk">
           <a
             {...stylex.attrs(styles.skip)}
             href="#canvas"
@@ -1504,7 +1509,7 @@ function PageTreeRows(p: {
   const open = () => !p.collapsed.has(p.node.path);
   return (
     <li>
-      <div {...stylex.attrs(styles.treeRow)}>
+      <div {...stylex.attrs(styles.treeRow, styles.pageRow)}>
         <div {...stylex.attrs(styles.treeName)} style={{ "padding-left": `${p.level * 18}px` }}>
           <Show when={p.node.page} fallback={<span {...stylex.attrs(styles.noCheckbox)} />}>
             {(page) => <PageCheckbox selection={p.selection} page={page()} />}
@@ -1533,7 +1538,8 @@ function PageTreeRows(p: {
                 aria-description={page().slug}
                 onClick={() => p.onChoose(page().id)}
               >
-                <strong>{page().title}</strong> <code>{page().slug}</code>
+                <strong>{page().title}</strong>{" "}
+                <code {...stylex.attrs(styles.slug)}>{page().slug}</code>
               </button>
             )}
           </Show>
