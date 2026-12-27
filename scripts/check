@@ -119,6 +119,7 @@ need_database() {
     fail "TEST_DATABASE_URL is unset. Point it at a disposable MySQL 8.4 server (mysql://root:<password>@127.0.0.1:<port>, no database name), or rerun with CHECK_MYSQL=docker to start a throwaway container"
 }
 rust-test() { need_database && cargo test --locked; }
+# Needs the packages that web-install installs.
 node-test() { node --experimental-strip-types --test tests/*.test.mjs; }
 # Not one of the default steps: it installs four frameworks. CI runs it as its own job.
 # EXAMPLES="astro next-app" checks only those.
@@ -146,7 +147,7 @@ site-test() { find_chrome; node tests/site.mjs; }
 ui-test() { find_chrome; pnpm --dir web run test:ui; }
 
 steps=("$@")
-[ ${#steps[@]} -gt 0 ] || steps=(lint fmt clippy rust-test node-test web-install web-check web-typecheck web-build site site-test ui-test)
+[ ${#steps[@]} -gt 0 ] || steps=(lint fmt clippy rust-test web-install node-test web-check web-typecheck web-build site site-test ui-test)
 [ "${CHECK_MYSQL:-}" = docker ] && { start_mysql || exit 1; }
 
 summary=() failed=0

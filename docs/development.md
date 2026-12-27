@@ -82,7 +82,7 @@ A version with a hyphen, such as `0.2.0-rc.1`, becomes a pre-release and does no
 
 1. Once: sign in at npmjs.com, create the free organization `baddiecore`, and run `npm login`.
 2. Raise the version. Until 1.0, raise the middle number for a change that apps have to follow.
-3. Run `scripts/check node-test examples`. It installs the kit in every example the way npm does.
+3. Run `scripts/check web-install node-test examples`. It installs the kit in every example the way npm does.
 4. In `kit/`, run `npm publish --dry-run` and read the list of files. Then run `npm publish`.
 
 ## Test single sign-on
