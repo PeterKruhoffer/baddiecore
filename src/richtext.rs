@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 use crate::{
     ApiError, PageLink, Result,
     definitions::{validate_link, validate_url},
+    ids::is_safe_id,
 };
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -71,15 +72,7 @@ impl Config {
         }
         let mut ids = HashSet::new();
         for icon in &self.icons {
-            if icon.id.is_empty()
-                || icon.id.len() > 200
-                || !icon
-                    .id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-                || !ids.insert(&icon.id)
-                || icon.label.trim().is_empty()
-            {
+            if !is_safe_id(&icon.id) || !ids.insert(&icon.id) || icon.label.trim().is_empty() {
                 return Err(ApiError::bad(
                     "richtext icons need unique safe IDs and labels",
                 ));

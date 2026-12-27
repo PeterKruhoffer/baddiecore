@@ -31,6 +31,7 @@ use crate::{
         DefinitionKind, Definitions, SchemaChange, check_accepted_types, delete_definition,
         validate_component_type, validate_item_type, validate_template,
     },
+    ids::is_safe_id,
     items,
     media::{LibraryItem, MediaDraft},
     seo::Seo,
@@ -266,12 +267,7 @@ fn yaml<T: Serialize>(kind: &str, data: T) -> Result<Vec<u8>, Error> {
 }
 
 fn file_name(id: &str) -> String {
-    if !id.is_empty()
-        && id.len() <= 200
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-    {
+    if is_safe_id(id) {
         format!("{id}.yaml")
     } else {
         format!("id.{:x}.yaml", Sha256::digest(id.as_bytes()))
@@ -742,11 +738,7 @@ fn is_canonical_filename(path: &Path) -> bool {
     let Some(stem) = name.strip_suffix(".yaml") else {
         return false;
     };
-    (!stem.is_empty()
-        && stem.len() <= 200
-        && stem
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+    is_safe_id(stem)
         || stem.strip_prefix("id.").is_some_and(|hash| {
             hash.len() == 64
                 && hash

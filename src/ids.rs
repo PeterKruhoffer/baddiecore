@@ -84,6 +84,19 @@ item_id!(
 item_id!(ItemTypeId, "item type ids must contain 1 to 255 characters");
 item_id!(ItemId, "item ids must contain 1 to 255 characters");
 
+/// 1 or more ASCII letters, digits, `-` and `_`, which addresses and file names hold unescaped.
+fn is_plain(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+/// A plain text of at most 200 bytes, which leaves room for an extension in a file name.
+pub(crate) fn is_safe_id(id: &str) -> bool {
+    is_plain(id) && id.len() <= 200
+}
+
 /// `name` in lowercase ASCII letters, digits and single hyphens, about 60 bytes at most.
 pub(crate) fn readable(name: &str) -> String {
     let mut id = String::new();
@@ -168,15 +181,11 @@ impl SitePath {
             return Some(Self::root());
         }
         let segments: Vec<_> = value.strip_prefix('/')?.split('/').collect();
-        let valid = segments.iter().all(|segment| {
-            !segment.is_empty()
-                && segment
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        }) && !matches!(
-            segments[0].to_ascii_lowercase().as_str(),
-            "admin" | "api" | "health" | "assets" | "media"
-        );
+        let valid = segments.iter().all(|segment| is_plain(segment))
+            && !matches!(
+                segments[0].to_ascii_lowercase().as_str(),
+                "admin" | "api" | "health" | "assets" | "media"
+            );
         valid.then(|| Self(value.to_owned()))
     }
 
@@ -330,6 +339,16 @@ mod tests {
         assert_ne!(id, ItemId::from_name("  Søren Ågård & co. "));
         assert_eq!(ItemId::from_name("東京").as_str().len(), 8);
         assert_eq!(ItemTypeId::from_name("Site footer").as_str(), "site-footer");
+    }
+
+    #[test]
+    fn safe_ids_are_1_to_200_plain_characters() {
+        for good in ["a", "Hero_2-x", &"a".repeat(200)] {
+            assert!(is_safe_id(good), "{good}");
+        }
+        for bad in ["", "a b", "a.b", "a/b", "é", &"a".repeat(201)] {
+            assert!(!is_safe_id(bad), "{bad}");
+        }
     }
 
     #[test]

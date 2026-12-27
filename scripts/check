@@ -37,6 +37,8 @@ lint() {
     { fail "derive serde with #[serde(try_from = \"String\", into = \"String\")] and parse in TryFrom, as src/ids.rs does; serde(transparent) lets any string bypass the type's parse"; status=1; }
   grep -rnE '\b(Axum)?Path<\(?(PageId|TemplateId|ComponentTypeId|MediaId|SitePath)\b' src &&
     { fail "take path parameters as String and convert with path_id in src/lib.rs; a typed Path extractor answers a bad ID with axum's plain-text 400 instead of a JSON 404"; status=1; }
+  grep -rnE --exclude=ids.rs "b?'-' *\| *b?'_'|b?'_' *\| *b?'-'" src &&
+    { fail "check the ID with is_safe_id from src/ids.rs; copies of its characters and length can come to disagree on which IDs a file name or an address holds"; status=1; }
   perl -0777 -ne 'print "$ARGV: imports axum Json\n" if /use axum::(\{[^;]*\bJson\b|(extract::)?Json\b)/ || /\baxum::(extract::)?Json</' $(find src -name '*.rs') | grep . &&
     { fail "use crate::Json from src/lib.rs, not axum::Json; axum's rejection is a plain-text 422, not the contract's {error} 400"; status=1; }
   [ "$(grep -rhoE '\bload_whole_table(::<[^(]*>)?\(' src | wc -l)" -le 18 ] ||

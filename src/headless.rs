@@ -26,6 +26,7 @@ use crate::{
         SchemaChange, check_accepted_types, validate_component_type, validate_schema_change,
     },
     history,
+    ids::is_safe_id,
     items::{self, PublishedItem, View},
     pages::{
         follow_all_links, headless_content, hide_links, keep_for, live_content, published_links,
@@ -563,13 +564,7 @@ async fn register_component_type(
     Path(id): Path<String>,
     Json(item): Json<ComponentType>,
 ) -> Result<(StatusCode, Json<ComponentType>)> {
-    if item.id != id.as_str()
-        || id.is_empty()
-        || id.len() > 200
-        || !id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-    {
+    if item.id != id.as_str() || !is_safe_id(&id) {
         return Err(ApiError::bad(
             "component type id must match the path and use 1–200 letters, numbers, underscores or hyphens",
         ));
