@@ -16,6 +16,15 @@ step() {
 # Tests create and drop their own databases. Durability is off for speed.
 database() {
   sudo systemctl enable --now docker
+  # Amp starts its processes without the docker group, so give the socket to the user's own.
+  if [ "$(stat -c %G /run/docker.sock)" != "$(id -gn)" ]; then
+    sudo mkdir -p /etc/systemd/system/docker.socket.d
+    printf '[Socket]\nSocketGroup=%s\n' "$(id -gn)" |
+      sudo tee /etc/systemd/system/docker.socket.d/group.conf >/dev/null
+    sudo systemctl daemon-reload
+    sudo systemctl stop docker.socket docker.service
+    sudo systemctl start docker
+  fi
   sudo docker image inspect mysql:8.4 >/dev/null 2>&1 || sudo docker pull -q mysql:8.4
   sudo docker container inspect baddiecore-mysql >/dev/null 2>&1 ||
     sudo docker run -d --name baddiecore-mysql --restart always \
