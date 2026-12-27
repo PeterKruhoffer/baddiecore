@@ -103,7 +103,7 @@ The image build collects the license texts of everything it ships. `scripts/crat
 
 ## Frontend styles
 
-Component styles live beside their components in `stylex.create` declarations and use `stylex.attrs` for Solid's DOM attributes. Shared controls live in `web/src/common.stylex.ts`; `styles.css` contains only the document reset. Use explicit color and border properties, and compose conditional styles through `stylex.attrs`. The StyleX plugin runs before Solid and extracts production CSS. Run `pnpm --dir web run fmt` to format the frontend with Vite+.
+Component styles live beside their components in `stylex.create` declarations and use `stylex.attrs` for Solid's DOM attributes. Shared controls live in `web/src/common.stylex.ts`; `styles.css` contains only the document reset. `web/src/theme.css` holds the admin's colors as variables for light and dark mode. `web/src/admin/desk.css` holds the admin's older shared styles; write new ones with `stylex.create`, because the `lint` step fails when that file grows. Use explicit color and border properties, and compose conditional styles through `stylex.attrs`. The StyleX plugin runs before Solid and extracts production CSS. Run `pnpm --dir web run fmt` to format the frontend with Vite+.
 
 ## Marketing and docs site
 
@@ -124,12 +124,14 @@ Add renderer names to the Rust `Renderer` enum, the frontend `RendererName` type
 
 Startup applies schema changes from the `MIGRATIONS` list in `src/db.rs`. Statement N is version N; the `schema_migrations` table records which versions a database has applied, and each instance runs only the newer ones. The server and CLI apply migrations while holding the shared lock row, so overlapping deployments and CLI runs don't apply a statement twice. Versions 1–10 are the baseline schema. Databases created before versioning adopt the baseline on their next start.
 
-To change the schema, append one SQL statement to the end of `MIGRATIONS`:
+To change the schema, append one SQL statement to the end of `MIGRATIONS`, after a `// N:` comment line with its version. The `lint` step checks the numbers. For example, if the last version is 48:
 
 ```rust
 const MIGRATIONS: &[&str] = &[
     // ... existing entries, unchanged ...
+    // 49: the browser of each session.
     "ALTER TABLE sessions ADD COLUMN user_agent VARCHAR(255) NULL",
+    // 50: finds expired sessions.
     "CREATE INDEX sessions_expires ON sessions(expires_at)",
 ];
 ```
@@ -139,7 +141,7 @@ const MIGRATIONS: &[&str] = &[
 - A server can stop after MySQL commits an entry and before it is recorded; the next start then runs the entry again. `is_applied` in `src/db.rs` names the MySQL errors that mean the change is already in place, and a test stops at every entry to check it.
 - Give new columns a default or allow NULL, so existing rows and older instances still running during a deployment keep working. Name the columns in every `INSERT` so added columns don't break it.
 - Don't alter `cms_lock`; migrations run while holding its lock.
-- Prefer DDL that works on both MySQL 8.4 and MariaDB, which the tests also run on.
+- Write DDL for MySQL 8.4. The tests refuse MariaDB and other MySQL versions.
 - Back up the database before deploying a migration.
 
 Versions are list positions, so a fork and upstream can both claim the next number. A database skips every version it has recorded, whatever statement sits there now. When a merge brings upstream entries at versions your databases already applied, keep your applied entries in place and append upstream's statements after them.
