@@ -1,8 +1,8 @@
-import { createEffect, createSignal, For, Show, untrack } from "solid-js";
+import { createSignal, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type { Expiry, HistoryEntry, HistoryEvent, Page, Version } from "../types";
 import { api } from "../lib/api";
-import { errorMessage } from "../lib/resource";
+import { createRequest, errorMessage } from "../lib/resource";
 import { formatTime } from "../lib/time";
 import { Components } from "../components/Renderer";
 import { common } from "../common.stylex";
@@ -69,32 +69,27 @@ type Props = {
 /** A button for the page's publications and review decisions, where each publication can be seen and restored. */
 export function PageHistory(p: Props) {
   const [open, setOpen] = createSignal(false);
-  const [entries, setEntries] = createSignal<HistoryEntry[]>();
   const [version, setVersion] = createSignal<Version>();
-  const [error, setError] = createSignal("");
   let dialog!: HTMLDialogElement;
   // Reload while open whenever the page is saved, published, reviewed or given an expiry.
-  createEffect(
-    () =>
-      open()
-        ? [p.page.id, p.page.revision, p.page.published_revision, p.expiry?.unpublish_at]
-        : undefined,
-    (key) => {
-      if (!key) return;
-      setError("");
-      api.history(key[0] as string).then(setEntries, (e) => setError(e.message));
-    },
+  const {
+    value: entries,
+    error,
+    setError,
+  } = createRequest(
+    () => api.history(untrack(() => p.page.id)),
+    () => open() && [p.page.id, p.page.revision, p.page.published_revision, p.expiry?.unpublish_at],
   );
   /** The version asked for last, because an earlier one can take longer to load. */
   let asked: number | undefined;
   async function view(entry: HistoryEntry) {
-    setError("");
+    setError(undefined);
     asked = entry.id;
     try {
       const found = await api.version(p.page.id, entry.id);
       if (asked === entry.id) setVersion(found);
     } catch (e) {
-      if (asked === entry.id) setError(errorMessage(e));
+      if (asked === entry.id) setError(e);
     }
   }
   return (
@@ -134,7 +129,7 @@ export function PageHistory(p: Props) {
                 </button>
               </div>
               <Show when={error()}>
-                <ErrorAlert message={error()} screen="Page editor: history" />
+                <ErrorAlert message={errorMessage(error())} screen="Page editor: history" />
               </Show>
               <Show when={entries()} fallback={<p {...stylex.attrs(styles.meta)}>Loading…</p>}>
                 {(list) => (

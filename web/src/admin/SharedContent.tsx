@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js";
+import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { api, ApiError } from "../lib/api";
 import { itemStatus } from "../lib/fields";
@@ -591,37 +591,32 @@ function ItemHistory(p: {
   /** Puts an earlier version's content into the unsaved draft. */
   onRestore: (version: ItemVersion) => void;
 }) {
-  const [entries, setEntries] = createSignal<HistoryEvent[]>();
   const [version, setVersion] = createSignal<ItemVersion>();
-  const [error, setError] = createSignal("");
   let dialog!: HTMLDialogElement;
   const reviewed = () => p.data.item_reviews.find((review) => review.id === p.item.id);
   // Reload whenever the item is published or reviewed.
-  createEffect(
-    () => ({
-      id: p.item.id,
-      published: p.item.published_revision,
-      review: `${reviewed()?.submission_id} ${reviewed()?.status}`,
-    }),
-    ({ id }) => {
-      setError("");
-      api.itemHistory(id).then(setEntries, (e: Error) => setError(e.message));
-    },
+  const {
+    value: entries,
+    error,
+    setError,
+  } = createRequest(
+    () => api.itemHistory(untrack(() => p.item.id)),
+    () => [p.item.id, p.item.published_revision, reviewed()?.submission_id, reviewed()?.status],
   );
   async function view(entry: HistoryEvent) {
-    setError("");
+    setError(undefined);
     try {
       setVersion(await api.itemVersion(p.item.id, entry.id));
       dialog.showModal();
     } catch (e) {
-      setError(errorMessage(e));
+      setError(e);
     }
   }
   return (
     <section {...stylex.attrs(common.panel)} aria-label="History">
       <h2 {...stylex.attrs(styles.sideHeading)}>History</h2>
       <Show when={error()}>
-        <ErrorAlert message={error()} screen="Shared content: history" />
+        <ErrorAlert message={errorMessage(error())} screen="Shared content: history" />
       </Show>
       <Show when={entries()?.length === 0}>
         <p {...stylex.attrs(common.muted)}>Not published or reviewed yet.</p>

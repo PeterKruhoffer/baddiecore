@@ -25,7 +25,11 @@ export function createAction(initialError = "") {
   return { busy, setBusy, error, setError, run };
 }
 
-export function createRequest<T>(load: () => Promise<T>) {
+/**
+ * Loads when the screen opens, and again whenever `when` changes, which skips a load by returning
+ * a falsy value. The last value stays while the next one loads.
+ */
+export function createRequest<T>(load: () => Promise<T>, when: () => unknown = () => true) {
   const [value, setValue] = createSignal<T>();
   const [error, setError] = createSignal<unknown>();
   const [loading, setLoading] = createSignal(true);
@@ -44,9 +48,8 @@ export function createRequest<T>(load: () => Promise<T>) {
   /** Changes the loaded value in place, when a full reload would tell nothing new. */
   const update = (change: (value: T) => T) =>
     setValue((current) => (current === undefined ? current : change(current)));
-  createEffect(
-    () => true,
-    () => void refetch(),
-  );
-  return { value, error, loading, refetch, update };
+  createEffect(when, (ready) => {
+    if (ready) void refetch();
+  });
+  return { value, error, setError, loading, refetch, update };
 }
