@@ -9,7 +9,7 @@ use mysql::prelude::Queryable;
 use crate::{
     ApiError, ComponentType, ComponentTypeId, Content, Field, FieldKind, FieldValue, Fields, Item,
     ItemId, ItemType, Page, PageId, PageLink, Result, Template,
-    db::{Locked, db_error, load_whole_table, parse},
+    db::{Locked, PAGE_DATA, db_error, load_whole_table, parse},
     definitions::{load_by_id, visit_values},
     media_uses,
 };
@@ -231,9 +231,12 @@ pub(crate) fn planned_pages(
 ) -> Result<Vec<(PageLink, Option<i64>)>> {
     let rows: Vec<(String, String, String, String, Option<i64>)> = db
         .exec(
-            "SELECT p.id, p.slug, JSON_UNQUOTE(JSON_EXTRACT(p.data, '$.title')), IF(p.audience='members', COALESCE(JSON_EXTRACT(p.data, '$.audience'), '\"members\"'), '\"public\"'), MAX(IF(u.state='schedule', s.publish_at, NULL)) \
-             FROM item_uses u JOIN pages p ON p.id=u.source_id LEFT JOIN scheduled_publications s ON s.page_id=p.id AND s.error IS NULL \
-             WHERE u.item_id=? AND u.source_kind='page' AND u.state IN ('draft','schedule') GROUP BY p.id",
+            // `PAGE_DATA` names no table, and schedules have `data` too, so it reads pages alone.
+            format!(
+                "SELECT p.id, p.slug, JSON_UNQUOTE(JSON_EXTRACT(p.draft, '$.title')), COALESCE(JSON_EXTRACT(p.draft, '$.audience'), '\"public\"'), MAX(IF(u.state='schedule', s.publish_at, NULL)) \
+                 FROM item_uses u JOIN (SELECT id, slug, {PAGE_DATA} AS draft FROM pages) p ON p.id=u.source_id LEFT JOIN scheduled_publications s ON s.page_id=p.id AND s.error IS NULL \
+                 WHERE u.item_id=? AND u.source_kind='page' AND u.state IN ('draft','schedule') GROUP BY p.id"
+            ),
             (item,),
         )
         .map_err(db_error)?;

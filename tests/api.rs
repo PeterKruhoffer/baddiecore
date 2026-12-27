@@ -12869,6 +12869,118 @@ async fn publishing_a_shared_item_changes_every_live_page_that_reaches_it() {
 }
 
 /// Creates an item type or item and returns its ID.
+/// The statements that edit a stored draft are those of older servers.
+#[tokio::test]
+async fn planned_pages_of_an_item_say_whom_a_draft_is_for_after_an_older_server_saved_it() {
+    let app = setup().await;
+    let named = json!({"revision":0, "groups":[{"id":"students", "name":"Students"}]});
+    admin_call(&app, "PUT", "/api/admin/member-groups", Some(named)).await;
+    let kind = json!({"name":"Teacher", "description":"", "fields":[]});
+    admin_call(&app, "POST", "/api/admin/item-types", Some(kind)).await;
+    let items = "/api/admin/items";
+    let teacher = json!({"type_id":"teacher", "name":"Mette", "fields":{}});
+    let teacher = create_id(&app, items, teacher).await;
+    let template = json!({"name":"Team", "description":"",
+        "regions":[{"name":"main", "allowed_component_types":["text"], "max_components":9}],
+        "fields":[{"name":"teachers", "label":"Teachers", "kind":"items", "required":false, "item_types":["teacher"]}]});
+    let template = create_id(&app, "/api/admin/templates", template).await;
+
+    let students = json!({"groups":["students"]});
+    let forget = "JSON_REMOVE(data,'$.audience')";
+    let open = "JSON_SET(data,'$.audience','public')";
+    let forget_parts = "JSON_REMOVE(data,'$.components[0].shown_to')";
+    // Path, audience, whether a part is for members, what an older server stores, and the answer.
+    let cases = [
+        ("/a-public", json!("public"), false, None, json!("public")),
+        (
+            "/b-public-saved",
+            json!("public"),
+            false,
+            Some(forget),
+            json!("public"),
+        ),
+        (
+            "/c-members",
+            json!("members"),
+            false,
+            None,
+            json!("members"),
+        ),
+        (
+            "/d-members-saved",
+            json!("members"),
+            false,
+            Some(forget),
+            json!("members"),
+        ),
+        (
+            "/e-members-opened",
+            json!("members"),
+            false,
+            Some(open),
+            json!("members"),
+        ),
+        (
+            "/f-students",
+            students.clone(),
+            false,
+            None,
+            students.clone(),
+        ),
+        (
+            "/g-students-saved",
+            students,
+            false,
+            Some(forget),
+            json!("members"),
+        ),
+        ("/h-parts", json!("public"), true, None, json!("public")),
+        (
+            "/i-parts-saved",
+            json!("public"),
+            true,
+            Some(forget_parts),
+            json!("members"),
+        ),
+    ];
+    let mut old_server = Pool::new(Opts::from_url(&app.db.url).unwrap())
+        .unwrap()
+        .get_conn()
+        .unwrap();
+    let tomorrow = unix_now() + 86400;
+    let mut expected = Vec::new();
+    for (slug, audience, parts, stored, answer) in cases {
+        let page = json!({"title":slug, "slug":slug, "template_id":template, "fields":{"teachers":[teacher]}});
+        let mut page = admin_call(&app, "POST", "/api/admin/pages", Some(page)).await;
+        let id = page["id"].as_str().unwrap().to_owned();
+        let url = format!("/api/admin/pages/{id}");
+        page["audience"] = audience;
+        if parts {
+            page["components"] = json!([{"id":"m", "type_id":"text", "region":"main",
+                "shown_to":"members", "fields":{"title":"M", "body":""}}]);
+        }
+        let saved = admin_call(&app, "PUT", &url, Some(page)).await;
+        // A schedule has a copy of the page, which the older server does not change.
+        let later = json!({"revision":saved["revision"], "publish_at":tomorrow});
+        admin_call(&app, "PUT", &format!("{url}/schedule"), Some(later)).await;
+        if let Some(stored) = stored {
+            let edit = format!("UPDATE pages SET data={stored} WHERE id=?");
+            old_server.exec_drop(edit, (&id,)).unwrap();
+        }
+        // The page itself and the list of planned pages must agree.
+        assert_eq!(
+            admin_call(&app, "GET", &url, None).await["audience"],
+            answer,
+            "{slug}"
+        );
+        expected.push(
+            json!({"id":id, "title":slug, "slug":slug, "audience":answer, "publish_at":tomorrow}),
+        );
+    }
+    let uses = admin_call(&app, "GET", &format!("{items}/{teacher}/uses"), None).await;
+    assert_eq!(uses["planned"], json!({"pages":expected, "hidden":0}));
+}
+
 async fn create_id(app: &TestApp, uri: &str, body: Value) -> String {
     let created = admin_call(app, "POST", uri, Some(body)).await;
     created["id"].as_str().unwrap().to_owned()
