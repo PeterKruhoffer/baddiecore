@@ -156,20 +156,6 @@
   font-weight: 550;
   font-size: 13px;
 }
-#canvas [data-media-files] li:focus-within {
-  border-color: var(--accent);
-}
-#canvas [data-media-files] img {
-  margin-bottom: 7px;
-}
-#canvas [data-media-files] label {
-  margin: 6px 0;
-}
-#canvas [data-media-files] button {
-  justify-self: start;
-  font-size: 12px;
-  padding: 6px 0;
-}
 #canvas [data-page-list] li > div:hover {
   background: var(--row-hover);
 }

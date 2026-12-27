@@ -176,10 +176,10 @@ const styles = stylex.create({
     paddingBottom: 5,
     borderBottomWidth: 1,
     borderBottomStyle: "solid",
-    borderBottomColor: "var(--line)",
+    borderBottomColor: { default: "var(--line)", ":focus-within": "var(--accent)" },
     fontSize: 13,
   },
-  foundFolder: { color: "var(--ink)", fontWeight: 650, padding: "4px 0", textAlign: "left" },
+  foundFolder: { color: "var(--ink)", fontSize: 12, fontWeight: 650, textAlign: "left" },
   cell: { position: "relative", minWidth: 0 },
   tile: {
     display: "grid",
@@ -224,7 +224,8 @@ const styles = stylex.create({
     backgroundColor: "var(--surface)",
     display: "block",
   },
-  thumbSmall: { width: 96, flexShrink: 0 },
+  picture: { marginBottom: 7 },
+  thumbSmall: { width: 96, marginBottom: 0, flexShrink: 0 },
   document: {
     display: "grid",
     placeContent: "center",
@@ -301,7 +302,7 @@ export function Thumbnail(p: { item: Media; alt: string; small?: boolean }) {
         loading="lazy"
         decoding="async"
         draggable={false}
-        {...stylex.attrs(styles.thumb, style())}
+        {...stylex.attrs(styles.thumb, styles.picture, style())}
         src={mediaUrl(p.item.id)}
         alt={p.alt}
       />
@@ -926,7 +927,6 @@ export function MediaBrowser(p: {
           }}
           {...stylex.attrs(styles.grid)}
           aria-label="Media library"
-          data-media-files
         >
           <For
             each={drawn()}
