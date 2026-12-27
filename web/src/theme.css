@@ -96,24 +96,11 @@ html #desk #canvas > section > header h1 {
   font-weight: 850;
   letter-spacing: -0.055em;
 }
-html #workspace-navigation button[aria-current="page"]:where(:not([data-tree] *)),
 html #canvas [data-submissions] button[aria-pressed="true"],
 html #canvas [data-component-id] button[aria-expanded="true"]:where(:not([data-tree] *)) {
   box-shadow: inset 4px 0 0 var(--cut);
 }
-html #workspace-navigation b {
-  background: var(--ink);
-  border-radius: 0;
-}
-
 /* ---------- Focus, statuses and the edited page ---------- */
-html #workspace-navigation :is(button, a, input):focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-}
-html #canvas button:where(:not([data-tree] *)):focus-visible {
-  outline-offset: var(--focus-offset, 2px);
-}
 html :is(#desk, #sign-in) :is(input, textarea)::placeholder {
   color: var(--muted);
   opacity: 1;

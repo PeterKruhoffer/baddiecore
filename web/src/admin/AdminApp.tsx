@@ -58,6 +58,8 @@ import {
 } from "./PageSelection";
 import { ParentField } from "./ParentField";
 import { SitePagesProvider } from "./PagePicker";
+import { sidebar } from "./sidebar.stylex";
+import { SidebarLink } from "./SidebarLink";
 import { createFolderRows } from "./Tree";
 import { createAddress, type Place, placeAt, screenNames } from "./address";
 import type { DefinitionKind } from "./contentSearch";
@@ -87,7 +89,14 @@ const styles = stylex.create({
   opening: { padding: 24 },
   shell: {
     display: { default: "grid", "@media (max-width: 720px)": "block" },
-    height: "100vh",
+    gridTemplateColumns: "238px minmax(0, 1fr)",
+    gridTemplateRows: "76px minmax(0, 1fr)",
+    height: { default: "100vh", "@media (max-width: 720px)": "auto" },
+    minHeight: "100dvh",
+    fontFamily: "Inter, system-ui, sans-serif",
+    color: "var(--ink)",
+    accentColor: "var(--accent)",
+    backgroundColor: "var(--canvas)",
   },
   // Shown only while it has the keyboard focus.
   skip: {
@@ -102,52 +111,71 @@ const styles = stylex.create({
     color: "var(--on-fill)",
   },
   topbar: {
+    gridColumn: 1,
+    padding: { default: "18px 23px", "@media (max-width: 720px)": "12px 16px" },
     color: "var(--rail-on-ink)",
+    backgroundColor: "var(--rail)",
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 16,
   },
   role: {
-    color: "var(--rail-ink)",
-    fontSize: 13,
-    textTransform: "capitalize",
     display: "flex",
     alignItems: "center",
-    gap: 12,
-    padding: "12px 10px",
+    justifyContent: "start",
+    gap: 11,
+    padding: "10px 12px",
+    fontSize: 13,
+    fontWeight: 500,
+    textTransform: "capitalize",
+    color: "var(--rail-ink)",
+  },
+  initial: {
+    display: "grid",
+    placeItems: "center",
+    width: 30,
+    height: 30,
+    lineHeight: 1,
+    color: "var(--on-mark)",
+    backgroundColor: "var(--ink)",
   },
   navigationToggle: {
     display: { default: "none", "@media (max-width: 720px)": "block" },
+    fontSize: 12,
     color: "var(--ink)",
   },
   navigationClosed: { display: { default: "flex", "@media (max-width: 720px)": "none" } },
   sidebar: {
+    "--muted": "var(--rail-muted)",
+    "--line": "var(--rail-line)",
+    "--focus-offset": "-2px",
     display: "flex",
     flexDirection: "column",
+    padding: "0 14px 20px",
+    backgroundColor: "var(--rail)",
+    scrollbarWidth: "thin",
+    scrollbarColor: "var(--line) transparent",
     // On a narrow screen the whole window scrolls, and rows that stay in view need its scrolling.
     overflowY: { default: "auto", "@media (max-width: 720px)": "visible" },
   },
-  brand: {
-    display: "flex",
-    gap: 10,
-    alignItems: "center",
-    color: "inherit",
-    textDecoration: "none",
-    padding: 0,
-    fontWeight: 600,
-  },
+  brand: { color: "inherit", textDecoration: "none" },
+  logo: { stroke: "var(--rail)" },
   sidebarFoot: {
-    marginTop: "auto",
+    marginTop: 22,
     display: "grid",
-    gap: 8,
     borderTopWidth: 1,
     borderTopStyle: "solid",
     borderTopColor: "var(--line)",
-    paddingTop: 15,
+    paddingTop: 10,
   },
-  footLink: { color: "var(--muted)", textDecoration: "none", padding: 7 },
-  workspace: { minWidth: 0, overflow: "auto" },
+  workspace: {
+    gridColumn: 2,
+    gridRow: "1 / 3",
+    minWidth: 0,
+    overflow: "auto",
+    scrollbarWidth: "thin",
+  },
   homeHeader: {
     display: "flex",
     justifyContent: "space-between",
@@ -519,13 +547,13 @@ export function AdminApp() {
           </a>
           <header {...stylex.attrs(styles.topbar)}>
             <a
-              {...stylex.attrs(styles.brand)}
+              {...stylex.attrs(common.wordmark, styles.brand)}
               href="/admin"
               onClick={(e) => {
                 if (!guard()) e.preventDefault();
               }}
             >
-              <Icon name="brand" />
+              <Icon name="brand" style={[common.logo, styles.logo]} />
               <span>Baddiecore</span>
             </a>
             <button
@@ -559,85 +587,84 @@ export function AdminApp() {
               onNavigateItem={openItem}
               onNavigateDefinition={(kind, id) => changeSection(kind, id)}
             >
-              <button
-                aria-current={section() === "queue" ? "page" : undefined}
+              <SidebarLink
+                icon="queue"
+                current={section() === "queue"}
                 onClick={() => changeSection("queue")}
               >
-                <Icon name="queue" />
                 Work queue
                 <Show when={waitingForMe()}>
                   {(count) => <strong {...stylex.attrs(styles.toDo)}>{count()} to do</strong>}
                 </Show>
-              </button>
-              <button
-                aria-current={section() === "pages" && !pageId() ? "page" : undefined}
+              </SidebarLink>
+              <SidebarLink
+                icon="pages"
+                current={section() === "pages" && !pageId()}
                 onClick={() => choose()}
               >
-                <Icon name="pages" />
-                All pages <span>{data()?.pages.length}</span>
-              </button>
-              <button
-                aria-current={section() === "items" ? "page" : undefined}
-                onClick={() => openItem()}
-              >
-                <Icon name="shared" />
-                Shared content <span>{shared.items.length}</span>
-              </button>
-              <button
-                aria-current={section() === "reviews" ? "page" : undefined}
+                All pages <span {...stylex.attrs(sidebar.count)}>{data()?.pages.length}</span>
+              </SidebarLink>
+              <SidebarLink icon="shared" current={section() === "items"} onClick={() => openItem()}>
+                Shared content <span {...stylex.attrs(sidebar.count)}>{shared.items.length}</span>
+              </SidebarLink>
+              <SidebarLink
+                icon="review"
+                current={section() === "reviews"}
                 onClick={() => openReview()}
               >
-                <Icon name="review" />
-                Reviews <span>{pendingReviews()} pending</span>
-              </button>
-              <button
-                aria-current={section() === "media" ? "page" : undefined}
+                Reviews <span {...stylex.attrs(sidebar.count)}>{pendingReviews()} pending</span>
+              </SidebarLink>
+              <SidebarLink
+                icon="media"
+                current={section() === "media"}
                 onClick={() => changeSection("media")}
               >
-                <Icon name="media" />
-                Media <span>{data()?.media.length ?? 0}</span>
-              </button>
+                Media <span {...stylex.attrs(sidebar.count)}>{data()?.media.length ?? 0}</span>
+              </SidebarLink>
               <Show when={data()?.access.role === "admin"}>
-                <button
-                  aria-current={section() === "trash" ? "page" : undefined}
+                <SidebarLink
+                  icon="trash"
+                  current={section() === "trash"}
                   onClick={() => changeSection("trash")}
                 >
-                  <Icon name="trash" />
                   Trash
-                </button>
-                <button
-                  aria-current={section() === "organization" ? "page" : undefined}
+                </SidebarLink>
+                <SidebarLink
+                  icon="people"
+                  current={section() === "organization"}
                   onClick={() => changeSection("organization")}
                 >
-                  <Icon name="people" />
                   Organization
-                </button>
-                <button
-                  aria-current={section() === "webhooks" ? "page" : undefined}
+                </SidebarLink>
+                <SidebarLink
+                  icon="hook"
+                  current={section() === "webhooks"}
                   onClick={() => changeSection("webhooks")}
                 >
-                  <Icon name="hook" />
                   Webhooks
-                </button>
+                </SidebarLink>
               </Show>
             </ContentSidebar>
             <div {...stylex.attrs(styles.sidebarFoot)}>
               <span {...stylex.attrs(styles.role)}>
-                <b>{data()?.access.id.slice(0, 1).toUpperCase()}</b>
+                <b {...stylex.attrs(styles.initial)}>
+                  {data()?.access.id.slice(0, 1).toUpperCase()}
+                </b>
                 {data()?.access.role === "admin" ? "Administrator" : data()?.access.role}
               </span>
-              <a {...stylex.attrs(styles.footLink)} href={data()?.site_url ?? "/"} target="_blank">
+              <a {...stylex.attrs(sidebar.link)} href={data()?.site_url ?? "/"} target="_blank">
                 <Icon name="globe" />
                 View site ↗
               </a>
-              <button
-                aria-current={section() === "account" ? "page" : undefined}
+              <SidebarLink
+                icon="account"
+                current={section() === "account"}
                 onClick={() => changeSection("account")}
               >
-                <Icon name="account" />
                 Account
-              </button>
-              <button
+              </SidebarLink>
+              <SidebarLink
+                icon="out"
                 onClick={async () => {
                   if (!guard()) return;
                   try {
@@ -650,9 +677,8 @@ export function AdminApp() {
                   }
                 }}
               >
-                <Icon name="out" />
                 Sign out
-              </button>
+              </SidebarLink>
             </div>
           </aside>
           <div

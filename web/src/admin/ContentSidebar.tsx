@@ -54,6 +54,7 @@ const styles = stylex.create({
   nav: {
     minWidth: 0,
     fontSize: 13,
+    color: "var(--rail-ink)",
     "--ground": "var(--rail)",
     "--ground-hover": "var(--rail-hover)",
   },
@@ -63,20 +64,24 @@ const styles = stylex.create({
     width: "100%",
     minWidth: 0,
     font: "inherit",
-    padding: "9px 8px",
+    fontSize: 13,
+    color: "var(--rail-on-ink)",
+    backgroundColor: "var(--rail-field)",
+    padding: "10px 12px",
     borderWidth: 1,
     borderStyle: "solid",
-    borderColor: "var(--line)",
+    borderColor: "var(--rail-field-line)",
     borderRadius: "var(--radius)",
-    outlineColor: "var(--accent)",
-    outlineOffset: 2,
+    outline: { default: null, ":focus-visible": "2px solid var(--focus)" },
+    outlineOffset: -2,
   },
+  links: { display: "grid", gap: 3, margin: "20px 0 24px" },
   section: { marginTop: 20 },
   heading: {
-    margin: "0 0 6px",
+    margin: "0 0 9px",
     padding: "0 8px",
     color: "var(--muted)",
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: 600,
     textTransform: "uppercase",
     letterSpacing: "0.1em",
@@ -224,7 +229,7 @@ export function ContentSidebar(props: ContentSidebarProps) {
           }}
         />
       </label>
-      <div class="desk-links">{props.children}</div>
+      <div {...stylex.attrs(styles.links)}>{props.children}</div>
       <Show
         when={query().trim()}
         fallback={
@@ -274,7 +279,7 @@ export function ContentSidebar(props: ContentSidebarProps) {
                 <li>
                   <button
                     type="button"
-                    {...stylex.attrs(sidebar.button, resultSelected(result) && sidebar.active)}
+                    {...stylex.attrs(sidebar.button, resultSelected(result) && sidebar.current)}
                     aria-current={resultSelected(result) ? "page" : undefined}
                     onClick={() => openResult(result)}
                   >

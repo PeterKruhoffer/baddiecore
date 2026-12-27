@@ -1,22 +1,46 @@
 import * as stylex from "@stylexjs/stylex";
 
-/** The rows of the sidebar's search results, and what a tree's rows share with them. */
+/** The links of the sidebar, the rows of its search results and what a tree's rows share with them. */
 export const sidebar = stylex.create({
   list: { listStyleType: "none", padding: 0, margin: 0 },
-  button: {
+  link: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "start",
+    gap: 11,
     font: "inherit",
+    fontSize: 13,
+    fontWeight: 500,
+    padding: "10px 12px",
     borderWidth: 0,
     borderRadius: "var(--radius)",
-    padding: "8px",
+    textDecoration: "none",
+    cursor: "pointer",
+    color: { default: "var(--rail-ink)", ":hover": "var(--rail-on-ink)" },
+    backgroundColor: { default: "transparent", ":hover": "var(--rail-hover)" },
+  },
+  count: { marginLeft: "auto", fontSize: 11, color: "var(--muted)" },
+  button: {
+    font: "inherit",
+    fontSize: 12,
+    color: { default: "var(--rail-ink)", ":hover": "var(--rail-on-ink)" },
+    backgroundColor: { default: "transparent", ":hover": "var(--rail-hover)" },
+    borderWidth: 0,
+    borderRadius: "var(--radius)",
+    padding: "6px 8px",
     width: "100%",
     minWidth: 0,
     textAlign: "left",
     cursor: "pointer",
     overflowWrap: "anywhere",
-    outlineColor: "var(--accent)",
-    outlineOffset: -2,
   },
-  active: { fontWeight: 600 },
+  /** The link or result that is open. */
+  current: {
+    fontWeight: 650,
+    color: "var(--rail-on-ink)",
+    backgroundColor: "var(--rail-on)",
+    boxShadow: "inset 4px 0 0 var(--cut)",
+  },
   detail: { display: "block", color: "var(--muted)", fontSize: 11, lineHeight: 1.5, marginTop: 3 },
 });
 
@@ -30,7 +54,13 @@ const ROW = 28;
  * background around the tree, which hides the rows that scroll under an open section.
  */
 export const tree = stylex.create({
-  list: { isolation: "isolate", fontSize: 12, lineHeight: "16px", color: "var(--ink)" },
+  list: {
+    isolation: "isolate",
+    fontSize: 12,
+    lineHeight: "16px",
+    color: "var(--ink)",
+    "--focus-offset": "-2px",
+  },
   row: {
     display: "flex",
     alignItems: "stretch",
@@ -90,8 +120,6 @@ export const tree = stylex.create({
     backgroundColor: "transparent",
     color: "inherit",
     cursor: "pointer",
-    outlineColor: "var(--focus)",
-    outlineOffset: -2,
     scrollMarginTop: "var(--top, 0px)",
   },
   /** A row without an arrow keeps its column free. */
