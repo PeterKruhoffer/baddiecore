@@ -29,7 +29,6 @@ use crate::{
     db::{StoredData, json, load_data, parse},
     definitions::{
         DefinitionKind, Definitions, SchemaChange, check_accepted_types, delete_definition,
-        validate_component_type, validate_item_type, validate_template,
     },
     ids::is_safe_id,
     items,
@@ -998,21 +997,13 @@ pub(crate) struct Merged {
     pub items_updated: usize,
 }
 
-pub(crate) fn merge_items(
-    tx: &mut Locked<'_>,
-    items: Items,
-    definitions: DefinitionPolicy,
-) -> crate::Result<Merged> {
-    merge(tx, items, definitions)
-}
-
 fn exists(tx: &mut Locked<'_>, table: &str, id: &str) -> crate::Result<bool> {
     tx.exec_first::<String, _, _>(format!("SELECT id FROM {table} WHERE id=?"), (id,))
         .map(|row| row.is_some())
         .map_err(crate::db::db_error)
 }
 
-fn merge(
+pub(crate) fn merge(
     tx: &mut Locked<'_>,
     items: Items,
     definitions: DefinitionPolicy,
@@ -1030,50 +1021,33 @@ fn merge(
     let mut merged = Merged::default();
     // Fields and regions may accept any type written here, so check them once all are stored.
     let mut written = Vec::new();
-    for item in &item_types {
+    // Templates last, because a region may accept only component types that exist.
+    let changes = item_types
+        .iter()
+        .map(SchemaChange::from)
+        .chain(component_types.iter().map(SchemaChange::from))
+        .chain(templates.iter().map(SchemaChange::from));
+    for change in changes {
+        let (table, id) = (change.kind().table(), change.id());
         if definitions == DefinitionPolicy::AddMissing {
-            if exists(tx, "item_types", item.id.as_str())? {
+            if exists(tx, table, id)? {
                 continue;
             }
-            merged.item_types_added += 1;
+            *match change {
+                SchemaChange::ItemType(_) => &mut merged.item_types_added,
+                SchemaChange::ComponentType(_) => &mut merged.component_types_added,
+                SchemaChange::Template(_) => &mut merged.templates_added,
+            } += 1;
         }
-        validate_item_type(item)?;
+        change.validate(tx)?;
         tx.exec_drop(
-            "INSERT INTO item_types(id,data) VALUES(?,?) ON DUPLICATE KEY UPDATE data=VALUES(data)",
-            (&item.id, json(item)?),
+            format!(
+                "INSERT INTO {table}(id,data) VALUES(?,?) ON DUPLICATE KEY UPDATE data=VALUES(data)"
+            ),
+            (id, change.json()?),
         )
         .map_err(crate::db::db_error)?;
-        written.push(SchemaChange::from(item));
-    }
-    for item in &component_types {
-        if definitions == DefinitionPolicy::AddMissing {
-            if exists(tx, "component_types", item.id.as_str())? {
-                continue;
-            }
-            merged.component_types_added += 1;
-        }
-        validate_component_type(item)?;
-        tx.exec_drop(
-            "INSERT INTO component_types(id,data) VALUES(?,?) ON DUPLICATE KEY UPDATE data=VALUES(data)",
-            (&item.id, json(item)?),
-        )
-        .map_err(crate::db::db_error)?;
-        written.push(SchemaChange::from(item));
-    }
-    for item in &templates {
-        if definitions == DefinitionPolicy::AddMissing {
-            if exists(tx, "templates", item.id.as_str())? {
-                continue;
-            }
-            merged.templates_added += 1;
-        }
-        validate_template(tx, item)?;
-        tx.exec_drop(
-            "INSERT INTO templates(id,data) VALUES(?,?) ON DUPLICATE KEY UPDATE data=VALUES(data)",
-            (&item.id, json(item)?),
-        )
-        .map_err(crate::db::db_error)?;
-        written.push(SchemaChange::from(item));
+        written.push(change);
     }
     for change in written {
         check_accepted_types(tx, change)?;

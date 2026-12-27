@@ -296,7 +296,7 @@ fn install(
             found.dimensions,
         )?;
     }
-    serialization::merge_items(tx, items, DefinitionPolicy::Replace)?;
+    serialization::merge(tx, items, DefinitionPolicy::Replace)?;
     // The CMS and the package now agree on these. Kept entries keep their older base.
     let agreed = incoming
         .iter()

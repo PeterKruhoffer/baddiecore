@@ -159,7 +159,16 @@ impl SchemaChange<'_> {
         }
     }
 
-    fn json(self) -> Result<String> {
+    /// Every write also needs `check_accepted_types`, once all it may accept is stored.
+    pub(crate) fn validate(self, db: &mut impl Queryable) -> Result<()> {
+        match self {
+            Self::Template(item) => validate_template(db, item),
+            Self::ComponentType(item) => validate_component_type(item),
+            Self::ItemType(item) => validate_item_type(item),
+        }
+    }
+
+    pub(crate) fn json(self) -> Result<String> {
         match self {
             Self::Template(item) => json(item),
             Self::ComponentType(item) => json(item),
@@ -290,11 +299,7 @@ fn check_save(
             }
         }
     }
-    match change {
-        SchemaChange::Template(item) => validate_template(db, item)?,
-        SchemaChange::ComponentType(item) => validate_component_type(item)?,
-        SchemaChange::ItemType(item) => validate_item_type(item)?,
-    }
+    change.validate(db)?;
     check_accepted_types(db, change)?;
     validate_schema_change(db, change)
 }
@@ -1316,7 +1321,7 @@ pub(crate) fn validate_component_type(item: &ComponentType) -> Result<()> {
     validate_field_definitions(&item.fields, false)
 }
 
-pub(crate) fn validate_item_type(item: &ItemType) -> Result<()> {
+fn validate_item_type(item: &ItemType) -> Result<()> {
     if item.name.trim().is_empty() {
         return Err(ApiError::bad("item type name is required"));
     }
@@ -1437,7 +1442,7 @@ fn validate_regions(regions: &[Region]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn validate_template(db: &mut impl Queryable, item: &Template) -> Result<()> {
+fn validate_template(db: &mut impl Queryable, item: &Template) -> Result<()> {
     if item.name.trim().is_empty() {
         return Err(ApiError::bad("template name is required"));
     }

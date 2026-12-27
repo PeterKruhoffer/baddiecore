@@ -189,7 +189,7 @@ pub(crate) async fn install(
         .run_as(editor, move |db, access| {
             // Recheck under the lock, so access revoked while unpacking still applies.
             access.admin()?;
-            Ok(Json(serialization::merge_items(
+            Ok(Json(serialization::merge(
                 db,
                 items,
                 DefinitionPolicy::AddMissing,
