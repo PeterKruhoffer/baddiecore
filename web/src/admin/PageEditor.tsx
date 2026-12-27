@@ -21,21 +21,21 @@ import type {
   Expiry,
   Template,
 } from "../types";
-import { formatTime, localInputSeconds, localInputValue, timeZone } from "../lib/time";
-import { chosenSeconds, daysAhead, WhenField } from "./WhenField";
+import { formatTime, timeZone } from "../lib/time";
 import { PagePreview } from "./PagePreview";
 import type { Link } from "./LinkForm";
 import { LinkDialog } from "./LinkDialog";
 import { PreviewWidths } from "./PreviewWidths";
 import { AppPreview, type PageAction } from "./AppPreview";
 import { common } from "../common.stylex";
-import { AudienceBadge, AudienceChange, AudienceField, ShownToField } from "./Audience";
+import { AudienceBadge, AudienceField, ShownToField } from "./Audience";
 import { ErrorAlert } from "./ErrorAlert";
 import { MovePage } from "./MovePage";
 import { FieldInput } from "./FieldInput";
-import { MessageField } from "./MessageField";
-import { PlaceholderNotice } from "./PlaceholderNotice";
-import { NotLiveNotice, type SharedContent } from "./ItemField";
+import { editor } from "./pageEditor.stylex";
+import { PublishDialog, type Publication, type PublishDialogControls } from "./PublishDialog";
+import { UnpublishDialog, type UnpublishDialogControls } from "./UnpublishDialog";
+import type { SharedContent } from "./ItemField";
 import { fieldIssues, itemIssues, type FieldIssue } from "./fieldIssues";
 import { ApiError } from "../lib/api";
 import { errorMessage } from "../lib/resource";
@@ -43,13 +43,11 @@ import { reviewLabel } from "../lib/reviews";
 import { MediaField, MediaPicker } from "./MediaPicker";
 import { Picker } from "./Picker";
 import {
-  audienceLabel,
   shownToLabel,
   emptyFields,
   itemPageFields,
   ownPageFields,
   pageFields,
-  pageItems,
   fieldKey,
   setField,
   setItemField,
@@ -141,12 +139,6 @@ const styles = stylex.create({
     flexWrap: "wrap",
   },
   previewToken: { flex: "1 1 260px", fontFamily: "monospace", fontSize: 12 },
-  actions: {
-    display: "flex",
-    gap: { default: 8, "@media (max-width: 720px)": 10 },
-    alignItems: "center",
-    flexWrap: { default: null, "@media (max-width: 1050px)": "wrap" },
-  },
   grid: {
     display: "grid",
     gridTemplateColumns: "minmax(0, 1fr)",
@@ -235,9 +227,6 @@ const styles = stylex.create({
     padding: "1px 4px",
   },
   stepSelected: { color: "var(--ink)" },
-  metadata: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, margin: "24px 0" },
-  metadataValue: { margin: 0, overflowWrap: "anywhere" },
-  review: { marginTop: 16 },
   componentStatus: { display: "flex", alignItems: "center", gap: 6, padding: "6px 8px" },
   pathHelp: { fontSize: 12, lineHeight: 1.45, color: "var(--muted)" },
   pathPreview: { overflowWrap: "anywhere", color: "var(--accent)" },
@@ -357,17 +346,6 @@ export function PageEditor(p: Props) {
   const [dirty, setDirty] = createSignal(false);
   /** The link to the app and whom it shows the page as. It has no link until that arrives. */
   const [preview, setPreview] = createSignal<{ as?: Visitor; link?: PreviewLink }>();
-  const [mode, setMode] = createSignal<"publish" | "submit">("publish");
-  const [toReviewer, setToReviewer] = createSignal("");
-  /** Times chosen in the publish and unpublish dialogs; undefined while none is. */
-  const [publishAt, setPublishAt] = createSignal<string>();
-  const [unpublishAt, setUnpublishAt] = createSignal<string>();
-  /** The current expiry, if a version going live at the chosen time keeps it. */
-  const keptExpiry = () => {
-    const expiry = p.expiry?.unpublish_at;
-    const from = localInputSeconds(publishAt() ?? "") ?? 0;
-    return expiry !== undefined && expiry > from ? expiry : undefined;
-  };
   /** The settings panel beside the page: the selected component's fields, or the page's. */
   const [panel, setPanel] = createSignal(false);
   let added: string | undefined;
@@ -391,32 +369,11 @@ export function PageEditor(p: Props) {
   const typeOf = (item: Item) => p.shared.types.find((type) => type.id === item.type_id);
   const site = untrack(() => createSiteDelivery(() => p.onDelivery(), p.previouslyPublished));
   const unsaved = () => dirty() || Object.keys(itemEdits()).length > 0;
-  let publishDialog!: HTMLDialogElement;
+  let publishDialog!: PublishDialogControls;
   let askLink!: (link?: Link) => void;
   let answerLink!: (link?: Link | null) => void;
-  let unpublishDialog!: HTMLDialogElement;
-  /** The schedule that is still to come. */
-  const planned = () =>
-    p.schedule && !p.schedule.error && p.schedule.publish_at * 1000 > Date.now()
-      ? p.schedule
-      : undefined;
+  let unpublishDialog!: UnpublishDialogControls;
   const changedSince = (schedule: Schedule) => dirty() || schedule.revision !== draft().revision;
-  const inputTime = (seconds?: number | null) =>
-    seconds ? localInputValue(new Date(seconds * 1000)) : undefined;
-  function openDialog(value: "publish" | "submit") {
-    setMode(value);
-    // A schedule keeps its time unless someone chooses another, so nothing goes live early.
-    const { publish_at, unpublish_at } = (value === "publish" && planned()) || {};
-    setPublishAt(inputTime(publish_at));
-    setUnpublishAt(inputTime(unpublish_at));
-    setError("");
-    publishDialog.showModal();
-  }
-  function openUnpublish() {
-    setUnpublishAt(inputTime(p.expiry?.unpublish_at));
-    setError("");
-    unpublishDialog.showModal();
-  }
   let dragged: string | undefined;
   const template = () => p.templates.find((t) => t.id === draft().template_id);
   const [rejected, setRejected] = createSignal(false);
@@ -857,18 +814,8 @@ export function PageEditor(p: Props) {
       setBusy("");
     }
   }
-  async function publish() {
-    const submit = mode() === "submit";
-    let at: number | undefined;
-    let expiry: number | undefined;
-    try {
-      at = chosenSeconds(publishAt());
-      expiry = chosenSeconds(unpublishAt());
-    } catch (e) {
-      return setError((e as Error).message);
-    }
-    if (at !== undefined && expiry !== undefined && expiry <= at)
-      return setError("Choose an expiry after the publish time.");
+  async function publish({ mode, message, publishAt, unpublishAt }: Publication) {
+    const submit = mode === "submit";
     await settle();
     setBusy(submit ? "submit" : "publish");
     setError("");
@@ -880,17 +827,18 @@ export function PageEditor(p: Props) {
       setDraft(
         structuredClone(
           await (submit
-            ? p.onSubmit(saved, toReviewer(), at, expiry)
-            : at !== undefined
-              ? p.onSchedule(saved, at, expiry)
-              : p.onPublish(saved, expiry)),
+            ? p.onSubmit(saved, message, publishAt, unpublishAt)
+            : publishAt !== undefined
+              ? p.onSchedule(saved, publishAt, unpublishAt)
+              : p.onPublish(saved, unpublishAt)),
         ),
       );
-      if (!submit && at === undefined) site.changed();
+      if (!submit && publishAt === undefined) site.changed();
       publishDialog.close();
-      setToReviewer("");
+      return true;
     } catch (e) {
       setError(errorMessage(e));
+      return false;
     } finally {
       setBusy("");
     }
@@ -940,13 +888,7 @@ export function PageEditor(p: Props) {
       setBusy("");
     }
   }
-  async function unpublish() {
-    let at: number | undefined;
-    try {
-      at = chosenSeconds(unpublishAt());
-    } catch (e) {
-      return setError((e as Error).message);
-    }
+  async function unpublish(at?: number) {
     if (at !== undefined) return changeExpiry(at);
     await settle();
     setBusy("unpublish");
@@ -1305,7 +1247,7 @@ export function PageEditor(p: Props) {
               {(text) => <small class="field-error">{text()}</small>}
             </Show>
           </div>
-          <div {...stylex.attrs(styles.actions)}>
+          <div {...stylex.attrs(editor.actions)}>
             <span
               {...stylex.attrs(common.badge, draft().published_revision !== null && common.live)}
               data-status={
@@ -1369,7 +1311,7 @@ export function PageEditor(p: Props) {
             </code>
             <SiteDeliveryLine site={site} connected={p.connected} />
           </div>
-          <div {...stylex.attrs(styles.actions)}>
+          <div {...stylex.attrs(editor.actions)}>
             <Show when={!onPage() || error()}>
               <button
                 {...stylex.attrs(common.button)}
@@ -1408,12 +1350,16 @@ export function PageEditor(p: Props) {
             <button
               {...stylex.attrs(common.button, !p.isAdmin && common.primary)}
               disabled={!!busy()}
-              onClick={() => openDialog("submit")}
+              onClick={() => publishDialog.open("submit")}
             >
               {busy() === "submit" ? "Submitting…" : "Submit for review"}
             </button>
             <Show when={draft().published_revision != null}>
-              <button {...stylex.attrs(common.button)} disabled={!!busy()} onClick={openUnpublish}>
+              <button
+                {...stylex.attrs(common.button)}
+                disabled={!!busy()}
+                onClick={() => unpublishDialog.open()}
+              >
                 {busy() === "unpublish" ? "Unpublishing…" : "Unpublish"}
               </button>
             </Show>
@@ -1421,7 +1367,7 @@ export function PageEditor(p: Props) {
               <button
                 {...stylex.attrs(common.button, common.primary)}
                 disabled={!!busy()}
-                onClick={() => openDialog("publish")}
+                onClick={() => publishDialog.open("publish")}
               >
                 {busy() === "publish" ? "Publishing…" : "Publish"}
               </button>
@@ -1553,7 +1499,7 @@ export function PageEditor(p: Props) {
               <button
                 {...stylex.attrs(common.button)}
                 disabled={!!busy()}
-                onClick={() => openDialog("publish")}
+                onClick={() => publishDialog.open("publish")}
               >
                 Change time
               </button>
@@ -1575,7 +1521,11 @@ export function PageEditor(p: Props) {
           <div class="review-strip" role="status">
             <strong>Expires {formatTime(expiry().unpublish_at)}</strong>
             <span>The page goes offline by itself then. Time zone: {timeZone}.</span>
-            <button {...stylex.attrs(common.button)} disabled={!!busy()} onClick={openUnpublish}>
+            <button
+              {...stylex.attrs(common.button)}
+              disabled={!!busy()}
+              onClick={() => unpublishDialog.open()}
+            >
               Change expiry
             </button>
             <Show when={p.canCancelSchedule}>
@@ -2022,198 +1972,32 @@ export function PageEditor(p: Props) {
           focusAdded();
         }}
       />
-      <dialog
-        ref={(element) => {
-          publishDialog = element;
-        }}
-        {...stylex.attrs(common.dialog)}
-        aria-labelledby="publish-heading"
-        onCancel={(e) => {
-          if (busy()) e.preventDefault();
-        }}
-      >
-        <h2 id="publish-heading" {...stylex.attrs(common.heading)}>
-          {mode() === "submit"
-            ? `Submit ${draft().title} for review?`
-            : `Publish ${draft().title}?`}
-        </h2>
-        <Show when={mode() === "submit"}>
-          <MessageField value={toReviewer()} disabled={!!busy()} onChange={setToReviewer} />
-        </Show>
-        <Show when={mode() === "publish" && planned()}>
-          {(schedule) => (
-            <p {...stylex.attrs(common.notice)} role="status">
-              Now set to go live {formatTime(schedule().publish_at)}.{" "}
-              {publishAt() === undefined
-                ? "Publishing now replaces that."
-                : "Scheduling again uses the page as it is now, with all changes."}
-            </p>
-          )}
-        </Show>
-        <WhenField
-          name="publish-at"
-          legend="When should it go live?"
-          otherwise={mode() === "submit" ? "As soon as it is approved" : "Now"}
-          label="Publish at"
-          hint={
-            mode() === "submit"
-              ? "Approval schedules this revision for that time."
-              : "This saved revision goes live then; later edits stay in the draft."
-          }
-          value={publishAt()}
-          initial={daysAhead(1)}
-          disabled={!!busy()}
-          onChange={(value) => {
-            setPublishAt(value);
-            setError("");
-          }}
-        />
-        <WhenField
-          name="publish-expiry"
-          legend="When should it expire?"
-          otherwise={keptExpiry() ? `Keep ${formatTime(keptExpiry()!)}` : "Never"}
-          label="Unpublish at"
-          hint="The page goes offline by itself then."
-          value={unpublishAt()}
-          initial={daysAhead(30)}
-          disabled={!!busy()}
-          onChange={(value) => {
-            setUnpublishAt(value);
-            setError("");
-          }}
-        />
-        <dl {...stylex.attrs(styles.metadata)}>
-          <dt>URL</dt>
-          <dd {...stylex.attrs(styles.metadataValue)}>{draft().slug}</dd>
-          <dt>Who can read it</dt>
-          <dd {...stylex.attrs(styles.metadataValue)}>
-            {audienceLabel(draft().audience, p.memberGroups)}
-          </dd>
-          <dt>Template</dt>
-          <dd {...stylex.attrs(styles.metadataValue)}>{template()?.name}</dd>
-          <dt>Saved draft revision</dt>
-          <dd {...stylex.attrs(styles.metadataValue)}>{draft().revision}</dd>
-          <dt>Currently live revision</dt>
-          <dd {...stylex.attrs(styles.metadataValue)}>
-            {draft().published_revision ?? "Not published"}
-          </dd>
-        </dl>
-        <AudienceChange
-          audience={draft().audience}
-          isLive={draft().published_revision !== null}
-          live={p.liveAudience}
-          groups={p.memberGroups}
-        />
-        <PlaceholderNotice components={draft().components} componentTypes={p.componentTypes} />
-        <NotLiveNotice ids={pageItems(draft(), p.templates, p.componentTypes)} items={items()} />
-        <Show when={dirty()}>
-          <p {...stylex.attrs(common.muted)}>
-            Unsaved changes will be saved as a new revision first.
-          </p>
-        </Show>
-        <div {...stylex.attrs(common.notice)}>
-          <strong>This page only</strong>
-          <p>
-            {draft().title} at {draft().slug} will go live
-            {mode() === "submit" ? " once approved" : ""}. Child pages will not be published.
-          </p>
-          <p>The page, its template and its component types are published together.</p>
-        </div>
-        <Show when={error()}>
-          <ErrorAlert message={error()} screen="Page editor: publish dialog" />
-        </Show>
-        <div {...stylex.attrs(styles.actions, styles.review)}>
-          <button
-            {...stylex.attrs(common.button)}
-            disabled={!!busy()}
-            onClick={() => publishDialog.close()}
-          >
-            Cancel
-          </button>
-          <button
-            {...stylex.attrs(common.button, common.primary)}
-            disabled={!!busy()}
-            onClick={() => void publish()}
-          >
-            {busy()
-              ? "Working…"
-              : mode() === "submit"
-                ? dirty()
-                  ? "Save and submit"
-                  : "Submit page"
-                : publishAt() !== undefined
-                  ? dirty()
-                    ? "Save and schedule"
-                    : "Schedule publication"
-                  : dirty()
-                    ? "Save and publish"
-                    : "Publish page"}
-          </button>
-        </div>
-      </dialog>
-      <dialog
-        ref={(element) => {
-          unpublishDialog = element;
-        }}
-        {...stylex.attrs(common.dialog)}
-        aria-labelledby="unpublish-heading"
-        onCancel={(e) => {
-          if (busy()) e.preventDefault();
-        }}
-      >
-        <h2 id="unpublish-heading" {...stylex.attrs(common.heading)}>
-          Unpublish {draft().title}?
-        </h2>
-        <WhenField
-          name="unpublish-at"
-          legend="When should it go offline?"
-          otherwise="Now"
-          label="Unpublish at"
-          hint={
-            p.expiry && !p.canCancelSchedule
-              ? "You can bring the expiry forward. Only administrators and reviewers can postpone or remove it."
-              : "The page expires then and goes offline by itself."
-          }
-          value={unpublishAt()}
-          initial={daysAhead(30)}
-          disabled={!!busy()}
-          onChange={(value) => {
-            setUnpublishAt(value);
-            setError("");
-          }}
-        />
-        <div {...stylex.attrs(common.notice)}>
-          <p>
-            {draft().title} and its aliases go offline{" "}
-            {unpublishAt() === undefined
-              ? "now. Any scheduled publication is cancelled."
-              : "at that time. Any scheduled publication stays."}
-          </p>
-          <p>The draft is kept, so you can publish it again later. Child pages stay published.</p>
-        </div>
-        <Show when={error()}>
-          <ErrorAlert message={error()} screen="Page editor: unpublish dialog" />
-        </Show>
-        <div {...stylex.attrs(styles.actions, styles.review)}>
-          <button
-            {...stylex.attrs(common.button)}
-            disabled={!!busy()}
-            onClick={() => unpublishDialog.close()}
-          >
-            Cancel
-          </button>
-          <button
-            {...stylex.attrs(
-              common.button,
-              unpublishAt() === undefined ? common.danger : common.primary,
-            )}
-            disabled={!!busy()}
-            onClick={() => void unpublish()}
-          >
-            {busy() ? "Working…" : unpublishAt() === undefined ? "Unpublish page" : "Set expiry"}
-          </button>
-        </div>
-      </dialog>
+      <PublishDialog
+        page={draft()}
+        dirty={dirty()}
+        schedule={p.schedule}
+        expiry={p.expiry}
+        liveAudience={p.liveAudience}
+        memberGroups={p.memberGroups}
+        templates={p.templates}
+        componentTypes={p.componentTypes}
+        items={items()}
+        busy={!!busy()}
+        error={error()}
+        onError={setError}
+        onConfirm={publish}
+        controls={(controls) => (publishDialog = controls)}
+      />
+      <UnpublishDialog
+        title={draft().title}
+        expiry={p.expiry}
+        canPostpone={p.canCancelSchedule}
+        busy={!!busy()}
+        error={error()}
+        onError={setError}
+        onConfirm={unpublish}
+        controls={(controls) => (unpublishDialog = controls)}
+      />
     </section>
   );
 }

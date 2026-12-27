@@ -13,6 +13,10 @@ const DAY = 24 * 60 * 60 * 1000;
 /** The input value for this time of day in `days` days. */
 export const daysAhead = (days: number) => localInputValue(new Date(Date.now() + days * DAY));
 
+/** The input value for a time in Unix seconds, or undefined without one. */
+export const timeInput = (seconds?: number | null) =>
+  seconds ? localInputValue(new Date(seconds * 1000)) : undefined;
+
 /**
  * The chosen time in Unix seconds, or undefined when no time was chosen.
  * Throws the message to show when the time cannot be used.
