@@ -26,6 +26,7 @@ use zip::ZipWriter;
 use crate::{
     Audience, Component, ComponentType, Field, FieldKind, FieldValue, Fields, ItemType, ItemTypeId,
     Page, PageId, Region, Renderer, SelectOption, SitePath, Template,
+    dates::{civil_from_days, days_from_civil, is_date},
     db::StoredData,
     definitions::{MAX_LEVELS, validate_url},
     html::{self, Target},
@@ -1765,36 +1766,11 @@ fn local_date(value: &str, zone: TimeZone) -> Option<(String, String)> {
     let (days, time) = (minutes.div_euclid(1440), minutes.rem_euclid(1440));
     let (year, month, day) = civil_from_days(days);
     let date = format!("{year:04}-{month:02}-{day:02}");
-    let valid = crate::definitions::is_date(&date) && year > 1;
+    let valid = is_date(&date) && year > 1;
     // A day that does not exist, such as 20260231, would come back as another one.
     let exists = civil_from_days(days_from_civil(number(0..4)?, number(4..6)?, number(6..8)?))
         == (number(0..4)?, number(4..6)?, number(6..8)?);
     (valid && exists).then(|| (date, format!("{:02}:{:02}", time / 60, time % 60)))
-}
-
-/// Days since 1970-01-01, by Howard Hinnant's algorithm.
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let of_era = year - era * 400;
-    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
-}
-
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
-    let days = days + 719_468;
-    let era = days.div_euclid(146_097);
-    let of_era = days.rem_euclid(146_097);
-    let year = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let of_year = of_era - (365 * year + year / 4 - year / 100);
-    let shifted = (5 * of_year + 2) / 153;
-    let month = if shifted < 10 {
-        shifted + 3
-    } else {
-        shifted - 9
-    };
-    let day = of_year - (153 * shifted + 2) / 5 + 1;
-    (year + era * 400 + i64::from(month <= 2), month, day)
 }
 
 #[cfg(test)]

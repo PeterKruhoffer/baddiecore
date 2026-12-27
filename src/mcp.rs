@@ -24,6 +24,7 @@ use crate::{
     ApiError, AppState, Bootstrap, ComponentType, ComponentTypeId, FieldValue, Item, ItemType,
     ItemTypeId, Json, Omitted, Page, PageId, Result, SitePath, Template, TemplateId,
     agents::{self, Caller},
+    dates,
     db::{StoredData, db_error, load_data, load_whole_table, parse, require_page},
     definitions::{self, Base},
     headless, history, item_admin, items, media, pages, path_id,
@@ -468,7 +469,7 @@ async fn run(state: &AppState, caller: &Caller, tool: &Tool, arguments: Value) -
             let time = |name: &str, value: Option<String>| {
                 value
                     .map(|time| {
-                        unix_time(&time).ok_or_else(|| {
+                        dates::unix_time(&time).ok_or_else(|| {
                             ApiError::bad(format!(
                                 "{name} must be a time with a zone, such as 2026-12-31T09:00:00+01:00"
                             ))
@@ -922,77 +923,4 @@ fn definition<T: DeserializeOwned>(
     }
     let base = saving.revision.map_or(Base::New, Base::Revision);
     Ok((input(arguments)?, base, saving.dry_run))
-}
-
-/// Unix seconds of an RFC 3339 time such as `2026-12-31T09:00:00+01:00`.
-/// Seconds are optional; the zone is not.
-fn unix_time(value: &str) -> Option<i64> {
-    let (date, time) = value.split_once(['T', ' '])?;
-    if !definitions::is_date(date) {
-        return None;
-    }
-    let number = |text: &str, max: i64| {
-        (text.len() == 2 && text.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| text.parse::<i64>().ok())
-            .flatten()
-            .filter(|n| *n <= max)
-    };
-    let (time, offset) = if let Some(time) = time.strip_suffix(['Z', 'z']) {
-        (time, 0)
-    } else {
-        let at = time.rfind(['+', '-'])?;
-        let (hours, minutes) = time[at + 1..].split_once(':')?;
-        let offset = number(hours, 23)? * 3600 + number(minutes, 59)? * 60;
-        (
-            &time[..at],
-            if time[at..].starts_with('-') {
-                -offset
-            } else {
-                offset
-            },
-        )
-    };
-    let mut parts = time.split(':');
-    let (hour, minute) = (number(parts.next()?, 23)?, number(parts.next()?, 59)?);
-    let second = parts.next().map_or(Some(0), |second| number(second, 59))?;
-    if parts.next().is_some() {
-        return None;
-    }
-    // Days since 1970-01-01, counting years from March so leap days come last.
-    let part = |range: std::ops::Range<usize>| date[range].parse::<i64>().ok();
-    let (year, month, day) = (part(0..4)?, part(5..7)?, part(8..10)?);
-    let year = if month <= 2 { year - 1 } else { year };
-    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    let days =
-        year * 365 + year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400) + day_of_year
-            - 719_468;
-    Some(days * 86_400 + hour * 3600 + minute * 60 + second - offset)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn times_need_a_zone_and_convert_across_leap_days() {
-        // Expected values from GNU date: date -d <time> +%s
-        for (time, expected) in [
-            ("1970-01-01T00:00:00Z", 0),
-            ("2024-02-29T23:59:59Z", 1_709_251_199),
-            ("2024-03-01T00:00Z", 1_709_251_200),
-            ("2026-12-31T09:00:00+01:00", 1_798_704_000),
-            ("2026-12-31T09:00:00-05:30", 1_798_727_400),
-        ] {
-            assert_eq!(unix_time(time), Some(expected), "{time}");
-        }
-        for bad in [
-            "2026-12-31T09:00:00",
-            "2026-02-30T09:00:00Z",
-            "2026-12-31T24:00:00Z",
-            "2026-12-31",
-            "tomorrow",
-        ] {
-            assert_eq!(unix_time(bad), None, "{bad}");
-        }
-    }
 }

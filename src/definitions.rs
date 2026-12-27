@@ -20,6 +20,7 @@ use crate::{
     TemplateId,
     audience::{Audience, GroupId, ShownTo},
     auth,
+    dates::is_date,
     db::{
         Locked, db_error, json, load_matching, load_naming, require_component_type,
         require_template,
@@ -1305,33 +1306,6 @@ fn validate_text(field: &Field, name: &str, text: &str, definitions: &Definition
         FieldKind::Item => format!("field {name} must be {ITEM_SHAPE}"),
         _ => format!("field {name} must reference an existing page"),
     }))
-}
-
-/// A real calendar date written `YYYY-MM-DD`.
-pub(crate) fn is_date(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
-        return false;
-    }
-    let number = |range: std::ops::Range<usize>| {
-        bytes[range.clone()]
-            .iter()
-            .all(u8::is_ascii_digit)
-            .then(|| value[range].parse::<u32>().ok())
-            .flatten()
-    };
-    let (Some(year), Some(month), Some(day)) = (number(0..4), number(5..7), number(8..10)) else {
-        return false;
-    };
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let days = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return false,
-    };
-    (1..=days).contains(&day)
 }
 
 pub(crate) fn validate_component_type(item: &ComponentType) -> Result<()> {
