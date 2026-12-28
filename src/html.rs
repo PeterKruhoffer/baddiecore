@@ -4,6 +4,8 @@
 //! Browsers repair broken markup by long rules. This reads what editors in a CMS produce:
 //! unclosed `p`, `li` and table cells, stray end tags, and tags that overlap.
 
+mod tables;
+
 use quick_xml::escape::resolve_html5_entity;
 use serde_json::{Map, Value, json};
 
@@ -809,72 +811,6 @@ impl Converter<'_> {
         }
         Some(list)
     }
-
-    /// Rich text has no tables. Each row becomes a paragraph with a bar between its cells;
-    /// a row with one filled cell, as in tables used for layout, keeps that cell's blocks.
-    fn table(&mut self, table: &Element, marks: &Marks, depth: usize, blocks: &mut Vec<Value>) {
-        fn rows<'e>(element: &'e Element, found: &mut Vec<&'e Element>, other: &mut Vec<&'e Node>) {
-            for child in &element.children {
-                match child {
-                    Node::Element(e) if e.name == "tr" => found.push(e),
-                    Node::Element(e) if matches!(e.name.as_str(), "tbody" | "thead" | "tfoot") => {
-                        rows(e, found, other);
-                    }
-                    Node::Element(e) if matches!(e.name.as_str(), "colgroup" | "col") => {}
-                    child => other.push(child),
-                }
-            }
-        }
-        let (mut found, mut other) = (Vec::new(), Vec::new());
-        rows(table, &mut found, &mut other);
-        // Captions, and text that a browser would show before the table.
-        for node in other {
-            blocks.extend(self.blocks(std::slice::from_ref(node), marks, depth));
-        }
-        let mut widest = 0;
-        for row in &found {
-            let mut cells = Vec::new();
-            for node in &row.children {
-                let cell = match node {
-                    Node::Element(cell) => {
-                        let mut marks = marks.clone();
-                        marks.bold |= cell.name == "th";
-                        self.blocks(&cell.children, &marks, depth)
-                    }
-                    Node::Text(_) => self.blocks(std::slice::from_ref(node), marks, depth),
-                };
-                if !cell.is_empty() {
-                    cells.push(cell);
-                }
-            }
-            widest = widest.max(cells.len());
-            if cells.len() < 2 {
-                blocks.extend(cells.into_iter().flatten());
-                continue;
-            }
-            let mut line = Vec::new();
-            for (index, cell) in cells.iter().enumerate() {
-                if index > 0 {
-                    line.push(json!({"type": "text", "text": " | "}));
-                }
-                for (index, block) in cell.iter().enumerate() {
-                    if index > 0 {
-                        line.push(json!({"type": "hardBreak"}));
-                    }
-                    inline_of(block, &mut line);
-                }
-            }
-            blocks.push(json!({"type": "paragraph", "content": line}));
-        }
-        if widest > 1 {
-            let first = found.first().map(|row| to_plain(&row.children));
-            self.lose(
-                true,
-                "table (became lines of text)",
-                excerpt(&first.unwrap_or_default()),
-            );
-        }
-    }
 }
 
 /// Adds the inline nodes of `block`, at any depth, with a line break between inner blocks.
@@ -1059,6 +995,10 @@ mod tests {
                 "orderedList" => format!("ol{}[{}]", node["attrs"]["start"], inside()),
                 "listItem" => format!("li[{}]", inside()),
                 "blockquote" => format!("q[{}]", inside()),
+                "table" => format!("t[{}]", inside()),
+                "tableRow" => format!("r[{}]", inside()),
+                "tableHeader" => format!("th[{}]", inside()),
+                "tableCell" => format!("td[{}]", inside()),
                 _ => inside(),
             }
         }
@@ -1235,11 +1175,6 @@ mod tests {
                 ],
             ),
             (
-                "<table><tr><th>Year<th>Pay<tr><td>2026<td><p>1</p><p>2</p></table>z",
-                "p[*Year* | *Pay*]p[2026 | 1¶2]p[z]",
-                vec![content("table (became lines of text)", "Year Pay")],
-            ),
-            (
                 "<table><tr><td><h2>a</h2>b</td></tr></table>",
                 "h2[a]p[b]",
                 vec![],
@@ -1252,6 +1187,88 @@ mod tests {
         ] {
             assert_eq!(convert(html), (expected.to_owned(), losses), "{html}");
         }
+    }
+
+    #[test]
+    fn tables_stay_tables_and_say_what_became_simpler() {
+        let split = ("merged table cells (split)", false);
+        let layout = ("table for layout (became paragraphs)", false);
+        let lines = ("table (became lines of text)", true);
+        for (html, expected, losses) in [
+            (
+                "<table><tr><th>Year<th>Pay<tr><td>2026<td><p>1</p><p>2</p></table>z",
+                "t[r[th[p[Year]]th[p[Pay]]]r[td[p[2026]]td[p[1]p[2]]]]p[z]",
+                vec![],
+            ),
+            // A title, an empty row and a row that is too short.
+            (
+                "<table><caption>Pay</caption><thead><tr><td>A<td>B</thead><tr><td>&nbsp;<td><tr><td>1</table>",
+                "p[Pay]t[r[th[p[A]]th[p[B]]]r[td[p[1]]td[p[]]]]",
+                vec![("element caption", false)],
+            ),
+            // A header row that is only bold, and one that is as bold as the rest.
+            (
+                "<table><tr><td><b>A</b><td><strong>B</strong><tr><td><b>1</b><td>2</table>",
+                "t[r[th[p[*A*]]th[p[*B*]]]r[td[p[*1*]]td[p[2]]]]",
+                vec![],
+            ),
+            (
+                "<table><tr><td><b>A</b><td><b>B</b><tr><td><b>1</b><td><b>2</b></table>",
+                "t[r[td[p[*A*]]td[p[*B*]]]r[td[p[*1*]]td[p[*2*]]]]",
+                vec![],
+            ),
+            (
+                "<table><tr><td><td>B<tr><th>x<td>1<tr><th>y<td>2</table>",
+                "t[r[th[p[]]td[p[B]]]r[th[p[x]]td[p[1]]]r[th[p[y]]td[p[2]]]]",
+                vec![],
+            ),
+            (
+                "<table><tr><th colspan=2>A<th>B<tr><td rowspan=2>1<td>2<td>3<tr><td>4<td>5</table>",
+                "t[r[th[p[A]]th[p[]]th[p[B]]]r[td[p[1]]td[p[2]]td[p[3]]]r[td[p[]]td[p[4]]td[p[5]]]]",
+                vec![split],
+            ),
+            // Every row spans the same columns, so there is one fewer and nothing is split.
+            (
+                "<table><tr><td colspan=2>A<td>B<tr><td colspan=2>1<td>2</table>",
+                "t[r[td[p[A]]td[p[B]]]r[td[p[1]]td[p[2]]]]",
+                vec![],
+            ),
+            (
+                "<table><tr><td bgcolor='#eee'>A<td>B<tr><td><h3>1</h3><td><ul><li>x</ul></table>",
+                "t[r[td[p[A]]td[p[B]]]r[td[p[1]]td[ul[li[p[x]]]]]]",
+                vec![("table colors", false), ("heading in a table", false)],
+            ),
+            (
+                "<table><tr><td>A<td>B<tr><td>1<td><table><tr><td>x<td>y</table></table>",
+                "t[r[td[p[A]]td[p[B]]]r[td[p[1]]td[p[x | y]]]]",
+                vec![lines],
+            ),
+            (
+                "<ul><li>a<table><tr><th>1<td>2</table></li></ul>",
+                "ul[li[p[a]p[*1* | 2]]]",
+                vec![lines],
+            ),
+            // Two articles beside each other, one of which has a table of its own.
+            (
+                "<table><tr><td><h2>N</h2><p>One</p><table><tr><td>1<td>2</table><td>Two</table>",
+                "h2[N]p[One]t[r[td[p[1]]td[p[2]]]]p[Two]",
+                vec![layout],
+            ),
+            (
+                "<table><tr><td><a href='/old'>go</a><td><img src='x'>b</table>",
+                "t[r[td[p[</new go>]]td[p[b]]]]",
+                vec![("image", true)],
+            ),
+        ] {
+            let (shown, found) = convert(html);
+            assert_eq!(shown, expected, "{html}");
+            let found: Vec<_> = found.iter().map(|l| (l.what.as_str(), l.content)).collect();
+            assert_eq!(found, losses, "{html}");
+        }
+        // A span that would fill the memory.
+        let (shown, _) =
+            convert("<table><tr><td colspan=999999999 rowspan=999999999>A<td>B<tr><td>1</table>");
+        assert!(shown.starts_with("t[r[td[p[A]]"), "{shown}");
     }
 
     #[test]

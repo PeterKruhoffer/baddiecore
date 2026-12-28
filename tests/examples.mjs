@@ -49,6 +49,13 @@ const richText = (text, href) =>
       },
     ],
   });
+/** A text with a table: a header row over one row, whose cell holds a link. */
+const richTable = (header, cell, href) => {
+  const { content } = JSON.parse(richText(cell, href));
+  const row = (type, content) => ({ type: "tableRow", content: [{ type, content }] });
+  const rows = [row("tableHeader", JSON.parse(richText(header)).content), row("tableCell", content)];
+  return JSON.stringify({ type: "doc", content: [{ type: "table", content: rows }] });
+};
 const component = (type_id, fields, place = { region: "main" }) => ({ id: type_id, type_id, ...place, fields });
 const field = (name, kind, more) => ({ name, label: name, kind, required: false, ...more });
 
@@ -145,7 +152,7 @@ async function createSite() {
         image: image.id,
       }),
       component("text", { title: "Text title", body: richText("Text body", `/media/${pdf.id}/terms.pdf`), file: pdf.id }),
-      component("callout", { title: "Callout title", body: richText("Callout body"), button_label: "Sign up", button_url: "/courses" }),
+      component("callout", { title: "Callout title", body: richTable("Callout header", "Callout body", "/about/team"), button_label: "Sign up", button_url: "/courses" }),
       component("cards", { title: "Cards title", cards: [{ title: "Meet us", body: "Card body", link: about.id }] }),
       component("teachers", { teachers: [mette.id] }),
       component("accordion", { title: "Accordion title" }),
@@ -197,10 +204,12 @@ function checkComponents(what, raw, { image, pdf }, title) {
   expect(`${what} shows a nested component outside its parent`, html.split("Nested title").length, 2);
   expect(`${what} leaves out an empty region`, /data-baddie-region="content"[^>]*>\s*<\/div>/.test(html));
   expect(`${what} misses a renderer`, html.includes("No renderer"), false);
+  expect(`${what} shows a table without its header`, /<th scope="col"[^>]*>(<p>)?Callout header/.test(html));
+  expect(`${what} shows a table without its cells`, /<td[^>]*>(<p>)?<a [^>]*>Callout body/.test(html));
   const links = tags(html, "a").map(({ href }) => href);
   // Files download from the CMS, not from the app's own address, and a card follows its page.
   const file = `${CMS_URL}/media/${pdf.id}`;
-  for (const href of [`${file}/prices.pdf`, `${file}/terms.pdf`, `${file}/price%20list.pdf`, "/courses", "/about"])
+  for (const href of [`${file}/prices.pdf`, `${file}/terms.pdf`, `${file}/price%20list.pdf`, "/courses", "/about", "/about/team"])
     expect(`${what} has no link to ${href}`, links.includes(href));
   expect(
     `${what}'s images`,

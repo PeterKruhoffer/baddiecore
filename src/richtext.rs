@@ -22,6 +22,7 @@ pub enum Feature {
     OrderedList,
     Blockquote,
     Link,
+    Table,
 }
 
 fn default_features() -> Vec<Feature> {
@@ -36,6 +37,7 @@ fn default_features() -> Vec<Feature> {
         OrderedList,
         Blockquote,
         Link,
+        Table,
     ]
 }
 
@@ -249,6 +251,7 @@ fn validate_node(node: &Node, config: &Config, depth: usize) -> Result<bool> {
         "bulletList" => Some(BulletList),
         "orderedList" => Some(OrderedList),
         "blockquote" => Some(Blockquote),
+        "table" => Some(Table),
         _ => None,
     };
     if feature.is_some_and(|f| !config.features.contains(&f)) {
@@ -260,9 +263,14 @@ fn validate_node(node: &Node, config: &Config, depth: usize) -> Result<bool> {
             "paragraph" | "heading" | "bulletList" | "orderedList" | "blockquote"
         )
     };
+    let cell = |n: &Node| matches!(n.kind.as_str(), "tableCell" | "tableHeader");
     let inline = |n: &Node| matches!(n.kind.as_str(), "text" | "hardBreak" | "icon");
     let valid_children = match node.kind.as_str() {
-        "doc" => depth == 0 && !node.content.is_empty() && node.content.iter().all(block),
+        "doc" => {
+            depth == 0
+                && !node.content.is_empty()
+                && node.content.iter().all(|n| block(n) || n.kind == "table")
+        }
         "paragraph" | "heading" => node.content.iter().all(inline),
         "blockquote" => !node.content.is_empty() && node.content.iter().all(block),
         "bulletList" | "orderedList" => {
@@ -271,6 +279,15 @@ fn validate_node(node: &Node, config: &Config, depth: usize) -> Result<bool> {
         "listItem" => {
             node.content.first().is_some_and(|n| n.kind == "paragraph")
                 && node.content.iter().all(block)
+        }
+        "table" => !node.content.is_empty() && node.content.iter().all(|n| n.kind == "tableRow"),
+        "tableRow" => !node.content.is_empty() && node.content.iter().all(cell),
+        "tableCell" | "tableHeader" => {
+            !node.content.is_empty()
+                && node
+                    .content
+                    .iter()
+                    .all(|n| matches!(n.kind.as_str(), "paragraph" | "bulletList" | "orderedList"))
         }
         "text" => node.content.is_empty() && node.text.as_ref().is_some_and(|t| !t.is_empty()),
         "hardBreak" | "icon" => node.content.is_empty(),
@@ -282,7 +299,33 @@ fn validate_node(node: &Node, config: &Config, depth: usize) -> Result<bool> {
     {
         return Err(invalid());
     }
+    if node.kind == "table"
+        && node
+            .content
+            .iter()
+            .any(|row| row.content.len() != node.content[0].content.len())
+    {
+        return Err(ApiError::bad(
+            "every row of a richtext table needs the same number of cells",
+        ));
+    }
     match node.kind.as_str() {
+        "table"
+            if node.attrs.iter().all(|(name, value)| {
+                name == "striped" && (value.is_null() || value.is_boolean())
+            }) => {}
+        // Tiptap writes these on every cell. Cells are never merged, so they say nothing.
+        "tableCell" | "tableHeader" => {
+            if !node.attrs.iter().all(|(name, value)| match name.as_str() {
+                "colspan" | "rowspan" => value.is_null() || value.as_u64() == Some(1),
+                "colwidth" => value.is_null(),
+                _ => false,
+            }) {
+                return Err(ApiError::bad(
+                    "richtext table cells take no attributes and cannot be merged",
+                ));
+            }
+        }
         "heading"
             if node.attrs.len() == 1
                 && matches!(node.attrs.get("level").and_then(Value::as_u64), Some(2 | 3)) => {}
@@ -457,5 +500,65 @@ mod tests {
             nested = json!({"type":"blockquote","content":[nested]});
         }
         assert!(validate(&json!({"type":"doc","content":[nested]}).to_string(), None).is_err());
+    }
+
+    #[test]
+    fn tables_have_even_rows_of_simple_cells_at_the_top_of_a_text() {
+        let paragraph =
+            |text: &str| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+        let cell = |content: Value| json!({"type":"tableCell","content":[content]});
+        let row = |cells: Vec<Value>| json!({"type":"tableRow","content":cells});
+        let table = |rows: Vec<Value>| json!({"type":"table","content":rows});
+        let check = |block: Value, config: Option<&Config>| {
+            validate(&json!({"type":"doc","content":[block]}).to_string(), config)
+        };
+        let head = json!({"type":"tableHeader","attrs":{"colspan":1,"rowspan":1,"colwidth":null},
+            "content":[paragraph("Year")]});
+        let list = json!({"type":"bulletList","content":[{"type":"listItem","content":[paragraph("One")]}]});
+        let good = table(vec![
+            row(vec![head, cell(paragraph("Pay"))]),
+            row(vec![cell(list), cell(json!({"type":"paragraph"}))]),
+        ]);
+        assert!(check(good.clone(), None).unwrap());
+        let look = |attrs: Value| {
+            let mut table = good.clone();
+            table["attrs"] = attrs;
+            check(table, None)
+        };
+        assert!(look(json!({"striped":true})).unwrap());
+        assert!(look(json!({"striped":"red"})).is_err());
+        assert!(look(json!({"style":"color:red"})).is_err());
+        let empty = table(vec![row(vec![cell(json!({"type":"paragraph"}))])]);
+        assert!(!check(empty, None).unwrap());
+
+        let without = Config {
+            features: vec![Feature::Bold],
+            icons: vec![],
+        };
+        assert!(check(good.clone(), Some(&without)).is_err());
+
+        let merged = json!({"type":"tableCell","attrs":{"colspan":2},"content":[paragraph("a")]});
+        let link = json!({"type":"paragraph","content":[{"type":"text","text":"x","marks":[
+            {"type":"link","attrs":{"href":"javascript:alert(1)"}}]}]});
+        for bad in [
+            table(vec![]),
+            table(vec![row(vec![])]),
+            table(vec![
+                row(vec![cell(paragraph("a")), cell(paragraph("b"))]),
+                row(vec![cell(paragraph("c"))]),
+            ]),
+            table(vec![row(vec![merged])]),
+            table(vec![row(vec![json!({"type":"tableCell"})])]),
+            table(vec![row(vec![cell(good.clone())])]),
+            table(vec![row(vec![cell(
+                json!({"type":"heading","attrs":{"level":2}}),
+            )])]),
+            table(vec![row(vec![cell(link)])]),
+            json!({"type":"blockquote","content":[good]}),
+            json!({"type":"bulletList","content":[{"type":"listItem","content":[paragraph("a"), good]}]}),
+            row(vec![cell(paragraph("a"))]),
+        ] {
+            assert!(check(bad.clone(), None).is_err(), "{bad}");
+        }
     }
 }

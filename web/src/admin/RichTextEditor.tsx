@@ -1,5 +1,6 @@
 // oxlint-disable-next-line no-restricted-imports -- gives Tiptap the text that something else changed, such as undo or a restored version
-import { createEffect, createSignal, For, onSettled, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
+import { isInTable } from "@tiptap/pm/tables";
 import { Editor, Extension, Node, type JSONContent } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import * as stylex from "@stylexjs/stylex";
@@ -10,8 +11,9 @@ import {
   richTextFeatures,
   safeHref,
   safeSrc,
-  pastedHtml,
 } from "../lib/richtext";
+import { pastedHtml } from "../lib/paste";
+import { canInsertTable, insertTable, tableExtensions, tableTools } from "../lib/tables";
 import { richTextStyles } from "../components/RichText";
 import { common } from "../common.stylex";
 import { LinkForm, type Link } from "./LinkForm";
@@ -47,12 +49,14 @@ const linkAttributes = Extension.create({
  */
 function splitAtCursor(editor: Editor): [string, string] | undefined {
   const { doc, selection } = editor.state;
+  if (editor.isActive("table")) return;
   const holds = (node: JSONContent): boolean =>
     node.type === "text" || node.type === "icon" || (node.content ?? []).some(holds);
   const trim = (node: JSONContent, end: 0 | -1) => {
     const content = node.content ?? [];
     while (content.length && !holds(content.at(end)!)) content.splice(end, 1);
-    if (content.length) trim(content.at(end)!, end);
+    // A table keeps its empty cells.
+    if (content.length && content.at(end)!.type !== "table") trim(content.at(end)!, end);
   };
   const [before, after] = [doc.cut(0, selection.from), doc.cut(selection.from)].map(
     (half) => half.toJSON() as JSONContent,
@@ -111,6 +115,31 @@ const styles = stylex.create({
     cursor: { default: "pointer", ":disabled": "default" },
   },
   wordButton: { width: "auto", padding: "0 8px", fontSize: 12 },
+  tableTools: { paddingBlock: 2, gap: 0 },
+  tableTool: { fontWeight: 400, padding: "0 6px" },
+  notice: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    margin: 0,
+    borderWidth: "0 0 1px",
+    fontSize: 13,
+  },
+  // The form is as wide as the screen, whatever the table needs.
+  tableBox: { contain: "inline-size" },
+  cell: {
+    backgroundColor: {
+      default: null,
+      ":is(.selectedCell)": "color-mix(in srgb, var(--cut) 20%, transparent)",
+    },
+  },
+  header: {
+    backgroundColor: {
+      default: "color-mix(in srgb, currentColor 7%, transparent)",
+      ":is(.selectedCell)": "color-mix(in srgb, var(--cut) 20%, transparent)",
+    },
+  },
   active: { backgroundColor: "var(--wash)", color: "var(--accent)" },
   glyph: { fontWeight: 700 },
   italic: { fontFamily: "Georgia, serif", fontStyle: "italic" },
@@ -159,6 +188,7 @@ function ToolIcon(p: { name: string }) {
     bullet_list: "M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01",
     ordered_list: "M10 6h10M10 12h10M10 18h10M3 4h1v5M3 9h2M3 13c0-2 3-2 3 0 0 1-3 2-3 4h3",
     blockquote: "M9 5H4v7h5v-7ZM4 12c0 4 2 6 5 7M20 5h-5v7h5v-7ZM15 12c0 4 2 6 5 7",
+    table: "M3 5h18v14H3zM3 10h18M3 14.5h18M9 5v14M15 5v14",
     link: "m10 13 4-4M8 16l-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0M16 8l1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0",
     undo: "M9 5 4 10l5 5M4 10h10a6 6 0 0 1 0 12",
     redo: "m15 5 5 5-5 5M20 10H10a6 6 0 0 0 0 12",
@@ -194,12 +224,16 @@ export function RichTextEditor(p: {
   const [editor, setEditor] = createSignal<Editor>();
   const [version, setVersion] = createSignal(0);
   const [showLink, setShowLink] = createSignal(false);
+  /** What pasting left out or changed. */
+  const [pasteNotes, setPasteNotes] = createSignal<string[]>([]);
   /** The link under the cursor. */
   const link = (): Link | undefined => {
     const { href, page, new_tab } = editor()?.getAttributes("link") ?? {};
     return href ? { href, page: page ?? null, new_tab: new_tab === true } : undefined;
   };
   let linkPanel!: HTMLDivElement;
+  let toolbar!: HTMLDivElement;
+  let tableBar: HTMLDivElement | undefined;
   const glyphs: Partial<Record<RichTextFeature, string>> = {
     bold: "B",
     italic: "I",
@@ -239,6 +273,10 @@ export function RichTextEditor(p: {
         ];
       },
     });
+    const lists = [
+      ...(enabled("bullet_list") ? ["bulletList"] : []),
+      ...(enabled("ordered_list") ? ["orderedList"] : []),
+    ];
     const instance = new Editor({
       element: host,
       extensions: [
@@ -268,7 +306,23 @@ export function RichTextEditor(p: {
           code: false,
           codeBlock: false,
           horizontalRule: false,
+          document: enabled("table") ? false : undefined,
         }),
+        ...(enabled("table")
+          ? tableExtensions({
+              lists,
+              attributes: {
+                box: stylex.attrs(richTextStyles.table, styles.tableBox),
+                table: stylex.attrs(richTextStyles.grid),
+                striped: stylex.attrs(richTextStyles.striped),
+                row: stylex.attrs(richTextStyles.row),
+                cell: stylex.attrs(richTextStyles.cell, styles.cell),
+                header: stylex.attrs(richTextStyles.cell, richTextStyles.header, styles.header),
+              },
+              onTools: () =>
+                (tableBar?.isConnected ? tableBar : toolbar).querySelector("button")?.focus(),
+            })
+          : []),
         ...(enabled("link")
           ? [
               linkAttributes,
@@ -282,7 +336,14 @@ export function RichTextEditor(p: {
       ],
       content: untrack(() => richTextDocument(p.value)),
       editorProps: {
-        transformPastedHTML: pastedHtml,
+        transformPastedHTML: (html, view) => {
+          const pasted = pastedHtml(html, {
+            tables: enabled("table"),
+            inTable: enabled("table") && isInTable(view.state),
+          });
+          setPasteNotes(pasted.notes);
+          return pasted.html;
+        },
         attributes: {
           ...stylex.attrs(richTextStyles.content, styles.input),
           role: "textbox",
@@ -343,6 +404,9 @@ export function RichTextEditor(p: {
       case "blockquote":
         chain.toggleBlockquote().run();
         break;
+      case "table":
+        insertTable(editor()!);
+        break;
       case "link":
         setShowLink(!showLink());
         if (showLink())
@@ -354,6 +418,11 @@ export function RichTextEditor(p: {
     setShowLink(false);
     editor()?.commands.focus();
   }
+  const tools = createMemo(() => {
+    version();
+    const instance = editor();
+    return instance ? tableTools(instance) : [];
+  });
   const tool = (feature: { id: RichTextFeature; label: string }) => (
     <button
       type="button"
@@ -366,6 +435,7 @@ export function RichTextEditor(p: {
       title={feature.label}
       aria-pressed={active(feature.id) ? "true" : "false"}
       aria-expanded={feature.id === "link" ? (showLink() ? "true" : "false") : undefined}
+      disabled={feature.id === "table" && (version(), !!editor() && !canInsertTable(editor()!))}
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => toggle(feature.id)}
     >
@@ -394,6 +464,9 @@ export function RichTextEditor(p: {
         }}
       >
         <div
+          ref={(element) => {
+            toolbar = element;
+          }}
           {...stylex.attrs(styles.toolbar)}
           role="group"
           aria-label={`${p.field.label} formatting`}
@@ -428,7 +501,7 @@ export function RichTextEditor(p: {
             each={[
               ["bold", "italic", "underline", "strike"],
               ["bullet_list", "ordered_list", "blockquote"],
-              ["link"],
+              ["link", "table"],
             ]}
           >
             {(group) => (
@@ -514,6 +587,61 @@ export function RichTextEditor(p: {
             </button>
           </div>
         </div>
+        <Show when={tools().length}>
+          <div
+            ref={(element) => {
+              tableBar = element;
+            }}
+            {...stylex.attrs(styles.toolbar, styles.tableTools)}
+            role="group"
+            aria-label="Table"
+            onKeyDown={(e) => {
+              if (e.key !== "Escape") return;
+              e.preventDefault();
+              e.stopPropagation();
+              editor()?.commands.focus();
+            }}
+          >
+            <For each={tools().map((tool) => tool.id)}>
+              {(id) => {
+                const tool = () => tools().find((tool) => tool.id === id);
+                return (
+                  <button
+                    type="button"
+                    {...stylex.attrs(
+                      common.button,
+                      styles.button,
+                      styles.wordButton,
+                      styles.tableTool,
+                      tool()?.pressed && styles.active,
+                    )}
+                    title={tool()?.keys}
+                    aria-pressed={
+                      tool()?.pressed === undefined ? undefined : tool()!.pressed ? "true" : "false"
+                    }
+                    disabled={tool()?.disabled}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => tool()?.run()}
+                  >
+                    {tool()?.label}
+                  </button>
+                );
+              }}
+            </For>
+          </div>
+        </Show>
+        <Show when={pasteNotes().length}>
+          <div {...stylex.attrs(common.notice, styles.notice)} role="status">
+            <span>{pasteNotes().join(" ")}</span>
+            <button
+              type="button"
+              {...stylex.attrs(common.button)}
+              onClick={() => setPasteNotes([])}
+            >
+              Dismiss
+            </button>
+          </div>
+        </Show>
         <Show when={showLink()}>
           <div
             ref={(element) => {

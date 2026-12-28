@@ -1,4 +1,4 @@
-import { For, untrack } from "solid-js";
+import { For, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { JSONContent } from "@tiptap/core";
 import * as stylex from "@stylexjs/stylex";
@@ -7,7 +7,7 @@ import { richTextDocument, safeHref, safeSrc } from "../lib/richtext";
 
 export const richTextStyles = stylex.create({
   content: { lineHeight: 1.65, overflowWrap: "anywhere", fontWeight: 400 },
-  paragraph: { margin: "0 0 12px", whiteSpace: "pre-wrap" },
+  paragraph: { margin: "0 0 var(--paragraph-gap, 12px)", whiteSpace: "pre-wrap" },
   heading: { lineHeight: 1.25, margin: "18px 0 10px" },
   quote: {
     borderLeftWidth: 3,
@@ -24,6 +24,27 @@ export const richTextStyles = stylex.create({
     marginInline: 2,
   },
   link: { color: "inherit", textDecoration: "underline" },
+  table: { margin: "12px 0", overflowX: "auto" },
+  grid: { width: "100%", borderCollapse: "collapse" },
+  striped: { "--stripe": "color-mix(in srgb, currentColor 5%, transparent)" },
+  // Counts only rows with other cells than headers, so stripes stay where they are when a header
+  // row is in the same part of the table, as in the editor.
+  row: {
+    backgroundColor: { default: null, ":nth-child(even of :has(> td))": "var(--stripe)" },
+  },
+  cell: {
+    "--paragraph-gap": "4px",
+    minWidth: 72,
+    padding: "7px 12px 3px",
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: "color-mix(in srgb, currentColor 28%, transparent)",
+    textAlign: "left",
+    verticalAlign: "top",
+    // Columns stay as wide as their longest word, and a phone scrolls the table sideways.
+    overflowWrap: "normal",
+  },
+  header: { fontWeight: 700, backgroundColor: "color-mix(in srgb, currentColor 7%, transparent)" },
 });
 
 export function RichText(p: { value: string; config?: RichTextConfig; inline?: boolean }) {
@@ -113,10 +134,58 @@ export function RichTextNode(p: {
           );
         case "listItem":
           return <li>{children()}</li>;
+        case "table":
+          return <Table node={p.node} config={p.config} depth={p.depth ?? 0} />;
         case "blockquote":
           return <blockquote {...stylex.attrs(richTextStyles.quote)}>{children()}</blockquote>;
         default:
           return null;
       }
   }
+}
+
+function Table(p: { node: JSONContent; config?: RichTextConfig; depth: number }) {
+  const isHead = (row?: JSONContent) =>
+    !!row?.content?.every((cell) => cell.type === "tableHeader");
+  const all = () => p.node.content ?? [];
+  const striped = () => p.node.attrs?.striped === true;
+  const head = () => (isHead(all()[0]) ? all().slice(0, 1) : []);
+  const rows = (rows: JSONContent[]) => (
+    <For each={rows}>
+      {(row) => (
+        <tr {...stylex.attrs(richTextStyles.row)}>
+          <For each={row.content}>
+            {(cell) => {
+              const content = () => (
+                <For each={cell.content}>
+                  {(node) => <RichTextNode node={node} config={p.config} depth={p.depth + 3} />}
+                </For>
+              );
+              return cell.type === "tableHeader" ? (
+                <th
+                  {...stylex.attrs(richTextStyles.cell, richTextStyles.header)}
+                  scope={isHead(row) ? "col" : "row"}
+                >
+                  {content()}
+                </th>
+              ) : (
+                <td {...stylex.attrs(richTextStyles.cell)}>{content()}</td>
+              );
+            }}
+          </For>
+        </tr>
+      )}
+    </For>
+  );
+  return (
+    // The keyboard scrolls what has the focus.
+    <div {...stylex.attrs(richTextStyles.table)} tabindex="0">
+      <table {...stylex.attrs(richTextStyles.grid, striped() && richTextStyles.striped)}>
+        <Show when={head().length}>
+          <thead>{rows(head())}</thead>
+        </Show>
+        <tbody>{rows(all().slice(head().length))}</tbody>
+      </table>
+    </div>
+  );
 }

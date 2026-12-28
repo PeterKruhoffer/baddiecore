@@ -493,6 +493,18 @@ A rich-text field holds a JSON document, or plain text if it was last saved befo
 
 Links to files in the media library are stored as CMS paths, such as `/media/<id>/price-list.pdf`. The kit puts `cmsUrl` before them. If you render rich text yourself, or show a URL field that may hold such a path, do the same. A link opens in a new tab only when its `new_tab` attribute is true. Ignore `target`, which the editor writes on links by itself. A link to a page of the site already has the page's current published address in `href`, and is left out while the page is not live.
 
+A table comes as a `table` in a `div` that scrolls sideways when the table is wider than the screen. Header cells are `th` with a `scope`. Give `table`, `th` and `td` borders and padding in your own stylesheet, as the examples do. If your site breaks long words with `overflow-wrap: anywhere`, set `overflow-wrap: normal` on `th` and `td`, or columns shrink to one letter on a phone.
+
+When an editor turns on **Striped rows**, the `table` gets a `data-striped` attribute. Your stylesheet decides how that looks, and without a rule for it nothing changes. This rule skips the header row, also while someone edits the table on the page:
+
+```css
+table[data-striped] tr:nth-child(even of :has(> td)) {
+  background: #f6f3ec;
+}
+```
+
+**Tables need kit files newer than version 0.1.0.** Older ones leave a table out and show the text around it. If you render the JSON yourself, add `table`, `tableRow`, `tableHeader` and `tableCell` before editors use them, and `attrs.striped` on the table, or turn off **Table** in the rich text options of your fields.
+
 See [rich-text configuration](editing.md#configure-rich-text) for the document format, if you want to render it yourself.
 
 ## Show a publish on your site

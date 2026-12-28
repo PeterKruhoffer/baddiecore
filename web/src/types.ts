@@ -51,7 +51,8 @@ export type RichTextFeature =
   | "bullet_list"
   | "ordered_list"
   | "blockquote"
-  | "link";
+  | "link"
+  | "table";
 export interface RichTextIcon {
   id: string;
   label: string;

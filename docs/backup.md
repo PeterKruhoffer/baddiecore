@@ -91,6 +91,12 @@ scripts/restore backups/2026-12-24-030000
 
 Everything edited after that backup is lost. To upgrade a source folder later, run `git checkout main` first.
 
+If you run a version from before [tables in text](editing.md#tables-in-a-text) on the newer database anyway:
+
+- The built-in site leaves out the tables and shows the text around them. The API still returns them, so your own site shows them.
+- **The editor shows a text with a table as empty, and typing there replaces the whole text.** A page with a table cannot be saved, because the version refuses the table. Leave these pages alone until you upgrade again.
+- **If a field's rich text options list Table, the admin does not open, and neither do pages that use that component type.** Fields get such a list when someone changes their formatting or adds a site icon after the upgrade. Turn **Table** off in those fields and publish their pages again before you go back.
+
 If you used [single sign-on](authentication.md#single-sign-on) and run a version from before it on the newer database anyway, that version does not know the provider:
 
 - People who use single sign-on cannot sign in. Local accounts can.

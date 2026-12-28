@@ -30,6 +30,28 @@ img {
   max-width: 100%;
   height: auto;
 }
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th,
+td {
+  min-width: 4.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #ddd8d0;
+  text-align: left;
+  vertical-align: top;
+}
+th {
+  background: #ebe6dc;
+}
+:is(th, td) > p {
+  margin: 0;
+}
+/* Every other row without the header row, on the page and while someone edits it there. */
+table[data-striped] tr:nth-child(even of :has(> td)) {
+  background: #f6f3ec;
+}
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));

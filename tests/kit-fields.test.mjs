@@ -150,6 +150,34 @@ test("a page's head falls back to its title and leaves out what is empty", () =>
   assert.deepEqual(written.image, { src: "https://cms.example/media/m2", alt: "Two" });
 });
 
+test("rich text shows a table with its headers named", () => {
+  const cell = (type, text, more = {}) => ({
+    type,
+    content: [{ type: "paragraph", content: [{ type: "text", text, ...more }] }],
+  });
+  const table = (...rows) =>
+    richTextHtml(
+      JSON.stringify({
+        type: "doc",
+        content: [{ type: "table", content: rows.map((content) => ({ type: "tableRow", content })) }],
+      }),
+      { cmsUrl: "https://cms.example" },
+    );
+  const pdf = { marks: [{ type: "link", attrs: { href: "/media/1/pay.pdf" } }] };
+  assert.equal(
+    table(
+      [cell("tableHeader", "Year"), cell("tableHeader", "<Pay>")],
+      [cell("tableHeader", "2026"), cell("tableCell", "42", pdf)],
+    ),
+    '<div style="overflow-x: auto" tabindex="0"><table><thead><tr><th scope="col"><p>Year</p></th>' +
+      '<th scope="col"><p>&lt;Pay&gt;</p></th></tr></thead><tbody><tr><th scope="row"><p>2026</p></th>' +
+      '<td><p><a href="https://cms.example/media/1/pay.pdf">42</a></p></td></tr></tbody></table></div>',
+  );
+  const striped = { type: "table", attrs: { striped: true }, content: [{ type: "tableRow", content: [cell("tableCell", "a")] }] };
+  assert.match(richTextHtml(JSON.stringify({ type: "doc", content: [striped] })), /<table data-striped><tbody>/);
+  assert.match(table([cell("tableCell", "a")]), /<table><tbody><tr><td><p>a<\/p><\/td><\/tr><\/tbody>/);
+});
+
 test("rich text links to email addresses and phone numbers, but not to scripts", () => {
   const link = (href, attrs) =>
     richTextHtml(

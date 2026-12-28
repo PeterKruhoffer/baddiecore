@@ -2064,38 +2064,234 @@ test("rich text preserves legacy copy, formatting, links, icons and undo across 
   await expect(body.locator("strong")).toHaveText("A CMS you own.");
 });
 
-test("a pasted table keeps its cells apart", async ({ page }) => {
+/** Replaces the text in `body` with pasted HTML. */
+async function paste(body: Locator, html: string) {
+  await body.press("ControlOrMeta+a");
+  await pasteAtCursor(body, html);
+}
+const pasteAtCursor = (body: Locator, html: string) =>
+  body.evaluate((element, html) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/html", html);
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true }));
+  }, html);
+
+/** The rows of the tables in `body`, with # before the text of a header cell. */
+const tableRows = (body: Locator) =>
+  body
+    .locator("tr")
+    .evaluateAll((rows) =>
+      (rows as HTMLTableRowElement[]).map((row) =>
+        [...row.cells]
+          .map((cell) => (cell.tagName === "TH" ? "#" : "") + cell.textContent)
+          .join(" | "),
+      ),
+    );
+
+test("a pasted table stays a table, and the editor reads what became simpler", async ({ page }) => {
   const data = bootstrap();
   data.component_types[0].fields[2].kind = "richtext";
-  await openWorkspace(page, data);
+  const state = await openWorkspace(page, data);
   await page.getByRole("button", { name: "Home", exact: true }).click();
   const body = page.getByRole("textbox", { name: "Body", exact: true });
-  const paste = async (html: string) => {
-    await body.press("ControlOrMeta+a");
-    await body.evaluate((element, html) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/html", html);
-      element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true }));
-    }, html);
-  };
+  const notice = page.getByRole("status").filter({ hasText: /table|cells/ });
   // Excel puts text in the cells, Word a paragraph.
-  await paste(`<p>Before</p><table><caption>Meetings</caption>
+  await paste(
+    body,
+    `<p>Before</p><table><caption>Meetings</caption>
     <tr><th>Week</th><th>Held</th><th>Note</th></tr>
-    <tr><td>Uge 1</td><td><p><b>31</b> møder</p></td><td></td></tr><tr><td></td></tr></table><p>After</p>`);
-  await expect(body.locator("p")).toHaveText([
-    "Before",
-    "Meetings",
-    "Week | Held | Note",
-    /^Uge 1 \| 31 møder \|\s*$/,
-    "After",
-  ]);
+    <tr><td>Uge 1</td><td><p><b>31</b> møder</p></td></tr><tr><td></td></tr></table><p>After</p>`,
+  );
+  await expect
+    .poll(() => tableRows(body))
+    .toEqual(["#Week | #Held | #Note", "Uge 1 | 31 møder | "]);
   await expect(body.locator("strong")).toHaveText("31");
+  await expect(body.locator(":scope > p")).toHaveText(["Before", "Meetings", "After"]);
+  await expect(notice).toHaveCount(0);
+  // Google Docs and Word mark a header row only by its bold text.
+  await paste(
+    body,
+    `<table><tr><td colspan="2"><p><span style="font-weight:700">Pay</span></p></td></tr>
+    <tr style="background:#ffc"><td rowspan="2"><h3>2026</h3></td><td>A</td></tr><tr><td>B</td></tr></table>`,
+  );
+  await expect.poll(() => tableRows(body)).toEqual(["#Pay | #", "2026 | A", " | B"]);
+  await expect(notice).toContainText(
+    "Merged cells were split. Their text is in the first of the cells. Colors in the table were left out.",
+  );
+  await notice.getByRole("button", { name: "Dismiss" }).click();
+  await expect(notice).toHaveCount(0);
+  await paste(
+    body,
+    `<table><tr><td>1</td><td>2</td></tr>
+    <tr><td>3</td><td><table><tr><td>x</td><td>y</td></tr></table></td></tr></table>`,
+  );
+  await expect.poll(() => tableRows(body)).toEqual(["1 | 2", "3 | x | y"]);
+  await expect(notice).toContainText("A table inside a table became lines of text.");
+  // In a table, cells go in its cells, and a table with other text becomes lines.
+  await body.locator("td").last().click();
+  await pasteAtCursor(body, `<table><tr><td>a</td><td>b</td></tr></table>`);
+  await expect.poll(() => tableRows(body)).toEqual(["1 | 2 | ", "3 | a | b"]);
+  await body.locator("td").first().click();
+  await pasteAtCursor(body, `<p>c</p><table><tr><td>d</td><td>e</td></tr></table>`);
+  await expect(body.locator("table")).toHaveCount(1);
+  await expect(body.locator("td").first()).toContainText(/c.*d \| e/);
   // A table around whole articles, as in a newsletter, leaves them as they are.
-  await paste(`<table><tr><td><h2>News</h2><p>One</p><table><tr><td>1</td><td>2</td></tr></table></td>
-    <td><ul><li>Two</li></ul></td></tr></table><p>End</p>`);
+  await paste(
+    body,
+    `<table><tr><td><h2>News</h2><p>One</p><table><tr><td>1</td><td>2</td></tr></table></td>
+    <td><ul><li>Two</li></ul></td></tr></table><p>End</p>`,
+  );
   await expect(body.locator("h2")).toHaveText("News");
-  await expect(body.locator("p")).toHaveText(["One", "1 | 2", "Two", "End"]);
+  await expect.poll(() => tableRows(body)).toEqual(["1 | 2"]);
   await expect(body.locator("li")).toHaveText("Two");
+  // A table at the start of the text gets a line above it when someone goes there.
+  await paste(body, "<table><tr><td>1</td><td>2</td></tr></table>");
+  await body.locator("td").first().click();
+  await body.press("ArrowUp");
+  await body.pressSequentially("Above");
+  await expect(body.locator(":scope > p").first()).toHaveText("Above");
+  await expect.poll(() => tableRows(body)).toEqual(["1 | 2"]);
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect.poll(() => state.writes.length).toBe(1);
+
+  // A text without tables gets lines.
+  data.component_types[0].fields[2].richtext = { features: ["bold"], icons: [] };
+  data.pages[0].components[0].fields.body = "";
+  await openWorkspace(page, data);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await paste(body, `<table><tr><td>1</td><td>2</td></tr><tr><td>3</td><td>4</td></tr></table>`);
+  await expect(body.locator("p")).toHaveText(["1 | 2", "3 | 4"]);
+  await expect(notice).toContainText("This text cannot hold tables");
+});
+
+test("a table is made and changed by keyboard", async ({ page }) => {
+  const data = bootstrap();
+  data.component_types[0].fields[2].kind = "richtext";
+  data.pages[0].components[0].fields.body = "Before";
+  const state = await openWorkspace(page, data);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  const body = page.getByRole("textbox", { name: "Body", exact: true });
+  const tools = page.getByRole("group", { name: "Table", exact: true });
+  const type = (text: string) => page.keyboard.type(text);
+  const press = (key: string) => page.keyboard.press(key);
+  await body.click();
+  await expect(tools).toHaveCount(0);
+  await press("Alt+F10");
+  await expect(page.getByRole("button", { name: "Bold", exact: true })).toBeFocused();
+  await page.getByRole("button", { name: "Table", exact: true }).press("Enter");
+  await expect(body).toBeFocused();
+  for (const text of ["A", "B", "C", "1", "2", "3", "4", "5", "6"]) {
+    await type(text);
+    if (text !== "6") await press("Tab");
+  }
+  await expect.poll(() => tableRows(body)).toEqual(["#A | #B | #C", "1 | 2 | 3", "4 | 5 | 6"]);
+  await press("Tab");
+  await type("7");
+  await press("Shift+Tab");
+  await type("six");
+  await expect.poll(() => tableRows(body)).toContain("4 | 5 | six");
+  await press("ControlOrMeta+Enter");
+  await type("x");
+  await expect
+    .poll(() => tableRows(body))
+    .toEqual(["#A | #B | #C", "1 | 2 | 3", "4 | 5 | six", " |  | x", "7 |  | "]);
+  await press("ControlOrMeta+Shift+Backspace");
+  await press("ControlOrMeta+Shift+Enter");
+  await type("y");
+  await expect
+    .poll(() => tableRows(body))
+    .toEqual(["#A | #B | #C | #", "1 | 2 | 3 | ", "4 | 5 | six | ", "7 |  |  | y"]);
+  await press("Alt+F10");
+  const headerRow = tools.getByRole("button", { name: "Header row" });
+  await expect(headerRow).toBeFocused();
+  await expect(headerRow).toHaveAttribute("aria-pressed", "true");
+  await press("Tab");
+  await press("Enter");
+  await expect(body).toBeFocused();
+  await expect.poll(() => tableRows(body)).toContain("#7 |  |  | y");
+  await press("Alt+F10");
+  await press("Escape");
+  await expect(body).toBeFocused();
+  // The arrows leave the table, and Shift with them selects cells.
+  await press("ArrowDown");
+  await type("After");
+  await expect(tools).toHaveCount(0);
+  await expect(body.locator(":scope > p")).toHaveText(["Before", "After"]);
+  await press("ArrowUp");
+  await expect(tools).toBeVisible();
+  await tools.getByRole("button", { name: "Striped rows" }).press("Enter");
+  await expect(body).toBeFocused();
+  await expect(tools.getByRole("button", { name: "Striped rows" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  const shaded = (table: Locator) =>
+    table
+      .locator("tr")
+      .evaluateAll((rows) =>
+        rows.map((row) => getComputedStyle(row).backgroundColor !== "rgba(0, 0, 0, 0)"),
+      );
+  await expect.poll(() => shaded(body)).toEqual([false, false, true, false]);
+  await tools.getByRole("button", { name: "Delete column" }).click();
+  await tools.getByRole("button", { name: "Delete table" }).click();
+  await expect(body.locator(":scope > *")).toHaveText(["Before", "After"]);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect.poll(() => state.writes.length).toBe(1);
+  const saved = JSON.parse(state.writes[0].body.components[0].fields.body).content[1];
+  expect(saved.type).toBe("table");
+  expect(saved.attrs.striped).toBe(true);
+  expect(new Set(saved.content.map((row: { content: [] }) => row.content.length))).toEqual(
+    new Set([4]),
+  );
+  // Readers' tables name their headers.
+  await showPreview(page);
+  const table = page.getByRole("main").getByRole("table");
+  await expect(table.locator("thead th").first()).toHaveAttribute("scope", "col");
+  await expect(table.locator("tbody th").first()).toHaveAttribute("scope", "row");
+  await expect(table.getByRole("columnheader")).toHaveCount(4);
+  await expect.poll(() => shaded(table)).toEqual([false, false, true, false]);
+});
+
+test("a site with a kit from before tables cannot empty a text that has one", async ({ page }) => {
+  const data = bootstrap();
+  data.component_types[0].fields[2].kind = "richtext";
+  const cell = { type: "tableCell", content: [{ type: "paragraph" }] };
+  const table = { type: "table", content: [{ type: "tableRow", content: [cell] }] };
+  data.pages[0].components[0].fields.body = JSON.stringify({ type: "doc", content: [table] });
+  const state = await openWorkspace(page, { ...data, app_preview: true });
+  await page.route("**/api/admin/pages/home/preview**", (route) =>
+    route.fulfill({ json: { token: "a", expires_at: 1, url: "https://app.example/preview" } }),
+  );
+  let knowsTables = false;
+  await page.route("https://app.example/**", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><p></p><script>
+        addEventListener("message", ({ data }) => {
+          if (data.type !== "page") return;
+          const [{ id, fields }] = data.components;
+          document.querySelector("p").textContent = Object.keys(fields).join();
+          const edit = { source: "baddiecore", type: "edit", component: id };
+          if (!fields.body) parent.postMessage({ ...edit, field: "body", value: "" }, "*");
+        });
+        parent.postMessage({ source: "baddiecore", type: "ready", items: [], tables: ${knowsTables} }, "*");
+      </script>`,
+    }),
+  );
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  const fields = page.frameLocator("iframe").locator("p");
+  const notice = page.getByText("Your site leaves out the table on this page.");
+  await expect(notice).toBeVisible();
+  await expect(fields).toContainText("title");
+  await expect(fields).not.toContainText("body");
+  await page.waitForTimeout(800); // An edit on the page would be saved after half a second.
+  expect(state.writes.filter((write) => !write.url.includes("/preview"))).toEqual([]);
+  knowsTables = true;
+  await page.reload();
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await expect(fields).toContainText("body");
+  await expect(notice).toHaveCount(0);
 });
 
 test("text from Word and Google Docs keeps its headings and lists", async ({ page }) => {
@@ -2333,6 +2529,7 @@ test("rich text configuration saves disabled controls and site icons without los
         "ordered_list",
         "blockquote",
         "link",
+        "table",
       ],
       icons: [{ id: "brand-star", label: "Brand star", src: "/assets/icons/star.svg" }],
     },

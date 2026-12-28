@@ -100,6 +100,19 @@ test("rich text tells when only a link or the formatting changed", () => {
   assert.equal(change("her", doc({ type: "text", text: "her" })), undefined);
 });
 
+test("a table reads row by row, and one without words counts as empty", () => {
+  const table = (...rows) => {
+    const paragraph = (text) => ({ type: "paragraph", ...(text && { content: [{ type: "text", text }] }) });
+    const cell = (text) => ({ type: "tableCell", content: [paragraph(text)] });
+    return JSON.stringify({ type: "doc", content: [{ type: "table", content: rows.map((row) => ({ type: "tableRow", content: row.map(cell) })) }] });
+  };
+  const body = (value) => content([component("a", "A", { fields: { title: "A", body: value } })]);
+  const change = (a, b) => pageChanges(body(a), body(b), names).components[0]?.fields[0];
+  const parts = change(table(["Uge", "Møder"], ["1", "31"]), table(["Uge", "Møder"], ["1", "32"], ["2", "8"])).parts;
+  assert.equal(short(parts), "Uge | Møder\n1 | [31]{32\n2 | 8}");
+  assert.equal(change("", table(["", ""], ["", ""])), undefined);
+});
+
 test("a shared item lists its name and its fields", () => {
   const item = (name, phone) => ({ item: { id: "x", name, fields: { phone } }, item_type: { fields: [field("phone")] }, media: [] });
   const changes = itemChanges(item("Desk", "12"), item("Desk", "34"), names);

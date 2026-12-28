@@ -129,7 +129,8 @@ Correct the mapping, delete the package and its report, and convert again until 
 
 These never carry over:
 
-- Tables in rich text become lines of text, and images and embeds in rich text are left out. The images are in the media library, so an editor can place them.
+- Merged cells, colors and tables inside tables. Tables in rich text arrive as [tables](editing.md#tables-in-a-text), with merged cells split and a table inside another one as lines of text. A table that only arranged text on the page becomes paragraphs. The report lists each of them.
+- Images and embeds in rich text. The images are in the media library, so an editor can place them.
 - Personalization (you can make [versions of a component](editing.md#different-versions-of-a-component) by hand), tests, workflow states, security, publishing limits and older versions.
 - Languages other than the one you convert.
 - Files other than PDFs and PNG, JPEG, GIF, WebP and AVIF images, and files over 10 MB. SVG is not accepted.

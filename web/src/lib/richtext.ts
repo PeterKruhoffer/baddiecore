@@ -11,6 +11,7 @@ export const richTextFeatures: { id: RichTextFeature; label: string }[] = [
   { id: "ordered_list", label: "Numbered list" },
   { id: "blockquote", label: "Quote" },
   { id: "link", label: "Link" },
+  { id: "table", label: "Table" },
 ];
 export const defaultRichTextFeatures = richTextFeatures.map((feature) => feature.id);
 
@@ -77,110 +78,8 @@ export function richTextDocument(value: string): JSONContent {
   };
 }
 
-/** Word copies a list as paragraphs, each with its bullet or number as text and its level in a style. */
-function wordLists(doc: Document) {
-  let open: { list: Element; level: number; key: string }[] = [];
-  for (const line of doc.querySelectorAll('p[style*="mso-list"]')) {
-    const [, id, digits] =
-      /mso-list:\s*(l\d+)\s+level(\d+)/i.exec(line.getAttribute("style") ?? "") ?? [];
-    const marker = line.querySelector('[style*="mso-list:Ignore" i]');
-    if (!id || !marker) continue;
-    const label = marker.textContent?.trim() ?? "";
-    const tag = /^\(?[\w.]+[.)]$/.test(label) ? "ol" : "ul";
-    const level = Number(digits);
-    const key = id + tag;
-    if (line.previousElementSibling !== open[0]?.list) open = [];
-    while (
-      open.length &&
-      (open.at(-1)!.level > level || (open.at(-1)!.level === level && open.at(-1)!.key !== key))
-    )
-      open.pop();
-    if (open.at(-1)?.level !== level) {
-      const list = doc.createElement(tag);
-      if (tag === "ol" && parseInt(label) > 1) list.setAttribute("start", String(parseInt(label)));
-      const around = open.at(-1)?.list.lastElementChild;
-      if (around) around.append(list);
-      else line.before(list);
-      open.push({ list, level, key });
-    }
-    marker.remove();
-    const item = doc.createElement("li");
-    item.append(...line.childNodes);
-    open.at(-1)!.list.append(item);
-    line.remove();
-  }
-}
-
-/**
- * Rich text cannot hold a table. A row becomes a line with its cells apart, as in
- * "Week 1 | 31 meetings". A row with more than one block of text in a cell keeps them as blocks,
- * since tables also lay out pages.
- */
-function tablesAsLines(doc: Document) {
-  const wrap = (tag: string, content: (Node | string)[]) => {
-    const element = doc.createElement(tag);
-    element.append(...content);
-    return element;
-  };
-  const blocks = "p, div, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre";
-  // Inner tables come last in the list, so each is gone before the one around it is read.
-  for (const table of [...doc.querySelectorAll("table")].reverse()) {
-    const lines = [...table.rows].flatMap((row) => {
-      if (!row.textContent?.trim()) return [];
-      const cells = [...row.cells].map((cell) => {
-        const inner = [...cell.querySelectorAll(blocks)].filter((e) => !e.querySelector(blocks));
-        const text = inner.length === 1 && inner[0].matches("p, div") ? inner[0] : cell;
-        const line = text.textContent?.trim() === cell.textContent?.trim() && inner.length < 2;
-        return line && !text.querySelector(blocks) ? [...text.childNodes] : undefined;
-      });
-      if (!cells.every((cell) => cell !== undefined))
-        return [...row.cells].map((cell) => wrap("div", [...cell.childNodes]));
-      return [
-        wrap(
-          "p",
-          cells.flatMap((cell, i) => (i ? [" | ", ...cell] : cell)),
-        ),
-      ];
-    });
-    const caption = table.caption?.textContent?.trim();
-    table.replaceWith(...(caption ? [wrap("p", [caption])] : []), ...lines);
-  }
-}
-
-/** Pasted HTML as rich text can hold it, with the headings, lists and tables of Word and Google Docs. */
-export function pastedHtml(html: string): string {
-  // What was copied from an editor like this one is right already, blank lines included.
-  if (html.includes("data-pm-slice")) return html;
-  // Without the tag, the parser drops a space that the pasted text starts with.
-  const doc = new DOMParser().parseFromString("<body>" + html, "text/html");
-  wordLists(doc);
-  // Word and Google Docs leave blank lines to space paragraphs, which the site's design does.
-  for (const block of doc.querySelectorAll("p, div, h1, h2, h3, h4, h5, h6"))
-    if (!block.textContent?.trim() && !block.querySelector("img[data-site-icon]")) block.remove();
-  const blocks = "p, div, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, table";
-  const besideBlock = (br: Element, side: "previousSibling" | "nextSibling") => {
-    let node = br[side];
-    while (node && !(node instanceof Element) && !node.textContent?.trim()) node = node[side];
-    return !node || (node instanceof Element && node.matches(blocks));
-  };
-  for (const br of doc.querySelectorAll("br"))
-    if (
-      br.parentElement?.querySelector(blocks) &&
-      besideBlock(br, "previousSibling") &&
-      besideBlock(br, "nextSibling")
-    )
-      br.remove();
-  tablesAsLines(doc);
-  // The page has the only first-level heading, so a text that uses one moves down a level.
-  const down = doc.querySelector("h1") ? 1 : 0;
-  for (const heading of doc.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
-    const level = Math.min(Number(heading.tagName[1]) + down, 3);
-    const moved = doc.createElement(`h${level}`);
-    moved.append(...heading.childNodes);
-    heading.replaceWith(moved);
-  }
-  return doc.body.innerHTML;
-}
+export const hasTable = (value: string) =>
+  richTextDocument(value).content?.some((node) => node.type === "table") ?? false;
 
 export function richTextPlainText(value: string, config?: RichTextConfig): string {
   function text(node: JSONContent, depth = 0): string {
@@ -189,6 +88,10 @@ export function richTextPlainText(value: string, config?: RichTextConfig): strin
     if (node.type === "hardBreak") return "\n";
     if (node.type === "icon")
       return config?.icons?.find((icon) => icon.id === node.attrs?.id)?.label ?? "";
+    if (node.type === "tableRow") {
+      const cells = (node.content ?? []).map((cell) => text(cell, depth + 1).replace(/\s+/g, " "));
+      return cells.some((cell) => cell.trim()) ? cells.join(" | ") : "";
+    }
     const separator = node.type === "paragraph" || node.type === "heading" ? "" : "\n";
     return (node.content ?? []).map((node) => text(node, depth + 1)).join(separator);
   }

@@ -1100,7 +1100,9 @@ async fn filters_and_sorting_do_not_tell_what_an_answer_hides() {
         if let Some(page) = page {
             attrs["page"] = page.into();
         }
-        json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"w","marks":[{"type":"link","attrs":attrs}]}]}]}).to_string()
+        let text = json!({"type":"paragraph","content":[{"type":"text","text":"w","marks":[{"type":"link","attrs":attrs}]}]});
+        let cell = json!({"type":"tableCell","content":[text]});
+        json!({"type":"doc","content":[text, {"type":"table","content":[{"type":"tableRow","content":[cell]}]}]}).to_string()
     };
     for (slug, u, r) in [
         ("/a", " /closed", link("/closed", Some(&secret))),

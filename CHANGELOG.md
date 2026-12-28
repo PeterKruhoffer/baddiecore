@@ -4,6 +4,7 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 
 ## Unreleased
 
+- **Text can hold tables. If you have your own site, update its kit files before editors add one**, because older kit files leave tables out of the page. If you render rich text without the kit, see [Rich text](docs/headless.md#rich-text). Editors add a table from the toolbar, change it by mouse or keyboard, or paste one from Word, Google Docs, Excel or a web page. **Striped rows** shades every other row of a table, in a color from [your stylesheet](docs/headless.md#rich-text). Tables from Sitecore arrive as tables. Fields with their own list of allowed formatting need **Table** turned on. See [Tables in a text](docs/editing.md#tables-in-a-text).
 - Changing or deleting an image or PDF stays fast on large sites, and no longer holds up everyone else who saves. The first start after the upgrade reads every page once, which took 8 seconds for 5,000 pages and 30 seconds for 20,000. Nobody can save meanwhile.
 - Lists of pages, such as the newest articles in a category, stay fast on sites with thousands of pages. The first start after the upgrade reads every published page once, which took 4 seconds for 5,000 pages and up to 30 seconds for 20,000.
 - **Uploaded PNG and JPEG images become WebP, and the uploaded file is no longer kept.** Uploading also removes the place, the camera and other information from PNG, JPEG and WebP. Images already in the library do not change. See [how images are stored](docs/settings.md#how-images-are-stored).

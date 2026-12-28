@@ -669,6 +669,15 @@ async fn links_in_rich_text_follow_their_page_everywhere_readers_see_them() {
     };
     let about = create_test_page(&app, "/about").await;
     let team = link("/about?from=home#team", about.id.as_str());
+    // Links in the cells of a table follow the same rules.
+    let in_table = |text: &str| {
+        let mut document: Value = serde_json::from_str(text).unwrap();
+        let cell = json!({"type":"tableCell", "content":document["content"].take()});
+        json!({"type":"doc", "content":[{"type":"table", "content":[
+            {"type":"tableRow", "content":[cell]}
+        ]}]})
+        .to_string()
+    };
     let text = json!([{"name":"text", "label":"Text", "kind":"richtext", "required":false}]);
     admin_call(
         &app,
@@ -680,7 +689,7 @@ async fn links_in_rich_text_follow_their_page_everywhere_readers_see_them() {
     let note = create_id(
         &app,
         "/api/admin/items",
-        json!({"type_id":"note", "name":"Note", "fields":{"text":team}}),
+        json!({"type_id":"note", "name":"Note", "fields":{"text":in_table(&team)}}),
     )
     .await;
     let publish = |uri: String, revision: i64| {
@@ -704,7 +713,12 @@ async fn links_in_rich_text_follow_their_page_everywhere_readers_see_them() {
     // The address of the one link in a value, or None when it is plain text.
     let href = |value: &Value| -> Option<String> {
         let document: Value = serde_json::from_str(value.as_str().unwrap()).unwrap();
-        let mark = &document["content"][0]["content"][0]["marks"][0]["attrs"]["href"];
+        let mut block = &document["content"][0];
+        if block["type"] == "table" {
+            block = &block["content"][0]["content"][0]["content"][0];
+        }
+        assert_eq!(block["content"][0]["text"], "Read more");
+        let mark = &block["content"][0]["marks"][0]["attrs"]["href"];
         mark.as_str().map(String::from)
     };
     let get = |uri: String| {

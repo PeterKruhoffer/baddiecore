@@ -28,7 +28,7 @@
 //
 // The bridge never saves. It reports what the editor did, and the CMS answers
 // with a fresh render of your page. Messages are {source: "baddiecore", type, …}:
-//   to the CMS    ready {items, reviews} | select {component?, item? | page, field} | edit {component | item | page, field, value}
+//   to the CMS    ready {items, reviews, tables} | select {component?, item? | page, field} | edit {component | item | page, field, value}
 //                 move {component, target, after} | move {component, region} | editing {on} | scroll {y}
 //                 act {action, component? | item? | page? | region?, field?, link?, halves?} | key {key}
 //   from the CMS  page {components, regions, items, page {fields, selected?}, selected?, item?, scroll, reveal, asksLinks}
@@ -55,6 +55,8 @@ ${levelColors.map((color, i) => `[data-baddie-level="${i + 1}"] { --baddie-color
 [data-baddie-text] { cursor: text; }
 [data-baddie-text]:hover { background: color-mix(in srgb, var(--baddie-color) 8%, transparent); }
 [data-baddie-text][contenteditable] { outline: 2px solid var(--baddie-color); outline-offset: 3px; white-space: pre-wrap; }
+[data-baddie-text][contenteditable] :is(td, th) { min-width: 3em; outline: 1px dashed color-mix(in srgb, var(--baddie-color) 50%, transparent); }
+[data-baddie-text] .selectedCell { background: color-mix(in srgb, var(--baddie-color) 20%, transparent); }
 [data-baddie-text]:empty { min-width: 4em; min-height: 1.2em; }
 [data-baddie-text]:empty::before { content: attr(data-baddie-text); opacity: .45; }
 [data-baddie-file]:empty::before { content: attr(data-baddie-file); opacity: .45; }
@@ -81,6 +83,10 @@ b.handle { cursor: grab; touch-action: none; }
 .line { position: fixed; z-index: 2147483646; background: var(--baddie-color); pointer-events: none; }
 .line[hidden] { display: none; }
 .line.into { background: color-mix(in srgb, var(--baddie-color) 20%, transparent); outline: 2px solid var(--baddie-color); outline-offset: -2px; }
+.text { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
+.row { display: flex; flex-wrap: wrap; }
+.row + .row { border-top: 1px solid #fffdfa40; }
+.note { max-width: 60ch; padding: 8px 10px; font-weight: 400; line-height: 1.4; }
 .shared { background: #ffe9ad; color: #3d2500; }
 .shared span { padding: 8px 10px 8px 0; font-weight: 400; }
 .shared button:hover { color: #fffdfa; }
@@ -125,7 +131,7 @@ export function startBridge({ cmsOrigin }) {
   root.innerHTML = `<style>${toolStyle}</style>
     <div class="bar" role="toolbar" aria-label="Component" hidden></div>
     <div class="bar shared" role="toolbar" aria-label="Shared content" hidden></div>
-    <div class="bar" role="toolbar" aria-label="Text formatting" hidden></div>
+    <div class="bar text" role="toolbar" aria-label="Text formatting" hidden></div>
     <div class="line" hidden></div>`;
   const [componentBar, itemBar, textBar] = root.querySelectorAll(".bar");
   const line = root.querySelector(".line");
@@ -499,6 +505,11 @@ export function startBridge({ cmsOrigin }) {
       tool.disabled = !rich.canLink();
       tools.push(tool);
     }
+    if (editing.field.features.includes("table")) {
+      const tool = button("Table", "Table", () => rich.insertTable());
+      tool.disabled = !rich.canInsertTable();
+      tools.push(tool);
+    }
     // A group entry, a shared item and the page have no component to put beside them.
     const component = components.get(editing.owner.component);
     if (component?.split && !editing.name.includes("/")) {
@@ -511,7 +522,30 @@ export function startBridge({ cmsOrigin }) {
       tool.disabled = !halves;
       tools.push(tool);
     }
-    textBar.replaceChildren(...tools);
+    const tableTools = rich.tableTools().map(({ id, label, keys, pressed, disabled, run }) => {
+      const tool = button(label, label, run);
+      tool.dataset.table = id;
+      if (keys) tool.title = keys;
+      if (pressed !== undefined) tool.setAttribute("aria-pressed", String(pressed));
+      tool.disabled = !!disabled;
+      return tool;
+    });
+    const rows = [tools, tableTools].filter((row) => row.length);
+    if (editing.notes?.length) {
+      const note = document.createElement("span");
+      note.className = "note";
+      note.setAttribute("role", "status");
+      note.textContent = editing.notes.join(" ");
+      rows.push([note]);
+    }
+    textBar.replaceChildren(
+      ...rows.map((items) => {
+        const row = document.createElement("div");
+        row.className = "row";
+        row.append(...items);
+        return row;
+      }),
+    );
     place();
   }
   /** Asks the CMS where the link leads. It has the list of pages, and answers with a link message. */
@@ -544,6 +578,10 @@ export function startBridge({ cmsOrigin }) {
       itemBar.style.top = `${Math.max(0, Math.min(box.bottom + 4, innerHeight - itemBar.offsetHeight))}px`;
     }
     at(textBar, editing?.element, false);
+    // The tools for a table are wide. What they would half cover comes back after the text.
+    const [text, own] = [textBar, componentBar].map((bar) => bar.getBoundingClientRect());
+    if (own.left < text.right && own.right > text.left && own.top < text.bottom && own.bottom > text.top)
+      componentBar.style.visibility = "hidden";
   }
 
   function select(id, item, ofPage) {
@@ -599,6 +637,13 @@ export function startBridge({ cmsOrigin }) {
               if (current.rich) showTextBar();
             },
             onLink: askLink,
+            onTools: () => {
+              const tool = textBar.querySelector("[data-table]:enabled") ?? textBar.querySelector("button:enabled");
+              tool?.focus();
+            },
+            onPasted: (notes) => {
+              current.notes = notes;
+            },
           });
           showTextBar();
         })
@@ -731,8 +776,7 @@ export function startBridge({ cmsOrigin }) {
   }
   function moveFocus(event) {
     const inText = editing;
-    // In a list, Tab moves the item in or out.
-    if (inText?.rich && ["bullet_list", "ordered_list"].some(inText.rich.active)) return;
+    if (inText?.rich?.usesTab(event.shiftKey)) return;
     const from = inText?.element ?? focused();
     const byField =
       inText || (from && fieldAt(from)?.element === from && !from.hasAttribute("data-baddie-page"));
@@ -823,6 +867,11 @@ export function startBridge({ cmsOrigin }) {
   document.body.append(after);
   // Escape in the tools goes back to what they belong to.
   listen(root, "keydown", (event) => {
+    if (event.key === "Escape" && textBar.contains(event.target)) {
+      event.stopPropagation();
+      editing?.rich.focus();
+      return;
+    }
     if (
       event.key !== "Escape" ||
       !(componentBar.contains(event.target) || itemBar.contains(event.target))
@@ -993,6 +1042,7 @@ export function startBridge({ cmsOrigin }) {
   send({
     type: "ready",
     items: [...new Set(shown.map((element) => element.dataset.baddieItem))],
+    tables: true, // a kit from before tables leaves them out, and its editor would drop the whole text
     reviews: true, // a kit from before the CMS's review view says nothing
   });
   return () => {

@@ -5,7 +5,8 @@ import { errorMessage } from "../lib/resource";
 import { common } from "../common.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import type { Link } from "./LinkForm";
-import { itemPageFields, ownPageFields, pageFields } from "../lib/fields";
+import { itemPageFields, ownPageFields, pageFields, type PageField } from "../lib/fields";
+import { hasTable } from "../lib/richtext";
 import { componentsIn, hasRoom, placeKey, placesFor, without, type Place } from "../lib/components";
 import { previewProblem, type PreviewProblem } from "../lib/previewProblem";
 import type {
@@ -40,6 +41,7 @@ const styles = stylex.create({
   loading: { visibility: "hidden" },
   opening: { gridRow: 2, gridColumn: 1, padding: 24 },
   problem: { width: "min(760px, 100%)", padding: 24 },
+  missing: { justifySelf: "stretch", margin: 0, fontSize: 13 },
   advice: { fontSize: 13, lineHeight: 1.6, overflowWrap: "anywhere", margin: "14px 0" },
   choices: { display: "flex", flexWrap: "wrap", gap: 8 },
   choice: { fontSize: 13, textDecoration: "none" },
@@ -159,6 +161,10 @@ export function AppPreview(p: {
   const connected = new WeakSet<Frame>();
   /** The shared items the shown page says it shows. An app can only change these. */
   let shownItems: string[] = [];
+  /** Whether the shown page's kit knows tables. An older one leaves them out. */
+  let knowsTables = false;
+  /** Whether the shown page has a text with a table that its kit leaves out. */
+  const [missingTable, setMissingTable] = createSignal(false);
   /** The shared item clicked last, so it stays selected when the page loads again. */
   let selectedItem: string | undefined;
   /** The page's own field clicked last, for the same reason. */
@@ -182,7 +188,14 @@ export function AppPreview(p: {
       post(frame, { type: "link", link });
     }
   });
-  const editableFields = (id: string) => {
+  /** `fields` without texts that the page's kit would empty when someone edits them there. */
+  const editable = (fields: Record<string, PageField>) =>
+    knowsTables
+      ? fields
+      : Object.fromEntries(Object.entries(fields).filter(([, field]) => !losesTable(field)));
+  const losesTable = (field: PageField) => field.kind === "richtext" && hasTable(field.value);
+  const editableFields = (id: string) => editable(allFields(id));
+  const allFields = (id: string) => {
     const component = p.page.components.find((b) => b.id === id);
     const definition = p.componentTypes.find((c) => c.id === component?.type_id);
     return component && definition ? pageFields(definition.fields, component.fields) : {};
@@ -192,6 +205,7 @@ export function AppPreview(p: {
     const type = p.itemTypes.find((type) => type.id === item?.type_id);
     return item && type ? itemPageFields(item, type) : {};
   };
+  const ownFields = () => ownPageFields(p.page, p.template);
   function describeItems(ids: string[]) {
     return p.items
       .filter((item) => ids.includes(item.id))
@@ -200,13 +214,15 @@ export function AppPreview(p: {
         name: item.name,
         type: p.itemTypes.find((type) => type.id === item.type_id)?.name ?? "Shared item",
         live: item.published_revision !== null,
-        fields: itemFields(item.id),
+        fields: editable(itemFields(item.id)),
       }));
   }
   function describePage(items: string[]) {
     const shown = without(p.page.components, (b) => b.hidden === true);
     const before = order;
     order = shown.map((b) => b.id).join();
+    const texts = [ownFields(), ...shown.map((b) => allFields(b.id)), ...items.map(itemFields)];
+    setMissingTable(!knowsTables && texts.some((fields) => Object.values(fields).some(losesTable)));
     return {
       type: "page",
       selected: p.selected,
@@ -216,7 +232,7 @@ export function AppPreview(p: {
       asksLinks: true,
       reveal: before !== undefined && before !== order,
       items: describeItems(items),
-      page: { fields: ownPageFields(p.page, p.template), selected: selectedField },
+      page: { fields: editable(ownFields()), selected: selectedField },
       regions: p.places.map(({ key, parent, region, label }) => ({
         key,
         parent,
@@ -328,6 +344,7 @@ export function AppPreview(p: {
         // An app with an older bridge names no items.
         const named: unknown[] = Array.isArray(data.items) ? data.items : [];
         shownItems = named.filter((id) => typeof id === "string");
+        knowsTables = data.tables === true;
         const before = untrack(shown);
         const focus = !!before && document.activeElement === elements.get(before);
         post(
@@ -354,7 +371,7 @@ export function AppPreview(p: {
         if (untrack(() => Object.hasOwn(editableFields(data.component), data.field)))
           p.onEdit(data.component, data.field, data.value);
       if (data.type === "edit" && data.page === true && typeof data.value === "string")
-        if (untrack(() => Object.hasOwn(ownPageFields(p.page, p.template), data.field)))
+        if (untrack(() => Object.hasOwn(editable(ownFields()), data.field)))
           p.onEditPage(data.field, data.value);
       const place = untrack(() => p.places.some(({ key }) => key === data.region));
       if (data.type === "move" && known && has(data.target))
@@ -364,7 +381,7 @@ export function AppPreview(p: {
       const knownItem =
         shownItems.includes(data.item) && untrack(() => p.items.some((i) => i.id === data.item));
       if (data.type === "edit" && knownItem && typeof data.value === "string")
-        if (untrack(() => Object.hasOwn(itemFields(data.item), data.field)))
+        if (untrack(() => Object.hasOwn(editable(itemFields(data.item)), data.field)))
           p.onEditItem(data.item, data.field, data.value);
       if (data.type === "act" && isAction(data))
         if (data.item === undefined ? known || data.component === undefined : knownItem)
@@ -431,6 +448,13 @@ export function AppPreview(p: {
             </div>
           </section>
         )}
+      </Show>
+      <Show when={missingTable() && !problem()}>
+        <p {...stylex.attrs(common.notice, common.warning, styles.missing)} role="status">
+          <b>Your site leaves out the table on this page.</b> It runs an older version of the kit.
+          Until a developer updates it, visitors do not see the table, and you change the text
+          around it under <b>Form</b>.
+        </p>
       </Show>
       <Show when={!shown() && !problem()}>
         <p {...stylex.attrs(common.muted, styles.opening)} role="status">
