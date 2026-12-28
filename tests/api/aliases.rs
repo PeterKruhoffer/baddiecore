@@ -42,15 +42,7 @@ async fn aliases_redirect_only_after_publication_and_follow_the_published_path()
         );
         // A page can move back, and a browser that kept the redirect would then loop.
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
-        assert!(
-            response
-                .into_body()
-                .collect()
-                .await
-                .unwrap()
-                .to_bytes()
-                .is_empty()
-        );
+        assert!(body_bytes(response).await.is_empty());
     }
     // The content API names the page's address, and answers every other miss without one.
     for (slug, moved_to) in [
@@ -60,8 +52,7 @@ async fn aliases_redirect_only_after_publication_and_follow_the_published_path()
         let uri = format!("/api/content?slug={slug}");
         let response = call(&app.app, "GET", &uri, None, None::<&Value>).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
-        let body = response.into_body().collect().await.unwrap().to_bytes();
-        let body: Value = serde_json::from_slice(&body).unwrap();
+        let body: Value = read(response).await;
         assert_eq!(body["moved_to"], moved_to, "{slug}");
     }
     for path in [

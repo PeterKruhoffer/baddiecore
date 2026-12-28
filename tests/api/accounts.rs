@@ -166,20 +166,7 @@ async fn cms_origin_policy_uses_the_builtin_providers_transport_configuration() 
             AppState::open(&db.url, Some(PASSWORD.into()), secure, memory()).unwrap(),
             dir.path(),
         );
-        let login = call(
-            &app,
-            "POST",
-            "/api/login",
-            None,
-            Some(&json!({"username":"admin","password":PASSWORD})),
-        )
-        .await;
-        let cookie = login.headers()[header::SET_COOKIE]
-            .to_str()
-            .unwrap()
-            .split(';')
-            .next()
-            .unwrap();
+        let cookie = login(&app, "admin", PASSWORD).await.unwrap();
         // The prefix stops a sibling subdomain from planting a session.
         assert_eq!(cookie.starts_with("__Host-"), secure, "{cookie}");
         for (origin, allowed) in [
@@ -194,7 +181,7 @@ async fn cms_origin_policy_uses_the_builtin_providers_transport_configuration() 
                         .uri("/api/admin/pages/home/publish")
                         .header(header::HOST, "cms.example")
                         .header(header::ORIGIN, origin)
-                        .header(header::COOKIE, cookie)
+                        .header(header::COOKIE, &cookie)
                         .header(header::CONTENT_TYPE, "application/json")
                         .body(Body::from(r#"{"revision":1}"#))
                         .unwrap(),

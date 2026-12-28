@@ -3,11 +3,9 @@ use super::*;
 
 #[tokio::test]
 async fn preview_tokens_let_the_app_read_one_current_draft() {
-    let keys =
-        baddiecore::headless::ApiKeys::new(Some(CONTENT_KEY.into()), Some(COMPONENT_KEY.into()))
-            .unwrap()
-            .with_preview_url(Some("https://app.example/api/preview?mode=draft".into()))
-            .unwrap();
+    let keys = api_keys()
+        .with_preview_url(Some("https://app.example/api/preview?mode=draft".into()))
+        .unwrap();
     let app = setup_with(|state| state.with_headless_keys(keys)).await;
     assert!(bootstrap(&app).await.app_preview);
     let mut home = find_page(&app, "home").await;
@@ -178,15 +176,9 @@ async fn a_preview_check_reports_what_the_connected_site_answers() {
         let state = AppState::open(&db.url, Some(PASSWORD.into()), false, memory()).unwrap();
         let app = router(state.with_headless_keys(keys), &std::env::temp_dir());
         async move {
-            let login = json!({"username":"admin","password":PASSWORD});
-            let response = call(&app, "POST", "/api/login", None, Some(&login)).await;
-            let cookie = response.headers()[header::SET_COOKIE]
-                .to_str()
-                .unwrap()
-                .to_owned();
-            let cookie = cookie.split(';').next();
+            let cookie = login(&app, "admin", PASSWORD).await.unwrap();
             let uri = "/api/admin/pages/home/preview/check";
-            let response = call(&app, "POST", uri, cookie, None::<&Value>).await;
+            let response = call(&app, "POST", uri, Some(&cookie), None::<&Value>).await;
             assert_eq!(response.status(), StatusCode::OK);
             read::<Value>(response).await
         }

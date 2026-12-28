@@ -74,22 +74,7 @@ async fn setup_with(configure: impl FnOnce(AppState) -> AppState) -> TestApp {
         configure(AppState::open(&db.url, Some(PASSWORD.into()), false, media.clone()).unwrap()),
         dir.path(),
     );
-    let response = call(
-        &app,
-        "POST",
-        "/api/login",
-        None,
-        Some(&json!({"username":"admin","password":PASSWORD})),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    let cookie = response.headers()[header::SET_COOKIE]
-        .to_str()
-        .unwrap()
-        .split(';')
-        .next()
-        .unwrap()
-        .to_owned();
+    let cookie = login(&app, "admin", PASSWORD).await.unwrap();
     TestApp {
         _dir: dir,
         app,
@@ -127,19 +112,20 @@ async fn call(
 }
 
 async fn read<T: DeserializeOwned>(response: axum::response::Response) -> T {
-    serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap()
+    serde_json::from_slice(&body_bytes(response).await).unwrap()
 }
 
 const CONTENT_KEY: &str = "test-content-key-0123456789abcdef";
 
 const COMPONENT_KEY: &str = "test-component-key-9876543210abcd";
 
+fn api_keys() -> baddiecore::headless::ApiKeys {
+    baddiecore::headless::ApiKeys::new(Some(CONTENT_KEY.into()), Some(COMPONENT_KEY.into()))
+        .unwrap()
+}
+
 async fn headless_setup() -> TestApp {
-    setup_with_keys(
-        baddiecore::headless::ApiKeys::new(Some(CONTENT_KEY.into()), Some(COMPONENT_KEY.into()))
-            .unwrap(),
-    )
-    .await
+    setup_with_keys(api_keys()).await
 }
 
 async fn key_call(
@@ -203,7 +189,7 @@ async fn ask(app: &TestApp, method: &str, uri: &str, body: Value) -> (StatusCode
     let body = (!body.is_null()).then_some(&body);
     let response = call(&app.app, method, uri, Some(&app.cookie), body).await;
     let status = response.status();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let bytes = body_bytes(response).await;
     (status, serde_json::from_slice(&bytes).unwrap_or_default())
 }
 
@@ -387,13 +373,7 @@ async fn export_package(app: &TestApp, path: &str) -> Vec<u8> {
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[header::CONTENT_TYPE], "application/zip");
-    response
-        .into_body()
-        .collect()
-        .await
-        .unwrap()
-        .to_bytes()
-        .to_vec()
+    body_bytes(response).await
 }
 
 async fn send(app: &TestApp, method: &str, uri: &str, body: Option<&Value>) -> StatusCode {
@@ -691,11 +671,9 @@ async fn find_page(app: &TestApp, id: &str) -> Page {
 }
 
 async fn mcp_setup() -> TestApp {
-    let keys =
-        baddiecore::headless::ApiKeys::new(Some(CONTENT_KEY.into()), Some(COMPONENT_KEY.into()))
-            .unwrap()
-            .with_preview_url(Some("https://app.example/preview".into()))
-            .unwrap();
+    let keys = api_keys()
+        .with_preview_url(Some("https://app.example/preview".into()))
+        .unwrap();
     setup_with(|state| state.with_headless_keys(keys).with_mcp(true)).await
 }
 

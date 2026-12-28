@@ -35,9 +35,9 @@ async fn spa_routes_serve_html_with_success_status() {
             admin.then_some("frame-ancestors 'none'"),
             "{path}"
         );
-        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let body = body_bytes(response).await;
         if path == "/admin" {
-            assert_eq!(body.as_ref(), b"<html>CMS</html>");
+            assert_eq!(body, b"<html>CMS</html>");
         }
     }
     // A rollback can put back an index.html older than the browser's copy; a date
@@ -48,8 +48,8 @@ async fn spa_routes_serve_html_with_success_status() {
         .unwrap();
     let response = app.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    let body = response.into_body().collect().await.unwrap().to_bytes();
-    assert_eq!(body.as_ref(), b"<html>CMS</html>");
+    let body = body_bytes(response).await;
+    assert_eq!(body, b"<html>CMS</html>");
 }
 
 #[tokio::test]
@@ -89,8 +89,8 @@ async fn built_assets_are_precompressed_and_cached_for_good() {
                 .map(|v| v.to_str().unwrap()),
             content_encoding
         );
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        assert_eq!(bytes.as_ref(), body.as_bytes());
+        let bytes = body_bytes(response).await;
+        assert_eq!(bytes, body.as_bytes());
     }
     // A missing asset is an error, not the HTML shell cached for a year.
     let response = get("/assets/app-old.js", "br").await.unwrap();

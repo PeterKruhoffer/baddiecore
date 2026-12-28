@@ -70,10 +70,7 @@ async fn media_downloads_stream_every_byte_from_a_folder_store() {
         AppState::open(&db.url, Some(PASSWORD.into()), false, store).unwrap(),
         folder.path(),
     );
-    let login = json!({"username":"admin","password":PASSWORD});
-    let response = call(&app, "POST", "/api/login", None, Some(&login)).await;
-    let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
-    let cookie = cookie.split(';').next().unwrap().to_owned();
+    let cookie = login(&app, "admin", PASSWORD).await.unwrap();
     // Varied bytes, so a dropped, repeated or reordered chunk changes the result.
     let mut image = PNG.to_vec();
     image.extend((0..3 * 1024 * 1024 + 7).map(|i: u32| (i % 251) as u8));

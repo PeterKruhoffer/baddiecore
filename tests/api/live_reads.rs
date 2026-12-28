@@ -76,16 +76,7 @@ async fn editorial_lock_contention_leaves_public_site_available() {
         AppState::open(&db.url, Some(PASSWORD.into()), false, memory()).unwrap(),
         dir.path(),
     );
-    let login = call(
-        &app,
-        "POST",
-        "/api/login",
-        None,
-        Some(&json!({"username":"admin","password":PASSWORD})),
-    )
-    .await;
-    let cookie = login.headers()[header::SET_COOKIE].to_str().unwrap();
-    let cookie = cookie.split(';').next().unwrap().to_owned();
+    let cookie = login(&app, "admin", PASSWORD).await.unwrap();
     let mut boot: Bootstrap = read(
         call(
             &app,
@@ -165,9 +156,7 @@ async fn editorial_lock_contention_leaves_public_site_available() {
 #[tokio::test]
 async fn live_content_is_served_from_memory_until_a_change_on_any_server() {
     let app = headless_setup().await;
-    let keys =
-        baddiecore::headless::ApiKeys::new(Some(CONTENT_KEY.into()), Some(COMPONENT_KEY.into()))
-            .unwrap();
+    let keys = api_keys();
     // Readers use another server than the one that editors change content on.
     let dir = tempfile::tempdir().unwrap();
     let state = AppState::open(&app.db.url, None, false, memory())
