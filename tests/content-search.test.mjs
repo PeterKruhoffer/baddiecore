@@ -8,7 +8,7 @@ const pages = [
   { id: "home", title: "Welcome", slug: "/" },
   { id: "guide", title: "Bakery guide", slug: "/guides/bread" },
 ];
-// What the server answers; tests/api.rs and src/search.rs cover which components it finds.
+// What the server answers; tests/api/ and src/search.rs cover which components it finds.
 const found = [{ page_id: "guide", component_id: "details", component_type: "Hero banner", snippet: "Rye bread" }];
 const search = (query, components = [], manages = true) => searchContent(query, pages, components, componentTypes, templates, manages);
 

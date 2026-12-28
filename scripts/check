@@ -63,6 +63,8 @@ lint() {
     { fail "web/src/admin/desk.css grew past 71 lines; write new styles with stylex.create in the component that uses them, as web/src/admin/Trash.tsx does"; status=1; }
   find src -name '*.rs' ! -name tests.rs -exec awk 'FNR == 1 && !/^\/\/!/ { print FILENAME; found = 1 } { nextfile } END { exit !found }' {} + &&
     { fail "start the file with a //! line that names its one subject, as src/store.rs does"; status=1; }
+  grep -nE '^#\[(tokio::)?test\b' tests/api/main.rs &&
+    { fail "move the test to the module for its subject in tests/api/, or add a module; main.rs holds only what several modules use, and all tests in one file grew to 14,000 lines"; status=1; }
   [ -e web/vite.config.js ] &&
     { fail "delete web/vite.config.js; Vite loads it before vite.config.ts, so the dev server and UI tests run a stale config"; status=1; }
   grep -A2 '^name = "mysql_common"' Cargo.lock | grep -q '^source' &&

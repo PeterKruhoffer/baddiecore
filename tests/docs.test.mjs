@@ -80,7 +80,7 @@ test("the docs list the webhook events that the server sends", () => {
 });
 
 test("docs/agents.md lists the MCP tools", () => {
-  // tests/api.rs compares mcp-tools.json with what the server sends.
+  // tests/api/mcp.rs compares mcp-tools.json with what the server sends.
   const tools = new Set(JSON.parse(read("tests/mcp-tools.json")).tools.map((tool) => tool.name));
   const table = read("docs/agents.md").split("## What an agent can do")[1].split("\n## ")[0];
   const rows = table.split("\n").filter((line) => line.startsWith("| `")).join("\n");
