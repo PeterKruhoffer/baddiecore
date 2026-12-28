@@ -17,6 +17,7 @@ use baddiecore::{
     webhooks::Webhooks,
 };
 use mysql::{Opts, Pool};
+use tokio::sync::watch;
 
 /// How long requests may take to finish once the server is told to stop.
 const STOP_LIMIT: Duration = Duration::from_secs(3);
@@ -66,6 +67,7 @@ async fn main() {
     if !args.is_empty() {
         cli_fail("unknown command; use --help, or no arguments to start the server");
     }
+    let stop = stop_signal();
     let bind = bind_address(setting("BADDIE_BIND"), setting("PORT"));
     let address: SocketAddr = bind
         .parse()
@@ -97,7 +99,7 @@ async fn main() {
     }
     tokio::select! {
         () = baddiecore::wait_for_mysql(&db) => {}
-        () = shutdown_signal() => return,
+        () = told_to_stop(stop.clone()) => return,
     }
     let secure_cookie = auth::secure_cookie_from_env();
     let state = AppState::open_with_sso(&db, admin_password, secure_cookie, media, sso)
@@ -127,13 +129,13 @@ async fn main() {
     tokio::spawn(state.clone().keep_files_in_place());
     println!("listening on {address}");
     let server = axum::serve(listener, router(state, Path::new(&static_dir)))
-        .with_graceful_shutdown(shutdown_signal());
+        .with_graceful_shutdown(told_to_stop(stop.clone()));
     tokio::select! {
         served = server => served.unwrap(),
         // One visitor who stopped reading would otherwise keep this server, which no longer
         // accepts connections, from making room for the next. Database jobs still finish.
         () = async {
-            shutdown_signal().await;
+            told_to_stop(stop).await;
             tokio::time::sleep(STOP_LIMIT).await;
         } => {}
     }
@@ -507,21 +509,37 @@ fn bind_address(bind: Option<String>, port: Option<String>) -> String {
     })
 }
 
-async fn shutdown_signal() {
+/// Turns true when the server is told to stop. Call it once, before the server starts: Tokio
+/// keeps a signal from ending the program from then on, so one that nobody waits for is lost.
+fn stop_signal() -> watch::Receiver<bool> {
+    let (stop, stopped) = watch::channel(false);
     #[cfg(unix)]
-    {
+    let told = {
+        use tokio::signal::unix::{SignalKind, signal};
         let mut terminate =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                .expect("failed to install SIGTERM handler");
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {},
-            _ = terminate.recv() => {},
+            signal(SignalKind::terminate()).expect("failed to install SIGTERM handler");
+        let mut interrupt =
+            signal(SignalKind::interrupt()).expect("failed to install SIGINT handler");
+        async move {
+            tokio::select! {
+                _ = terminate.recv() => {},
+                _ = interrupt.recv() => {},
+            }
         }
-    }
+    };
     #[cfg(not(unix))]
-    {
+    let told = async {
         let _ = tokio::signal::ctrl_c().await;
-    }
+    };
+    tokio::spawn(async move {
+        told.await;
+        let _ = stop.send(true);
+    });
+    stopped
+}
+
+async fn told_to_stop(mut stop: watch::Receiver<bool>) {
+    let _ = stop.wait_for(|stopped| *stopped).await;
 }
 
 #[cfg(test)]

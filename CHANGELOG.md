@@ -16,6 +16,7 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 - Page lists mark pages that have parts for certain visitors, and publishing warns when a page changes from one group of members to another.
 - The editor of a shared item shows its review in a bar, as the page editor does. The bar is yellow when a reviewer asked for changes.
 - The built-in site says "Page not found" only when there is no page. When the server fails or cannot be reached, visitors read that instead, and no longer see a JSON error while the database is down.
+- The server stops when it is told to while it starts, for example when a deploy is replaced at once. Before, it ignored that and kept running until it was killed. It finishes upgrading the database first.
 
 ## 0.1.0
 

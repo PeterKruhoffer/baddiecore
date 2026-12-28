@@ -210,6 +210,18 @@ async fn connections_mysql_closed_while_idle_are_replaced() {
     assert_eq!(health().await.status(), StatusCode::OK);
 }
 
+/// The program itself, with its output piped to the test.
+fn server(database: &str, bind: &str, media: &std::path::Path) -> std::process::Command {
+    let mut server = std::process::Command::new(env!("CARGO_BIN_EXE_baddiecore"));
+    server
+        .env("DATABASE_URL", database)
+        .env("BADDIE_BIND", bind)
+        .env("BADDIE_ADMIN_PASSWORD", PASSWORD)
+        .env("BADDIE_MEDIA_STORE", format!("file://{}", media.display()))
+        .stdout(std::process::Stdio::piped());
+    server
+}
+
 #[test]
 fn a_server_that_starts_before_mysql_waits_for_it() {
     use std::io::{BufRead, BufReader};
@@ -220,15 +232,7 @@ fn a_server_that_starts_before_mysql_waits_for_it() {
     let mut url = url::Url::parse(&db.url).unwrap();
     url.set_port(Some(address.port())).unwrap();
     let media = tempfile::tempdir().unwrap();
-    let mut server = std::process::Command::new(env!("CARGO_BIN_EXE_baddiecore"))
-        .env("DATABASE_URL", url.as_str())
-        .env("BADDIE_BIND", "127.0.0.1:0")
-        .env("BADDIE_ADMIN_PASSWORD", PASSWORD)
-        .env(
-            "BADDIE_MEDIA_STORE",
-            format!("file://{}", media.path().display()),
-        )
-        .stdout(std::process::Stdio::piped())
+    let mut server = server(url.as_str(), "127.0.0.1:0", media.path())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
@@ -246,40 +250,10 @@ fn a_server_that_starts_before_mysql_waits_for_it() {
     assert!(line.starts_with("listening"), "{line}");
 }
 
-/// Until the old server stops, a deploy on one machine cannot start the new one.
+/// Tells the server to stop, and returns whether it did so in time and without an error.
 #[cfg(unix)]
-#[test]
-fn a_stalled_visitor_does_not_keep_the_server_from_stopping() {
-    use std::{
-        io::{BufRead, BufReader, Write},
-        time::{Duration, Instant},
-    };
-    let db = TestDatabase::new();
-    let media = tempfile::tempdir().unwrap();
-    // Dropping the listener frees a port that nothing else uses.
-    let address = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
-    let mut server = std::process::Command::new(env!("CARGO_BIN_EXE_baddiecore"))
-        .env("DATABASE_URL", &db.url)
-        .env("BADDIE_BIND", address.to_string())
-        .env("BADDIE_ADMIN_PASSWORD", PASSWORD)
-        .env(
-            "BADDIE_MEDIA_STORE",
-            format!("file://{}", media.path().display()),
-        )
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut line = String::new();
-    BufReader::new(server.stdout.take().unwrap())
-        .read_line(&mut line)
-        .unwrap();
-    assert!(line.starts_with("listening"), "{line}");
-    let mut visitor = std::net::TcpStream::connect(address).unwrap();
-    visitor.write_all(b"GET / HTTP/1.1\r\nHo").unwrap();
-    std::thread::sleep(Duration::from_millis(200));
+fn stops(mut server: std::process::Child) -> bool {
+    use std::time::{Duration, Instant};
     let pid = server.id().to_string();
     let told = std::process::Command::new("kill").arg(pid).status();
     assert!(told.unwrap().success());
@@ -291,7 +265,50 @@ fn a_stalled_visitor_does_not_keep_the_server_from_stopping() {
         }
     };
     let _ = server.kill();
-    assert!(stopped.expect("still running after 8 seconds").success());
+    let _ = server.wait();
+    stopped.is_some_and(|status| status.success())
+}
+
+/// Until the old server stops, a deploy on one machine cannot start the new one.
+#[cfg(unix)]
+#[test]
+fn a_stalled_visitor_does_not_keep_the_server_from_stopping() {
+    use std::io::{BufRead, BufReader, Write};
+    let db = TestDatabase::new();
+    let media = tempfile::tempdir().unwrap();
+    // Dropping the listener frees a port that nothing else uses.
+    let address = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let mut server = server(&db.url, &address.to_string(), media.path())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(server.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert!(line.starts_with("listening"), "{line}");
+    let mut visitor = std::net::TcpStream::connect(address).unwrap();
+    visitor.write_all(b"GET / HTTP/1.1\r\nHo").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(stops(server), "still running after 8 seconds, or failed");
+}
+
+/// A deploy that is replaced or cancelled at once stops a server that has only just started.
+#[cfg(unix)]
+#[test]
+fn a_server_told_to_stop_while_it_starts_stops() {
+    use std::io::Read;
+    let db = TestDatabase::new();
+    let media = tempfile::tempdir().unwrap();
+    let mut server = server(&db.url, "127.0.0.1:0", media.path())
+        .spawn()
+        .unwrap();
+    // The first byte of "listening", which the server prints before it serves.
+    let mut stdout = server.stdout.take().unwrap();
+    stdout.read_exact(&mut [0]).unwrap();
+    assert!(stops(server), "still running after 8 seconds, or failed");
 }
 
 /// Without probes, a job whose MySQL machine vanished would hold its slot for good.
