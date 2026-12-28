@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js";
+import { createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type { Bootstrap } from "../types";
 import { api } from "../lib/api";
@@ -37,90 +37,89 @@ const EVERY = 15_000;
 const SHOWN = 1;
 
 /**
- * Tells a reviewer about new submissions and an editor about decisions while the admin is
- * open. `onChange` loads the reviews again when the server says that something happened.
+ * What is new for this member since the workspace loaded: submissions for a reviewer, decisions
+ * for an editor. `reading` is the submission on screen in Reviews.
  */
-export function Notices(p: {
-  data: Bootstrap;
-  onChange: () => Promise<void>;
-  /** The submission on screen in Reviews. */
-  reading: string | undefined;
-  /** Opens what the notice is about. Returns false when the editor chose to stay. */
-  onOpen: (review: AnyReview) => boolean;
-  /** How many notices are waiting, for the title of the browser tab. */
-  onCount: (count: number) => void;
-}) {
-  const [notices, setNotices] = createSignal<ReviewNotice[]>([]);
+export function createNotices(
+  data: () => Bootstrap | undefined,
+  reading: () => string | undefined,
+) {
+  type State = { data?: Bootstrap; reading?: string; notices: ReviewNotice[] };
+  const [state, setState] = createSignal<State>((last) => {
+    const [after, now] = [data(), reading()];
+    if (!after) return { notices: [] };
+    const { data: before, reading: left, notices } = last ?? { notices: [] };
+    const news = before && before !== after ? reviewNotices(before, after) : [];
+    const all = [...news, ...notices];
+    return {
+      data: after,
+      reading: now,
+      notices:
+        now === left
+          ? all
+          : all.filter(
+              (n) =>
+                n.submission_id !== now &&
+                n.submission_id !== left &&
+                // Coming to Reviews shows the list of them all.
+                !(now && !left && n.review.status === "submitted"),
+            ),
+    };
+  });
   /** Without the submissions that someone has decided on, or replaced, since. */
   const open = createMemo(() => {
-    const status = new Map(allReviews(p.data).map((r) => [r.submission_id, r.status]));
-    return notices().filter(
-      (n) => n.submission_id !== p.reading && status.get(n.submission_id) === n.review.status,
+    const { data, reading, notices } = state();
+    if (!data) return [];
+    const status = new Map(allReviews(data).map((r) => [r.submission_id, r.status]));
+    return notices.filter(
+      (n) => n.submission_id !== reading && status.get(n.submission_id) === n.review.status,
     );
   });
   const dismiss = (gone: ReviewNotice[]) =>
-    setNotices((current) => current.filter((notice) => !gone.includes(notice)));
+    setState((now) => ({ ...now, notices: now.notices.filter((n) => !gone.includes(n)) }));
+  return { open, dismiss };
+}
 
-  createEffect(
-    () => p.data,
-    (after, before) => {
-      const news = before ? reviewNotices(before, after) : [];
-      if (news.length) setNotices((current) => [...news, ...current]);
-    },
-  );
-  createEffect(
-    () => p.reading,
-    (now, before) => {
-      setNotices((current) =>
-        current.filter(
-          (n) =>
-            n.submission_id !== now &&
-            n.submission_id !== before &&
-            // Coming to Reviews shows the list of them all.
-            !(now && !before && n.review.status === "submitted"),
-        ),
-      );
-    },
-  );
-  createEffect(
-    () => true,
-    () => {
-      let seen: string | undefined;
-      let asking = false;
-      const ask = async () => {
-        if (asking) return;
-        asking = true;
-        const now = await api.activity();
-        const changed = now !== undefined && seen !== undefined && now !== seen;
-        // A load that fails is tried again at the next round.
-        const loaded =
-          !changed ||
-          (await p.onChange().then(
-            () => true,
-            () => false,
-          ));
-        if (now !== undefined && loaded) seen = now;
-        asking = false;
-      };
-      const returned = () => {
-        if (document.visibilityState === "visible") void ask();
-      };
-      void ask();
-      const timer = setInterval(() => void ask(), EVERY);
-      document.addEventListener("visibilitychange", returned);
-      return () => {
-        clearInterval(timer);
-        document.removeEventListener("visibilitychange", returned);
-      };
-    },
-  );
-  createEffect(
-    () => open().length,
-    (count) => {
-      p.onCount(count);
-      return () => p.onCount(0);
-    },
-  );
+/**
+ * Shows the notices while the admin is open. `onChange` loads the reviews again when the server
+ * says that something happened.
+ */
+export function Notices(p: {
+  notices: ReturnType<typeof createNotices>;
+  onChange: () => Promise<void>;
+  /** Opens what the notice is about. Returns false when the editor chose to stay. */
+  onOpen: (review: AnyReview) => boolean;
+}) {
+  const { open, dismiss } = untrack(() => p.notices);
+  onSettled(() => {
+    let seen: string | undefined;
+    let asking = false;
+    const ask = async () => {
+      if (asking) return;
+      asking = true;
+      const now = await api.activity();
+      const changed = now !== undefined && seen !== undefined && now !== seen;
+      // A load that fails is tried again at the next round.
+      const loaded =
+        !changed ||
+        (await p.onChange().then(
+          () => true,
+          () => false,
+        ));
+      if (now !== undefined && loaded) seen = now;
+      asking = false;
+    };
+    const returned = () => {
+      if (document.visibilityState === "visible") void ask();
+    };
+    void ask();
+    const timer = setInterval(() => void ask(), EVERY);
+    document.addEventListener("visibilitychange", returned);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", returned);
+    };
+  });
   return (
     <div {...stylex.attrs(styles.region)} role="status" aria-label="News about reviews">
       <For each={open().slice(0, SHOWN)}>

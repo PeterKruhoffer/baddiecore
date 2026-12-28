@@ -1,4 +1,5 @@
-import { createEffect, createSignal, flush, onCleanup, Show, untrack } from "solid-js";
+// oxlint-disable-next-line no-restricted-imports -- tells the site in the iframe what to mark and where to scroll
+import { createEffect, createSignal, flush, onCleanup, onSettled, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { errorMessage } from "../lib/resource";
 import type { PreviewLink } from "../types";
@@ -81,30 +82,27 @@ export function SiteFrame(p: {
     (link) => (link.url ? setUrl(link.url) : setError("The CMS has no BADDIE_PREVIEW_URL.")),
     (e) => setError(errorMessage(e)),
   );
-  createEffect(
-    () => true,
-    () => {
-      const listen = ({ data, origin, source }: MessageEvent) => {
-        const from = untrack(url);
-        if (!from || source !== frame?.contentWindow || origin !== new URL(from).origin) return;
-        if (data?.source !== "baddiecore") return;
-        if (data.type === "ready") {
-          clearTimeout(timer);
-          setState("ready");
-          setOldKit(data.reviews !== true);
-          flush();
-          mark(untrack(() => p.changed));
-          // What the reviewer asked for while the page loaded comes first.
-          const asked = untrack(() => (p.shown ? p.command : undefined));
-          const start = asked && "show" in asked ? asked.show : untrack(() => p.start);
-          if (start) show(start);
-        }
-        if (data.type === "key" && typeof data.key === "string") p.onKey(data.key);
-      };
-      window.addEventListener("message", listen);
-      return () => window.removeEventListener("message", listen);
-    },
-  );
+  onSettled(() => {
+    const listen = ({ data, origin, source }: MessageEvent) => {
+      const from = untrack(url);
+      if (!from || source !== frame?.contentWindow || origin !== new URL(from).origin) return;
+      if (data?.source !== "baddiecore") return;
+      if (data.type === "ready") {
+        clearTimeout(timer);
+        setState("ready");
+        setOldKit(data.reviews !== true);
+        flush();
+        mark(untrack(() => p.changed));
+        // What the reviewer asked for while the page loaded comes first.
+        const asked = untrack(() => (p.shown ? p.command : undefined));
+        const start = asked && "show" in asked ? asked.show : untrack(() => p.start);
+        if (start) show(start);
+      }
+      if (data.type === "key" && typeof data.key === "string") p.onKey(data.key);
+    };
+    window.addEventListener("message", listen);
+    return () => window.removeEventListener("message", listen);
+  });
   createEffect(
     () => ({ changed: p.changed, ready: state() === "ready" }),
     ({ changed, ready }) => {

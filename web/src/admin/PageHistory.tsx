@@ -2,7 +2,7 @@ import { createSignal, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type { Expiry, HistoryEntry, HistoryEvent, Page, Version } from "../types";
 import { api } from "../lib/api";
-import { createRequest, errorMessage } from "../lib/resource";
+import { createLatest, errorMessage } from "../lib/resource";
 import { formatTime } from "../lib/time";
 import { Components } from "../components/Renderer";
 import { common } from "../common.stylex";
@@ -85,7 +85,7 @@ export function PageHistory(p: Props) {
     value: entries,
     error,
     setError,
-  } = createRequest(
+  } = createLatest(
     () => api.history(untrack(() => p.page.id)),
     () => open() && [p.page.id, p.page.revision, p.page.published_revision, p.expiry?.unpublish_at],
   );

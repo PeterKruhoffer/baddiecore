@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Show } from "solid-js";
+import { createSignal, For, onSettled, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type { Audience, Media, MemberGroup, PageSummary, ShownTo } from "../types";
 import { common } from "../common.stylex";
@@ -222,40 +222,42 @@ export function ShownToField(p: {
   );
 }
 
-/** Asks who can open one or more PDFs, and saves the answer for each. */
-export function FileAudience(p: {
-  /** The files to ask about, or undefined while closed. */
-  files?: Media[];
+type FileAudienceProps = {
   groups: MemberGroup[];
   /** Whether the member may open a PDF to more people. Editors may only close one. */
   canOpen: boolean;
   onSaved: (file: Media) => void;
   onClose: () => void;
-}) {
+};
+
+/** Asks who can open one or more PDFs, and saves the answer for each. */
+export function FileAudience(
+  p: FileAudienceProps & {
+    /** The files to ask about, or undefined while closed. */
+    files?: Media[];
+  },
+) {
+  return <Show when={p.files}>{(files) => <AskAudience {...p} files={files()} />}</Show>;
+}
+
+function AskAudience(p: FileAudienceProps & { files: Media[] }) {
   let dialog!: HTMLDialogElement;
-  const [chosen, setChosen] = createSignal<Audience>("public");
-  const { busy, error, setError, run } = createAction();
-  createEffect(
-    () => p.files,
-    (files) => {
-      if (!files) return dialog.close();
-      setChosen(files[0]?.audience ?? "public");
-      setError("");
-      dialog.showModal();
-    },
+  const [chosen, setChosen] = createSignal<Audience>(
+    untrack(() => p.files[0]?.audience ?? "public"),
   );
+  const { busy, error, run } = createAction();
+  onSettled(() => dialog.showModal());
   const groups = () => {
     const audience = chosen();
     return typeof audience === "object" ? audience.groups : undefined;
   };
   const allowed = (audience: Audience) =>
-    p.canOpen || (p.files ?? []).every((file) => isWithin(audience, file.audience ?? "public"));
+    p.canOpen || p.files.every((file) => isWithin(audience, file.audience ?? "public"));
   async function save() {
     const saved = await run(async () => {
-      for (const file of p.files ?? [])
-        p.onSaved(await api.updateMedia(file.id, { audience: chosen() }));
+      for (const file of p.files) p.onSaved(await api.updateMedia(file.id, { audience: chosen() }));
     });
-    if (saved) p.onClose();
+    if (saved) dialog.close();
   }
   return (
     <dialog
@@ -267,7 +269,7 @@ export function FileAudience(p: {
       onClose={() => p.onClose()}
     >
       <label {...stylex.attrs(common.label, styles.label)}>
-        Who can open {p.files?.length === 1 ? p.files[0].filename : `these ${p.files?.length} PDFs`}
+        Who can open {p.files.length === 1 ? p.files[0].filename : `these ${p.files.length} PDFs`}
         <select
           {...stylex.attrs(common.control)}
           value={choiceOf(chosen())}

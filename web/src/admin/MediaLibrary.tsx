@@ -133,6 +133,7 @@ export function MediaLibrary(p: {
         p.media.filter((item) => ids.includes(item.id)),
         folder,
       ),
+    onWait: view.openFolder,
   });
 
   async function upload(files: File[], folder: string) {

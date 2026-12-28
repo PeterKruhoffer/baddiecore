@@ -1,4 +1,14 @@
-import { createEffect, createMemo, createSignal, flush, For, Show, untrack } from "solid-js";
+import {
+  // oxlint-disable-next-line no-restricted-imports -- scrolls to the change that the reviewer asked for, in whichever view is shown
+  createEffect,
+  createMemo,
+  createSignal,
+  flush,
+  For,
+  onSettled,
+  Show,
+  untrack,
+} from "solid-js";
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import type {
@@ -327,34 +337,27 @@ export function Reviews(p: {
   let confirmation: HTMLElement | undefined;
   let feedbackInput: HTMLTextAreaElement | undefined;
   let approveButton: HTMLButtonElement | undefined;
+  let panel: HTMLElement | undefined;
 
   const all = createMemo(() => allReviews(p.data));
-  /** The submission that the reviewer opened. It stays when others submit or decide meanwhile. */
-  const [opened, setOpened] = createSignal(
-    untrack(() => all().find((r) => reviewKey(r) === p.initial)),
-  );
-  const visible = createMemo(() =>
-    all().filter((r) => filter() === "all" || r.status === filter()),
-  );
-  createEffect(
-    () => (opened() ? undefined : visible()[0]),
-    (first) => {
-      if (first) setOpened(first);
-    },
-  );
+  const matches = (review: AnyReview, status: ReturnType<typeof filter>) =>
+    status === "all" || review.status === status;
+  const visible = createMemo(() => all().filter((r) => matches(r, filter())));
+  const initial = untrack(() => all().find((r) => reviewKey(r) === p.initial));
+  /**
+   * The submission that the reviewer opened, or else the first in the list. It stays when others
+   * submit or decide meanwhile. It is null when the chosen status has none.
+   */
+  const [opened, setOpened] = createSignal<AnyReview | null | undefined>((last) => {
+    const first = visible()[0];
+    return last ?? (last === undefined ? initial : undefined) ?? first;
+  });
   const current = createMemo(() => {
-    const review = opened() ?? visible()[0];
+    const review = opened() ?? undefined;
     // The list says the old status until it loads again after a decision.
     if (decided()) return review;
     return all().find((r) => r.submission_id === review?.submission_id) ?? review;
   });
-  createEffect(
-    () => current()?.submission_id,
-    () => {
-      p.onRead(untrack(current));
-      return () => p.onRead(undefined);
-    },
-  );
   /** Where the open submission is in the list, or -1 when it is not there, as after a decision. */
   const listed = createMemo(() =>
     visible().findIndex((r) => r.submission_id === current()?.submission_id),
@@ -400,15 +403,14 @@ export function Reviews(p: {
       settle({ state: "failed", message: errorMessage(e) });
     }
   }
-  createEffect(loaded, (ids) => {
-    for (const id of ids) {
-      const review = untrack(all).find((r) => r.submission_id === id);
-      const failed = [untrack(contents)[id], untrack(compared)[id]].some(
-        (known) => !known || known.state === "failed",
-      );
-      if (review && failed) void untrack(() => load(review));
-    }
-  });
+  /** Loads a submission, unless that is under way or done. */
+  function prepare(id: string) {
+    const review = all().find((r) => r.submission_id === id);
+    const failed = [contents()[id], compared()[id]].some(
+      (known) => !known || known.state === "failed",
+    );
+    if (review && failed) void load(review);
+  }
   const content = (id: string) => {
     const opened = contents()[id];
     return opened?.state === "open" ? opened.review : undefined;
@@ -437,6 +439,8 @@ export function Reviews(p: {
     const entry = changes()[index];
     if (!entry) return;
     setAt(index);
+    flush();
+    panel?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
     const id = current()!.submission_id;
     const review = content(id);
     const on = itemPage(id);
@@ -482,6 +486,7 @@ export function Reviews(p: {
 
   function open(review: AnyReview | undefined) {
     if (!review || busy()) return;
+    prepare(review.submission_id);
     setOpened(review);
     setAt(undefined);
     setCommand(undefined);
@@ -539,18 +544,15 @@ export function Reviews(p: {
     action?.();
     return !!action;
   };
-  createEffect(
-    () => true,
-    () => {
-      const listen = (event: KeyboardEvent) => {
-        if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
-        if (isTyping(event.target) || document.querySelector("dialog[open]")) return;
-        if (press(event.key)) event.preventDefault();
-      };
-      window.addEventListener("keydown", listen);
-      return () => window.removeEventListener("keydown", listen);
-    },
-  );
+  onSettled(() => {
+    const listen = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+      if (isTyping(event.target) || document.querySelector("dialog[open]")) return;
+      if (press(event.key)) event.preventDefault();
+    };
+    window.addEventListener("keydown", listen);
+    return () => window.removeEventListener("keydown", listen);
+  });
   return (
     <section {...stylex.attrs(styles.screen)} aria-label="Reviews">
       <div {...stylex.attrs(styles.header)}>
@@ -568,13 +570,12 @@ export function Reviews(p: {
                 disabled={busy()}
                 onClick={() => {
                   setFilter(item.value);
-                  setOpened(undefined);
+                  setOpened(all().find((r) => matches(r, item.value)) ?? null);
                   setError("");
                   setDecided("");
                 }}
               >
-                {item.label} (
-                {all().filter((r) => item.value === "all" || r.status === item.value).length})
+                {item.label} ({all().filter((r) => matches(r, item.value)).length})
               </button>
             )}
           </For>
@@ -686,32 +687,35 @@ export function Reviews(p: {
               style={{ "--preview-width": width() ? `${width()}px` : "100%" }}
             >
               <For each={loaded()}>
-                {(id) => (
-                  <Show
-                    when={content(id)}
-                    fallback={
-                      <Show when={current()?.submission_id === id}>
-                        <Unopened opened={contents()[id]} onRetry={() => void load(current()!)} />
-                      </Show>
-                    }
-                  >
-                    {(review) => (
-                      <Submission
-                        data={p.data}
-                        review={review()}
-                        shown={current()?.submission_id === id}
-                        view={view()}
-                        comparison={compared()[id]}
-                        visitor={visitorOf(review())}
-                        on={itemPage(id)}
-                        onPage={(page) => void changePage(review(), page)}
-                        live={live()}
-                        command={command()}
-                        onKey={press}
-                      />
-                    )}
-                  </Show>
-                )}
+                {(id) => {
+                  onSettled(() => prepare(id));
+                  return (
+                    <Show
+                      when={content(id)}
+                      fallback={
+                        <Show when={current()?.submission_id === id}>
+                          <Unopened opened={contents()[id]} onRetry={() => void load(current()!)} />
+                        </Show>
+                      }
+                    >
+                      {(review) => (
+                        <Submission
+                          data={p.data}
+                          review={review()}
+                          shown={current()?.submission_id === id}
+                          view={view()}
+                          comparison={compared()[id]}
+                          visitor={visitorOf(review())}
+                          on={itemPage(id)}
+                          onPage={(page) => void changePage(review(), page)}
+                          live={live()}
+                          command={command()}
+                          onKey={press}
+                        />
+                      )}
+                    </Show>
+                  );
+                }}
               </For>
             </div>
           </section>
@@ -722,8 +726,18 @@ export function Reviews(p: {
                 (last?: AnyReview) =>
                   [current(), ...all()].find((r) => r?.submission_id === id) ?? last!,
               );
+              onSettled(() => {
+                p.onRead(review());
+                return () => p.onRead(undefined);
+              });
               return (
-                <aside {...stylex.attrs(styles.panel)} aria-label="Review decision">
+                <aside
+                  ref={(element) => {
+                    panel = element;
+                  }}
+                  {...stylex.attrs(styles.panel)}
+                  aria-label="Review decision"
+                >
                   <Show when={newer()}>
                     {(review) => (
                       <div {...stylex.attrs(styles.decided)}>

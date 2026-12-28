@@ -1,9 +1,10 @@
 import {
-  createEffect,
   createMemo,
   createSignal,
   createUniqueId,
+  flush,
   For,
+  onSettled,
   Show,
   untrack,
 } from "solid-js";
@@ -180,12 +181,6 @@ const styles = stylex.create({
 export function Picker(p: Props & { open: boolean }) {
   let dialog!: HTMLDialogElement;
   const heading = createUniqueId();
-  createEffect(
-    () => p.open,
-    (open) => {
-      if (open) dialog.showModal();
-    },
-  );
   return (
     <dialog
       ref={(element) => {
@@ -196,13 +191,18 @@ export function Picker(p: Props & { open: boolean }) {
       onClose={() => p.onClose()}
     >
       <Show when={p.open}>
-        <Choosing {...p} heading={heading} close={() => dialog.close()} />
+        <Choosing
+          {...p}
+          heading={heading}
+          show={() => dialog.showModal()}
+          close={() => dialog.close()}
+        />
       </Show>
     </dialog>
   );
 }
 
-function Choosing(p: Props & { heading: string; close: () => void }) {
+function Choosing(p: Props & { heading: string; show: () => void; close: () => void }) {
   let input!: HTMLInputElement;
   let list!: HTMLDivElement;
   const id = createUniqueId();
@@ -236,9 +236,17 @@ function Choosing(p: Props & { heading: string; close: () => void }) {
   );
   const shown = createMemo(() => matches().slice(0, Math.max(limit(), active() + 1)));
   const optionId = (index: number) => `${id}-${index}`;
-  createEffect(active, (index) => {
+  const reveal = (index: number) =>
     document.getElementById(optionId(index))?.scrollIntoView({ block: "nearest" });
+  onSettled(() => {
+    p.show();
+    reveal(active());
   });
+  function goTo(index: number) {
+    setActive(index);
+    flush();
+    reveal(index);
+  }
   function restart() {
     setActive(0);
     setLimit(ROWS);
@@ -274,7 +282,7 @@ function Choosing(p: Props & { heading: string; close: () => void }) {
     if (step !== undefined) {
       e.preventDefault();
       if (e.altKey) return move(matches()[active()]?.id, Math.sign(step));
-      return setActive(Math.max(0, Math.min(last, active() + step)));
+      return goTo(Math.max(0, Math.min(last, active() + step)));
     }
     if (e.key !== "Enter") return;
     // The field may sit inside a form, which Enter would submit.
@@ -374,7 +382,7 @@ function Choosing(p: Props & { heading: string; close: () => void }) {
                     // Keeps the caret in the search field, so typing and arrows go on working.
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => {
-                      setActive(index());
+                      goTo(index());
                       pick(choice);
                     }}
                   >

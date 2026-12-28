@@ -12,6 +12,20 @@ export default defineConfig(({ mode }) => ({
   lint: {
     options: { typeAware: true },
     rules: {
+      // Also catches renamed and namespace imports.
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "solid-js",
+              importNames: ["createEffect"],
+              message:
+                "For a value computed from others, use createMemo, or createSignal(() => ...) when it can also be set. To act on a change, act in the event handler that makes it. For setup and cleanup when a component mounts, such as a listener or showModal(), use onSettled. To load data again, use createLatest in src/lib/resource.ts. createRenderEffect and createTrackedEffect are no way around this.",
+            },
+          ],
+        },
+      ],
       // A promise nobody waits for hides its failure. Await it, or mark it with `void`.
       "typescript/no-floating-promises": "error",
       "typescript/await-thenable": "error",

@@ -1,5 +1,16 @@
 // The library's folders and files side by side, for the Media screen and the picker.
-import { createEffect, createMemo, createSignal, flush, For, Show, untrack } from "solid-js";
+import {
+  // oxlint-disable-next-line no-restricted-imports -- scrolls to the top for each folder and search, which also Back can change
+  createEffect,
+  createMemo,
+  createSignal,
+  flush,
+  For,
+  onCleanup,
+  onSettled,
+  Show,
+  untrack,
+} from "solid-js";
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import { api, mediaKind, mediaUrl } from "../lib/api";
@@ -391,8 +402,18 @@ export function createMediaDrop(p: {
   folder: () => FolderChoice;
   onFiles: (files: File[], folder: string) => void;
   onMove?: (ids: MediaId[], folder: string) => void;
+  /** Something is held still over a folder. */
+  onWait: (folder: string) => void;
 }) {
-  const [over, setOver] = createSignal<{ folder: string; named: boolean }>();
+  type Over = { folder: string; named: boolean };
+  const [over, setShown] = createSignal<Over>();
+  let waiting: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(waiting));
+  function setOver(found?: Over) {
+    setShown(found);
+    clearTimeout(waiting);
+    if (found?.named && found.folder) waiting = setTimeout(() => p.onWait(found.folder), 700);
+  }
   function target(e: DragEvent) {
     const types = e.dataTransfer?.types ?? [];
     const upload = types.includes("Files");
@@ -450,6 +471,9 @@ export function createMediaView(p: {
   const folders = createMemo(() =>
     buildFolders(p.media(), [...keptFolders(), ...[p.folder() ?? ""].filter(Boolean)]),
   );
+  const sections = createSections("baddiecore.folders", () =>
+    folders().folders.size > FEW ? Infinity : 0,
+  );
   const searching = () => !!query().trim();
   const shown = createMemo(() => {
     const folder = p.folder();
@@ -474,6 +498,9 @@ export function createMediaView(p: {
     active,
     setActive,
     folders,
+    /** Which folders in the tree show those inside them. */
+    sections,
+    openFolder: (path: string) => sections.set([path], true),
     searching,
     shown,
     offers: p.offers ?? ("all" as const),
@@ -565,15 +592,16 @@ export function MediaBrowser(p: {
 }) {
   let main!: HTMLDivElement;
   let grid!: HTMLUListElement;
-  let more!: HTMLLIElement;
   let search!: HTMLInputElement;
   let folderTiles!: HTMLUListElement;
   const view = untrack(() => p.view);
-  const [sideOpen, setSideOpen] = createSignal(false);
-  const [allFolders, setAllFolders] = createSignal(false);
-  const [limit, setLimit] = createSignal(PAGE);
   const kind = () => p.picker ?? view.type() ?? "all";
   const here = () => view.folder();
+  /** Names what is listed. The three below start again with each folder and search. */
+  const listing = () => `${rowOf(here())}\n${view.query()}`;
+  const [sideOpen, setSideOpen] = createSignal(() => (listing(), false));
+  const [allFolders, setAllFolders] = createSignal(() => (listing(), false));
+  const [limit, setLimit] = createSignal(() => (listing(), PAGE));
   const position = createMemo(() => new Map(view.shown().map((item, at) => [item.id, at])));
   const drawn = createMemo(() =>
     view.shown().slice(0, Math.max(limit(), (position().get(view.active()!) ?? 0) + 1)),
@@ -602,36 +630,18 @@ export function MediaBrowser(p: {
     id && grid.querySelector<HTMLElement>(`[data-file="${id}"]`);
 
   // Starts each folder and search at the top, unless it opened at one of its files.
-  createEffect(
-    () => `${rowOf(here())}\n${view.query()}`,
-    () => {
-      setLimit(PAGE);
-      setAllFolders(false);
-      setSideOpen(false);
-      const file = untrack(view.active);
-      requestAnimationFrame(() => {
-        const tile = tileAt(file);
-        if (tile) return tile.scrollIntoView({ block: "center" });
-        const scroller = untrack(() => p.picker) ? main : scrollerOf(main);
-        if (!scroller) return;
-        const top = main.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-        if (scroller === main) main.scrollTop = 0;
-        else if (top < 0) scroller.scrollTop += top - 8;
-      });
-    },
-  );
-  createEffect(
-    () => drawn().length < view.shown().length && drawn().length,
-    (partial) => {
-      if (!partial) return;
-      const observer = new IntersectionObserver(
-        ([entry]) => entry.isIntersecting && setLimit(partial + PAGE),
-        { root: scrollerOf(more), rootMargin: "1200px" },
-      );
-      observer.observe(more);
-      return () => observer.disconnect();
-    },
-  );
+  createEffect(listing, () => {
+    const file = untrack(view.active);
+    requestAnimationFrame(() => {
+      const tile = tileAt(file);
+      if (tile) return tile.scrollIntoView({ block: "center" });
+      const scroller = untrack(() => p.picker) ? main : scrollerOf(main);
+      if (!scroller) return;
+      const top = main.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      if (scroller === main) main.scrollTop = 0;
+      else if (top < 0) scroller.scrollTop += top - 8;
+    });
+  });
 
   function focusTile(id: MediaId | undefined) {
     if (!id) return;
@@ -957,16 +967,38 @@ export function MediaBrowser(p: {
               </>
             )}
           </For>
-          <li
-            ref={(element) => {
-              more = element;
-            }}
-            {...stylex.attrs(styles.more)}
-            role="presentation"
-          />
+          {/* A new one for each batch, because the end can still be near after drawing one. */}
+          <For each={[drawn().length < view.shown().length && drawn().length]}>
+            {(partial) => (
+              <GridEnd onNear={partial === false ? undefined : () => setLimit(partial + PAGE)} />
+            )}
+          </For>
         </ul>
       </div>
     </div>
+  );
+}
+
+/** Stands after the last tile, and tells when someone scrolls near it. */
+function GridEnd(p: { onNear?: () => void }) {
+  let end!: HTMLLIElement;
+  onSettled(() => {
+    if (!p.onNear) return;
+    const observer = new IntersectionObserver(([entry]) => entry.isIntersecting && p.onNear?.(), {
+      root: scrollerOf(end),
+      rootMargin: "1200px",
+    });
+    observer.observe(end);
+    return () => observer.disconnect();
+  });
+  return (
+    <li
+      ref={(element) => {
+        end = element;
+      }}
+      {...stylex.attrs(styles.more)}
+      role="presentation"
+    />
   );
 }
 
@@ -1045,9 +1077,6 @@ function FolderTree(p: {
 }) {
   const view = untrack(() => p.view);
   const [adding, setAdding] = createSignal(false);
-  const sections = createSections("baddiecore.folders", () =>
-    view.folders().folders.size > FEW ? Infinity : 0,
-  );
   const rows = createFolderRows();
   const unfiled = createMemo(() => view.media().filter((item) => !folderOf(item)).length);
   const nodes = createMemo((): MediaFolder[] => [
@@ -1055,22 +1084,6 @@ function FolderTree(p: {
     { path: NONE, name: folderLabel(UNFILED), files: unfiled(), children: [] },
     ...view.folders().top,
   ]);
-  // The open folder is always in sight, with the folders inside it.
-  createEffect(
-    () => view.folder(),
-    (at) => {
-      if (at) sections.set(folderTrail(at), true);
-    },
-  );
-  // Waiting over a folder with something in the hand opens it.
-  createEffect(
-    () => p.over?.named && p.over.folder,
-    (path) => {
-      if (!path) return;
-      const timer = setTimeout(() => sections.set([path], true), 700);
-      return () => clearTimeout(timer);
-    },
-  );
   return (
     <section
       {...stylex.attrs(styles.side, !p.picker && styles.onCanvas, !p.open && styles.sideClosed)}
@@ -1095,7 +1108,8 @@ function FolderTree(p: {
         nodes={nodes()}
         current={rowOf(view.folder())}
         highlighted={p.over?.named ? rowOf(p.over.folder) : undefined}
-        sections={sections}
+        sections={view.sections}
+        opensCurrent
         rows={rows}
         onOpen={(folder) => view.open(choiceOf(folder.path))}
         folder={(node) => node.path !== ALL && node.path !== NONE}

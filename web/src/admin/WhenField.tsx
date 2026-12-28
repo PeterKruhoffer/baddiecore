@@ -1,4 +1,4 @@
-import { createEffect, Show } from "solid-js";
+import { createMemo, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { localInputSeconds, localInputValue, timeZone } from "../lib/time";
 import { common } from "../common.stylex";
@@ -48,14 +48,8 @@ export function WhenField(p: {
   disabled: boolean;
   onChange: (value: string | undefined) => void;
 }) {
-  let input!: HTMLInputElement;
   // A date typed halfway reads as "". Writing that back would erase what was typed.
-  createEffect(
-    () => p.value,
-    (value) => {
-      if (value && input.value !== value) input.value = value;
-    },
-  );
+  const typed = createMemo((last?: string) => p.value || last);
   return (
     <fieldset {...stylex.attrs(styles.when)}>
       <legend {...stylex.attrs(common.label)}>{p.legend}</legend>
@@ -83,11 +77,9 @@ export function WhenField(p: {
         <label {...stylex.attrs(common.label)}>
           {p.label}
           <input
-            ref={(element) => {
-              input = element;
-            }}
             type="datetime-local"
             {...stylex.attrs(common.control)}
+            value={typed()}
             disabled={p.disabled}
             min={localInputValue(new Date())}
             onInput={(e) => p.onChange(e.currentTarget.value)}

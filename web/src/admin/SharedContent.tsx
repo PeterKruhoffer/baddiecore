@@ -1,9 +1,9 @@
-import { createMemo, createSignal, For, Show, untrack } from "solid-js";
+import { createMemo, createSignal, For, Loading, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { api, ApiError } from "../lib/api";
 import { StatusStrip } from "./StatusStrip";
 import { itemStatus, setField } from "../lib/fields";
-import { createAction, createRequest, errorMessage } from "../lib/resource";
+import { createAction, createLatest, createRequest, errorMessage } from "../lib/resource";
 import { reviewLabel } from "../lib/reviews";
 import { formatTime } from "../lib/time";
 import { common } from "../common.stylex";
@@ -594,7 +594,7 @@ function ItemHistory(p: {
     value: entries,
     error,
     setError,
-  } = createRequest(
+  } = createLatest(
     () => api.itemHistory(untrack(() => p.item.id)),
     () => [p.item.id, p.item.published_revision, reviewed()?.submission_id, reviewed()?.status],
   );
@@ -610,40 +610,42 @@ function ItemHistory(p: {
   return (
     <section {...stylex.attrs(common.panel)} aria-label="History">
       <h2 {...stylex.attrs(styles.sideHeading)}>History</h2>
-      <Show when={error()}>
-        <ErrorAlert message={errorMessage(error())} screen="Shared content: history" />
-      </Show>
-      <Show when={entries()?.length === 0}>
-        <p {...stylex.attrs(common.muted)}>Not published or reviewed yet.</p>
-      </Show>
-      <ul {...stylex.attrs(styles.list)} aria-label="Shared item history">
-        <For each={entries()} keyed={(entry) => entry.id}>
-          {(entry) => (
-            <li {...stylex.attrs(styles.row, styles.sideRow)}>
-              <span>
-                {eventLabel(entry())}
-                <span {...stylex.attrs(styles.detail)}>
-                  Revision {entry().revision} · {entry().by} · {formatTime(entry().at)}
-                </span>
-                <Show when={entry().message || entry().feedback}>
+      <Loading>
+        <Show when={error()}>
+          <ErrorAlert message={errorMessage(error())} screen="Shared content: history" />
+        </Show>
+        <Show when={entries()?.length === 0}>
+          <p {...stylex.attrs(common.muted)}>Not published or reviewed yet.</p>
+        </Show>
+        <ul {...stylex.attrs(styles.list)} aria-label="Shared item history">
+          <For each={entries()} keyed={(entry) => entry.id}>
+            {(entry) => (
+              <li {...stylex.attrs(styles.row, styles.sideRow)}>
+                <span>
+                  {eventLabel(entry())}
                   <span {...stylex.attrs(styles.detail)}>
-                    {entry().message || entry().feedback}
+                    Revision {entry().revision} · {entry().by} · {formatTime(entry().at)}
                   </span>
+                  <Show when={entry().message || entry().feedback}>
+                    <span {...stylex.attrs(styles.detail)}>
+                      {entry().message || entry().feedback}
+                    </span>
+                  </Show>
+                </span>
+                <Show when={entry().event === "published"}>
+                  <button
+                    {...stylex.attrs(common.button)}
+                    aria-label={`View revision ${entry().revision} published ${formatTime(entry().at)}`}
+                    onClick={() => void view(entry())}
+                  >
+                    View
+                  </button>
                 </Show>
-              </span>
-              <Show when={entry().event === "published"}>
-                <button
-                  {...stylex.attrs(common.button)}
-                  aria-label={`View revision ${entry().revision} published ${formatTime(entry().at)}`}
-                  onClick={() => void view(entry())}
-                >
-                  View
-                </button>
-              </Show>
-            </li>
-          )}
-        </For>
-      </ul>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Loading>
       <dialog
         ref={(element) => {
           dialog = element;

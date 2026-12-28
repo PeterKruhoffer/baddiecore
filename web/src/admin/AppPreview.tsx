@@ -1,4 +1,5 @@
-import { createEffect, createSignal, For, Show, untrack } from "solid-js";
+// oxlint-disable-next-line no-restricted-imports -- loads each saved revision in an iframe and tells the site in it what is selected
+import { createEffect, createSignal, For, onSettled, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { errorMessage } from "../lib/resource";
 import { common } from "../common.stylex";
@@ -315,79 +316,76 @@ export function AppPreview(p: {
       );
     },
   );
-  createEffect(
-    () => true,
-    () => {
-      const listen = (event: MessageEvent) => {
-        const data = event.data;
-        const frame = untrack(frames).find((f) => elements.get(f)?.contentWindow === event.source);
-        if (!frame || event.origin !== new URL(frame.url).origin) return;
-        if (data?.source !== "baddiecore") return;
-        if (data.type === "ready") {
-          connected.add(frame);
-          setProblem();
-          // An app with an older bridge names no items.
-          const named: unknown[] = Array.isArray(data.items) ? data.items : [];
-          shownItems = named.filter((id) => typeof id === "string");
-          const before = untrack(shown);
-          const focus = !!before && document.activeElement === elements.get(before);
-          post(
-            frame,
-            untrack(() => describePage(shownItems)),
-          );
-          show(frame);
-          // The page before had the keyboard. This one can take it when it is no longer inert.
-          if (focus) requestAnimationFrame(() => giveKeyboard(frame));
-        }
-        if (frame !== untrack(shown)) return;
-        const has = (id: unknown) => untrack(() => p.page.components.some((b) => b.id === id));
-        const known = has(data.component);
-        if (data.type === "scroll" && typeof data.y === "number") scroll = data.y;
-        if (data.type === "editing") setWorking(data.on === true);
-        if (data.type === "select" && (known || data.component === undefined)) {
-          selectedItem = shownItems.includes(data.item) ? data.item : undefined;
-          selectedField =
-            data.page === true && typeof data.field === "string" ? data.field : undefined;
-          p.onSelect(data.component);
-        }
-        if (data.type === "edit" && known && typeof data.value === "string")
-          // An app can only change the fields it was told about.
-          if (untrack(() => Object.hasOwn(editableFields(data.component), data.field)))
-            p.onEdit(data.component, data.field, data.value);
-        if (data.type === "edit" && data.page === true && typeof data.value === "string")
-          if (untrack(() => Object.hasOwn(ownPageFields(p.page, p.template), data.field)))
-            p.onEditPage(data.field, data.value);
-        const place = untrack(() => p.places.some(({ key }) => key === data.region));
-        if (data.type === "move" && known && has(data.target))
-          p.onMove(data.component, { target: data.target, after: data.after === true });
-        else if (data.type === "move" && known && place)
-          p.onMove(data.component, { region: data.region });
-        const knownItem =
-          shownItems.includes(data.item) && untrack(() => p.items.some((i) => i.id === data.item));
-        if (data.type === "edit" && knownItem && typeof data.value === "string")
-          if (untrack(() => Object.hasOwn(itemFields(data.item), data.field)))
-            p.onEditItem(data.item, data.field, data.value);
-        if (data.type === "act" && isAction(data))
-          if (data.item === undefined ? known || data.component === undefined : knownItem)
-            if (data.region === undefined || place)
-              p.onAction({ ...data, link: linkOf(data.link), halves: halvesOf(data.halves) });
-      };
-      // A dialog gives the focus back to what had it when it closes. For a page of another site,
-      // the browser forgets which component that was, or gives it to nothing at all.
-      const closed = () => {
-        const frame = untrack(shown);
-        const active = document.activeElement;
-        if (!frame || !untrack(() => p.visible)) return;
-        if (active === document.body || active === elements.get(frame)) giveKeyboard(frame);
-      };
-      window.addEventListener("message", listen);
-      document.addEventListener("close", closed, true);
-      return () => {
-        window.removeEventListener("message", listen);
-        document.removeEventListener("close", closed, true);
-      };
-    },
-  );
+  onSettled(() => {
+    const listen = (event: MessageEvent) => {
+      const data = event.data;
+      const frame = untrack(frames).find((f) => elements.get(f)?.contentWindow === event.source);
+      if (!frame || event.origin !== new URL(frame.url).origin) return;
+      if (data?.source !== "baddiecore") return;
+      if (data.type === "ready") {
+        connected.add(frame);
+        setProblem();
+        // An app with an older bridge names no items.
+        const named: unknown[] = Array.isArray(data.items) ? data.items : [];
+        shownItems = named.filter((id) => typeof id === "string");
+        const before = untrack(shown);
+        const focus = !!before && document.activeElement === elements.get(before);
+        post(
+          frame,
+          untrack(() => describePage(shownItems)),
+        );
+        show(frame);
+        // The page before had the keyboard. This one can take it when it is no longer inert.
+        if (focus) requestAnimationFrame(() => giveKeyboard(frame));
+      }
+      if (frame !== untrack(shown)) return;
+      const has = (id: unknown) => untrack(() => p.page.components.some((b) => b.id === id));
+      const known = has(data.component);
+      if (data.type === "scroll" && typeof data.y === "number") scroll = data.y;
+      if (data.type === "editing") setWorking(data.on === true);
+      if (data.type === "select" && (known || data.component === undefined)) {
+        selectedItem = shownItems.includes(data.item) ? data.item : undefined;
+        selectedField =
+          data.page === true && typeof data.field === "string" ? data.field : undefined;
+        p.onSelect(data.component);
+      }
+      if (data.type === "edit" && known && typeof data.value === "string")
+        // An app can only change the fields it was told about.
+        if (untrack(() => Object.hasOwn(editableFields(data.component), data.field)))
+          p.onEdit(data.component, data.field, data.value);
+      if (data.type === "edit" && data.page === true && typeof data.value === "string")
+        if (untrack(() => Object.hasOwn(ownPageFields(p.page, p.template), data.field)))
+          p.onEditPage(data.field, data.value);
+      const place = untrack(() => p.places.some(({ key }) => key === data.region));
+      if (data.type === "move" && known && has(data.target))
+        p.onMove(data.component, { target: data.target, after: data.after === true });
+      else if (data.type === "move" && known && place)
+        p.onMove(data.component, { region: data.region });
+      const knownItem =
+        shownItems.includes(data.item) && untrack(() => p.items.some((i) => i.id === data.item));
+      if (data.type === "edit" && knownItem && typeof data.value === "string")
+        if (untrack(() => Object.hasOwn(itemFields(data.item), data.field)))
+          p.onEditItem(data.item, data.field, data.value);
+      if (data.type === "act" && isAction(data))
+        if (data.item === undefined ? known || data.component === undefined : knownItem)
+          if (data.region === undefined || place)
+            p.onAction({ ...data, link: linkOf(data.link), halves: halvesOf(data.halves) });
+    };
+    // A dialog gives the focus back to what had it when it closes. For a page of another site,
+    // the browser forgets which component that was, or gives it to nothing at all.
+    const closed = () => {
+      const frame = untrack(shown);
+      const active = document.activeElement;
+      if (!frame || !untrack(() => p.visible)) return;
+      if (active === document.body || active === elements.get(frame)) giveKeyboard(frame);
+    };
+    window.addEventListener("message", listen);
+    document.addEventListener("close", closed, true);
+    return () => {
+      window.removeEventListener("message", listen);
+      document.removeEventListener("close", closed, true);
+    };
+  });
   createEffect(
     () => p.selected,
     (component) => {

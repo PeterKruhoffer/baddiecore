@@ -1,4 +1,5 @@
 //! A tree of rows that open and close. It knows nothing about pages: PageTree gives it the pages.
+// oxlint-disable-next-line no-restricted-imports -- scrolls to the current row, which also a reload or Back can change
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
@@ -112,6 +113,8 @@ export function Tree<N extends TreeNode<N>>(p: {
   /** The path of a row to outline, such as the one that a file is dragged over. */
   highlighted?: string;
   sections: ReturnType<typeof createSections>;
+  /** Whether the current row's own section opens too, and not only those it is in. */
+  opensCurrent?: boolean;
   rows: ReturnType<typeof createFolderRows>;
   onOpen: (node: N) => void;
   /** Whether a click opens the node. On other nodes it opens and closes the section. */
@@ -166,10 +169,12 @@ export function Tree<N extends TreeNode<N>>(p: {
     () => p.current,
     (path) => {
       if (path === undefined) return;
-      p.sections.set(
-        untrack(() => above(path)),
-        true,
+      const opened = untrack(() =>
+        p.opensCurrent && places().get(path)?.node.children.length
+          ? [...above(path), path]
+          : above(path),
       );
+      p.sections.set(opened, true);
       setFocused(undefined);
       revealNext(path);
     },

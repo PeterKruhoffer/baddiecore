@@ -1,4 +1,5 @@
-import { createEffect, createSignal, For, Show, untrack } from "solid-js";
+// oxlint-disable-next-line no-restricted-imports -- gives Tiptap the text that something else changed, such as undo or a restored version
+import { createEffect, createSignal, For, onSettled, Show, untrack } from "solid-js";
 import { Editor, Extension, Node, type JSONContent } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import * as stylex from "@stylexjs/stylex";
@@ -209,96 +210,93 @@ export function RichTextEditor(p: {
   const icons = () => p.field.richtext?.icons ?? [];
   const enabled = (feature: RichTextFeature) => features().includes(feature);
 
-  createEffect(
-    () => p.field.richtext,
-    () => {
-      const icon = Node.create({
-        name: "icon",
-        inline: true,
-        group: "inline",
-        atom: true,
-        addAttributes: () => ({ id: { default: null } }),
-        parseHTML: () => [
+  onSettled(() => {
+    const icon = Node.create({
+      name: "icon",
+      inline: true,
+      group: "inline",
+      atom: true,
+      addAttributes: () => ({ id: { default: null } }),
+      parseHTML: () => [
+        {
+          tag: "img[data-site-icon]",
+          getAttrs: (element) => {
+            const id = element.getAttribute("data-site-icon");
+            return icons().some((icon) => icon.id === id) ? { id } : false;
+          },
+        },
+      ],
+      renderHTML: ({ node }) => {
+        const icon = icons().find((icon) => icon.id === node.attrs.id);
+        return [
+          "img",
           {
-            tag: "img[data-site-icon]",
-            getAttrs: (element) => {
-              const id = element.getAttribute("data-site-icon");
-              return icons().some((icon) => icon.id === id) ? { id } : false;
-            },
+            "data-site-icon": icon?.id,
+            src: safeSrc(icon?.src),
+            alt: icon?.label ?? "",
+            ...stylex.attrs(richTextStyles.icon),
           },
-        ],
-        renderHTML: ({ node }) => {
-          const icon = icons().find((icon) => icon.id === node.attrs.id);
-          return [
-            "img",
-            {
-              "data-site-icon": icon?.id,
-              src: safeSrc(icon?.src),
-              alt: icon?.label ?? "",
-              ...stylex.attrs(richTextStyles.icon),
-            },
-          ];
+        ];
+      },
+    });
+    const instance = new Editor({
+      element: host,
+      extensions: [
+        StarterKit.configure({
+          bold: enabled("bold") ? {} : false,
+          italic: enabled("italic") ? {} : false,
+          underline: enabled("underline") ? {} : false,
+          strike: enabled("strike") ? {} : false,
+          paragraph: { HTMLAttributes: stylex.attrs(richTextStyles.paragraph) },
+          heading: enabled("heading")
+            ? { levels: [2, 3], HTMLAttributes: stylex.attrs(richTextStyles.heading) }
+            : false,
+          bulletList: enabled("bullet_list") ? {} : false,
+          orderedList: enabled("ordered_list") ? {} : false,
+          listItem: enabled("bullet_list") || enabled("ordered_list") ? {} : false,
+          listKeymap: enabled("bullet_list") || enabled("ordered_list") ? {} : false,
+          blockquote: enabled("blockquote")
+            ? { HTMLAttributes: stylex.attrs(richTextStyles.quote) }
+            : false,
+          link: enabled("link")
+            ? {
+                openOnClick: false,
+                isAllowedUri: (url) => !!safeHref(url),
+                HTMLAttributes: { target: null, rel: null },
+              }
+            : false,
+          code: false,
+          codeBlock: false,
+          horizontalRule: false,
+        }),
+        ...(enabled("link")
+          ? [
+              linkAttributes,
+              Extension.create({
+                name: "linkShortcut",
+                addKeyboardShortcuts: () => ({ "Mod-k": () => (toggle("link"), true) }),
+              }),
+            ]
+          : []),
+        ...(icons().length ? [icon] : []),
+      ],
+      content: untrack(() => richTextDocument(p.value)),
+      editorProps: {
+        transformPastedHTML: pastedHtml,
+        attributes: {
+          ...stylex.attrs(richTextStyles.content, styles.input),
+          role: "textbox",
+          "aria-label": p.field.label,
+          "aria-multiline": "true",
+          "aria-required": String(p.field.required),
         },
-      });
-      const instance = new Editor({
-        element: host,
-        extensions: [
-          StarterKit.configure({
-            bold: enabled("bold") ? {} : false,
-            italic: enabled("italic") ? {} : false,
-            underline: enabled("underline") ? {} : false,
-            strike: enabled("strike") ? {} : false,
-            paragraph: { HTMLAttributes: stylex.attrs(richTextStyles.paragraph) },
-            heading: enabled("heading")
-              ? { levels: [2, 3], HTMLAttributes: stylex.attrs(richTextStyles.heading) }
-              : false,
-            bulletList: enabled("bullet_list") ? {} : false,
-            orderedList: enabled("ordered_list") ? {} : false,
-            listItem: enabled("bullet_list") || enabled("ordered_list") ? {} : false,
-            listKeymap: enabled("bullet_list") || enabled("ordered_list") ? {} : false,
-            blockquote: enabled("blockquote")
-              ? { HTMLAttributes: stylex.attrs(richTextStyles.quote) }
-              : false,
-            link: enabled("link")
-              ? {
-                  openOnClick: false,
-                  isAllowedUri: (url) => !!safeHref(url),
-                  HTMLAttributes: { target: null, rel: null },
-                }
-              : false,
-            code: false,
-            codeBlock: false,
-            horizontalRule: false,
-          }),
-          ...(enabled("link")
-            ? [
-                linkAttributes,
-                Extension.create({
-                  name: "linkShortcut",
-                  addKeyboardShortcuts: () => ({ "Mod-k": () => (toggle("link"), true) }),
-                }),
-              ]
-            : []),
-          ...(icons().length ? [icon] : []),
-        ],
-        content: untrack(() => richTextDocument(p.value)),
-        editorProps: {
-          transformPastedHTML: pastedHtml,
-          attributes: {
-            ...stylex.attrs(richTextStyles.content, styles.input),
-            role: "textbox",
-            "aria-label": p.field.label,
-            "aria-multiline": "true",
-            "aria-required": String(p.field.required),
-          },
-        },
-        onUpdate: ({ editor }) => p.onChange(JSON.stringify(editor.getJSON())),
-        onTransaction: () => setVersion((value) => value + 1),
-      });
-      setEditor(instance);
-      return () => instance.destroy();
-    },
-  );
+      },
+      onUpdate: ({ editor }) => p.onChange(JSON.stringify(editor.getJSON())),
+      onTransaction: () => setVersion((value) => value + 1),
+    });
+    setEditor(instance);
+    return () => instance.destroy();
+  });
   createEffect(
     () => ({ value: p.value, editor: editor() }),
     ({ value, editor }) => {

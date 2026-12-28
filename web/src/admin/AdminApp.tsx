@@ -1,5 +1,5 @@
-import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js";
-import type { JSX } from "@solidjs/web";
+import { createMemo, createSignal, For, Show, untrack } from "solid-js";
+import { render, type JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import { createAction, createRequest, errorMessage } from "../lib/resource";
 import { api, ApiError } from "../lib/api";
@@ -30,7 +30,7 @@ import { DefinitionEditor } from "./DefinitionEditor";
 import { ContentSidebar } from "./ContentSidebar";
 import { OrganizationEditor } from "./OrganizationEditor";
 import { AccountEditor } from "./AccountEditor";
-import { Notices } from "./Notices";
+import { createNotices, Notices } from "./Notices";
 import { Reviews } from "./Reviews";
 import { toDo, workQueue } from "../lib/queue";
 import { allReviews, type AnyReview, isItemReview, reviewKey } from "../lib/reviews";
@@ -355,7 +355,12 @@ function OpenedPage(p: {
 }
 export function AdminApp() {
   let canvas!: HTMLDivElement;
-  const request = createRequest(() => api.overview());
+  const request = createRequest(async () => {
+    const loaded = await api.overview();
+    // Only now, because the sign-in screen reads the address it was sent to.
+    address.show(place());
+    return loaded;
+  });
   const authConfig = createRequest(api.authConfig);
   const passwords = () => authConfig.value()?.method === "password";
   const data = () => (request.error() ? undefined : request.value());
@@ -374,18 +379,22 @@ export function AdminApp() {
   const componentId = () => place().component;
   /** The submission on screen in Reviews. */
   const [reading, setReading] = createSignal<string>();
-  /** How many notices about reviews are waiting. */
-  const [news, setNews] = createSignal(0);
+  const notices = createNotices(data, reading);
   const [navigation, setNavigation] = createSignal(0);
   const [dirty, setDirty] = createSignal(false);
   const [loggedOut, setLoggedOut] = createSignal(false);
   const [navigationOpen, setNavigationOpen] = createSignal(false);
   const filterChoice = createFilterChoice();
   const guard = () => !dirty() || confirm("Discard your unsaved changes?");
+  /** Shows `next`, also in the address once there is a workspace. */
+  function goTo(next: Place) {
+    setPlace(next);
+    if (untrack(data)) address.show(next);
+  }
   /** Leaves the screen for `place`, unless there are unsaved changes that the member keeps. */
   function open(place: Place) {
     if (!guard()) return false;
-    setPlace(place);
+    goTo(place);
     setNavigation(untrack(navigation) + 1);
     setDirty(false);
     setNavigationOpen(false);
@@ -395,7 +404,7 @@ export function AdminApp() {
   let loads = 0;
   /** After a delete, goes from what was deleted to its list, unless the member already left it. */
   const leave = ({ section: deleted, id }: Place) => {
-    if (section() === deleted && place().id === id) setPlace({ section: deleted });
+    if (section() === deleted && place().id === id) goTo({ section: deleted });
   };
   /** Opens a page, or the list of them. Returns false when the member chose to stay. */
   const choose = (id?: string, component?: string) => open({ section: "pages", id, component });
@@ -427,7 +436,7 @@ export function AdminApp() {
   function read(review?: AnyReview) {
     setReading(review?.submission_id);
     if (review && untrack(section) === "reviews")
-      setPlace({ section: "reviews", id: reviewKey(review) });
+      goTo({ section: "reviews", id: reviewKey(review) });
   }
   /** Where a notice about a review leads: a decision to make, or the draft that was decided on. */
   function openNews(review: AnyReview) {
@@ -487,26 +496,19 @@ export function AdminApp() {
       (definitionId() !== undefined && definitionName() === undefined)
     );
   };
-  // Waits for the workspace, because the sign-in screen reads the address it was sent to.
-  createEffect(
-    () => data() && place(),
-    (place) => {
-      if (place) address.show(place);
-    },
-  );
-  createEffect(
-    () => {
-      if (!data()) return "Baddiecore";
-      const name = missing()
-        ? "Not found"
-        : page()?.title || itemName() || definitionName() || screenNames[section()];
-      // Counts the notices for someone who works in another tab.
-      return `${news() ? `(${news()}) ` : ""}${name} · Baddiecore`;
-    },
-    (title) => {
-      document.title = title;
-    },
-  );
+  const title = () => {
+    if (!data()) return "Baddiecore";
+    const name = missing()
+      ? "Not found"
+      : page()?.title || itemName() || definitionName() || screenNames[section()];
+    // Counts the notices for someone who works in another tab.
+    const news = notices.open().length;
+    return `${news ? `(${news}) ` : ""}${name} · Baddiecore`;
+  };
+  // The title that index.html has stands outside what this component draws.
+  const tab = document.querySelector("title")!;
+  tab.textContent = "";
+  render(() => <>{title()}</>, tab);
   setDiagnosticsContext(() => ({
     Role: data()?.access.role,
     Section: section(),
@@ -727,15 +729,7 @@ export function AdminApp() {
               </div>
             </Show>
             <Show when={!request.error() && data()}>
-              {(loaded) => (
-                <Notices
-                  data={loaded()}
-                  reading={reading()}
-                  onChange={refreshReviews}
-                  onOpen={openNews}
-                  onCount={setNews}
-                />
-              )}
+              <Notices notices={notices} onChange={refreshReviews} onOpen={openNews} />
             </Show>
             <Show when={!request.error() && !missing() && data()}>
               {(dataAccessor) => {
@@ -821,7 +815,7 @@ export function AdminApp() {
                                 itemId={itemId()}
                                 onRefresh={refresh}
                                 onOpenPage={choose}
-                                onClose={() => setPlace({ section: "items" })}
+                                onClose={() => goTo({ section: "items" })}
                                 onDirty={setDirty}
                               />
                             )}
@@ -870,7 +864,7 @@ export function AdminApp() {
                                       );
                                       await refresh();
                                       if (section() === kind)
-                                        setPlace({ section: kind, id: result.id });
+                                        goTo({ section: kind, id: result.id });
                                       return result;
                                     }}
                                     onDelete={async (id) => {

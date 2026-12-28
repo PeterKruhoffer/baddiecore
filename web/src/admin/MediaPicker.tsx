@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, createUniqueId, Show, untrack } from "solid-js";
+import { createMemo, createSignal, createUniqueId, onSettled, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { findMedia, mediaKind } from "../lib/api";
 import { common } from "../common.stylex";
@@ -117,12 +117,6 @@ type Props = {
 export function MediaPicker(p: Props & { open: boolean; onClose: () => void }) {
   let dialog!: HTMLDialogElement;
   const heading = createUniqueId();
-  createEffect(
-    () => p.open,
-    (open) => {
-      if (open) dialog.showModal();
-    },
-  );
   return (
     <dialog
       ref={(element) => {
@@ -133,7 +127,12 @@ export function MediaPicker(p: Props & { open: boolean; onClose: () => void }) {
       onClose={() => p.onClose()}
     >
       <Show when={p.open}>
-        <Choosing {...p} heading={heading} close={() => dialog.close()} />
+        <Choosing
+          {...p}
+          heading={heading}
+          show={() => dialog.showModal()}
+          close={() => dialog.close()}
+        />
       </Show>
     </dialog>
   );
@@ -142,7 +141,8 @@ export function MediaPicker(p: Props & { open: boolean; onClose: () => void }) {
 /** Where someone last chose a file, because the next one is often beside it. */
 let last: FolderChoice;
 
-function Choosing(p: Props & { heading: string; close: () => void }) {
+function Choosing(p: Props & { heading: string; show: () => void; close: () => void }) {
+  onSettled(() => p.show());
   const [progress, setProgress] = createSignal("");
   const [error, setError] = createSignal("");
   const offered = createMemo(() => p.media.filter((item) => mediaKind(item) === p.kind));
@@ -155,7 +155,11 @@ function Choosing(p: Props & { heading: string; close: () => void }) {
     offers: untrack(() => p.kind),
     at: current?.id,
   });
-  const drop = createMediaDrop({ folder, onFiles: (files, to) => void upload(files, to) });
+  const drop = createMediaDrop({
+    folder,
+    onFiles: (files, to) => void upload(files, to),
+    onWait: view.openFolder,
+  });
   function choose(item: Media) {
     last = untrack(folder);
     p.onChoose(item);

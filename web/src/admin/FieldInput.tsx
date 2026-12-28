@@ -97,15 +97,20 @@ function FieldControl(p: Props) {
       return (
         <div {...stylex.attrs(common.label)}>
           <span>{label()}</span>
-          <RichTextEditor
-            field={p.field}
-            pages={p.pages}
-            media={p.media}
-            onMediaUploaded={p.onMediaUploaded}
-            value={text(p.value)}
-            onChange={p.onChange}
-            onSplit={p.onSplit}
-          />
+          {/* The editor reads its settings once, so a changed field takes a new one. */}
+          <For each={[p.field]}>
+            {(field) => (
+              <RichTextEditor
+                field={field}
+                pages={p.pages}
+                media={p.media}
+                onMediaUploaded={p.onMediaUploaded}
+                value={text(p.value)}
+                onChange={p.onChange}
+                onSplit={p.onSplit}
+              />
+            )}
+          </For>
         </div>
       );
     case "textarea":

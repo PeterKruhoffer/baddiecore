@@ -1,4 +1,4 @@
-import { createEffect, For, Show } from "solid-js";
+import { For, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type { ComponentChange, FieldChange, Names } from "../lib/changes";
 import { excerpt } from "../lib/changes";
@@ -83,18 +83,8 @@ export function ChangeList(p: {
 }
 
 function Entry(p: { entry: ChangeEntry; current: boolean; names: Names; onShow: () => void }) {
-  let element: HTMLLIElement | undefined;
-  createEffect(
-    () => p.current,
-    (current) => {
-      if (current) element?.scrollIntoView({ block: "nearest" });
-    },
-  );
   return (
     <li
-      ref={(node) => {
-        element = node;
-      }}
       {...stylex.attrs(styles.entry, p.current && styles.current)}
       aria-current={p.current ? "true" : undefined}
     >

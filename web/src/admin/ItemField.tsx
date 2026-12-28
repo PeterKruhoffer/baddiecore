@@ -1,12 +1,4 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  createUniqueId,
-  For,
-  Show,
-  untrack,
-} from "solid-js";
+import { createMemo, createSignal, createUniqueId, For, onSettled, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { api } from "../lib/api";
 import { createAction } from "../lib/resource";
@@ -194,10 +186,7 @@ export function NotLiveNotice(p: { ids: string[]; items: Item[] }) {
 
 /** Opens a dialog that exists only while it is shown. */
 function openOnMount(dialog: () => HTMLDialogElement) {
-  createEffect(
-    () => true,
-    () => dialog().showModal(),
-  );
+  onSettled(() => dialog().showModal());
 }
 
 /** Creates a draft item. It asks only for what the server requires. */

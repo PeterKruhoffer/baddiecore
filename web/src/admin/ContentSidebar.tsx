@@ -1,4 +1,12 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import {
+  createDeferred,
+  createMemo,
+  createSignal,
+  For,
+  isPending,
+  onCleanup,
+  Show,
+} from "solid-js";
 import type { JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
 import type {
@@ -94,33 +102,27 @@ export function ContentSidebar(props: ContentSidebarProps) {
   // Kept here because the tree is hidden during a search and on All pages.
   const sections = createSections("baddiecore.sections", () => props.pages.length);
   const rows = createFolderRows();
-  const [found, setFound] = createSignal<FoundComponents>();
-  const [failed, setFailed] = createSignal(false);
-  const [searching, setSearching] = createSignal(false);
-  // Searches again when the workspace reloads, because a save can change the matches.
-  createEffect(
-    () => ({ query: query().trim(), pages: props.pages }),
-    ({ query }) => {
-      setFailed(false);
-      setSearching(Boolean(query));
-      if (!query) return setFound(undefined);
-      let current = true;
-      const timer = setTimeout(async () => {
-        try {
-          const result = await api.searchComponents(query);
-          if (current) setFound(result);
-        } catch {
-          if (current) setFailed(true);
-        } finally {
-          if (current) setSearching(false);
-        }
-      }, 200);
-      return () => {
-        current = false;
-        clearTimeout(timer);
-      };
-    },
-  );
+  type Search = { found?: FoundComponents; failed?: boolean };
+  const search = createDeferred((last?: Search): Search | Promise<Search> => {
+    const text = query().trim();
+    // Searches again when the workspace reloads, because a save can change the matches.
+    void props.pages;
+    if (!text) return {};
+    let current = true;
+    onCleanup(() => (current = false));
+    return new Promise((resolve) => setTimeout(resolve, 200)).then(async () => {
+      if (!current) return {};
+      try {
+        return { found: await api.searchComponents(text) };
+      } catch {
+        return { found: last?.found, failed: true };
+      }
+    });
+  });
+  // A memo, so that a failed search does not draw the same results again.
+  const found = createMemo(() => search().found);
+  const searching = () => isPending(search);
+  const failed = () => search().failed && !searching();
   const results = createMemo(() =>
     searchContent(
       query(),

@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, Show, untrack } from "solid-js";
+import { createSignal, onSettled, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { common } from "../common.stylex";
 import { formatClock, formatTime } from "../lib/time";
@@ -36,15 +36,12 @@ export function createSiteDelivery(load: () => Promise<PageDelivery>, wasLive: b
         outcome(value.delivery) === "Waiting" ? 1000 : 10_000,
       );
   }
-  createEffect(
-    () => true,
-    () => {
-      if (wasLive) untrack(() => void follow());
-    },
-  );
-  onCleanup(() => {
-    run++;
-    clearTimeout(timer);
+  onSettled(() => {
+    if (wasLive) void follow();
+    return () => {
+      run++;
+      clearTimeout(timer);
+    };
   });
   return {
     latest,
