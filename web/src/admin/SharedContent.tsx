@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import { api, ApiError } from "../lib/api";
+import { StatusStrip } from "./StatusStrip";
 import { itemStatus, setField } from "../lib/fields";
 import { createAction, createRequest, errorMessage } from "../lib/resource";
 import { reviewLabel } from "../lib/reviews";
@@ -415,15 +416,17 @@ function ItemEditor(p: Props & { item: Item }) {
       </header>
       <Show when={review()}>
         {(review) => (
-          <div {...stylex.attrs(styles.strip)} role="status">
-            <strong>{reviewLabel(review())}</strong>
-            <span>Submitted revision {review().content.item.revision}</span>
-            <Show when={dirty() || review().content.item.revision !== draft().revision}>
-              <span>Draft changed. Submit it again to have the changes reviewed.</span>
-            </Show>
-            <Show when={review().feedback}>
-              <p>{review().feedback}</p>
-            </Show>
+          <div {...stylex.attrs(styles.strip)}>
+            <StatusStrip
+              warning={review().status === "changes_requested"}
+              feedback={review().feedback}
+            >
+              <strong>{reviewLabel(review())}</strong>
+              <span>Submitted revision {review().content.item.revision}</span>
+              <Show when={dirty() || review().content.item.revision !== draft().revision}>
+                <span>Draft changed. Submit it again to have the changes reviewed.</span>
+              </Show>
+            </StatusStrip>
           </div>
         )}
       </Show>

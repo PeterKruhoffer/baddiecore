@@ -14,6 +14,7 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 - See a page as a chosen visitor, such as someone who is not signed in or a member of Students, while you edit, in a preview link and in Reviews. Your site needs no change. See [Preview as a visitor](docs/editing.md#preview-as-a-visitor).
 - The server needs about half as much memory when many visitors come at once. The program itself is about 40% smaller. Compiling it yourself takes longer after a change.
 - Page lists mark pages that have parts for certain visitors, and publishing warns when a page changes from one group of members to another.
+- The editor of a shared item shows its review in a bar, as the page editor does. The bar is yellow when a reviewer asked for changes.
 - The built-in site says "Page not found" only when there is no page. When the server fails or cannot be reached, visitors read that instead, and no longer see a JSON error while the database is down.
 
 ## 0.1.0
