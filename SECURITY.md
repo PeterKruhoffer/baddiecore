@@ -14,6 +14,6 @@ Only the newest version on `main` gets security fixes. [Upgrade](docs/backup.md#
 
 Problems in the server, the admin, the kit, the example apps, the Docker image and the Compose setup. These are known and by design:
 
-- Published pages, and every uploaded image and PDF, are public to anyone who has the address.
+- Every uploaded image is public to anyone who has the address, and so are published pages and PDFs unless someone chose [members only](docs/editing.md#pages-for-members-only) or [closed the PDF](docs/editing.md#keep-a-pdf-for-members).
 - Anyone who can connect to the database, or run the command line, has full access.
 - The CMS limits wrong passwords per username. Limiting them per visitor is the job of the [proxy in front of it](docs/linux-server.md#limit-sign-in-attempts).

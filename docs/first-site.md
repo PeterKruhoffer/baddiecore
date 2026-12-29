@@ -108,7 +108,7 @@ Astro has a chain of conditions instead. Put yours before the first one:
 ) : component.type_id === "hero" ? (
 ```
 
-Load the admin again, so that it knows the new type. Open **System → Templates → Homepage**, allow **Quote** in the region `main`, and save. Now open Home, choose **+ Add component**, and pick Quote. Click the text on the page and write, then publish.
+Load the admin again, so that it knows the new type. Under **System**, click the arrow beside **Templates** and choose **Homepage**. The word **Templates** itself starts a new template. Allow **Quote** in the region `main`, and save. Now open Home, choose **+ Add component**, and pick Quote. Click the text on the page and write, then publish.
 
 A misspelled field name, such as `field="persn"`, is an error in your editor and when you build.
 

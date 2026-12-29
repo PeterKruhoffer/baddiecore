@@ -87,7 +87,7 @@ Your pages are in the Docker volume `mysql_data` and your images and PDFs in `me
 
 **`permission denied` for the Docker socket**, on Linux: put `sudo` before the `docker` commands, or [allow your user to run Docker](https://docs.docker.com/engine/install/linux-postinstall/).
 
-**`docker: unknown command: docker compose`**: install the [Compose plugin](https://docs.docker.com/compose/install/linux/).
+**`docker: unknown command: docker compose`** or **`unknown shorthand flag: 'd' in -d`**: install the [Compose plugin](https://docs.docker.com/compose/install/linux/).
 
 **`port is already allocated`** or **`address already in use`**: another program uses port 3000 or 3306. Add `CMS_PORT=3001` or `MYSQL_PORT=3307` to `.env`, run `docker compose up -d` again, and use the new port in the address.
 

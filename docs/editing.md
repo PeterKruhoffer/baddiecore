@@ -66,7 +66,7 @@ The admin follows your device's light or dark setting. To override it, open **Ac
 
 Open **Media** in the sidebar to see every uploaded image and PDF. The folders are on the left, each with its number of files, those in the folders below it included. Open one to see its folders and files. The first six folders are above the files, and **Show all … folders** shows the rest. The path above the files leads back up, and the address in the browser names the folder, so links and Back work. **All files** lists everything with the newest first, and **Not in a folder** lists what nobody has sorted yet.
 
-**Upload to …** puts files in the folder that is open. You can also drop files from your computer on any folder. Baddiecore takes PDFs and PNG, JPEG, GIF, WebP or AVIF images up to 10 MB each. PNG and JPEG images become WebP when you upload them, and lose what the camera wrote into them, such as the place. **The uploaded file itself is not kept.** See [how images are stored](settings.md#how-images-are-stored). The server checks each file's contents, not its name or type, and rejects other files such as SVG, video or Word documents.
+**Upload to …** puts files in the folder that is open. You can also drop files from your computer on any folder. Baddiecore takes PDFs and PNG, JPEG, GIF, WebP or AVIF images up to 10 MB each. PNG and JPEG images become WebP when you upload them, and lose what the camera wrote into them, such as the place. **The uploaded file itself is not kept.** Version 0.1.0 keeps the file as it is, with the place in it. See [how images are stored](settings.md#how-images-are-stored). The server checks each file's contents, not its name or type, and rejects other files such as SVG, video or Word documents.
 
 To move files, tick them and drag them to a folder, or choose **Move to…** and type a part of the folder's name. A name that no folder has makes a new one. **Undo** puts the files back. **New folder** makes a folder inside the one that is open. The server saves a folder once it has a file, so others do not see an empty one, and it is gone when you reload the page. A folder's path has up to 80 characters, with the folders above it.
 
@@ -149,13 +149,13 @@ Administrators choose whether **the live pages move now**. Then every live page 
 
 **Old addresses keep working.** Each live page gets its old address as a [route alias](#route-aliases) when it moves, so visitors are redirected. Lists, page links and links in text that pick a page follow it. Typed addresses stay as they are and redirect. To undo a move, move the section back; the addresses it had in between then redirect to the old ones. Another page can use an old address once you remove the alias and publish. Pages waiting for review must be submitted again after a move.
 
-Paths use ASCII letters, numbers, hyphens, underscores, and slash-separated segments, up to 2048 bytes. Paths are case-sensitive. `/admin`, `/api`, `/health`, `/assets`, and `/media` are reserved. Rules in this version govern placement, counts, required fields, and field types, not personalization.
+Paths use ASCII letters, numbers, hyphens, underscores, and slash-separated segments, up to 2048 bytes. Paths are case-sensitive. `/admin`, `/api`, `/health`, `/assets`, and `/media` are reserved.
 
 ## Duplicate a page
 
 In **All pages**, choose **Duplicate** on a row. Give the copy a title, a parent and a URL segment. When the page has pages below it, tick **Also duplicate the pages below it** to copy the whole section, each page to the same place below the copy. Either everything is copied or, when one path is taken, nothing is.
 
-The copy holds the saved draft: template, components, hidden ones included, page fields and search details. It is not published, and has no aliases, schedule, review or history of its own. Shared items stay shared. In a copied section, page links between its pages lead to the copies; links in rich text and URL fields store paths, so they still lead to the original pages. Editors can duplicate pages they can open, to paths they can edit.
+The copy holds the saved draft: template, components, hidden ones included, page fields and search details. It is not published, and has no aliases, schedule, review or history of its own. Shared items stay shared. In a copied section, page links between its pages lead to the copies; links in rich text and URL fields still lead to the original pages. Editors can duplicate pages they can open, to paths they can edit.
 
 ## Find and change many pages at once
 
@@ -334,7 +334,7 @@ To take one component off the live page, save the draft, then choose **Unpublish
 
 Content pages don't go into Git. To move pages between installations, for example from a local instance to test or production, use content packages in `/admin`:
 
-1. In **Pages**, choose **Export** on a row. You download a zip with that page, all pages below it, and the templates, component types and shared items they use. The `/` row exports the whole site, with every shared item.
+1. In **All pages**, choose **Export** on a row. You download a zip with that page, all pages below it, and the templates, component types and shared items they use. The `/` row exports the whole site, with every shared item.
 2. Share the zip however you like.
 3. On the target installation, choose **Import package** and upload the zip.
 
