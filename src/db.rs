@@ -733,6 +733,12 @@ pub(crate) fn load_data(db: &mut impl Queryable, content: bool) -> Result<Stored
 /// that loads a whole `Page` must use this, which `scripts/check` tests.
 pub(crate) const PAGE_DATA: &str = r#"IF(audience='public' OR (audience='parts' AND (data LIKE '%"shown_to":%' OR data LIKE '%"version_of":%')) OR JSON_TYPE(JSON_EXTRACT(data, '$.audience'))<=>'OBJECT', data, JSON_SET(data, '$.audience', 'members'))"#;
 
+/// A row for each ID in a JSON list, to join a table on. The text of the query is the same for any
+/// number of IDs, so each connection prepares it once, and a list may hold more IDs than the
+/// 65,535 `?` that MySQL allows in one query.
+pub(crate) const IDS: &str =
+    "JSON_TABLE(?,'$[*]' COLUMNS(id VARCHAR(255) COLLATE utf8mb4_bin PATH '$')) ids";
+
 /// What to select for the JSON of the rows of `table`.
 pub(crate) fn data_of(table: &str) -> &'static str {
     if table == "pages" { PAGE_DATA } else { "data" }

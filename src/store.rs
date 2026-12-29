@@ -10,7 +10,7 @@ use crate::{
     ApiError, ComponentType, Item, ItemType, Page, PageId, Result, SitePath, Template, cache,
     db::Locked,
     db::{
-        PAGE_DATA, constraint_error, db_error, json, load_naming, load_whole_table, parse,
+        IDS, PAGE_DATA, constraint_error, db_error, json, load_naming, load_whole_table, parse,
         require_page,
     },
     definitions::{Definitions, SchemaChange, load_by_id, page_ids, visit_page, visit_values},
@@ -20,6 +20,36 @@ use crate::{
     uses::{self, Source, State},
 };
 
+/// A page as its row and its rows in `page_paths` have it.
+struct Stored {
+    slug: String,
+    audience: String,
+    paths: BTreeSet<String>,
+}
+
+/// Those of `pages` that are stored, by ID.
+fn load_stored(db: &mut impl Queryable, pages: &[Page]) -> Result<HashMap<String, Stored>> {
+    let ids: Vec<&PageId> = pages.iter().map(|page| &page.id).collect();
+    let rows: Vec<(String, String, String, Option<String>)> = db
+        .exec(
+            format!(
+                "SELECT p.id,p.slug,p.audience,pp.path FROM {IDS} JOIN pages p ON p.id=ids.id LEFT JOIN page_paths pp ON pp.page_id=p.id"
+            ),
+            (json(&ids)?,),
+        )
+        .map_err(db_error)?;
+    let mut stored = HashMap::new();
+    for (id, slug, audience, path) in rows {
+        let page = stored.entry(id).or_insert_with(|| Stored {
+            slug,
+            audience,
+            paths: BTreeSet::new(),
+        });
+        page.paths.extend(path);
+    }
+    Ok(stored)
+}
+
 /// Validates `pages` against the stored definitions, then inserts or updates each
 /// draft and claims its paths. Pages may swap or move onto each other's paths. `by` is the
 /// member who saves them, or `None` for a push from Git.
@@ -28,16 +58,11 @@ pub(crate) fn save_pages(db: &mut Locked<'_>, pages: &[Page], by: Option<&str>) 
     for page in pages {
         definitions.validate(page)?;
     }
-    let mut stored = Vec::with_capacity(pages.len());
-    for page in pages {
-        let slug: Option<String> = db
-            .exec_first("SELECT slug FROM pages WHERE id=?", (&page.id,))
-            .map_err(db_error)?;
-        stored.push(slug);
-    }
+    let stored = load_stored(db, pages)?;
     // Temporary non-public paths avoid transient unique-key collisions. Snapshots remain untouched.
-    for (page, slug) in pages.iter().zip(&stored) {
-        if slug.as_ref().is_some_and(|slug| page.slug != slug.as_str()) {
+    for page in pages {
+        let old = stored.get(page.id.as_str());
+        if old.is_some_and(|old| page.slug != old.slug.as_str()) {
             db.exec_drop(
                 "UPDATE pages SET slug=? WHERE id=?",
                 (format!("__move_{}", page.id), &page.id),
@@ -48,12 +73,22 @@ pub(crate) fn save_pages(db: &mut Locked<'_>, pages: &[Page], by: Option<&str>) 
     let templates = definitions.templates.values().map(SchemaChange::from);
     let component_types = definitions.component_types.values().map(SchemaChange::from);
     let follows = media_uses::follow(db, templates.chain(component_types))?;
-    for (page, slug) in pages.iter().zip(&stored) {
-        let statement = if slug.is_some() {
-            "UPDATE pages SET slug=?,data=?,audience=? WHERE id=?"
+    for page in pages {
+        let old = stored.get(page.id.as_str());
+        let statement = if old.is_some() {
+            "UPDATE pages SET slug=?,data=?,audience=?,media=?,media_revision=? WHERE id=?"
         } else {
-            "INSERT INTO pages(slug,data,audience,id) VALUES(?,?,?,?)"
+            "INSERT INTO pages(slug,data,audience,media,media_revision,id) VALUES(?,?,?,?,?,?)"
         };
+        let page_fields = definitions
+            .templates
+            .get(&page.template_id)
+            .map_or(&[][..], |t| &t.fields);
+        let media: BTreeSet<MediaId> =
+            media::referenced(page, page_fields, &definitions.component_types)
+                .into_iter()
+                .collect();
+        let media_revision = follows.then_some(page.revision);
         let stored_audience = page.stored_audience();
         if stored_audience != "public" {
             // A version that an older server published stays live until the next publication.
@@ -65,38 +100,39 @@ pub(crate) fn save_pages(db: &mut Locked<'_>, pages: &[Page], by: Option<&str>) 
         }
         db.exec_drop(
             statement,
-            (&page.slug, json(page)?, stored_audience, &page.id),
+            (
+                &page.slug,
+                json(page)?,
+                stored_audience,
+                json(&media)?,
+                media_revision,
+                &page.id,
+            ),
         )
         .map_err(constraint_error)?;
-        db.exec_drop(
-            if stored_audience == "public" {
-                "DELETE FROM member_pages WHERE page_id=?"
-            } else {
-                "INSERT IGNORE INTO member_pages(page_id) VALUES(?)"
-            },
-            (&page.id,),
-        )
-        .map_err(db_error)?;
+        if stored_audience != "public" {
+            db.exec_drop(
+                "INSERT IGNORE INTO member_pages(page_id) VALUES(?)",
+                (&page.id,),
+            )
+            .map_err(db_error)?;
+        } else if old.is_some_and(|old| old.audience != "public") {
+            db.exec_drop("DELETE FROM member_pages WHERE page_id=?", (&page.id,))
+                .map_err(db_error)?;
+        }
         db.exec_drop(
             "REPLACE INTO draft_edits(page_id,edited_at,edited_by) VALUES(?,UNIX_TIMESTAMP(),?)",
             (&page.id, by),
         )
         .map_err(db_error)?;
-        let page_fields = definitions
-            .templates
-            .get(&page.template_id)
-            .map_or(&[][..], |t| &t.fields);
         let items = uses::of_page(page, page_fields, &definitions.component_types);
         uses::replace(db, Source::Page(&page.id), State::Draft, &items)?;
-        let media = media::referenced(page, page_fields, &definitions.component_types);
-        let revision = follows.then_some(page.revision);
-        list_media(db, page.id.as_str(), revision, &media.into_iter().collect())?;
     }
-    claim_paths(db, pages)
+    claim_paths(db, pages, &stored)
 }
 
-/// Records which media the stored draft uses at `revision`; see `media_uses`. Without one, the
-/// draft is listed again before anyone asks.
+/// Records which media the stored draft uses at `revision`, as `save_pages` does; see `media_uses`.
+/// Without one, the draft is listed again before anyone asks.
 pub(crate) fn list_media(
     db: &mut Locked<'_>,
     id: &str,
@@ -236,17 +272,32 @@ pub(crate) fn alias_is_free(db: &mut impl Queryable, path: &SitePath) -> Result<
 /// One-time index of existing drafts for databases created before page_paths existed.
 pub(crate) fn backfill_paths(db: &mut Locked<'_>) -> Result<()> {
     let pages: Vec<Page> = load_whole_table(db, "pages")?;
-    claim_paths(db, &pages)
+    claim_paths(db, &pages, &HashMap::new())
 }
 
 /// Records the draft slugs and aliases of `pages`, which the caller is writing, in
 /// page_paths, after checking them against every other page's draft and published paths.
-fn claim_paths(db: &mut Locked<'_>, pages: &[Page]) -> Result<()> {
-    for page in pages {
+/// `page_paths` gives a path to one page only, so a page that has its paths in `stored` keeps them.
+fn claim_paths(
+    db: &mut Locked<'_>,
+    pages: &[Page],
+    stored: &HashMap<String, Stored>,
+) -> Result<()> {
+    let changed: Vec<&Page> = pages
+        .iter()
+        .filter(|page| {
+            let paths = std::iter::once(&page.slug).chain(&page.aliases);
+            let paths: BTreeSet<String> = paths.map(ToString::to_string).collect();
+            stored
+                .get(page.id.as_str())
+                .is_none_or(|old| old.paths != paths)
+        })
+        .collect();
+    for page in &changed {
         db.exec_drop("DELETE FROM page_paths WHERE page_id=?", (&page.id,))
             .map_err(db_error)?;
     }
-    for page in pages {
+    for page in &changed {
         for path in std::iter::once(&page.slug).chain(&page.aliases) {
             db.exec_drop(
                 "INSERT INTO page_paths(path,page_id) VALUES(?,?)",

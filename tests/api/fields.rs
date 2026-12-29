@@ -799,3 +799,71 @@ async fn links_in_rich_text_follow_their_page_everywhere_readers_see_them() {
     .await;
     assert_eq!(on_home(version["content"].clone()), written);
 }
+
+#[tokio::test]
+async fn a_save_refuses_a_link_to_what_was_deleted_while_the_editor_was_open() {
+    let app = setup().await;
+    let link = json!({"name":"link", "label":"Link", "kind":"page", "required":false});
+    let kind = create_id(
+        &app,
+        "/api/admin/item-types",
+        json!({"name":"Teacher", "description":"", "fields":[link]}),
+    )
+    .await;
+    let people = json!({"name":"people", "label":"People", "kind":"items", "required":false, "item_types":[kind]});
+    let template = create_id(
+        &app,
+        "/api/admin/templates",
+        json!({"name":"Course", "description":"", "regions":[], "fields":[link, people]}),
+    )
+    .await;
+    let teacher = |name: &str| json!({"type_id":kind, "name":name, "fields":{}});
+    let (_, mut item) = ask(&app, "POST", "/api/admin/items", teacher("Mette")).await;
+    let kept = item["id"].clone();
+    let gone = create_id(&app, "/api/admin/items", teacher("Lars")).await;
+    let target = create_test_page(&app, "/target").await;
+    let course = json!({"title":"Law", "slug":"/law", "template_id":template});
+    let (_, course) = ask(&app, "POST", "/api/admin/pages", course).await;
+
+    let with = |fields: Value| {
+        let mut page = course.clone();
+        page["fields"] = fields;
+        page
+    };
+    let page_uri = format!("/api/admin/pages/{}", course["id"].as_str().unwrap());
+    let item_uri = format!("/api/admin/items/{}", kept.as_str().unwrap());
+    let target_uri = format!("/api/admin/pages/{}", target.id);
+    let gone_uri = format!("/api/admin/items/{gone}");
+    for uri in [&target_uri, &gone_uri] {
+        assert_eq!(
+            send(&app, "DELETE", uri, None).await,
+            StatusCode::NO_CONTENT
+        );
+    }
+    item["fields"] = json!({"link":target.id});
+    for (uri, body, error) in [
+        (
+            &page_uri,
+            with(json!({"link":target.id, "people":[kept]})),
+            "field link must reference an existing page",
+        ),
+        (
+            &page_uri,
+            with(json!({"people":[kept, gone]})),
+            "field people must be existing shared items",
+        ),
+        (
+            &item_uri,
+            item,
+            "field link must reference an existing page",
+        ),
+    ] {
+        let (status, answer) = ask(&app, "PUT", uri, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+        assert!(
+            answer["error"].as_str().unwrap().contains(error),
+            "{answer}"
+        );
+    }
+    save(&app, with(json!({"link":course["id"], "people":[kept]}))).await;
+}

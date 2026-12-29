@@ -236,7 +236,9 @@ pub(crate) async fn update_page(
                 // A new revision would cancel a waiting review for nothing.
                 return Ok(Json(old));
             }
-            Ok(Json(relocate(db, &access, vec![page])?.swap_remove(0)))
+            Ok(Json(
+                relocate(db, &access, vec![(old, page)])?.swap_remove(0),
+            ))
         })
         .await
 }
@@ -277,27 +279,24 @@ impl Failures {
         Err(ApiError(status, messages.join("; ")))
     }
 }
-/// Saves drafts, each at the revision it was read at, and takes the pages below one that has
-/// a new path along. A page that is in `drafts` itself goes to its own path there, and takes
-/// the pages below it. Saves all or none, and returns `drafts` first, then the pages below.
+/// Saves drafts, each given as the caller read it under the lock and as it should become, and takes
+/// the pages below one that has a new path along. A page that is in `drafts` itself goes to its own
+/// path there, and takes the pages below it. Saves all or none, and returns `drafts` first, then
+/// the pages below.
 pub(crate) fn relocate(
     db: &mut Locked<'_>,
     access: &Access,
-    drafts: Vec<Page>,
+    drafts: Vec<(Page, Page)>,
 ) -> Result<Vec<Page>> {
     let mut failures = Failures::among(drafts.len());
     let mut moves: Vec<(SitePath, SitePath)> = Vec::new();
     let mut seen: HashSet<PageId> = HashSet::new();
     let mut changed = Vec::with_capacity(drafts.len());
     let mut moved: HashSet<PageId> = HashSet::new();
-    for mut page in drafts {
+    for (old, mut page) in drafts {
         if !seen.insert(page.id.clone()) {
             return Err(ApiError::bad("a page is listed twice"));
         }
-        let stored = require_page(db, &page.id);
-        let Some(old) = failures.check(&page.id, stored)? else {
-            continue;
-        };
         failures.check(&old.slug, may_save(access, &old, &page))?;
         page.published_revision = old.published_revision;
         page.revision += 1;
@@ -349,9 +348,13 @@ pub(crate) fn relocate(
     let moving: HashSet<&str> = changed.iter().map(|page| page.id.as_str()).collect();
     let mut paths = HashSet::new();
     for page in &changed {
-        let owner: Option<String> = db
-            .exec_first("SELECT page_id FROM page_paths WHERE path=?", (&page.slug,))
-            .map_err(db_error)?;
+        // `save_pages` checks that a page that stays still has its path.
+        let owner: Option<String> = if moved.contains(&page.id) {
+            db.exec_first("SELECT page_id FROM page_paths WHERE path=?", (&page.slug,))
+                .map_err(db_error)?
+        } else {
+            None
+        };
         if !paths.insert(&page.slug) {
             let twice = ApiError::conflict("two of these pages would get this path");
             failures.check::<()>(&page.slug, Err(twice))?;

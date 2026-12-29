@@ -185,7 +185,7 @@ pub(crate) async fn carry_out(
     let hooks = state.webhooks.clone();
     state
         .run_as(editor, move |db, access| {
-            let mut root = require_page(db, &path_id(&id)?)?;
+            let root = require_page(db, &path_id(&id)?)?;
             access.page(&root.slug)?;
             if input.live {
                 access.admin()?;
@@ -206,8 +206,9 @@ pub(crate) async fn carry_out(
             }
             let live = LiveSection::of(db, &root, &input.to)?;
             if input.to != root.slug {
-                root.slug = input.to;
-                section = relocate(db, &access, vec![root])?;
+                let mut moved = root.clone();
+                moved.slug = input.to;
+                section = relocate(db, &access, vec![(root, moved)])?;
             } else if !input.live {
                 return Err(ApiError::bad("the page is already at this path"));
             }

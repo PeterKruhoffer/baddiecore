@@ -1,7 +1,7 @@
 //! Templates, component types and item types: their admin handlers, and the validation that
 //! checks pages and items against them.
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     hash::Hash,
 };
 
@@ -22,7 +22,7 @@ use crate::{
     auth,
     dates::is_date,
     db::{
-        Locked, db_error, json, load_matching, load_naming, require_component_type,
+        IDS, Locked, db_error, json, load_matching, load_naming, require_component_type,
         require_template,
     },
     items, media, member_groups, richtext, search, trash, uses,
@@ -680,7 +680,7 @@ pub(crate) fn validate_schema_change(
         }
         SchemaChange::ItemType(_) => {}
     }
-    definitions.load_media(db, &pages)?;
+    definitions.load_named(db, &pages)?;
     for page in &pages {
         definitions.validate(page)?;
     }
@@ -693,67 +693,101 @@ pub(crate) const MAX_LEVELS: usize = 5;
 
 // One operation's definitions, shared by validation and snapshot construction.
 // Never retained across transactions, so schema changes need no cache invalidation.
+#[derive(Default)]
 pub(crate) struct Definitions {
     pub(crate) templates: HashMap<TemplateId, Template>,
     pub(crate) component_types: HashMap<ComponentTypeId, ComponentType>,
     /// Existing media that the pages reference; see `media::in_value`. Missing IDs are absent.
     pub(crate) media: HashMap<media::MediaId, media::Media>,
-    /// IDs of every stored draft and of the pages being validated, for page fields.
+    /// The pages being validated, and the existing ones that their page fields name.
     pub(crate) pages: HashSet<String>,
-    /// The type of every stored item draft, for item fields.
+    /// The type of each existing item that an item field names.
     pub(crate) items: HashMap<String, String>,
+    /// Empty when no page being validated names a group.
     pub(crate) member_groups: HashSet<GroupId>,
 }
 
 impl Definitions {
     pub(crate) fn load(db: &mut impl Queryable, pages: &[Page]) -> Result<Self> {
         let mut definitions = Self::load_types(db, pages)?;
-        definitions.load_media(db, pages)?;
+        definitions.load_named(db, pages)?;
         Ok(definitions)
     }
 
-    /// As `load`, but without media, which depends on what the definitions say.
+    /// As `load`, but without what the pages name, which depends on what the definitions say.
     fn load_types(db: &mut impl Queryable, pages: &[Page]) -> Result<Self> {
-        let mut templates = HashMap::new();
-        let mut component_types = HashMap::new();
+        let mut definitions = Self::default();
         for page in pages {
-            if !templates.contains_key(&page.template_id) {
-                templates.insert(
+            if !definitions.templates.contains_key(&page.template_id) {
+                definitions.templates.insert(
                     page.template_id.clone(),
                     require_template(db, &page.template_id)?,
                 );
             }
             for component in &page.components {
-                if !component_types.contains_key(&component.type_id) {
-                    component_types.insert(
+                if !definitions.component_types.contains_key(&component.type_id) {
+                    definitions.component_types.insert(
                         component.type_id.clone(),
                         require_component_type(db, &component.type_id)?,
                     );
                 }
             }
         }
-        let mut ids: HashSet<String> = db
-            .query("SELECT id FROM pages")
-            .map_err(db_error)?
-            .into_iter()
+        if pages
+            .iter()
+            .any(|page| page.member_groups().next().is_some())
+        {
+            let groups = member_groups::load(db)?.groups;
+            definitions.member_groups = groups.into_iter().map(|group| group.id).collect();
+        }
+        Ok(definitions)
+    }
+
+    /// Loads the pages, items and media that `pages` name under the current definitions.
+    fn load_named(&mut self, db: &mut impl Queryable, pages: &[Page]) -> Result<()> {
+        self.pages
+            .extend(pages.iter().map(|page| page.id.to_string()));
+        let mut linked = BTreeSet::new();
+        let mut used = BTreeSet::new();
+        for page in pages {
+            let page_fields = self
+                .templates
+                .get(&page.template_id)
+                .map_or(&[][..], |t| &t.fields);
+            visit_page(page, page_fields, &self.component_types, |field, value| {
+                linked.extend(page_ids(field, value));
+            });
+            used.extend(uses::of_page(page, page_fields, &self.component_types));
+        }
+        self.find(db, linked, &used)?;
+        self.load_media(db, pages)
+    }
+
+    /// Adds those of `pages` and `items` that exist. Asks only about the ones not known yet, so
+    /// that checking the whole site does not look up each of its pages.
+    fn find(
+        &mut self,
+        db: &mut impl Queryable,
+        mut pages: BTreeSet<&str>,
+        items: &BTreeSet<String>,
+    ) -> Result<()> {
+        pages.retain(|id| !self.pages.contains(*id));
+        if !pages.is_empty() {
+            let query = format!("SELECT p.id FROM {IDS} JOIN pages p ON p.id=ids.id");
+            let found: Vec<String> = db.exec(query, (json(&pages)?,)).map_err(db_error)?;
+            self.pages.extend(found);
+        }
+        let items: Vec<&String> = items
+            .iter()
+            .filter(|id| !self.items.contains_key(*id))
             .collect();
-        ids.extend(pages.iter().map(|page| page.id.to_string()));
-        Ok(Self {
-            templates,
-            component_types,
-            media: HashMap::new(),
-            pages: ids,
-            member_groups: member_groups::load(db)?
-                .groups
-                .into_iter()
-                .map(|group| group.id)
-                .collect(),
-            items: db
-                .query("SELECT id,type_id FROM items")
-                .map_err(db_error)?
-                .into_iter()
-                .collect(),
-        })
+        if !items.is_empty() {
+            let query = format!("SELECT i.id,i.type_id FROM {IDS} JOIN items i ON i.id=ids.id");
+            let found: Vec<(String, String)> =
+                db.exec(query, (json(&items)?,)).map_err(db_error)?;
+            self.items.extend(found);
+        }
+        Ok(())
     }
 
     /// What validating `items` needs, given their types. The items count as
@@ -763,7 +797,9 @@ impl Definitions {
         items: &[Item],
         types: &HashMap<ItemTypeId, ItemType>,
     ) -> Result<Self> {
-        let mut definitions = Self::load(db, &[])?;
+        let mut definitions = Self::default();
+        let mut linked = BTreeSet::new();
+        let mut used = BTreeSet::new();
         for item in items {
             definitions
                 .items
@@ -771,6 +807,10 @@ impl Definitions {
             let Some(kind) = types.get(&item.type_id) else {
                 continue;
             };
+            visit_values(&kind.fields, &item.fields, &mut |field, value| {
+                linked.extend(page_ids(field, value));
+            });
+            uses::collect(&kind.fields, &item.fields, &mut used);
             for id in media::referenced_values(&kind.fields, &item.fields) {
                 if !definitions.media.contains_key(&id)
                     && let Some(found) = media::find(db, &id)?
@@ -779,6 +819,7 @@ impl Definitions {
                 }
             }
         }
+        definitions.find(db, linked, &used)?;
         Ok(definitions)
     }
 
@@ -950,8 +991,7 @@ impl Definitions {
         }
     }
 
-    /// Loads media referenced under the current component type definitions.
-    pub(crate) fn load_media(&mut self, db: &mut impl Queryable, pages: &[Page]) -> Result<()> {
+    fn load_media(&mut self, db: &mut impl Queryable, pages: &[Page]) -> Result<()> {
         for page in pages {
             let page_fields = self
                 .templates

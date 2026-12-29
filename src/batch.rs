@@ -141,13 +141,13 @@ fn with_pages_below(db: &mut Locked<'_>, drafts: Vec<Page>) -> Result<Vec<Page>>
     Ok(pages)
 }
 
-/// The drafts that have to move, at their new paths. A draft below another one in the set
-/// goes along with it, as in a file manager, and one that is already there stays as it is.
-fn below_parent(drafts: Vec<Page>, parent: &SitePath) -> Result<Vec<Page>> {
+/// The drafts that have to move, each as stored and at its new path. A draft below another one in
+/// the set goes along with it, as in a file manager, and one that is already there stays as it is.
+fn below_parent(drafts: Vec<Page>, parent: &SitePath) -> Result<Vec<(Page, Page)>> {
     let mut failures = Failures::among(drafts.len());
     let from: Vec<SitePath> = drafts.iter().map(|page| page.slug.clone()).collect();
     let mut moved = Vec::new();
-    for mut page in drafts {
+    for page in drafts {
         if from.iter().any(|path| page.slug.is_descendant_of(path)) {
             continue;
         }
@@ -162,8 +162,9 @@ fn below_parent(drafts: Vec<Page>, parent: &SitePath) -> Result<Vec<Page>> {
             continue;
         };
         if path != page.slug {
-            page.slug = path;
-            moved.push(page);
+            let mut to = page.clone();
+            to.slug = path;
+            moved.push((page, to));
         }
     }
     failures.finish()?;

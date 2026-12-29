@@ -1525,6 +1525,11 @@ async fn an_older_server_can_neither_show_nor_open_a_page_for_members() {
     let mut page = admin_call(&app, "GET", &url, None).await;
     page["audience"] = json!("public");
     let page = admin_call(&app, "PUT", &url, Some(page)).await;
+    let mut undone = old_server.start_transaction(Default::default()).unwrap();
+    undone
+        .exec_drop("DELETE FROM pages WHERE id=?", (&secret,))
+        .unwrap();
+    undone.rollback().unwrap();
     old_server
         .exec_drop(insert, (&secret, content.to_string()))
         .unwrap();

@@ -462,3 +462,37 @@ async fn editors_need_alias_path_grants_and_review_approval_publishes_aliases() 
         StatusCode::FORBIDDEN
     );
 }
+
+#[tokio::test]
+async fn addresses_that_a_save_leaves_alone_stay_closed_to_other_pages() {
+    let app = setup().await;
+    let mut page = create_test_page(&app, "/first").await;
+    page.aliases = vec![path("/old"), path("/older")];
+    let mut page = save(&app, json!(page)).await;
+    page.title = "Only the title".into();
+    let mut page = save(&app, json!(page)).await;
+
+    let other = create_test_page(&app, "/second").await;
+    let url = format!("/api/admin/pages/{}", other.id);
+    let refuses = async |taken: &str| {
+        for (key, value) in [("slug", json!(taken)), ("aliases", json!([taken]))] {
+            let mut body = json!(other);
+            body[key] = value;
+            let (status, answer) = ask(&app, "PUT", &url, body).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{key} {taken}: {answer}");
+        }
+    };
+    for taken in ["/first", "/old", "/older"] {
+        refuses(taken).await;
+    }
+
+    // Giving up one address frees that one only.
+    page.aliases = vec![path("/older")];
+    save(&app, json!(page)).await;
+    for taken in ["/first", "/older"] {
+        refuses(taken).await;
+    }
+    let mut body = json!(other);
+    body["aliases"] = json!(["/old"]);
+    save(&app, body).await;
+}
