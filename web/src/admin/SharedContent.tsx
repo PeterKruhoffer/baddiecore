@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Loading, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
-import { api, ApiError } from "../lib/api";
+import { api, ApiError, STALE } from "../lib/api";
 import { StatusStrip } from "./StatusStrip";
 import { itemStatus, setField } from "../lib/fields";
 import { createAction, createLatest, createRequest, errorMessage } from "../lib/resource";
@@ -22,6 +22,7 @@ import { FieldInput } from "./FieldInput";
 import { itemIssues } from "./fieldIssues";
 import { NewItemDialog, type SharedContent } from "./ItemField";
 import { MessageField } from "./MessageField";
+import { type Elsewhere, NewerDraft, newerThan, OpenBadge } from "./OpenElsewhere";
 import { eventLabel } from "./PageHistory";
 
 const styles = stylex.create({
@@ -95,6 +96,8 @@ type Props = {
   data: Bootstrap;
   shared: SharedContent;
   itemId?: string;
+  elsewhere: Elsewhere;
+  onSave: (item: Item) => Promise<Item>;
   onRefresh: () => Promise<void>;
   onOpenPage: (id: string) => void;
   /** Leaves the open item for the list. */
@@ -285,6 +288,8 @@ function ItemEditor(p: Props & { item: Item }) {
   const [draft, setDraft] = createSignal(untrack(() => structuredClone(p.item)));
   const [dirty, setDirty] = createSignal(false);
   const { busy, error, setError, run } = createAction();
+  /** The draft that someone else saved. A save from here counts only once it has answered. */
+  const newer = () => (busy() ? undefined : newerThan(draft().revision, p.elsewhere));
   const [rejected, setRejected] = createSignal(false);
   const [confirming, setConfirming] = createSignal<Confirming>("publish");
   const [message, setMessage] = createSignal("");
@@ -309,7 +314,7 @@ function ItemEditor(p: Props & { item: Item }) {
   async function save() {
     setRejected(false);
     try {
-      const saved = await api.saveItem(draft());
+      const saved = await p.onSave(draft());
       setDraft(structuredClone(saved));
       markDirty(false);
       return saved;
@@ -366,6 +371,7 @@ function ItemEditor(p: Props & { item: Item }) {
           </p>
         </div>
         <div {...stylex.attrs(styles.actions)}>
+          <OpenBadge elsewhere={p.elsewhere} />
           <Status item={draft()} />
           <Show when={dirty()}>
             <span {...stylex.attrs(common.badge)} role="status" data-status="unsaved">
@@ -374,14 +380,14 @@ function ItemEditor(p: Props & { item: Item }) {
           </Show>
           <button
             {...stylex.attrs(common.button)}
-            disabled={busy()}
+            disabled={busy() || !!newer()}
             onClick={() => void runAndReload(save)}
           >
             Save draft
           </button>
           <button
             {...stylex.attrs(common.button, p.data.access.role !== "admin" && common.primary)}
-            disabled={busy()}
+            disabled={busy() || !!newer()}
             onClick={() => ask("submit")}
           >
             Submit for review
@@ -398,7 +404,7 @@ function ItemEditor(p: Props & { item: Item }) {
           <Show when={role() === "admin"}>
             <button
               {...stylex.attrs(common.button, common.primary)}
-              disabled={busy()}
+              disabled={busy() || !!newer()}
               onClick={() => ask("publish")}
             >
               Publish
@@ -414,6 +420,19 @@ function ItemEditor(p: Props & { item: Item }) {
           </Show>
         </div>
       </header>
+      <Show when={newer()}>
+        {(newer) => (
+          <div {...stylex.attrs(styles.strip)}>
+            <NewerDraft
+              draft={newer()}
+              me={p.elsewhere.me}
+              unsaved={dirty()}
+              screen="Shared content: item editor"
+              onLoad={() => p.elsewhere.onLoad()}
+            />
+          </div>
+        )}
+      </Show>
       <Show when={review()}>
         {(review) => (
           <div {...stylex.attrs(styles.strip)}>
@@ -430,7 +449,7 @@ function ItemEditor(p: Props & { item: Item }) {
           </div>
         )}
       </Show>
-      <Show when={error()}>
+      <Show when={error() && !(newer() && error() === STALE)}>
         <ErrorAlert message={error()} screen="Shared content: item editor" />
       </Show>
       <div {...stylex.attrs(styles.layout)}>

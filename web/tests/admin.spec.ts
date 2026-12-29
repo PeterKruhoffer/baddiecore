@@ -1,6 +1,15 @@
 import { type Locator, type Page as BrowserPage } from "@playwright/test";
 import { bootstrap, expect, test, type Workspace } from "./admin-fixture";
-import type { Component, ComponentType, Item, Media, Page, Schedule, Template } from "../src/types";
+import type {
+  Activity,
+  Component,
+  ComponentType,
+  Item,
+  Media,
+  Page,
+  Schedule,
+  Template,
+} from "../src/types";
 
 const organization = {
   revision: 1,
@@ -24,14 +33,25 @@ async function addComponent(within: Locator, region: string, name: string) {
 async function openWorkspace(page: BrowserPage, data: Workspace = bootstrap()) {
   const writes: { url: string; body: Record<string, any> }[] = [];
   const failures = { save: false, publish: false, review: false, overview: false };
-  /** Raise it to say that someone submitted, decided on or published something. */
-  const activity = { page_history: 1 };
+  /** Raise `page_history` to say that someone submitted, decided on or published something. */
+  const activity: Activity & { page_history: number } = {
+    page_history: 1,
+    item_history: null,
+    open: [],
+    draft: null,
+  };
+  /** What the admin said it has open, oldest first. */
+  const shown: string[] = [];
   await page.route("**/api/**", async (route) => {
     const req = route.request();
     const url = new URL(req.url()).pathname;
     const body = req.method() === "GET" ? undefined : req.postDataJSON();
+    if (url === "/api/admin/activity") {
+      const id = body.open?.id ?? "nothing";
+      if (shown.at(-1) !== id) shown.push(id);
+      return route.fulfill({ json: activity });
+    }
     if (body) writes.push({ url, body });
-    if (url === "/api/admin/activity") return route.fulfill({ json: activity });
     if (url === "/api/admin/overview" && failures.overview)
       return route.fulfill({ status: 502, json: { error: "Bad gateway" } });
     if (url === "/api/admin/overview")
@@ -228,7 +248,7 @@ async function openWorkspace(page: BrowserPage, data: Workspace = bootstrap()) {
   }
   await page.getByRole("button", { name: /^All pages/ }).click();
   await expect(page.getByRole("heading", { name: "Pages", exact: true })).toBeVisible();
-  return { data, writes, failures, activity };
+  return { data, writes, failures, activity, shown };
 }
 
 /** Lets the admin ask at once whether anything happened, as it does when its tab is shown. */
@@ -1121,6 +1141,100 @@ test("news of reviews arrives while an editor writes, and loses nothing that is 
   await news.getByRole("button", { name: "Dismiss" }).click();
   await expect(news).toBeEmpty();
   await expect(page).toHaveTitle("Home · Baddiecore");
+});
+
+const anna = { id: "anna", name: "Anna" };
+const me = { id: "test-user", name: "Test" };
+
+test("an editor sees who else has the page open, in the editor and in the page tree", async ({
+  page,
+}) => {
+  const state = await openWorkspace(page);
+  state.activity.open = [{ kind: "page", id: "home", by: anna }];
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  const main = page.locator("#canvas");
+  await expect(main.getByText("Anna has this open")).toBeVisible();
+  const tree = page.getByRole("region", { name: "Site" });
+  await expect(tree.getByRole("img", { name: "Anna has this open" })).toHaveText("A");
+
+  state.activity.open.push({ kind: "page", id: "home", by: { id: "jonas", name: "Jonas" } });
+  await lookAgain(page);
+  await expect(main.getByText("Anna and Jonas have this open")).toBeVisible();
+  await expect(tree.getByRole("img", { name: "Anna and Jonas have this open" })).toHaveText("2");
+
+  // Another tab of the same member is said in the editor, and is nobody else in the tree.
+  state.activity.open = [{ kind: "page", id: "home", by: me }];
+  await lookAgain(page);
+  await expect(main.getByText("You have this open in another tab")).toBeVisible();
+  await expect(tree.getByRole("img", { name: /this open/ })).toHaveCount(0);
+
+  await page.getByRole("button", { name: /^All pages/ }).click();
+  await expect.poll(() => state.shown).toEqual(["nothing", "home", "nothing"]);
+});
+
+test("a newer version that someone saved stops saving here, and opens on request", async ({
+  page,
+}) => {
+  const state = await openWorkspace(page);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  const title = page.getByRole("textbox", { name: "Title *", exact: true });
+  await expect(title).toBeVisible();
+  const saved = (revision: number, text: string) => {
+    const home = state.data.pages.find((p) => p.id === "home")!;
+    home.revision = revision;
+    home.components[0].fields.title = text;
+    state.activity.draft = { revision, edited_at: 1_800_000_000, edited_by: anna };
+  };
+  const buttons = ["Save draft", "Submit for review", "Publish"].map((name) =>
+    page.getByRole("button", { name, exact: true }),
+  );
+  const load = page.getByRole("button", { name: "Load Anna’s version" });
+
+  saved(13, "From Anna");
+  await lookAgain(page);
+  await expect(page.getByText(/^Anna saved a newer version, /)).toBeVisible();
+  await expect(page.getByText("You have not changed anything.")).toBeVisible();
+  for (const button of buttons) await expect(button).toBeDisabled();
+  await load.click();
+  await expect(title).toHaveValue("From Anna");
+  await expect(load).toHaveCount(0);
+  for (const button of buttons) await expect(button).toBeEnabled();
+
+  // With text of one's own, it asks before that is gone.
+  await title.fill("My own text");
+  saved(14, "Anna again");
+  await lookAgain(page);
+  await expect(page.getByText(/^Yours can no longer be saved\./)).toBeVisible();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await load.click();
+  await expect(title).toHaveValue("My own text");
+  page.once("dialog", (dialog) => dialog.accept());
+  await load.click();
+  await expect(title).toHaveValue("Anna again");
+  expect(state.writes).toEqual([]);
+});
+
+test("one's own save is never announced as someone else's, also when the news comes first", async ({
+  page,
+}) => {
+  const state = await openWorkspace(page);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.getByRole("textbox", { name: "Title *", exact: true }).fill("Mine");
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/admin/pages/home", async (route) => {
+    if (route.request().method() === "PUT") await held;
+    await route.fallback();
+  });
+  await page.getByRole("button", { name: "Save draft" }).click();
+  state.activity.draft = { revision: 13, edited_at: 1_800_000_000, edited_by: me };
+  await lookAgain(page);
+  const news = page.getByText(/saved a newer version/);
+  await expect(page.getByRole("button", { name: "Saving…" })).toBeVisible();
+  await expect(news).toHaveCount(0);
+  answer();
+  await expect(page.getByText("Saved draft · Revision 13")).toBeVisible();
+  await expect(news).toHaveCount(0);
 });
 
 test("the submission that a reviewer reads stays while others submit and decide", async ({
@@ -3856,6 +3970,17 @@ test("editors change the app's own page by working on it, and each change saves 
     window.parent.postMessage({ ...message, component: "unknown" }, "*");
   }, edit);
   await page.waitForTimeout(800); // longer than the autosave delay
+  expect(state.writes.length).toBe(settled);
+
+  // Once someone saved a newer version, edits stay here instead of failing to save one by one.
+  const { revision } = data.pages[0];
+  state.activity.draft = { revision: revision + 1, edited_at: 1_800_000_000, edited_by: anna };
+  await lookAgain(page);
+  await expect(page.getByText(/^Anna saved a newer version/)).toBeVisible();
+  await component("intro").click();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
+  await page.waitForTimeout(800);
   expect(state.writes.length).toBe(settled);
 });
 

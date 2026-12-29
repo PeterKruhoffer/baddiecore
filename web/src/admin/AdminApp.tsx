@@ -1,10 +1,11 @@
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { render, type JSX } from "@solidjs/web";
 import * as stylex from "@stylexjs/stylex";
+import { createActivity } from "../lib/activity";
 import { createRequest, errorMessage } from "../lib/resource";
 import { api, ApiError } from "../lib/api";
 import { setDiagnosticsContext } from "../lib/diagnostics";
-import type { ComponentType, ItemType, Page, Template } from "../types";
+import type { ComponentType, ItemType, Opened, Page, Template } from "../types";
 import { Icon } from "./Icon";
 import "./desk.css";
 import { liveAudiences } from "../lib/fields";
@@ -16,6 +17,7 @@ import { ContentSidebar } from "./ContentSidebar";
 import { OrganizationEditor } from "./OrganizationEditor";
 import { AccountEditor } from "./AccountEditor";
 import { createNotices, Notices } from "./Notices";
+import type { Elsewhere } from "./OpenElsewhere";
 import { Reviews } from "./Reviews";
 import { toDo, workQueue } from "../lib/queue";
 import { allReviews, type AnyReview, isItemReview, reviewKey } from "../lib/reviews";
@@ -161,6 +163,11 @@ const deleteDefinition: Record<DefinitionKind, (id: string) => Promise<void>> = 
   "component-types": api.deleteComponentType,
   "item-types": api.deleteItemType,
 };
+/** What others need to know about: only pages and shared items show who has them open. */
+const openedAt = ({ section, id }: Place): Opened | undefined =>
+  id === undefined || (section !== "pages" && section !== "items")
+    ? undefined
+    : { kind: section === "pages" ? "page" : "item", id };
 /** Reads a page when it opens. `children` get it, and a way to replace it after a save. */
 function OpenedPage(p: {
   id: string;
@@ -222,6 +229,7 @@ export function AdminApp() {
   /** The submission on screen in Reviews. */
   const [reading, setReading] = createSignal<string>();
   const notices = createNotices(data, reading);
+  const activity = createActivity(openedAt(untrack(place)), refreshReviews);
   const [navigation, setNavigation] = createSignal(0);
   const [dirty, setDirty] = createSignal(false);
   const [loggedOut, setLoggedOut] = createSignal(false);
@@ -231,16 +239,21 @@ export function AdminApp() {
   /** Shows `next`, also in the address once there is a workspace. */
   function goTo(next: Place) {
     setPlace(next);
+    activity.show(openedAt(next));
     if (untrack(data)) address.show(next);
   }
   /** Leaves the screen for `place`, unless there are unsaved changes that the member keeps. */
   function open(place: Place) {
     if (!guard()) return false;
+    openAnew(place);
+    setNavigationOpen(false);
+    return true;
+  }
+  /** Shows `place` from what the server has, without what was typed there. */
+  function openAnew(place: Place) {
     goTo(place);
     setNavigation(untrack(navigation) + 1);
     setDirty(false);
-    setNavigationOpen(false);
-    return true;
   }
   /** Counts loads of the workspace, so that a slow one never replaces a newer one. */
   let loads = 0;
@@ -272,6 +285,26 @@ export function AdminApp() {
       definition_revisions: current.definition_revisions,
       media: current.media,
     }));
+  }
+  /** Who else has this open, and the draft that they may have saved. */
+  const elsewhere = (opened: Opened): Elsewhere => ({
+    people: activity.people(opened),
+    draft: activity.draft(opened),
+    me: data()?.access.id ?? "",
+    async onLoad() {
+      if (!guard()) return;
+      await refreshReviews();
+      openAnew(untrack(place));
+    },
+  });
+  /** Hears at once who saved a newer version when a save is refused, and not at the next round. */
+  async function saving<T>(save: Promise<T>) {
+    try {
+      return await save;
+    } catch (e) {
+      void activity.ask();
+      throw e;
+    }
   }
   const openReview = (key?: string) => changeSection("reviews", key);
   /** The submission on screen, whose address leads back to it. */
@@ -432,6 +465,11 @@ export function AdminApp() {
               selectedComponentId={componentId()}
               selectedDefinitionId={definitionId()}
               selectedItemId={itemId()}
+              peopleOn={(id) =>
+                activity
+                  .people({ kind: "page", id })
+                  .filter((person) => person.id !== data()?.access.id)
+              }
               onNavigatePage={choose}
               onNavigateItem={openItem}
               onNavigateDefinition={(kind, id) => changeSection(kind, id)}
@@ -517,6 +555,7 @@ export function AdminApp() {
                 onClick={async () => {
                   if (!guard()) return;
                   try {
+                    await activity.leave();
                     const result = await api.logout();
                     setDirty(false);
                     setLoggedOut(true);
@@ -571,7 +610,7 @@ export function AdminApp() {
               </div>
             </Show>
             <Show when={!request.error() && data()}>
-              <Notices notices={notices} onChange={refreshReviews} onOpen={openNews} />
+              <Notices notices={notices} activity={activity} onOpen={openNews} />
             </Show>
             <Show when={!request.error() && !missing() && data()}>
               {(dataAccessor) => {
@@ -655,6 +694,8 @@ export function AdminApp() {
                                 data={d()}
                                 shared={shared}
                                 itemId={itemId()}
+                                elsewhere={elsewhere({ kind: "item", id: itemId() ?? "" })}
+                                onSave={(item) => saving(api.saveItem(item))}
                                 onRefresh={refresh}
                                 onOpenPage={choose}
                                 onClose={() => goTo({ section: "items" })}
@@ -760,6 +801,7 @@ export function AdminApp() {
                                     {(opened, setOpened) => (
                                       <PageEditor
                                         page={opened()}
+                                        elsewhere={elsewhere({ kind: "page", id: id() })}
                                         previouslyPublished={d().previously_published.includes(
                                           id(),
                                         )}
@@ -821,13 +863,13 @@ export function AdminApp() {
                                           await refresh();
                                         }}
                                         onSave={async (value) => {
-                                          const result = await api.savePage(value);
+                                          const result = await saving(api.savePage(value));
                                           setOpened(result);
                                           await refresh();
                                           return result;
                                         }}
                                         onAutosave={async (value) => {
-                                          const saved = await api.savePage(value);
+                                          const saved = await saving(api.savePage(value));
                                           setOpened(saved);
                                           request.update((current) => ({
                                             ...current,

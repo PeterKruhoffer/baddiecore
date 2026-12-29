@@ -1,6 +1,6 @@
 //! Who may do what, and page reviews: the organization with its members and groups, the
 //! `Access` that `run_as` and `read_as` give each handler, and submitting and deciding.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use axum::{
     Extension,
@@ -99,12 +99,27 @@ fn organization(db: &mut impl Queryable) -> Result<Organization> {
     load_one(db, "organization", "installation")
 }
 
+/// What people call each member, by ID.
+pub(crate) type Names = HashMap<String, String>;
+
+fn names(org: &Organization) -> Names {
+    let name = |m: &Member| {
+        if m.name.trim().is_empty() {
+            m.id.clone()
+        } else {
+            m.name.clone()
+        }
+    };
+    org.members
+        .iter()
+        .map(|m| (m.id.clone(), name(m)))
+        .collect()
+}
+
 /// What people call a member, or the ID of one who has left.
 pub(crate) fn member_name(db: &mut impl Queryable, id: &str) -> Result<String> {
-    let member = organization(db)?.members.into_iter().find(|m| m.id == id);
-    Ok(member
-        .map(|m| m.name)
-        .filter(|name| !name.trim().is_empty())
+    Ok(names(&organization(db)?)
+        .remove(id)
         .unwrap_or_else(|| id.into()))
 }
 
@@ -165,6 +180,16 @@ impl AppState {
 /// recheck inside `run_as` before writing.
 pub(crate) fn access(db: &mut impl Queryable, editor: auth::Editor) -> Result<Access> {
     resolve(organization(db)?, editor.id)
+}
+
+/// `access`, with the names of all members, which it reads anyway.
+pub(crate) fn access_with_names(
+    db: &mut impl Queryable,
+    editor: auth::Editor,
+) -> Result<(Access, Names)> {
+    let org = organization(db)?;
+    let names = names(&org);
+    Ok((resolve(org, editor.id)?, names))
 }
 
 pub(super) fn initialize(db: &mut Locked<'_>) -> Result<()> {

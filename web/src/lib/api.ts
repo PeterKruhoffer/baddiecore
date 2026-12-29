@@ -1,4 +1,5 @@
 import type {
+  Activity,
   AgentClient,
   Agents,
   Audience,
@@ -19,6 +20,7 @@ import type {
   MediaId,
   NewItem,
   MovePlan,
+  Opened,
   Organization,
   PackageResult,
   Page,
@@ -45,14 +47,15 @@ export class ApiError extends Error {
     super(message);
   }
 }
+/** What an editor reads when the draft they save is no longer the latest. */
+export const STALE =
+  "Not saved: someone else saved a newer version after you opened this. Copy any text you want to keep, then reload your browser to continue from their version.";
 async function failure(response: Response) {
   let message = `Request failed (${response.status})`;
   try {
     message = (await response.json()).error || message;
   } catch {}
-  if (message === "stale revision")
-    message =
-      "Not saved: someone else saved a newer version after you opened this. Copy any text you want to keep, then reload your browser to continue from their version.";
+  if (message === "stale revision") message = STALE;
   return new ApiError(message, response.status);
 }
 /** Fetches and records the outcome for diagnostics; throws an ApiError on a non-2xx response. */
@@ -123,14 +126,22 @@ export type BatchAction =
   | { action: "move"; parent: string };
 export const api = {
   /**
-   * A mark that changes when someone submits, decides on or publishes something, or nothing
-   * when the server does not answer. Reading it often leaves no trace in diagnostics.
+   * Says what this tab has open and hears what others do, or nothing when the server does not
+   * answer. Asking often leaves no trace in diagnostics.
    */
-  activity: () =>
-    fetch("/api/admin/activity", { credentials: "same-origin" }).then(
-      (response) => (response.ok ? response.text() : undefined),
-      () => undefined,
-    ),
+  activity: (tab: string, open: Opened | undefined): Promise<Activity | undefined> =>
+    fetch("/api/admin/activity", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tab, open: open ?? null }),
+      // Reaches the server also when the tab is closing.
+      keepalive: true,
+      // A connection that died while the computer slept would otherwise hold up the next one.
+      signal: AbortSignal.timeout(10_000),
+    })
+      .then((response) => (response.ok ? response.json() : undefined))
+      .catch(() => undefined),
   authConfig: () =>
     request<{ method: "password" | "redirect"; label?: string; single_sign_on?: string }>(
       "/api/auth/config",

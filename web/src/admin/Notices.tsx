@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
 import type { Bootstrap } from "../types";
-import { api } from "../lib/api";
+import type { createActivity } from "../lib/activity";
 import { common } from "../common.stylex";
 import { allReviews, type AnyReview, reviewNotices, type ReviewNotice } from "../lib/reviews";
 
@@ -31,8 +31,6 @@ const styles = stylex.create({
   button: { padding: "6px 10px" },
 });
 
-/** How often to ask whether anything happened. */
-const EVERY = 15_000;
 /** More than this would cover the work, on a phone most of it. The rest is one line. */
 const SHOWN = 1;
 
@@ -80,46 +78,15 @@ export function createNotices(
   return { open, dismiss };
 }
 
-/**
- * Shows the notices while the admin is open. `onChange` loads the reviews again when the server
- * says that something happened.
- */
+/** Shows the notices, and asks for news while the admin is open. */
 export function Notices(p: {
   notices: ReturnType<typeof createNotices>;
-  onChange: () => Promise<void>;
+  activity: ReturnType<typeof createActivity>;
   /** Opens what the notice is about. Returns false when the editor chose to stay. */
   onOpen: (review: AnyReview) => boolean;
 }) {
   const { open, dismiss } = untrack(() => p.notices);
-  onSettled(() => {
-    let seen: string | undefined;
-    let asking = false;
-    const ask = async () => {
-      if (asking) return;
-      asking = true;
-      const now = await api.activity();
-      const changed = now !== undefined && seen !== undefined && now !== seen;
-      // A load that fails is tried again at the next round.
-      const loaded =
-        !changed ||
-        (await p.onChange().then(
-          () => true,
-          () => false,
-        ));
-      if (now !== undefined && loaded) seen = now;
-      asking = false;
-    };
-    const returned = () => {
-      if (document.visibilityState === "visible") void ask();
-    };
-    void ask();
-    const timer = setInterval(() => void ask(), EVERY);
-    document.addEventListener("visibilitychange", returned);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", returned);
-    };
-  });
+  onSettled(untrack(() => p.activity).start);
   return (
     <div {...stylex.attrs(styles.region)} role="status" aria-label="News about reviews">
       <For each={open().slice(0, SHOWN)}>

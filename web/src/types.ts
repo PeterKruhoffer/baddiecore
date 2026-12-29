@@ -491,6 +491,30 @@ export interface PageDelivery {
   enabled: boolean;
   delivery: WebhookDelivery | null;
 }
+/** What a tab of the admin can have open. */
+export interface Opened {
+  kind: "page" | "item";
+  id: string;
+}
+export interface Person {
+  id: string;
+  name: string;
+}
+export interface StoredDraft {
+  revision: number;
+  /** Unix seconds. Both are null for shared items, whose saves are not recorded. */
+  edited_at: number | null;
+  edited_by: Person | null;
+}
+export interface Activity {
+  /** The newest entry of each history, which changes when anyone submits, decides or publishes. */
+  page_history: number | null;
+  item_history: number | null;
+  /** What other tabs have open, also this member's own. */
+  open: (Opened & { by: Person })[];
+  /** The stored draft of what the asking tab has open. */
+  draft: StoredDraft | null;
+}
 /** An agent signed in to /mcp. It acts as one member. */
 export interface Agent {
   id: string;

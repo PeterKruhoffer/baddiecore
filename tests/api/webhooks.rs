@@ -407,23 +407,3 @@ async fn people_hear_about_reviews_at_their_own_address_while_the_site_is_down()
         "{latest}"
     );
 }
-
-#[tokio::test]
-async fn activity_changes_with_reviews_and_publications_but_not_with_drafts() {
-    let app = setup().await;
-    let activity = || admin_call(&app, "GET", "/api/admin/activity", None);
-    let start = activity().await;
-    let mut home = find_page(&app, "home").await;
-    home.title = "Welcome".into();
-    admin_call(&app, "PUT", "/api/admin/pages/home", Some(json!(home))).await;
-    assert_eq!(activity().await, start);
-    let submission = json!({"revision": home.revision + 1});
-    admin_call(
-        &app,
-        "POST",
-        "/api/admin/pages/home/submit",
-        Some(submission),
-    )
-    .await;
-    assert_ne!(activity().await, start);
-}

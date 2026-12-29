@@ -15,6 +15,7 @@ import type {
   Item,
   ItemType,
   PageSummary,
+  Person,
   Template,
 } from "../types";
 import { api } from "../lib/api";
@@ -48,6 +49,8 @@ export interface ContentSidebarProps {
   selectedComponentId?: string;
   selectedItemId?: string;
   selectedDefinitionId?: string;
+  /** Which others have a page open. */
+  peopleOn: (pageId: string) => Person[];
   /** Parent owns the dirty guard and switches to the pages section. No ID opens all pages. */
   onNavigatePage: (pageId?: string, componentId?: string) => void;
   /** Parent owns the dirty guard. */
@@ -244,6 +247,7 @@ export function ContentSidebar(props: ContentSidebarProps) {
                   templates={props.templates}
                   liveAudiences={props.liveAudiences}
                   personalized={props.personalized}
+                  peopleOn={props.peopleOn}
                   openId={props.selectedSection === "pages" ? props.selectedPageId : undefined}
                   sections={sections}
                   rows={rows}

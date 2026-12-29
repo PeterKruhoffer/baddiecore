@@ -89,6 +89,20 @@ If your site has members who sign in, choose **Members only** under **Who can re
 
 You can also choose certain groups of members, or show them [another version of a component](members-only.md#show-visitors-different-versions-of-a-component).
 
+## Work on the same page
+
+When a colleague has the same page or shared item open, the top of the editor says so, as in **Anna has this open**. The page tree shows an initial beside pages that others have open, or a number when there are several people. You only hear about pages that you have access to. It cannot tell whether they are writing, and AI agents do not show.
+
+Nothing is locked, so agree on who goes first. Once Anna saves, your version is out of date and can no longer be saved. Within 15 seconds a bar says **Anna saved a newer version**:
+
+1. Copy the text you want to keep.
+2. Choose **Load Anna’s version**.
+3. Paste your text in, and save.
+
+The bar also appears when an agent, or you in another tab, saved a newer version. For shared items it says **Someone**.
+
+Someone who closes the page disappears within 15 seconds. After a crash, or when a laptop goes to sleep, it can take a little over two minutes. Baddiecore keeps no record of who had what open.
+
 ## Go back to an earlier version
 
 Open **History** at the top of the page editor. It shows who published the page and when.
@@ -109,7 +123,7 @@ Some content shows on many pages, such as a contact person or the text at the bo
 
 ## When something is in the way
 
-**“Not saved: someone else saved a newer version after you opened this.”** A colleague worked on the same page. Copy what you wrote, reload the browser, and paste it in.
+**“Not saved: someone else saved a newer version after you opened this.”** A colleague worked on the same page. See [Work on the same page](#work-on-the-same-page).
 
 **You cannot delete an image or a page:** something still uses it. The message says what.
 

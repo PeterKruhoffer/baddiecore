@@ -1,8 +1,9 @@
 import { createMemo, Show } from "solid-js";
 import * as stylex from "@stylexjs/stylex";
-import type { PageSummary, Template } from "../types";
+import type { PageSummary, Person, Template } from "../types";
 import { type LiveAudiences, shortDate } from "../lib/fields";
 import { AudienceMark } from "./Audience";
+import { OpenMark } from "./OpenElsewhere";
 import { buildPageTree } from "./pageTree";
 import { sidebar } from "./sidebar.stylex";
 import { Tree, type createFolderRows, type createSections } from "./Tree";
@@ -14,6 +15,8 @@ export function PageTree(p: {
   liveAudiences: LiveAudiences;
   /** The pages for everyone with parts that are not. */
   personalized: readonly string[];
+  /** Which others have a page open. */
+  peopleOn: (pageId: string) => Person[];
   /** The page that is open. */
   openId?: string;
   sections: ReturnType<typeof createSections>;
@@ -44,11 +47,14 @@ export function PageTree(p: {
       after={(node) => (
         <Show when={node.page}>
           {(page) => (
-            <AudienceMark
-              page={page()}
-              live={p.liveAudiences[page().id]}
-              personalized={p.personalized.includes(page().id)}
-            />
+            <>
+              <AudienceMark
+                page={page()}
+                live={p.liveAudiences[page().id]}
+                personalized={p.personalized.includes(page().id)}
+              />
+              <OpenMark people={p.peopleOn(page().id)} />
+            </>
           )}
         </Show>
       )}

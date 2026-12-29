@@ -23,6 +23,7 @@ mod common;
 use common::TestDatabase;
 
 mod accounts;
+mod activity;
 mod aliases;
 mod audiences;
 mod batches;

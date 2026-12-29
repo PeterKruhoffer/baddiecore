@@ -567,6 +567,9 @@ const MIGRATIONS: &[&str] = &[
     // 58: the media fields of each definition as the lists of 56-57 were made with. An older server
     // may change a definition without listing the drafts again. See media_uses.
     "CREATE TABLE IF NOT EXISTS media_definitions(kind VARCHAR(32) COLLATE utf8mb4_bin NOT NULL, id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, fields LONGTEXT NOT NULL, PRIMARY KEY(kind, id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+    // 59: what each open tab of the admin shows. No foreign key to pages or items, because MySQL's
+    // check of it would wait for a running save. See activity.
+    "CREATE TABLE IF NOT EXISTS open_tabs(member_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, tab CHAR(36) COLLATE utf8mb4_bin NOT NULL, kind VARCHAR(8) COLLATE utf8mb4_bin NOT NULL, open_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, seen_at BIGINT NOT NULL, PRIMARY KEY(member_id, tab)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
 ];
 
 /// Migration 28. Renames the keys by their place in the document, because editors may

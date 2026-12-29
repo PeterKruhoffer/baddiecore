@@ -37,6 +37,8 @@ export function createPageDraft(
     autosaves: () => boolean;
     /** Whether an action runs that saves or replaces the page itself. */
     busy: () => boolean;
+    /** Whether someone saved a newer version, so that the server would refuse this one. */
+    stale: () => boolean;
     /** Says why saving failed, or "" once it works again. */
     onError: (message: string) => void;
     /** The server refused the page, and `issues` is about to name the fields to correct. */
@@ -192,7 +194,8 @@ export function createPageDraft(
   async function autosave() {
     if (!dirty()) return;
     const sent = draft();
-    if (editor.busy() || fieldIssues(sent, template(), p.componentTypes).length) return;
+    if (editor.busy() || editor.stale() || fieldIssues(sent, template(), p.componentTypes).length)
+      return;
     setSaving(true);
     try {
       const saved = await p.onAutosave(sent);

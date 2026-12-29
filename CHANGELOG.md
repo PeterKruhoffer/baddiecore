@@ -4,6 +4,8 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 
 ## Unreleased
 
+- Editors see who else has the same page or shared item open, and hear within 15 seconds when someone saved a newer version of it, before they write more that cannot be saved. Nothing is locked. See [Work on the same page](docs/editors.md#work-on-the-same-page).
+
 ## 0.2.0
 
 Tables in text, pages for groups of members, and images that load faster. New photos no longer tell visitors where they were taken.

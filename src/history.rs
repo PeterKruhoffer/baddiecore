@@ -208,31 +208,3 @@ pub(super) async fn preview(
         })
         .await
 }
-
-/// The newest entry of each history, so that an open admin can tell cheaply whether
-/// anyone submitted, decided on or published anything.
-#[derive(Debug, Serialize)]
-pub(super) struct Activity {
-    page_history: Option<i64>,
-    item_history: Option<i64>,
-}
-
-pub(super) async fn activity(
-    State(state): State<AppState>,
-    Extension(editor): Extension<auth::Editor>,
-) -> Result<Json<Activity>> {
-    state
-        .read_as(editor, |db, _| {
-            let newest: Option<(Option<i64>, Option<i64>)> = db
-                .query_first(
-                    "SELECT (SELECT MAX(id) FROM page_history),(SELECT MAX(id) FROM item_history)",
-                )
-                .map_err(db_error)?;
-            let (page_history, item_history) = newest.unwrap_or_default();
-            Ok(Json(Activity {
-                page_history,
-                item_history,
-            }))
-        })
-        .await
-}

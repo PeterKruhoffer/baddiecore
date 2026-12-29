@@ -18,7 +18,8 @@ use serde_json::value::RawValue;
 use tower_http::{limit::RequestBodyLimitLayer, services::ServeDir};
 
 use crate::{
-    AppState, Content, Omitted, Result, SitePath, agents, audience, auth, batch, bootstrap, cache,
+    AppState, Content, Omitted, Result, SitePath, activity, agents, audience, auth, batch,
+    bootstrap, cache,
     db::db_error,
     definitions::{
         create_component_type, create_item_type, create_template, delete_component_type,
@@ -128,7 +129,7 @@ pub fn router(state: AppState, static_dir: &Path) -> Router {
         .route("/trash/items/{id}/restore", post(trash::restore_item))
         .route("/package", get(package::export).post(package::install))
         .route("/webhooks", get(webhooks::log))
-        .route("/activity", get(history::activity))
+        .route("/activity", post(activity::ask))
         .route("/agents", get(agents::list).post(agents::create))
         .route("/agents/{id}", delete(agents::remove))
         .route("/agents/client", get(agents::client))

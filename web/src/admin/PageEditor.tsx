@@ -23,6 +23,7 @@ import { AppPreview, type PageAction } from "./AppPreview";
 import { common } from "../common.stylex";
 import { AudienceBadge, AudienceField, ShownToField } from "./Audience";
 import { ErrorAlert } from "./ErrorAlert";
+import { type Elsewhere, NewerDraft, newerThan, OpenBadge } from "./OpenElsewhere";
 import { PageSettings } from "./PageSettings";
 import { PageStrips } from "./PageStrips";
 import { PreviewLinkNotice } from "./PreviewLinkNotice";
@@ -32,6 +33,7 @@ import { PublishDialog, type Publication, type PublishDialogControls } from "./P
 import { UnpublishDialog, type UnpublishDialogControls } from "./UnpublishDialog";
 import { createPageDraft, type DraftSource } from "./pageDraft";
 import { fieldIssues, type FieldIssue } from "./fieldIssues";
+import { STALE } from "../lib/api";
 import { errorMessage } from "../lib/resource";
 import { MediaPicker } from "./MediaPicker";
 import { AddComponent, type AddAt } from "./AddComponent";
@@ -81,7 +83,8 @@ const styles = stylex.create({
     padding: 0,
     boxShadow: { default: "none", ":focus": "none" },
   },
-  titleBox: { flex: "1 1 320px", minWidth: 0 },
+  // Leaves room beside it for who has the page open, next to the statuses.
+  titleBox: { flex: "1 1 200px", minWidth: 0 },
   title: { height: 36, fontSize: 24, fontWeight: 650, textOverflow: "ellipsis" },
   // A headline that is still too long to fit is read in the title's tooltip.
   longTitle: { fontSize: 18 },
@@ -201,6 +204,7 @@ const styles = stylex.create({
   panelHead: { display: "flex", justifyContent: "space-between", alignItems: "center" },
 });
 type Props = DraftSource & {
+  elsewhere: Elsewhere;
   previouslyPublished: boolean;
   /** Who can read the live version, unless that is everyone. */
   liveAudience?: Audience;
@@ -251,6 +255,7 @@ export function PageEditor(p: Props) {
   const edit = createPageDraft(p, {
     autosaves: onPage,
     busy: () => !!busy(),
+    stale: () => !!newer(),
     onError: setError,
     onRejected() {
       publishDialog.close();
@@ -270,6 +275,8 @@ export function PageEditor(p: Props) {
     problem,
     update,
   } = edit;
+  /** The draft that someone else saved. A save from here counts only once it has answered. */
+  const newer = () => (busy() || saving() ? undefined : newerThan(draft().revision, p.elsewhere));
   const [selected, setSelected] = createSignal<string | undefined>(
     untrack(() => p.initialComponentId ?? (p.appPreview ? undefined : draft().components[0]?.id)),
   );
@@ -648,6 +655,7 @@ export function PageEditor(p: Props) {
             </Show>
           </div>
           <div {...stylex.attrs(editor.actions)}>
+            <OpenBadge elsewhere={p.elsewhere} />
             <span
               {...stylex.attrs(common.badge, draft().published_revision !== null && common.live)}
               data-status={
@@ -674,7 +682,7 @@ export function PageEditor(p: Props) {
               personalized={isPersonalized(draft().components)}
             />
             <Show
-              when={onPage() && !error()}
+              when={onPage() && !error() && !newer()}
               fallback={
                 <>
                   <Show when={dirty()}>
@@ -712,10 +720,10 @@ export function PageEditor(p: Props) {
             <SiteDeliveryLine site={site} connected={p.connected} />
           </div>
           <div {...stylex.attrs(editor.actions)}>
-            <Show when={!onPage() || error()}>
+            <Show when={!onPage() || error() || newer()}>
               <button
                 {...stylex.attrs(common.button)}
-                disabled={!!busy()}
+                disabled={!!busy() || !!newer()}
                 onClick={() => act("save", edit.save)}
               >
                 {busy() === "save" ? "Saving…" : "Save draft"}
@@ -749,7 +757,7 @@ export function PageEditor(p: Props) {
             </button>
             <button
               {...stylex.attrs(common.button, !p.isAdmin && common.primary)}
-              disabled={!!busy()}
+              disabled={!!busy() || !!newer()}
               onClick={() => publishDialog.open("submit")}
             >
               {busy() === "submit" ? "Submitting…" : "Submit for review"}
@@ -766,7 +774,7 @@ export function PageEditor(p: Props) {
             <Show when={p.isAdmin}>
               <button
                 {...stylex.attrs(common.button, common.primary)}
-                disabled={!!busy()}
+                disabled={!!busy() || !!newer()}
                 onClick={() => publishDialog.open("publish")}
               >
                 {busy() === "publish" ? "Publishing…" : "Publish"}
@@ -854,6 +862,17 @@ export function PageEditor(p: Props) {
           </div>
         </Show>
       </div>
+      <Show when={newer()}>
+        {(newer) => (
+          <NewerDraft
+            draft={newer()}
+            me={p.elsewhere.me}
+            unsaved={unsaved()}
+            screen="Page editor"
+            onLoad={() => p.elsewhere.onLoad()}
+          />
+        )}
+      </Show>
       <PageStrips
         page={draft()}
         dirty={dirty()}
@@ -869,7 +888,9 @@ export function PageEditor(p: Props) {
         onRemoveExpiry={() => void changeExpiry()}
       />
       <SiteDeliveryProblem site={site} onWebhooks={p.onWebhooks} />
-      {error() && <ErrorAlert message={error()} screen="Page editor" />}
+      {error() && !(newer() && error() === STALE) && (
+        <ErrorAlert message={error()} screen="Page editor" />
+      )}
       <Show when={issues().length}>
         <div
           {...stylex.attrs(common.problem, styles.issues)}

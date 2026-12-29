@@ -22,6 +22,7 @@ pub use types::{
     ItemType, Omitted, Page, PageLink, Region, Renderer, SelectOption, Template,
 };
 
+mod activity;
 mod agents;
 mod audience;
 pub mod auth;
