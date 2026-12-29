@@ -1294,7 +1294,10 @@ test("a large folder draws its first pages, more on request, and always the open
     .last()
     .getByRole("button", { name: "+ Child" })
     .click();
-  const parent = page.getByRole("dialog", { name: "New page" }).getByLabel("Parent");
+  // By role, since the picker "Choose the parent page" stays in the page for a moment after it closes.
+  const parent = page
+    .getByRole("dialog", { name: "New page" })
+    .getByRole("combobox", { name: "Parent" });
   await expect(parent).toHaveValue("/about/team");
   await expect(parent.getByRole("option", { name: /News \d/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Another page" }).click();
@@ -1464,7 +1467,7 @@ test("thousands of pages publish in steps that can be stopped or tried again", a
   await expect(page.getByText("0 found")).toBeVisible();
   await search.fill("/about/team");
   await search.press("Enter");
-  await expect(dialog.getByLabel("Parent")).toHaveValue("/about/team");
+  await expect(dialog.getByRole("combobox", { name: "Parent" })).toHaveValue("/about/team");
   await expect(dialog.getByRole("alert")).toHaveText("Choose at most 200 pages at a time.");
   await expect(dialog.getByRole("button", { name: "Move 650 pages" })).toBeDisabled();
   await dialog.getByRole("button", { name: "Cancel" }).click();
