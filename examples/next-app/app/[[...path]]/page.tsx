@@ -1,5 +1,5 @@
 // The published page at this address. It is read from the CMS on each request, so a publish
-// shows at once. See docs/headless.md#show-a-publish-on-your-site for the other way.
+// shows at once. See docs/show-new-content.md for the other way.
 import { cache } from "react";
 import type { Metadata } from "next";
 import { notFound, permanentRedirect } from "next/navigation";

@@ -36,5 +36,5 @@ const page = content && (
 | `@baddiecore/kit/bridge` | Editing on the page, on your preview route |
 
 - [Build your first site](https://github.com/PeterKruhoffer/baddiecore/blob/main/docs/first-site.md) goes from nothing to a page that editors can change.
-- [Headless integration](https://github.com/PeterKruhoffer/baddiecore/blob/main/docs/headless.md) describes everything in the kit.
+- [The kit](https://github.com/PeterKruhoffer/baddiecore/blob/main/docs/kit.md) lists everything in it.
 - [Four complete sites](https://github.com/PeterKruhoffer/baddiecore/tree/main/examples) to copy from.

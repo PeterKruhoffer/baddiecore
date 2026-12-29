@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Show and edit Baddiecore content in your own Next.js, TanStack Start or Astro site",
   "keywords": ["baddiecore", "cms", "headless-cms", "nextjs", "tanstack-start", "astro"],
-  "homepage": "https://github.com/PeterKruhoffer/baddiecore/blob/main/docs/headless.md",
+  "homepage": "https://github.com/PeterKruhoffer/baddiecore/blob/main/docs/kit.md",
   "bugs": "https://github.com/PeterKruhoffer/baddiecore/issues",
   "repository": {
     "type": "git",

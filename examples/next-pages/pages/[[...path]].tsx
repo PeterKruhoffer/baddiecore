@@ -1,5 +1,5 @@
 // The published page at this address. It is read from the CMS on each request, so a publish
-// shows at once. See docs/headless.md#show-a-publish-on-your-site for the other way.
+// shows at once. See docs/show-new-content.md for the other way.
 import type { GetServerSideProps, InferGetServerSidePropsType } from "next";
 import Head from "next/head";
 import { seo } from "@baddiecore/kit/fields";

@@ -73,7 +73,7 @@ Keep MySQL on version 8.4. MySQL cannot go back to an older version once a newer
 
 ### Go back after a failed upgrade
 
-An older version may not work with a database that a newer one has updated, and **version 0.1.0 can show pages and components for certain members to others**, as [going back to version 0.1.0](editing.md#different-versions-of-a-component) describes. So go back to the old version and the old content together, with the backup from before the upgrade:
+An older version may not work with a database that a newer one has updated, and **version 0.1.0 can show pages and components for certain members to others**, as the lists below describe. So go back to the old version and the old content together, with the backup from before the upgrade:
 
 ```sh
 version=$(cat backups/2026-12-24-030000/version)
@@ -91,11 +91,25 @@ scripts/restore backups/2026-12-24-030000
 
 Everything edited after that backup is lost. To upgrade a source folder later, run `git checkout main` first.
 
-If you run version 0.1.0, which has no [tables in text](editing.md#tables-in-a-text), on the newer database anyway:
+If you run version 0.1.0, which has no [tables in text](write-text.md#add-a-table), on the newer database anyway:
 
 - The built-in site leaves out the tables and shows the text around them. The API still returns them, so your own site shows them.
 - **The editor shows a text with a table as empty, and typing there replaces the whole text.** A page with a table cannot be saved, because the version refuses the table. Leave these pages alone until you upgrade again.
 - **If a field's rich text options list Table, the admin does not open, and neither do pages that use that component type.** Fields get such a list when someone changes their formatting or adds a site icon after the upgrade. Turn **Table** off in those fields and publish their pages again before you go back.
+
+If you used [groups of members or versions of a component](members-only.md) and run version 0.1.0 on the newer database anyway:
+
+- On a page for all members, **every member gets all versions of a component**, also the ones for certain groups. Visitors who are not signed in still see only what is for them.
+- A page for certain groups counts as one for all members, so publishing it there opens it to all of them. While one is live, member pages and lists fail with an error.
+- The admin does not open while a page for everyone has components that not everyone sees.
+- The trash does not list pages that use groups or versions. They are there again after you upgrade.
+
+A version from before [pages for members](members-only.md) does not know that setting:
+
+- These pages stay closed. The version cannot find them on the site, and fails with an error when someone or a schedule tries to publish one. They work again after you upgrade.
+- It cannot delete such a page, and does not list one that is in the trash.
+- A copy that someone makes there is a draft for everyone.
+- If you set a page to **Everyone** and have not published that yet, a publication there is for everyone, also one that was scheduled for members.
 
 If you used [single sign-on](authentication.md#single-sign-on) and run a version from before it on the newer database anyway, that version does not know the provider:
 

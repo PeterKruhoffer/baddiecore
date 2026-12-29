@@ -13,7 +13,7 @@ const repo = dirname(site);
 const dist = join(site, "dist");
 const github = "https://github.com/PeterKruhoffer/baddiecore";
 
-// The docs menu.
+// The docs menu, by reader. Each page does one job: it teaches, guides, lists or explains.
 const menu = {
   "Start here": [
     { slug: "quick-start", label: "Install", file: "docs/install.md" },
@@ -22,14 +22,31 @@ const menu = {
   ],
   "Edit a site": [
     { slug: "editors", label: "Guide for editors", file: "docs/editors.md" },
-    { slug: "editing", label: "Editing and publishing", file: "docs/editing.md" },
+    { slug: "write-text", label: "Text, tables and components", file: "docs/write-text.md" },
+    { slug: "images-and-pdfs", label: "Images and PDFs", file: "docs/images-and-pdfs.md" },
+    { slug: "shared-content", label: "Shared content", file: "docs/shared-content.md" },
+    { slug: "review", label: "Review pages", file: "docs/review.md" },
+    { slug: "schedule", label: "Schedule, take down and restore", file: "docs/schedule.md" },
+    { slug: "organize-pages", label: "Organize pages", file: "docs/organize-pages.md" },
+    { slug: "members-only", label: "Pages for members", file: "docs/members-only.md" },
   ],
-  "Build a site": [
-    { slug: "first-site", label: "Your first site", file: "docs/first-site.md" },
-    { slug: "headless", label: "Headless integration", file: "docs/headless.md" },
+  "Set it up for editors": [
+    { slug: "templates", label: "Templates and component types", file: "docs/templates.md" },
+    { slug: "roles", label: "Roles", file: "docs/roles.md" },
+    { slug: "authentication", label: "Authentication", file: "docs/authentication.md" },
+    { slug: "entra-id", label: "Microsoft Entra ID", file: "docs/entra-id.md" },
     { slug: "agents", label: "Agents", file: "docs/agents.md" },
     { slug: "content-cli", label: "Definitions in Git", file: "docs/content-cli.md" },
+    { slug: "move-pages", label: "Move pages between installations", file: "docs/move-pages.md" },
     { slug: "sitecore", label: "Move from Sitecore", file: "docs/sitecore.md" },
+  ],
+  "Build a site": [
+    { slug: "first-site", label: "Build your first site", file: "docs/first-site.md" },
+    { slug: "put-online", label: "Put your site online", file: "docs/put-online.md" },
+    { slug: "read-content", label: "Read content", file: "docs/read-content.md" },
+    { slug: "edit-on-the-page", label: "Edit on the page", file: "docs/edit-on-the-page.md" },
+    { slug: "show-new-content", label: "Show new content on your site", file: "docs/show-new-content.md" },
+    { slug: "members-on-your-site", label: "Pages for members on your site", file: "docs/members-on-your-site.md" },
   ],
   "Run it": [
     { slug: "deployment", label: "Host it", file: "docs/deployment.md" },
@@ -38,14 +55,21 @@ const menu = {
     { slug: "azure", label: "Azure", file: "docs/azure.md" },
     { slug: "aws", label: "AWS", file: "docs/aws.md" },
     { slug: "backup", label: "Back up and upgrade", file: "docs/backup.md" },
-    { slug: "settings", label: "Settings", file: "docs/settings.md" },
-    { slug: "authentication", label: "Authentication", file: "docs/authentication.md" },
-    { slug: "entra-id", label: "Microsoft Entra ID", file: "docs/entra-id.md" },
-    { slug: "development", label: "Development", file: "docs/development.md" },
   ],
-  Reference: [{ slug: "api", label: "API contract", file: "CONTRACT.md" }],
+  "Look it up": [
+    { slug: "settings", label: "Settings", file: "docs/settings.md" },
+    { slug: "command-line", label: "Command line", file: "docs/command-line.md" },
+    { slug: "kit", label: "The kit", file: "docs/kit.md" },
+    { slug: "api", label: "API contract", file: "CONTRACT.md" },
+  ],
+  "Change Baddiecore": [{ slug: "development", label: "Development", file: "docs/development.md" }],
 };
-const pages = Object.values(menu).flat();
+// Pages that were split. Version 0.1.0, copied examples and other sites link to their headings.
+const old = [
+  { slug: "editing", label: "Editing and publishing", file: "docs/editing.md" },
+  { slug: "headless", label: "Headless integration", file: "docs/headless.md" },
+];
+const pages = [...Object.values(menu).flat(), ...old];
 const problems = [];
 
 const read = (file) => readFileSync(join(repo, file), "utf8");

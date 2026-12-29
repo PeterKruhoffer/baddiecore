@@ -42,7 +42,7 @@ Choose **Choose media** in a component that has an image field. Open a folder on
 
 Then open **Media** in the menu, click the image and write its **Alt text**: one sentence that says what the image shows. People who cannot see the image hear it read aloud. Use only images that you have the right to use.
 
-To let visitors download a PDF, see [offer a PDF for download](editing.md#offer-a-pdf-for-download). Images and PDFs are public as soon as you upload them, so do not upload anything secret.
+To let visitors download a PDF, see [offer a PDF for download](images-and-pdfs.md#offer-a-pdf-for-download). Images and PDFs are public as soon as you upload them, so do not upload anything secret.
 
 ## Put your changes on the site
 
@@ -59,7 +59,7 @@ A new component starts with example text, such as “Quote”. If some of it is 
 
 You can follow a page that you submitted under **Reviews**. While the CMS is open in your browser, it tells you when your colleague has decided. If your colleague asks for changes, the page editor shows what they wrote. Change the page and submit it again.
 
-If you review for others, **Reviews** shows each page as it was submitted. See [the keys for reviewing](editing.md#membership-and-review).
+If you review for others, **Reviews** shows each page as it was submitted. See [Review pages](review.md).
 
 ## Create a page
 
@@ -87,7 +87,7 @@ Under **All pages**, tick the pages and choose what to do with them above the li
 
 If your site has members who sign in, choose **Members only** under **Who can read this page**, and then publish. A lock in the page tree marks such pages. Ask the people who run your site first whether it can show them. Images stay public. To close a PDF too, select it in **Media** and choose **Who can open…**. Only reviewers and administrators can open it to more people again.
 
-You can also choose certain groups of members, or show them [another version of a component](editing.md#different-versions-of-a-component).
+You can also choose certain groups of members, or show them [another version of a component](members-only.md#show-visitors-different-versions-of-a-component).
 
 ## Go back to an earlier version
 
@@ -115,4 +115,16 @@ Some content shows on many pages, such as a contact person or the text at the bo
 
 **A message you do not understand:** choose **Copy diagnostics** beside it, and send what it copied to the person who runs your site.
 
-More about each subject is in [Editing and publishing](editing.md).
+## Light and dark
+
+The admin follows your device. To choose yourself, open **Account** and pick **Light** or **Dark** under **Appearance**. The choice stays in that browser and does not change the site.
+
+## More for editors
+
+- [Text, tables and components](write-text.md)
+- [Images and PDFs](images-and-pdfs.md)
+- [Shared content](shared-content.md)
+- [Review pages](review.md)
+- [Schedule, take down and restore](schedule.md)
+- [Organize pages](organize-pages.md)
+- [Pages for members](members-only.md)

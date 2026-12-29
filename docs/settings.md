@@ -19,12 +19,12 @@ Baddiecore reads its settings from environment variables when it starts. With Do
 
 | Setting | What it does | When not set |
 | --- | --- | --- |
-| `BADDIE_CONTENT_API_KEY` | The key your frontend [reads published content](headless.md#configure-api-keys) with. At least 32 characters. | The content API refuses every request |
-| `BADDIE_COMPONENT_API_KEY` | The key your frontend [registers component types](headless.md#register-your-apps-component-types) with. At least 32 characters, and not the content key. | The API for registering refuses every request |
-| `BADDIE_PREVIEW_URL` | The [preview route](headless.md#preview-drafts-in-your-app) of your frontend. Needs `BADDIE_CONTENT_API_KEY`. **It also turns off the built-in site**, because your frontend is then the site. | Editors work on the built-in rendering, and the built-in site is on |
-| `BADDIE_WEBHOOK_URL` | The address that hears about every change to published content. See [webhooks](headless.md#refresh-your-app-when-content-changes). | No webhooks |
+| `BADDIE_CONTENT_API_KEY` | The key your frontend [reads published content](read-content.md#configure-api-keys) with. At least 32 characters. | The content API refuses every request |
+| `BADDIE_COMPONENT_API_KEY` | The key your frontend [registers component types](edit-on-the-page.md#tell-the-cms-about-your-components) with. At least 32 characters, and not the content key. | The API for registering refuses every request |
+| `BADDIE_PREVIEW_URL` | The [preview route](edit-on-the-page.md#add-it-to-a-site-you-have) of your frontend. Needs `BADDIE_CONTENT_API_KEY`. **It also turns off the built-in site**, because your frontend is then the site. | Editors work on the built-in rendering, and the built-in site is on |
+| `BADDIE_WEBHOOK_URL` | The address that hears about every change to published content. See [webhooks](show-new-content.md#receive-the-webhook). | No webhooks |
 | `BADDIE_WEBHOOK_SECRET` | Signs the webhooks. At least 32 characters. Set it together with `BADDIE_WEBHOOK_URL`. | No webhooks |
-| `BADDIE_REVIEW_WEBHOOK_URL` | The address that hears about submissions and decisions, such as a Microsoft Teams channel. See [tell a chat about reviews](headless.md#tell-a-chat-about-reviews). | Only an open admin tells people |
+| `BADDIE_REVIEW_WEBHOOK_URL` | The address that hears about submissions and decisions, such as a Microsoft Teams channel. See [tell a chat about reviews](show-new-content.md#tell-a-chat-about-reviews). | Only an open admin tells people |
 
 ## Single sign-on
 
@@ -109,15 +109,7 @@ The CMS does not move files when you change this setting. See [move files to a b
 
 ### How images are stored
 
-**An uploaded PNG or JPEG becomes a WebP, and the uploaded file is not kept.** The WebP has the same width and height and looks the same, at about half the size for photos and less for most screenshots. Keep your own copy of files you may want to edit again. An image over 25 megapixels is made smaller, to 25.
-
-Uploading also removes what cameras and editing programs write into a file, such as the place, the time and the camera. Only the color profile stays, because without it colors look wrong.
-
-**Version 0.2.0 does this for new uploads only.** Version 0.1.0 stored every image exactly as uploaded, the place included, and visitors can still read it in those images.
-
-Some images keep their format: GIF, WebP and AVIF, animated PNG, CMYK JPEG, progressive JPEG over 25 megapixels, damaged files, and any PNG or JPEG that would be larger as WebP. They lose the same information, **except GIF and AVIF, which are stored exactly as uploaded**.
-
-Images uploaded to version 0.1.0 do not change, and neither do files that come with an imported package or Sitecore export. Visitors still get smaller copies of them. To convert one and remove its information, upload it again and choose the new file.
+A PNG or JPEG becomes a WebP, and the uploaded file is not kept. See [what happens to an uploaded image](images-and-pdfs.md#what-happens-to-an-uploaded-image).
 
 ### Smaller copies of images
 

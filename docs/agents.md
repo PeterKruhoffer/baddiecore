@@ -29,7 +29,7 @@ With [single sign-on](authentication.md#single-sign-on), you sign in with your w
 | `create_page`, `save_page`, `set_fields`, `preview_link`, `submit_for_review`, `save_item`, `submit_item_for_review` | Members who allowed read and write |
 | `save_component_type`, `save_template`, `save_item_type` | Administrators who allowed read and write |
 
-An agent can ask for a publish time and an [expiry](editing.md#expiry) with `submit_for_review`; both take effect only when a person approves. No tool publishes, approves, schedules, unpublishes, deletes or uploads, or changes members, agents, webhooks or keys, whatever the role.
+An agent can ask for a publish time and an [expiry](schedule.md#let-a-page-expire) with `submit_for_review`; both take effect only when a person approves. No tool publishes, approves, schedules, unpublishes, deletes or uploads, or changes members, agents, webhooks or keys, whatever the role.
 
 Saves carry the revision the agent read. If someone saved in the meantime, the save fails and the agent has to read again. The admin does the same for templates and component types. A draft has no history, so an agent's save replaces the earlier draft for good; only publications can be restored.
 
@@ -38,11 +38,3 @@ If a pipeline pushes templates and component types from Git, connect agents as e
 ## Disconnect
 
 Account lists your connected agents, when each was last used, and a Disconnect button. Administrators see everyone's. Changing a password, or removing a member, disconnects that member's agents too.
-
-## Check the tool descriptions on a model
-
-Agents choose tools by their descriptions, so test a change to them on a real model. `scripts/mcp-cases.mjs` gives Claude Code each request in `tests/mcp-cases.json` and checks which tools it called. It uses your Claude account and costs money, so `scripts/check` does not run it. Use a throwaway site, because the cases edit pages:
-
-```sh
-MCP_URL=http://localhost:3000/mcp MCP_TOKEN=<read and write token of an administrator> node scripts/mcp-cases.mjs
-```

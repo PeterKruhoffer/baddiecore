@@ -8,7 +8,7 @@ if (existsSync(".env")) process.loadEnvFile();
 
 // Each build writes the published pages as files, so visitors never wait for the CMS. A publish
 // shows after the next build: point BADDIE_WEBHOOK_URL on the CMS at your host's deploy hook.
-// See docs/headless.md#show-a-publish-on-your-site for the other way.
+// See docs/show-new-content.md for the other way.
 const pages = await fetchPages({
   cmsUrl: process.env.CMS_URL,
   key: process.env.BADDIE_CONTENT_API_KEY,

@@ -91,6 +91,14 @@ A version with a hyphen, such as `0.2.0-rc.1`, becomes a pre-release and does no
 
 To try it yourself, build the server and the admin and run `node tests/keycloak.mjs --keep`. It prints the address and the people you can sign in as.
 
+## Check the tool descriptions on a model
+
+Agents choose tools by their descriptions, so test a change to them on a real model. `scripts/mcp-cases.mjs` gives Claude Code each request in `tests/mcp-cases.json` and checks which tools it called. It uses your Claude account and costs money, so `scripts/check` does not run it. Use a throwaway site, because the cases edit pages:
+
+```sh
+MCP_URL=http://localhost:3000/mcp MCP_TOKEN=<read and write token of an administrator> node scripts/mcp-cases.mjs
+```
+
 ## Third-party licenses
 
 The image build collects the license texts of everything it ships. `scripts/crate-licenses` prints those of the Rust crates and fails when a crate has no license file. Vite writes those of the bundled JavaScript to `web/dist/third-party-licenses.md`; `web/public/stylex-license.txt` adds the text the StyleX package leaves out. If you hand someone a build made without the Dockerfile, include both. Before adding a dependency, font or image, check that its license allows use in an MIT project.
@@ -120,6 +128,21 @@ Each push to `main` that passes the checks deploys the site to [baddiecore-site.
 
 Add renderer names to the Rust `Renderer` enum, the frontend `RendererName` type, and the `renderers` map in `web/src/components/Renderer.tsx`. Define their fields through the component type editor. Built-in renderers use the keys `title`, `body`, `eyebrow`, `button_label`, and `button_url` where applicable. Hero, text and callout also display a media field named `image` and a file field named `file`. Arbitrary extra fields are stored but need renderer code to display them. Text is escaped; this version does not accept executable templates or raw HTML.
 
+To add a node or mark to rich text, change `src/richtext.rs`, `web/src/admin/RichTextEditor.tsx` and `web/src/components/RichText.tsx` together.
+
+## Supply your own authentication
+
+OpenID Connect is [built in](authentication.md#single-sign-on). To use something else, such as SAML or a reverse proxy that authenticates users, implement `auth::AuthProvider` and pass `Arc::new(your_provider)` to `AppState::open_with_auth` in `src/main.rs`. No content handlers need changing. This is a Rust source extension, not a runtime plugin.
+
+- `authorize(&HeaderMap)` returns an `Editor { id }` after validating identity. Use a stable provider ID, not email. Return 401 for absent or invalid credentials. The CMS resolves local membership inside each content transaction and returns 403 for unknown identities. CMS middleware puts the identity in request extensions and preserves its same-origin mutation checks.
+- `routes()` returns a state-bound Axum `Router` for login, logout and callbacks. Match the frontend contract in [CONTRACT.md](../CONTRACT.md). Redirect-based providers can reuse the existing login UI by returning `{"method": "redirect", "label": "..."}` from `GET /api/auth/config` and starting sign-in at `GET /api/login`. Logout may return `{"redirect_url": "..."}` to end a hosted session.
+- Your provider owns session expiry, revocation, CSRF protection for its routes, and secure credential storage. If using proxy identity headers, block direct backend access and make the trusted proxy strip client-supplied identity headers before setting its own.
+- Add members under Organization using the provider's user IDs. To create the first administrator, run `baddiecore reset-admin <provider-user-id>`. The password it sets is unused by your provider.
+
+CMS routes use `AuthProvider::origin_policy`, which defaults to `BADDIE_ORIGIN` and `BADDIE_SECURE_COOKIE`. Override it with `OriginPolicy::new` for configuration supplied in Rust.
+
+The built-in implementation lives in `src/auth.rs` and `src/auth/`.
+
 ## Change the database schema
 
 Startup applies schema changes from the `MIGRATIONS` list in `src/db.rs`. Statement N is version N; the `schema_migrations` table records which versions a database has applied, and each instance runs only the newer ones. The server and CLI apply migrations while holding the shared lock row, so overlapping deployments and CLI runs don't apply a statement twice. Versions 1–10 are the baseline schema. Databases created before versioning adopt the baseline on their next start.
@@ -146,4 +169,4 @@ const MIGRATIONS: &[&str] = &[
 
 Versions are list positions, so a fork and upstream can both claim the next number. A database skips every version it has recorded, whatever statement sits there now. When a merge brings upstream entries at versions your databases already applied, keep your applied entries in place and append upstream's statements after them.
 
-For renderer code hosted in another app, see [headless integration](headless.md). For custom sign-in, see [authentication providers](authentication.md#supply-your-own-authentication). See [limits](deployment.md#limits) for features this version does not support.
+To draw components in your own app instead, see [Edit on the page](edit-on-the-page.md).

@@ -129,15 +129,15 @@ Correct the mapping, delete the package and its report, and convert again until 
 
 These never carry over:
 
-- Merged cells, colors and tables inside tables. Tables in rich text arrive as [tables](editing.md#tables-in-a-text), with merged cells split and a table inside another one as lines of text. A table that only arranged text on the page becomes paragraphs. The report lists each of them.
+- Merged cells, colors and tables inside tables. Tables in rich text arrive as [tables](write-text.md#add-a-table), with merged cells split and a table inside another one as lines of text. A table that only arranged text on the page becomes paragraphs. The report lists each of them.
 - Images and embeds in rich text. The images are in the media library, so an editor can place them.
-- Personalization (you can make [versions of a component](editing.md#different-versions-of-a-component) by hand), tests, workflow states, security, publishing limits and older versions.
+- Personalization (you can make [versions of a component](members-only.md#show-visitors-different-versions-of-a-component) by hand), tests, workflow states, security, publishing limits and older versions.
 - Languages other than the one you convert.
 - Files other than PDFs and PNG, JPEG, GIF, WebP and AVIF images, and files over 10 MB. SVG is not accepted.
 
 ### Member-only pages
 
-**A page that not every visitor could read arrives [for members only](editing.md#pages-for-members-only), whatever role it needed.** Your site has to check that a visitor is signed in before it shows one. Nothing else is protected: shared items and the content of components show on every page that uses them. Images and PDFs are public as soon as they are imported, to anyone who has their address. You can [close a PDF](editing.md#keep-a-pdf-for-members) afterwards. Sitecore roles do not become [member groups](editing.md#pages-for-certain-members), so set those up in the editor.
+**A page that not every visitor could read arrives [for members only](members-only.md), whatever role it needed.** Your site has to check that a visitor is signed in before it shows one. Nothing else is protected: shared items and the content of components show on every page that uses them. Images and PDFs are public as soon as they are imported, to anyone who has their address. You can [close a PDF](members-only.md#keep-a-pdf-for-members) afterwards. Sitecore roles do not become [member groups](members-only.md#keep-a-page-for-certain-members), so set those up in the editor.
 
 `convert` therefore warns when the export's access rules kept visitors out, and the report lists each page, shared item, file and component:
 
@@ -161,7 +161,7 @@ Everything arrives as drafts, so nothing is public until you publish it. Tick th
 
 An import replaces the Home page only while nobody has edited it. If the output lists `page /` as kept, someone has, or the installation is from before this feature. Run it with `--force` to replace Home. Use `--force` only while no other imported page has been edited here, because it replaces those too.
 
-To bring over later changes, export, convert to a new file with the same mapping, and import again. Pages keep their Sitecore IDs, so only what changed is updated. Pages that an editor has changed in Baddiecore are kept and listed. Pages deleted in Sitecore stay until you delete them. You can change the rest of the mapping between imports, but a shared item cannot get another item type. See [how repeated imports work](content-cli.md#move-content-with-its-media).
+To bring over later changes, export, convert to a new file with the same mapping, and import again. Pages keep their Sitecore IDs, so only what changed is updated. Pages that an editor has changed in Baddiecore are kept and listed. Pages deleted in Sitecore stay until you delete them. You can change the rest of the mapping between imports, but a shared item cannot get another item type. See [how repeated imports work](move-pages.md#on-the-command-line).
 
 ## With Compose
 

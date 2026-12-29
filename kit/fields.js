@@ -1,7 +1,7 @@
 // Reads a component's fields, together with the attributes that let editors change
 // them on the page. Plain functions with no dependencies, so they run on the
 // server and in any framework. The React and Astro components only wrap them;
-// build your own the same way. See docs/headless.md#build-your-own-components.
+// build your own the same way. See docs/kit.md#build-your-own-components.
 
 import { base, publicHref, richTextHtml } from "./rich-text.js";
 

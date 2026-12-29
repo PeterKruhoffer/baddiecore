@@ -29,16 +29,16 @@ The guides above do most of this. Check it on any other host.
 
 Several servers can share one database, with files in S3 or Azure Blob Storage instead of a folder. Sign-ins work on all of them, a change that goes live shows on all of them, and a scheduled page is published once. Only the count of wrong passwords is kept per server.
 
-When you upgrade, wait until every server runs the new version before anyone shares a preview link. A server with version 0.1.0 ignores the [visitor](editing.md#preview-as-a-visitor) that the link was made for.
+When you upgrade, wait until every server runs the new version before anyone shares a preview link. A server with version 0.1.0 ignores the [visitor](members-only.md#preview-as-a-visitor) that the link was made for.
 
 ## Limits
 
 This is an early version.
 
-- **Files:** images and PDFs up to 10 MB. No video, SVG or office documents. PNG and JPEG are [stored as WebP](settings.md#how-images-are-stored).
-- **Members:** a page can be for [members only](editing.md#pages-for-members-only), but your own site does the sign-in. Images stay public, and so does a PDF unless an editor closes it.
+- **Files:** images and PDFs up to 10 MB. No video, SVG or office documents. PNG and JPEG are [stored as WebP](images-and-pdfs.md#what-happens-to-an-uploaded-image).
+- **Members:** a page can be for [members only](members-only.md), but your own site does the sign-in. Images stay public, and so does a PDF unless an editor closes it.
 - **Languages:** one language per installation.
-- **The built-in site** writes each page's title, description and other head tags on the server, but draws the page itself in the browser. For a site that must be complete without JavaScript, use [your own frontend](headless.md).
+- **The built-in site** writes each page's title, description and other head tags on the server, but draws the page itself in the browser. For a site that must be complete without JavaScript, use [your own site](first-site.md).
 - **Extensions** are changes to the source; there is no plugin system.
 - **Busy servers:** one server works on at most 16 editing requests and 12 uncached public reads at once. More editing requests wait for up to 10 seconds, and more reads for up to a second, before they get status 503. Writes happen one at a time.
 - **Memory:** published content stays in memory, up to 32 MB per server, until something goes live or offline. After you change the database by hand, readers can see the old content for up to 60 seconds; restart the server to show the change at once. After you change page fields in `snapshots`, also delete the page's rows in `live_fields` and set its `indexed` to 0 before you restart, because listings find pages through that table. After you change a draft in `pages` or `items`, raise the `revision` in its data, or the CMS may let someone delete a file that the draft uses.

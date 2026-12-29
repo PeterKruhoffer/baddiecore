@@ -2,7 +2,7 @@
 
 [Back to README](../README.md)
 
-Two kinds of work leave an installation in different ways. Templates, component types and item types are the site's structure, shared by everyone working on the project, so they go into Git. Content pages, including their paths and aliases, and shared items are editorial work, so they move as zip packages; see [moving content pages](editing.md#move-content-pages-between-installations).
+Two kinds of work leave an installation in different ways. Templates, component types and item types are the site's structure, shared by everyone working on the project, so they go into Git. Content pages, including their paths and aliases, and shared items are editorial work, so they move as zip packages; see [moving content pages](move-pages.md).
 
 The same `baddiecore` binary runs the server and a local CLI. Start the CMS once to initialize its database. The CLI connects directly through `DATABASE_URL`, without editor authentication or a remote HTTP endpoint. Point it only at the installation you intend to modify.
 
@@ -43,25 +43,7 @@ The same rules let a deployment pipeline run `push` against dev, test and produc
 
 ## Move content with its media
 
-`export` and `import` move pages between installations through a file, without the browser's size limit and with the images and PDFs that the pages and shared items use. Run them where the server's `DATABASE_URL` and `BADDIE_MEDIA_STORE` are set, because they read and write the media store directly.
-
-```sh
-baddiecore export /news news.zip          # /news, every page below it, and all they use
-baddiecore import news.zip                # show what would change, and change nothing
-baddiecore import news.zip --apply        # install it as drafts, all or nothing
-```
-
-A package may unpack to 2 GB, with 64 MB of text, because text is held in memory. That is roughly 15,000 articles. Allow more for a package you trust: `--max-size 8` allows 8 GB with 256 MB of text. Each image or PDF can be up to 10 MB, as for uploads.
-
-Nothing goes live: publish the drafts as usual. When pages don't fit their templates, or other pages already use their paths, the import names each problem and changes nothing. Editors can read and visitors see the site during an import, but saving waits until it is done.
-
-You can import the same package, or a newer one, again. Each page, shared item, file and definition falls into one of these groups:
-
-- **Unchanged** entries are left alone.
-- **Changed in the package** since the last import: updated, with a new draft revision.
-- **Changed or deleted in the CMS** since the last import: kept as they are and listed, also when the package changed too. `--force` replaces them with the package's version.
-
-An import never deletes. A page that has gone from a newer package stays until you delete it. Unlike a package installed in the browser, an import also updates templates, component types and item types it installed earlier, so you can correct them and import again.
+Pages, shared items, images and PDFs do not go into Git. See [Move pages between installations](move-pages.md#on-the-command-line).
 
 ## Use the CLI with Compose
 

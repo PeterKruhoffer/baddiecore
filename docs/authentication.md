@@ -2,7 +2,7 @@
 
 [Back to README](../README.md)
 
-Baddiecore signs editors in with local accounts, and with their work account if you set up [single sign-on](#single-sign-on). It needs no external identity service. With a local account, each organization member signs in with their username (the member ID) and a password. Passwords are stored as Argon2id hashes in MySQL, and sessions are stored there too. Roles and path grants come from the local organization. See [membership and review](editing.md#membership-and-review).
+Baddiecore signs editors in with local accounts, and with their work account if you set up [single sign-on](#single-sign-on). It needs no external identity service. With a local account, each organization member signs in with their username (the member ID) and a password. Passwords are stored as Argon2id hashes in MySQL, and sessions are stored there too. Roles and path grants come from the local organization. See [Roles](roles.md).
 
 ## First administrator
 
@@ -66,13 +66,4 @@ Signing in sets an opaque HttpOnly, SameSite=Strict cookie. The database stores 
 
 ## Supply your own authentication
 
-OpenID Connect is [built in](#single-sign-on). To use something else, such as SAML or a reverse proxy that authenticates users, implement `auth::AuthProvider` and pass `Arc::new(your_provider)` to `AppState::open_with_auth` in `src/main.rs`. No content handlers need changing. This is a Rust source extension, not a runtime plugin.
-
-- `authorize(&HeaderMap)` returns an `Editor { id }` after validating identity. Use a stable provider ID, not email. Return 401 for absent or invalid credentials. The CMS resolves local membership inside each content transaction and returns 403 for unknown identities. CMS middleware puts the identity in request extensions and preserves its same-origin mutation checks.
-- `routes()` returns a state-bound Axum `Router` for login, logout and callbacks. Match the frontend contract in [CONTRACT.md](../CONTRACT.md). Redirect-based providers can reuse the existing login UI by returning `{"method": "redirect", "label": "..."}` from `GET /api/auth/config` and starting sign-in at `GET /api/login`. Logout may return `{"redirect_url": "..."}` to end a hosted session.
-- Your provider owns session expiry, revocation, CSRF protection for its routes, and secure credential storage. If using proxy identity headers, block direct backend access and make the trusted proxy strip client-supplied identity headers before setting its own.
-- Add members under Organization using the provider's user IDs. To create the first administrator, run `baddiecore reset-admin <provider-user-id>`. The password it sets is unused by your provider.
-
-CMS routes use `AuthProvider::origin_policy`, which defaults to `BADDIE_ORIGIN` and `BADDIE_SECURE_COOKIE`. Override it with `OriginPolicy::new` for configuration supplied in Rust.
-
-The built-in implementation lives in `src/auth.rs` and `src/auth/`.
+To use something other than OpenID Connect, such as SAML, you change the source. See [Development](development.md#supply-your-own-authentication).

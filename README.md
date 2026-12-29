@@ -31,21 +31,15 @@ This downloads the latest release and starts it. Open `http://localhost:3000/adm
 
 ## Documentation
 
-- [Install](docs/install.md) starts Baddiecore on Windows, Mac or Linux.
-- [How Baddiecore fits together](docs/overview.md) explains the parts and how a page goes live.
-- [Host it](docs/deployment.md) compares the ways to host it, with a guide for [a Linux server with HTTPS](docs/linux-server.md), [Railway](docs/railway.md), [Azure](docs/azure.md) and [AWS](docs/aws.md), and lists the limits of this version.
-- [Back up, restore and upgrade](docs/backup.md) has a script for each.
-- [Settings](docs/settings.md) lists every setting, and where images and PDFs can be kept.
-- [Authentication](docs/authentication.md) covers local accounts, single sign-on, administrator recovery, and custom providers. [Sign in with Microsoft Entra ID](docs/entra-id.md) has the steps for Entra ID, formerly Azure AD.
-- [Guide for editors](docs/editors.md) shows the everyday tasks, with pictures.
-- [Editing and publishing](docs/editing.md) covers pages, templates, route aliases, permissions, reviews, and moving pages between installations as zip packages.
-- [Build your first site](docs/first-site.md) goes from an example to a site of your own that editors change on the page.
-- [Headless integration](docs/headless.md) covers content API keys, draft preview, editing components inside your Next.js, TanStack Start or Astro app, publication webhooks and registering your app's component types.
-- [Agents](docs/agents.md) covers connecting Claude, ChatGPT, Codex and other AI agents over MCP, and what they may do.
-- [Content CLI](docs/content-cli.md) covers syncing templates and component types with Git, including deletions. Each database keeps one sync record shared by all checkouts and branches, so read [branches and multiple checkouts](docs/content-cli.md#branches-and-multiple-checkouts) before pushing from more than one.
-- [Move from Sitecore](docs/sitecore.md) covers exporting a site, mapping its templates and renderings, and importing its pages and media.
-- [Development and extensions](docs/development.md) covers local setup, tests, styles, and renderers.
-- [API contract](CONTRACT.md) defines the JSON models and endpoints.
+The [docs site](https://baddiecore-site.peter-kruhoffer.workers.dev/docs) has the same pages with a menu.
+
+- **Start here:** [Install](docs/install.md), [How Baddiecore fits together](docs/overview.md), [Glossary](GLOSSARY.md)
+- **Edit a site:** [Guide for editors](docs/editors.md), [Text, tables and components](docs/write-text.md), [Images and PDFs](docs/images-and-pdfs.md), [Shared content](docs/shared-content.md), [Review pages](docs/review.md), [Schedule, take down and restore](docs/schedule.md), [Organize pages](docs/organize-pages.md), [Pages for members](docs/members-only.md)
+- **Set it up for editors:** [Templates and component types](docs/templates.md), [Roles](docs/roles.md), [Authentication](docs/authentication.md), [Microsoft Entra ID](docs/entra-id.md), [Agents](docs/agents.md), [Definitions in Git](docs/content-cli.md), [Move pages between installations](docs/move-pages.md), [Move from Sitecore](docs/sitecore.md)
+- **Build a site:** [Build your first site](docs/first-site.md), [Put your site online](docs/put-online.md), [Read content](docs/read-content.md), [Edit on the page](docs/edit-on-the-page.md), [Show new content on your site](docs/show-new-content.md), [Pages for members on your site](docs/members-on-your-site.md)
+- **Run it:** [Host it](docs/deployment.md), [Linux server](docs/linux-server.md), [Railway](docs/railway.md), [Azure](docs/azure.md), [AWS](docs/aws.md), [Back up, restore and upgrade](docs/backup.md)
+- **Look it up:** [Settings](docs/settings.md), [Command line](docs/command-line.md), [The kit](docs/kit.md), [API contract](CONTRACT.md)
+- **Change Baddiecore:** [Development](docs/development.md)
 
 ## Contributing
 

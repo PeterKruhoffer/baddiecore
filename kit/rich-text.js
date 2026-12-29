@@ -1,6 +1,6 @@
 // Turns a rich-text field's stored value into HTML. Plain JavaScript with no
 // dependencies, so it runs on the server, in any framework and in the browser.
-// See docs/headless.md#rich-text.
+// See docs/kit.md#rich-text.
 
 const escape = (text) =>
   String(text).replace(
@@ -92,7 +92,7 @@ export function richTextHtml(value, { icons = [], cmsUrl } = {}) {
         return `<tr>${cells.join("")}</tr>`;
       });
       const head = isHead(node.content?.[0]) ? `<thead>${rows.shift()}</thead>` : "";
-      // Your stylesheet says how a striped table looks. See docs/headless.md#rich-text.
+      // Your stylesheet says how a striped table looks. See docs/kit.md#rich-text.
       const striped = node.attrs?.striped === true ? " data-striped" : "";
       // A wide table scrolls sideways on a phone, also by keyboard, which needs the focus.
       return `<div style="overflow-x: auto" tabindex="0"><table${striped}>${head}<tbody>${rows.join("")}</tbody></table></div>`;

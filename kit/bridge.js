@@ -1,7 +1,7 @@
 // Connects a page your app renders in preview mode to the Baddiecore editor
 // that shows it in a frame, so editors change the page by working on it. Plain
 // browser JavaScript, so any framework can load it. See
-// docs/headless.md#edit-on-the-page.
+// docs/edit-on-the-page.md.
 //
 // Mark each rendered component's root element with data-baddie-component="<component id>",
 // and each element that shows a field with data-baddie-field="<field name>".
