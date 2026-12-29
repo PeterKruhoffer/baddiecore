@@ -2132,6 +2132,8 @@ test("a pasted table stays a table, and the editor reads what became simpler", a
   await pasteAtCursor(body, `<table><tr><td>a</td><td>b</td></tr></table>`);
   await expect.poll(() => tableRows(body)).toEqual(["1 | 2 | ", "3 | a | b"]);
   await body.locator("td").first().click();
+  // The editor hears of the click a moment later. Until then, the cells pasted above are selected.
+  await expect(body.locator(".selectedCell")).toHaveCount(0);
   await pasteAtCursor(body, `<p>c</p><table><tr><td>d</td><td>e</td></tr></table>`);
   await expect(body.locator("table")).toHaveCount(1);
   await expect(body.locator("td").first()).toContainText(/c.*d \| e/);
