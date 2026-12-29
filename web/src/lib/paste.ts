@@ -106,19 +106,31 @@ const notes = {
   merged: "Merged cells were split. Their text is in the first of the cells.",
   colors: "Colors in the table were left out.",
   layout: "A table that only arranged text became paragraphs.",
+  large: "A table was too large, so each row became a line of text.",
   nested: "A table inside a table became lines of text.",
   inTable: "A table cannot hold another one, so each row became a line of text.",
   off: "This text cannot hold tables, so each row became a line of text.",
 };
 
+/** The most places in one table. Merged cells and uneven rows let a short text ask for millions. */
+const maxPlaces = 100_000;
+
 /** Makes `table` even rows of cells that hold paragraphs and lists, or blocks if it lays out a page. */
 function simplifyTable(table: HTMLTableElement, note: (text: string) => void) {
   const doc = table.ownerDocument;
+  const caption = table.caption?.textContent?.trim();
+  if (caption) table.before(wrap(doc, "p", [caption]));
+  table.caption?.remove();
   const slots: { cell: HTMLTableCellElement; first: boolean }[][] = [...table.rows].map(() => []);
-  [...table.rows].forEach((row, y) => {
+  for (const [y, row] of [...table.rows].entries()) {
     let x = 0;
     for (const cell of row.cells) {
       while (slots[y][x]) x++;
+      if ((x + cell.colSpan) * slots.length > maxPlaces) {
+        note(notes.large);
+        tableAsLines(table);
+        return;
+      }
       // A rowspan of zero reaches to the last row.
       for (const line of slots.slice(y, y + (cell.rowSpan || slots.length)))
         for (let right = 0; right < cell.colSpan; right++)
@@ -126,16 +138,13 @@ function simplifyTable(table: HTMLTableElement, note: (text: string) => void) {
       slots[y][x] = { cell, first: true };
       x += cell.colSpan;
     }
-  });
+  }
   // Empty rows only make space. A column where no cell starts comes from uneven merging.
   const rows = [...table.rows].flatMap((row, y) => (isFilled(row) ? [y] : []));
   const width = Math.max(0, ...slots.map((line) => line.length));
   const columns = Array.from({ length: width }, (_, x) => x).filter((x) =>
     rows.some((y) => slots[y][x]?.first),
   );
-  const caption = table.caption?.textContent?.trim();
-  if (caption) table.before(wrap(doc, "p", [caption]));
-  table.caption?.remove();
   const cells = [...table.rows].flatMap((row) => [...row.cells]);
   const inLine = rows.length < 2 || columns.length < 2;
   if (

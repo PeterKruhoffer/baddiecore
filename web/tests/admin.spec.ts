@@ -2144,6 +2144,10 @@ test("a pasted table stays a table, and the editor reads what became simpler", a
   await expect(body.locator("h2")).toHaveText("News");
   await expect.poll(() => tableRows(body)).toEqual(["1 | 2"]);
   await expect(body.locator("li")).toHaveText("Two");
+  // Merged cells that together would fill the memory.
+  await paste(body, `<table>${"<tr><td colspan=1000 rowspan=0>a".repeat(200)}</table>`);
+  await expect(body.locator(":scope > p")).toHaveCount(200);
+  await expect(notice).toContainText("A table was too large");
   // A table at the start of the text gets a line above it when someone goes there.
   await paste(body, "<table><tr><td>1</td><td>2</td></tr></table>");
   await body.locator("td").first().click();

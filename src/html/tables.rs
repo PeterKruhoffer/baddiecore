@@ -6,6 +6,8 @@ use super::{Converter, Element, Marks, Node, excerpt, inline_of, is_block, is_dr
 
 /// HTML's own limit for `colspan`.
 const MAX_SPAN: usize = 1000;
+/// The most places in one table. Merged cells and uneven rows let a short text ask for millions.
+const MAX_PLACES: usize = 100_000;
 
 struct Row<'a> {
     element: &'a Element,
@@ -57,8 +59,9 @@ fn is_cell(element: &Element) -> bool {
     matches!(element.name.as_str(), "td" | "th")
 }
 
-/// Where each cell goes, with a `None` where a row is too short.
-fn grid<'a>(rows: &[Row<'a>]) -> Vec<Vec<Option<Slot<'a>>>> {
+/// Where each cell goes, with a `None` where a row is too short. Nothing for a table that is too
+/// large.
+fn grid<'a>(rows: &[Row<'a>]) -> Option<Vec<Vec<Option<Slot<'a>>>>> {
     let mut grid: Vec<Vec<Option<Slot>>> = vec![Vec::new(); rows.len()];
     for (y, row) in rows.iter().enumerate() {
         let mut x = 0;
@@ -68,6 +71,9 @@ fn grid<'a>(rows: &[Row<'a>]) -> Vec<Vec<Option<Slot<'a>>>> {
             }
             let span = |name| cell.attribute(name).and_then(|n| n.trim().parse().ok());
             let wide = span("colspan").unwrap_or(1).clamp(1, MAX_SPAN);
+            if (x + wide) * rows.len() > MAX_PLACES {
+                return None;
+            }
             // Zero reaches to the last row.
             let high = match span("rowspan") {
                 Some(0) => rows.len(),
@@ -88,7 +94,7 @@ fn grid<'a>(rows: &[Row<'a>]) -> Vec<Vec<Option<Slot<'a>>>> {
             x += wide;
         }
     }
-    grid
+    Some(grid)
 }
 
 /// Whether readers get any words from `nodes`.
@@ -178,7 +184,13 @@ impl Converter<'_> {
         for node in before {
             blocks.extend(self.blocks(std::slice::from_ref(node), marks, depth));
         }
-        let slots = grid(&rows);
+        let Some(slots) = grid(&rows) else {
+            let first = rows.first().map(|row| to_plain(&row.element.children));
+            let first = excerpt(&first.unwrap_or_default());
+            self.lose(true, "table (became lines of text)", first);
+            self.table_as_lines(&rows, marks, depth, blocks);
+            return;
+        };
         let filled = |slot: &Option<Slot>| {
             slot.is_some_and(|slot| slot.first && has_text(&slot.cell.children))
         };
@@ -312,7 +324,7 @@ impl Converter<'_> {
     }
 
     /// Each row as a paragraph with a bar between its cells, for a table inside a list, a quote or
-    /// another table. A row with one filled cell keeps that cell's blocks.
+    /// another table, or one that is too large. A row with one filled cell keeps that cell's blocks.
     fn table_as_lines(
         &mut self,
         rows: &[Row],

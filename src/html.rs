@@ -1269,6 +1269,21 @@ mod tests {
         let (shown, _) =
             convert("<table><tr><td colspan=999999999 rowspan=999999999>A<td>B<tr><td>1</table>");
         assert!(shown.starts_with("t[r[td[p[A]]"), "{shown}");
+        // Spans and uneven rows that only together would.
+        for (html, expected) in [
+            (
+                "<tr><td colspan=1000 rowspan=0>a".repeat(1000),
+                "p[a]".repeat(1000),
+            ),
+            (
+                format!("<tr>{}{}", "<td>a".repeat(1000), "<tr><td>b".repeat(1000)),
+                format!("p[a{}]{}", " | a".repeat(999), "p[b]".repeat(1000)),
+            ),
+        ] {
+            let (shown, found) = convert(&format!("<table>{html}</table>"));
+            assert!(shown == expected, "{}", &shown[..200]);
+            assert_eq!(found[0].what, lines.0);
+        }
     }
 
     #[test]
