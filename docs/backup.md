@@ -40,7 +40,7 @@ Try a restore once before you need one: install Baddiecore on your own computer 
 
 ## Upgrade
 
-Run this in the `baddiecore` folder, on Windows in Git Bash:
+Read the [release notes](https://github.com/PeterKruhoffer/baddiecore/releases) first. They say what to do before you upgrade. Then run this in the `baddiecore` folder, on Windows in Git Bash:
 
 ```sh
 scripts/backup
@@ -58,7 +58,7 @@ git pull
 docker compose up --build -d
 ```
 
-The CMS keeps running while the new version downloads or compiles, and is away for some seconds when it restarts. It updates the database by itself when it starts. To see how that went, run `docker compose logs cms`; the last line is `listening on 0.0.0.0:3000`.
+The CMS keeps running while the new version downloads or compiles, and is away for some seconds when it restarts. On a site with thousands of pages the first start can take longer; the release notes say when. It updates the database by itself when it starts. To see how that went, run `docker compose logs cms`; the last line is `listening on 0.0.0.0:3000`.
 
 To get security fixes for MySQL as well, do this once a month:
 
@@ -73,7 +73,7 @@ Keep MySQL on version 8.4. MySQL cannot go back to an older version once a newer
 
 ### Go back after a failed upgrade
 
-An older version may not work with a database that a newer one has updated. So go back to the old version and the old content together, with the backup from before the upgrade:
+An older version may not work with a database that a newer one has updated, and **version 0.1.0 can show pages and components for certain members to others**, as [going back to version 0.1.0](editing.md#different-versions-of-a-component) describes. So go back to the old version and the old content together, with the backup from before the upgrade:
 
 ```sh
 version=$(cat backups/2026-12-24-030000/version)
@@ -91,7 +91,7 @@ scripts/restore backups/2026-12-24-030000
 
 Everything edited after that backup is lost. To upgrade a source folder later, run `git checkout main` first.
 
-If you run a version from before [tables in text](editing.md#tables-in-a-text) on the newer database anyway:
+If you run version 0.1.0, which has no [tables in text](editing.md#tables-in-a-text), on the newer database anyway:
 
 - The built-in site leaves out the tables and shows the text around them. The API still returns them, so your own site shows them.
 - **The editor shows a text with a table as empty, and typing there replaces the whole text.** A page with a table cannot be saved, because the version refuses the table. Leave these pages alone until you upgrade again.

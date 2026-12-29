@@ -4,21 +4,48 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 
 ## Unreleased
 
-- **Text can hold tables. If you have your own site, update its kit files before editors add one**, because older kit files leave tables out of the page. If you render rich text without the kit, see [Rich text](docs/headless.md#rich-text). Editors add a table from the toolbar, change it by mouse or keyboard, or paste one from Word, Google Docs, Excel or a web page. **Striped rows** shades every other row of a table, in a color from [your stylesheet](docs/headless.md#rich-text). Tables from Sitecore arrive as tables. Fields with their own list of allowed formatting need **Table** turned on. See [Tables in a text](docs/editing.md#tables-in-a-text).
-- Changing or deleting an image or PDF stays fast on large sites, and no longer holds up everyone else who saves. The first start after the upgrade reads every page once, which took 8 seconds for 5,000 pages and 30 seconds for 20,000. Nobody can save meanwhile.
-- Saving a page or shared item stays fast on large sites. Before, each save read the ID of every page and shared item, and everyone else who saved waited for it.
-- Lists of pages, such as the newest articles in a category, stay fast on sites with thousands of pages. The first start after the upgrade reads every published page once, which took 4 seconds for 5,000 pages and up to 30 seconds for 20,000.
-- **Uploaded PNG and JPEG images become WebP, and the uploaded file is no longer kept.** Uploading also removes the place, the camera and other information from PNG, JPEG and WebP. Images already in the library do not change. See [how images are stored](docs/settings.md#how-images-are-stored).
-- **Images load as small WebP copies.** The CMS makes them when a visitor first needs them, also for images that are already in the library. See [smaller copies of images](docs/settings.md#smaller-copies-of-images).
-- **If you use the kit's `Image`, check your stylesheet for `img { max-width: 100%; height: auto; }`.** `Image` now sets `width` and `height`, so pages do not jump while images load.
-- Administrators can set a display size on a media field, with a height to crop every image to the same shape. See [image sizes](docs/headless.md#image-sizes).
-- Show pages, components and PDFs to certain members. Administrators name groups such as Students. A page can be for some of them, and a component can have versions for visitors who are not signed in, for members and for each group. A PDF can leave its public address and open only through your app. Your app says with `groups=` which groups a visitor is in. See [Groups of members](docs/headless.md#groups-of-members).
-- See a page as a chosen visitor, such as someone who is not signed in or a member of Students, while you edit, in a preview link and in Reviews. Your site needs no change. See [Preview as a visitor](docs/editing.md#preview-as-a-visitor).
-- The server needs about half as much memory when many visitors come at once. The program itself is about 40% smaller. Compiling it yourself takes longer after a change.
-- Page lists mark pages that have parts for certain visitors, and publishing warns when a page changes from one group of members to another.
-- The editor of a shared item shows its review in a bar, as the page editor does. The bar is yellow when a reviewer asked for changes.
-- The built-in site says "Page not found" only when there is no page. When the server fails or cannot be reached, visitors read that instead, and no longer see a JSON error while the database is down.
-- The server stops when it is told to while it starts, for example when a deploy is replaced at once. Before, it ignored that and kept running until it was killed. It finishes upgrading the database first.
+## 0.2.0
+
+Tables in text, pages for groups of members, and images that load faster. New photos no longer tell visitors where they were taken.
+
+**Before you upgrade**
+
+- **Make a backup and keep it.** The [upgrade guide](docs/backup.md#upgrade) starts with one. It is the only safe way back to 0.1.0: [restore it](docs/backup.md#go-back-after-a-failed-upgrade) together with the old version. What was edited after the backup is then lost. If you start 0.1.0 on the upgraded content instead, it can show pages and components for one group of members to others, and its editor shows a text that contains a table as empty.
+- **The first start takes longer on a large site, and the site is away meanwhile.** In our tests it took one second with 14 pages, 15 to 17 seconds with 5,000 and just over a minute with 20,000, on a machine with two processor cores. Later starts are as fast as before. Let it finish; `docker compose logs cms` ends with `listening on` when it is done.
+- **If you have your own site, update its [kit files](kit) before editors add a table.** Those of 0.1.0 leave tables out of the page. Everything else keeps working with them. Striped rows also need [one rule in your stylesheet](docs/headless.md#rich-text), which has the color. If you render rich text without the kit, see [Rich text](docs/headless.md#rich-text).
+- **If your site uses the kit's `Image`, its stylesheet needs `img { max-width: 100%; height: auto; }`** before you update the kit files. `Image` now sets `width` and `height`, so pages do not jump while images load.
+- If you run several servers, wait until all of them have the new version before anyone shares a preview link. Older ones ignore the visitor that the link was made for.
+- If you move pages between installations with packages, upgrade them all. 0.1.0 refuses packages from this version.
+
+**After you upgrade**
+
+- **Photos uploaded to 0.1.0 still hold what the camera wrote, often the exact place.** Anyone who has the address of the image can read it. To remove it, upload the photo again, choose the new one where the old one was used, publish, and delete the old one. If the CMS says that a page still uses it, an earlier review or a schedule holds it: submit or schedule that page again. If you have a CDN, remove the old address there too.
+- If others have accounts on the machine, run `chmod 600 .env` in the `baddiecore` folder. The install steps of 0.1.0 let them read the passwords in that file. The guide for a Linux server already did this.
+- To allow tables in fields with their own list of allowed formatting, turn on **Table** there. Fields with a site icon have such a list.
+
+**New for editors**
+
+- Add [tables](docs/editing.md#tables-in-a-text) to a text from the toolbar, or paste them from Word, Google Docs, Excel or a web page. Tables from Sitecore arrive as tables. **Striped rows** shades every other row.
+- Show a page, a component or a PDF [to certain members](docs/editing.md#pages-for-certain-members). Administrators name groups, such as Students, and a component can have [a version for each](docs/editing.md#different-versions-of-a-component). A PDF can leave its public address and [open only through your own site](docs/editing.md#keep-a-pdf-for-members). Your site tells the CMS [which groups a visitor is in](docs/headless.md#groups-of-members).
+- [See a page as a chosen visitor](docs/editing.md#preview-as-a-visitor) while you edit, in a preview link and in Reviews. Your site needs no change.
+- Give the images in a field [a display size](docs/headless.md#image-sizes), with a height to crop them all to the same shape. Administrators set it.
+- When you type a path that no page has, a notice says so.
+- Lists mark pages that have parts for certain visitors, and publishing warns when a page changes from one group of members to another.
+- The editor of a shared item shows its review in a bar, as the page editor does.
+
+**Faster**
+
+- Images load as [small WebP copies](docs/settings.md#smaller-copies-of-images), also those that are already in the library. Your own site gets them with the new kit files.
+- Uploaded PNG and JPEG images [become WebP](docs/settings.md#how-images-are-stored). **The uploaded file is not kept**, so keep your own copy.
+- Sites with thousands of pages stay fast when someone saves a page or shared item, changes or deletes a file, or opens a list such as the newest articles in a category.
+- The server needs about half as much memory when many visitors come at once, and the program is about 40% smaller. Compiling it yourself takes longer after a change.
+
+**Safer and fixed**
+
+- Uploading removes the place, the camera and other information from PNG, JPEG and WebP images. GIF and AVIF are stored as they are.
+- The filters and sorting of lists no longer reveal that a page for members exists at an address.
+- The built-in site says "Page not found" only when there is no page. When the server fails, visitors read that instead.
+- The server stops when it is told to while it starts. It finishes upgrading the database first.
 
 ## 0.1.0
 

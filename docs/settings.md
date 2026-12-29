@@ -113,11 +113,11 @@ The CMS does not move files when you change this setting. See [move files to a b
 
 Uploading also removes what cameras and editing programs write into a file, such as the place, the time and the camera. Only the color profile stays, because without it colors look wrong.
 
-**Version 0.1.0 stores every image exactly as uploaded, the place included**, and visitors can read it there. On that version, remove the place before you upload a photo.
+**Version 0.2.0 does this for new uploads only.** Version 0.1.0 stored every image exactly as uploaded, the place included, and visitors can still read it in those images.
 
 Some images keep their format: GIF, WebP and AVIF, animated PNG, CMYK JPEG, progressive JPEG over 25 megapixels, damaged files, and any PNG or JPEG that would be larger as WebP. They lose the same information, **except GIF and AVIF, which are stored exactly as uploaded**.
 
-Images that were in the library before the CMS converted uploads do not change, and neither do files that come with an imported package or Sitecore export. Visitors still get smaller copies of them. To convert one and remove its information, upload it again and choose the new file.
+Images uploaded to version 0.1.0 do not change, and neither do files that come with an imported package or Sitecore export. Visitors still get smaller copies of them. To convert one and remove its information, upload it again and choose the new file.
 
 ### Smaller copies of images
 

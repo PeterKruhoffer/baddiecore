@@ -503,7 +503,7 @@ table[data-striped] tr:nth-child(even of :has(> td)) {
 }
 ```
 
-**Tables need kit files newer than version 0.1.0.** Older ones leave a table out and show the text around it. If you render the JSON yourself, add `table`, `tableRow`, `tableHeader` and `tableCell` before editors use them, and `attrs.striped` on the table, or turn off **Table** in the rich text options of your fields.
+**Tables need the kit files of version 0.2.0 or newer.** Those of version 0.1.0 leave a table out and show the text around it. If you render the JSON yourself, add `table`, `tableRow`, `tableHeader` and `tableCell` before editors use them, and `attrs.striped` on the table, or turn off **Table** in the rich text options of your fields.
 
 See [rich-text configuration](editing.md#configure-rich-text) for the document format, if you want to render it yourself.
 

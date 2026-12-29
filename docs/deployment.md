@@ -29,6 +29,8 @@ The guides above do most of this. Check it on any other host.
 
 Several servers can share one database, with files in S3 or Azure Blob Storage instead of a folder. Sign-ins work on all of them, a change that goes live shows on all of them, and a scheduled page is published once. Only the count of wrong passwords is kept per server.
 
+When you upgrade, wait until every server runs the new version before anyone shares a preview link. A server with version 0.1.0 ignores the [visitor](editing.md#preview-as-a-visitor) that the link was made for.
+
 ## Limits
 
 This is an early version.
