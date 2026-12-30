@@ -9,10 +9,9 @@ use super::format::{ItemDraft, Items, PageDraft};
 use crate::{
     ApiError, Audience, Item, Page, Result,
     db::{Locked, db_error, load_whole_table, parse},
-    definitions::{
-        DefinitionKind, Definitions, SchemaChange, check_accepted_types, delete_definition,
-    },
+    definitions::{DefinitionKind, SchemaChange, check_accepted_types, delete_definition},
     items, store, trash, uses,
+    validation::Definitions,
 };
 
 /// How a merge treats definitions that already exist.

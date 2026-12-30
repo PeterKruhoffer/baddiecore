@@ -17,7 +17,7 @@ use crate::{
     Result, SitePath, TemplateId,
     audience::{self, Asked, Reader},
     db::{db_error, in_snapshot, json, live_version, parse},
-    definitions::visit_values,
+    fields::visit_values,
     headless::{ItemView, PublishedPage},
     items::{self, PublishedItem, View},
     media::{Media, in_value},

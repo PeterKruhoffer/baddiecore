@@ -10,7 +10,8 @@ use crate::{
     ApiError, ComponentType, ComponentTypeId, Content, Field, FieldKind, FieldValue, Fields, Item,
     ItemId, ItemType, Page, PageId, PageLink, Result, Template,
     db::{Locked, PAGE_DATA, db_error, load_whole_table, parse},
-    definitions::{load_by_id, visit_values},
+    definitions::load_by_id,
+    fields::visit_values,
     media_uses,
 };
 

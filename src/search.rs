@@ -12,7 +12,8 @@ use crate::{
     ApiError, AppState, Component, ComponentType, Field, FieldKind, Fields, Json, PageId, Result,
     SitePath, TemplateId, auth,
     db::{db_error, parse},
-    definitions::{load_by_id, visit_values},
+    definitions::load_by_id,
+    fields::visit_values,
     richtext::Icon,
     workflow::Access,
 };

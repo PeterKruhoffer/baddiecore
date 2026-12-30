@@ -10,11 +10,13 @@ use serde::{Deserialize, Serialize};
 use crate::{
     ApiError, Field, Fields, Item, ItemId, ItemType, ItemTypeId, Page, Result, cache,
     db::{Locked, db_error, json, load_one, load_whole_table, parse},
-    definitions::{Definitions, SchemaChange, load_by_id, visit_values},
+    definitions::{SchemaChange, load_by_id},
+    fields::visit_values,
     item_admin::ItemReview,
     media, media_uses,
     pages::linked_in,
     uses::{self, Source, State},
+    validation::Definitions,
 };
 
 /// One version of an item as published or submitted, with the type and media

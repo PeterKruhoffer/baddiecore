@@ -13,11 +13,13 @@ use crate::{
         IDS, PAGE_DATA, constraint_error, db_error, json, load_naming, load_whole_table, parse,
         require_page,
     },
-    definitions::{Definitions, SchemaChange, load_by_id, page_ids, visit_page, visit_values},
+    definitions::{SchemaChange, load_by_id},
+    fields::{page_ids, visit_page, visit_values},
     media::{self, MediaId},
     media_uses,
     pages::Failures,
     uses::{self, Source, State},
+    validation::Definitions,
 };
 
 /// A page as its row and its rows in `page_paths` have it.

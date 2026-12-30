@@ -23,7 +23,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter, result::ZipError, write::Sim
 use crate::{
     ApiError, AppState, Field, Json, Result, SitePath, auth,
     db::{StoredData, load_data},
-    definitions,
+    definitions, fields,
     media::{self, MediaId},
     serialization::{
         self,
@@ -152,7 +152,7 @@ fn keep_used_definitions(data: &mut StoredData) {
             .map(|t| &t.fields)
             .chain(of_component_types)
             .chain(of_item_types)
-            .flat_map(|fields| definitions::with_entry_fields(fields))
+            .flat_map(|fields| fields::with_entry_fields(fields))
             .collect();
         templates.extend(fields.iter().flat_map(|f| f.templates.iter().cloned()));
         item_types.extend(fields.iter().flat_map(|f| f.item_types.iter().cloned()));

@@ -17,12 +17,12 @@ use crate::{
     auth,
     db::Locked,
     db::{db_error, json, load_one, require_page},
-    definitions::Definitions,
     headless::{PreviewLink, PreviewVersion},
     history::{self, Event, Via},
     media,
     pages::{Release, publish},
     path_id, schedule, uses,
+    validation::Definitions,
     webhooks::{self, News, Webhooks},
 };
 

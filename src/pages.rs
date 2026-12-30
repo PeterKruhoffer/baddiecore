@@ -21,10 +21,11 @@ use crate::{
         Locked, PAGE_DATA, constraint_error, db_error, in_snapshot, json, live_version, parse,
         require_page,
     },
-    definitions::{self, Definitions},
+    fields,
     history::{self, Via},
     items::{self, View},
     live_fields, media, path_id, protected, richtext, schedule, store, trash, uses,
+    validation::Definitions,
     webhooks::{Event, Webhooks, live_paths},
     workflow::{self, Access},
 };
@@ -1088,7 +1089,7 @@ impl References {
             .collect();
         let page_fields = &content.template.fields;
         let mut pages = BTreeSet::new();
-        definitions::visit_page(
+        fields::visit_page(
             &content.page,
             page_fields,
             &component_types,
@@ -1128,9 +1129,7 @@ pub(crate) fn resolve(
 pub(crate) fn linked_in(field: &Field, value: &FieldValue) -> Vec<String> {
     match (field.kind, value.as_str()) {
         (FieldKind::Richtext, Some(text)) => richtext::linked_pages(text),
-        _ => definitions::page_ids(field, value)
-            .map(String::from)
-            .collect(),
+        _ => fields::page_ids(field, value).map(String::from).collect(),
     }
 }
 

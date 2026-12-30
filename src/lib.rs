@@ -32,6 +32,7 @@ mod cache;
 mod dates;
 mod db;
 mod definitions;
+mod fields;
 pub mod headless;
 pub mod history;
 pub mod html;
@@ -63,6 +64,7 @@ mod store;
 mod trash;
 mod types;
 mod uses;
+mod validation;
 pub mod webhooks;
 pub mod workflow;
 

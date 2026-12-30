@@ -313,7 +313,7 @@ pub(crate) fn referenced(
 /// Media IDs that `values` reference, group entries included.
 pub(crate) fn referenced_values(fields: &[crate::Field], values: &crate::Fields) -> Vec<MediaId> {
     let mut found = Vec::new();
-    crate::definitions::visit_values(fields, values, &mut |field, value| {
+    crate::fields::visit_values(fields, values, &mut |field, value| {
         if let Some(value) = value.as_str() {
             found.extend(in_value(field, value));
         }

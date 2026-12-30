@@ -6,8 +6,8 @@ use serde_json::{Map, Value};
 
 use crate::{
     ApiError, PageLink, Result,
-    definitions::{validate_link, validate_url},
     ids::is_safe_id,
+    validation::{validate_link, validate_url},
 };
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]

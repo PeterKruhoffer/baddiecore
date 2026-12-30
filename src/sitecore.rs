@@ -28,12 +28,12 @@ use crate::{
     Page, PageId, Region, Renderer, SelectOption, SitePath, Template,
     dates::{civil_from_days, days_from_civil, is_date},
     db::StoredData,
-    definitions::{MAX_LEVELS, validate_url},
     html::{self, Target},
     ids,
     media::{self, Media, MediaDraft, MediaId},
     package,
     serialization::{Error, format},
+    validation::{MAX_LEVELS, validate_url},
 };
 use access::Readers;
 use export::{Export, Item, parse_id, parse_ids};
