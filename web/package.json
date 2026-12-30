@@ -26,8 +26,8 @@
     "@solidjs/vite-plugin": "3.0.1",
     "@stylexjs/unplugin": "0.19.1",
     "typescript": "5.9.2",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
-    "vite-plus": "1.11.1"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
+    "vite-plus": "1.12.0"
   },
   "engines": {
     "node": "^22.18.0 || ^24.11.0 || >=26.15.1"

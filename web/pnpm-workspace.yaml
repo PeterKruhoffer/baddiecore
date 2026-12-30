@@ -1,6 +1,6 @@
 engineStrict: true
 overrides:
-  "vite@*": npm:@voidzero-dev/vite-plus-core@8.4.4001
+  "vite@*": npm:@voidzero-dev/vite-plus-core@8.4.5000
 peerDependencyRules:
   allowedVersions:
-    vite: 8.4.4001
+    vite: 8.4.5000
