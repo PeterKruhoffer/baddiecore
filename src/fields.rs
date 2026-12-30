@@ -1,7 +1,10 @@
 //! Walks the values that a page, component or shared item holds, by the fields that define them.
 use std::collections::HashMap;
 
-use crate::{ComponentType, ComponentTypeId, Field, FieldKind, FieldValue, Fields, Page, PageId};
+use crate::{
+    ComponentType, ComponentTypeId, Field, FieldKind, FieldValue, Fields, Page, PageId,
+    definitions::fields_of,
+};
 
 /// `fields`, with the fields of each group's entries.
 pub(crate) fn with_entry_fields(fields: &[Field]) -> impl Iterator<Item = &Field> {
@@ -80,8 +83,7 @@ pub(crate) fn visit_page<'v>(
 ) {
     visit_values(page_fields, &page.fields, &mut visit);
     for component in &page.components {
-        if let Some(component_type) = component_types.get(&component.type_id) {
-            visit_values(&component_type.fields, &component.fields, &mut visit);
-        }
+        let fields = fields_of(component_types, &component.type_id);
+        visit_values(fields, &component.fields, &mut visit);
     }
 }

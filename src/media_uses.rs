@@ -15,7 +15,7 @@ use serde::de::DeserializeOwned;
 use crate::{
     ApiError, ComponentType, Field, FieldKind, Item, ItemType, Page, Result, SitePath, Template,
     db::{Locked, data_of, db_error, json, parse},
-    definitions::{SchemaChange, load_by_id},
+    definitions::{SchemaChange, fields_of, load_by_id},
     items,
     media::{MediaId, referenced, referenced_values},
     store,
@@ -185,16 +185,14 @@ pub(crate) fn list_outdated(db: &mut Locked<'_>) -> Result<()> {
     let differing = differing(db, definitions)?;
     let all = !differing.is_empty();
     let pages = to_list(db, "pages", all, |page: &Page| {
-        let fields = templates
-            .get(&page.template_id)
-            .map_or(&[][..], |t| &t.fields);
+        let fields = fields_of(&templates, &page.template_id);
         (page.revision, referenced(page, fields, &component_types))
     })?;
     for (id, revision, media) in pages {
         store::list_media(db, &id, Some(revision), &media)?;
     }
     let items = to_list(db, "items", all, |item: &Item| {
-        let fields = types.get(&item.type_id).map_or(&[][..], |t| &t.fields);
+        let fields = fields_of(&types, &item.type_id);
         (item.revision, referenced_values(fields, &item.fields))
     })?;
     for (id, revision, media) in items {

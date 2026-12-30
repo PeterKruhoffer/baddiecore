@@ -31,6 +31,7 @@ use crate::{
     ApiError, AppState, Audience, ComponentType, ComponentTypeId, FieldKind, Json, Page, Result,
     auth, cache,
     db::{Locked, db_error, json, load_whole_table, parse},
+    definitions::fields_of,
     image, media_uses, protected, richtext, schedule, trash, workflow,
 };
 
@@ -303,9 +304,8 @@ pub(crate) fn referenced(
     let mut found: Vec<MediaId> = page.seo.image.clone().into_iter().collect();
     found.extend(referenced_values(page_fields, &page.fields));
     for component in &page.components {
-        if let Some(component_type) = component_types.get(&component.type_id) {
-            found.extend(referenced_values(&component_type.fields, &component.fields));
-        }
+        let fields = fields_of(component_types, &component.type_id);
+        found.extend(referenced_values(fields, &component.fields));
     }
     found
 }

@@ -10,7 +10,7 @@ use crate::{
     ApiError, ComponentType, ComponentTypeId, Content, Field, FieldKind, FieldValue, Fields, Item,
     ItemId, ItemType, Page, PageId, PageLink, Result, Template,
     db::{Locked, PAGE_DATA, db_error, load_whole_table, parse},
-    definitions::load_by_id,
+    definitions::{fields_of, load_by_id},
     fields::visit_values,
     media_uses,
 };
@@ -92,9 +92,8 @@ pub(crate) fn of_page(
     let mut found = BTreeSet::new();
     collect(page_fields, &page.fields, &mut found);
     for component in &page.components {
-        if let Some(component_type) = component_types.get(&component.type_id) {
-            collect(&component_type.fields, &component.fields, &mut found);
-        }
+        let fields = fields_of(component_types, &component.type_id);
+        collect(fields, &component.fields, &mut found);
     }
     found
 }
@@ -166,18 +165,14 @@ pub(crate) fn reindex_drafts(db: &mut Locked<'_>) -> Result<()> {
     let types = load_by_id::<ItemType>(db)?;
     let mut wanted: BTreeSet<(String, String, String)> = BTreeSet::new();
     for page in load_whole_table::<Page>(db, "pages")? {
-        let fields = templates
-            .get(&page.template_id)
-            .map_or(&[][..], |t| &t.fields);
+        let fields = fields_of(&templates, &page.template_id);
         for item in of_page(&page, fields, &component_types) {
             wanted.insert((item, "page".into(), page.id.to_string()));
         }
     }
     for item in load_whole_table::<Item>(db, "items")? {
         let mut found = BTreeSet::new();
-        if let Some(kind) = types.get(&item.type_id) {
-            collect(&kind.fields, &item.fields, &mut found);
-        }
+        collect(fields_of(&types, &item.type_id), &item.fields, &mut found);
         for used in found {
             wanted.insert((used, "item".into(), item.id.to_string()));
         }

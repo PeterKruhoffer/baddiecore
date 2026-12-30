@@ -13,7 +13,7 @@ use crate::{
     ApiError, AppState, ComponentType, ComponentTypeId, Content, Field, FieldKind, Fields, Item,
     ItemId, ItemType, Json, Page, PageId, Result, SitePath, Template, TemplateId, auth,
     db::{Locked, db_error, load_whole_table, parse, require_page},
-    definitions::load_by_id,
+    definitions::{fields_of, load_by_id},
     fields::{page_ids, visit_values},
     history::Via,
     items::ItemContent,
@@ -449,9 +449,8 @@ impl Reference {
     ) {
         self.add(targets, page_fields, &page.fields);
         for component in &page.components {
-            if let Some(component_type) = component_types.get(&component.type_id) {
-                self.add(targets, &component_type.fields, &component.fields);
-            }
+            let fields = fields_of(component_types, &component.type_id);
+            self.add(targets, fields, &component.fields);
         }
     }
 }
@@ -492,10 +491,7 @@ fn dependents(
 ) -> Result<Vec<Dependent>> {
     let mut pages: BTreeMap<String, Reference> = BTreeMap::new();
     for page in drafts {
-        let fields = definitions
-            .templates
-            .get(&page.template_id)
-            .map_or(&[][..], |t| &t.fields);
+        let fields = fields_of(&definitions.templates, &page.template_id);
         pages.entry(page.id.to_string()).or_default().add_page(
             targets,
             page,
@@ -550,9 +546,7 @@ fn dependents(
     let mut items: Vec<Dependent> = Vec::new();
     for item in load_whole_table::<Item>(db, "items")? {
         let mut reference = Reference::default();
-        if let Some(kind) = types.get(&item.type_id) {
-            reference.add(targets, &kind.fields, &item.fields);
-        }
+        reference.add(targets, fields_of(&types, &item.type_id), &item.fields);
         if let Some(live) = live.remove(&item.id) {
             reference.add(targets, &live.item_type.fields, &live.item.fields);
         }

@@ -59,6 +59,7 @@ pub(crate) trait Definition: DeserializeOwned {
     type Id: Clone + Eq + Hash;
     const KIND: DefinitionKind;
     fn id(&self) -> &Self::Id;
+    fn fields(&self) -> &[Field];
 }
 
 impl Definition for Template {
@@ -66,6 +67,9 @@ impl Definition for Template {
     const KIND: DefinitionKind = DefinitionKind::Template;
     fn id(&self) -> &TemplateId {
         &self.id
+    }
+    fn fields(&self) -> &[Field] {
+        &self.fields
     }
 }
 
@@ -75,6 +79,9 @@ impl Definition for ComponentType {
     fn id(&self) -> &ComponentTypeId {
         &self.id
     }
+    fn fields(&self) -> &[Field] {
+        &self.fields
+    }
 }
 
 impl Definition for ItemType {
@@ -82,6 +89,9 @@ impl Definition for ItemType {
     const KIND: DefinitionKind = DefinitionKind::ItemType;
     fn id(&self) -> &ItemTypeId {
         &self.id
+    }
+    fn fields(&self) -> &[Field] {
+        &self.fields
     }
 }
 
@@ -96,6 +106,14 @@ pub(crate) fn load_by_id<T: Definition>(db: &mut impl Queryable) -> Result<HashM
         .into_iter()
         .map(|definition| (definition.id().clone(), definition))
         .collect())
+}
+
+/// The fields of the definition with this ID, or none when it is not in `definitions`.
+pub(crate) fn fields_of<'a, T: Definition>(
+    definitions: &'a HashMap<T::Id, T>,
+    id: &T::Id,
+) -> &'a [Field] {
+    definitions.get(id).map_or(&[], T::fields)
 }
 
 /// A definition about to replace its stored version.

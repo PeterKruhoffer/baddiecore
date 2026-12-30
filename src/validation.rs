@@ -10,6 +10,7 @@ use crate::{
     audience::{Audience, GroupId, ShownTo},
     dates::is_date,
     db::{IDS, db_error, json, require_component_type, require_template},
+    definitions::fields_of,
     fields::{page_ids, relink_values, visit_page, visit_values},
     media, member_groups, richtext, uses,
 };
@@ -77,10 +78,7 @@ impl Definitions {
         let mut linked = BTreeSet::new();
         let mut used = BTreeSet::new();
         for page in pages {
-            let page_fields = self
-                .templates
-                .get(&page.template_id)
-                .map_or(&[][..], |t| &t.fields);
+            let page_fields = fields_of(&self.templates, &page.template_id);
             visit_page(page, page_fields, &self.component_types, |field, value| {
                 linked.extend(page_ids(field, value));
             });
@@ -178,10 +176,7 @@ impl Definitions {
 
     fn load_media(&mut self, db: &mut impl Queryable, pages: &[Page]) -> Result<()> {
         for page in pages {
-            let page_fields = self
-                .templates
-                .get(&page.template_id)
-                .map_or(&[][..], |t| &t.fields);
+            let page_fields = fields_of(&self.templates, &page.template_id);
             for id in media::referenced(page, page_fields, &self.component_types) {
                 if !self.media.contains_key(&id)
                     && let Some(item) = media::find(db, &id)?

@@ -13,7 +13,7 @@ use crate::{
         IDS, PAGE_DATA, constraint_error, db_error, json, load_naming, load_whole_table, parse,
         require_page,
     },
-    definitions::{SchemaChange, load_by_id},
+    definitions::{SchemaChange, fields_of, load_by_id},
     fields::{page_ids, visit_page, visit_values},
     media::{self, MediaId},
     media_uses,
@@ -82,10 +82,7 @@ pub(crate) fn save_pages(db: &mut Locked<'_>, pages: &[Page], by: Option<&str>) 
         } else {
             "INSERT INTO pages(slug,data,audience,media,media_revision,id) VALUES(?,?,?,?,?,?)"
         };
-        let page_fields = definitions
-            .templates
-            .get(&page.template_id)
-            .map_or(&[][..], |t| &t.fields);
+        let page_fields = fields_of(&definitions.templates, &page.template_id);
         let media: BTreeSet<MediaId> =
             media::referenced(page, page_fields, &definitions.component_types)
                 .into_iter()
@@ -228,9 +225,7 @@ fn links_to(db: &mut impl Queryable, ids: &HashSet<&str>) -> Result<HashMap<Stri
         if ids.contains(page.id.as_str()) {
             continue;
         }
-        let page_fields = templates
-            .get(&page.template_id)
-            .map_or(&[][..], |t| &t.fields);
+        let page_fields = fields_of(&templates, &page.template_id);
         let mut linked = BTreeSet::new();
         visit_page(&page, page_fields, &component_types, |field, value| {
             linked.extend(page_ids(field, value).filter_map(|id| ids.get(id)));
@@ -238,7 +233,7 @@ fn links_to(db: &mut impl Queryable, ids: &HashSet<&str>) -> Result<HashMap<Stri
         add(linked, page.slug.to_string());
     }
     for item in load_naming::<Item>(db, "items", ids)? {
-        let fields = types.get(&item.type_id).map_or(&[][..], |t| &t.fields);
+        let fields = fields_of(&types, &item.type_id);
         let mut linked = BTreeSet::new();
         visit_values(fields, &item.fields, &mut |field, value| {
             linked.extend(page_ids(field, value).filter_map(|id| ids.get(id)));
