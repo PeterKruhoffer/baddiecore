@@ -114,6 +114,8 @@ const notes = {
 
 /** The most places in one table. Merged cells and uneven rows let a short text ask for millions. */
 const maxPlaces = 100_000;
+const isTooLarge = (table: HTMLTableElement) =>
+  [...table.rows].some((row) => row.cells.length * table.rows.length > maxPlaces);
 
 /** Makes `table` even rows of cells that hold paragraphs and lists, or blocks if it lays out a page. */
 function simplifyTable(table: HTMLTableElement, note: (text: string) => void) {
@@ -208,7 +210,7 @@ export function pastedHtml(
   const told = new Set<string>();
   // What was copied from an editor like this one is right already, blank lines included.
   const isOwn = html.includes("data-pm-slice");
-  if (isOwn && !html.includes("<table")) return { html, notes: [] };
+  if (isOwn && !/<table/i.test(html)) return { html, notes: [] };
   // Without the tag, the parser drops a space that the pasted text starts with.
   const doc = new DOMParser().parseFromString("<body>" + html, "text/html");
   if (!isOwn) {
@@ -242,10 +244,14 @@ export function pastedHtml(
       if (caption) table.before(wrap(doc, "p", [caption]));
       tableAsLines(table);
     }
-  } else if (!isOwn || /(col|row)span=/.test(html))
+  } else {
+    // Any page can say that it is an editor like this one, so the limit counts there too.
+    const isRight = isOwn && !/(col|row)span=/.test(html);
     // A table around other tables may leave them in the text, and they come later in the list.
     for (const table of doc.querySelectorAll("table"))
-      if (table.isConnected) simplifyTable(table, (text) => told.add(text));
+      if (table.isConnected && (!isRight || isTooLarge(table)))
+        simplifyTable(table, (text) => told.add(text));
+  }
   if (!isOwn) {
     // The page has the only first-level heading, so a text that uses one moves down a level.
     const down = doc.querySelector("h1") ? 1 : 0;

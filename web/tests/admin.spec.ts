@@ -2267,6 +2267,11 @@ test("a pasted table stays a table, and the editor reads what became simpler", a
   await paste(body, `<table>${"<tr><td colspan=1000 rowspan=0>a".repeat(200)}</table>`);
   await expect(body.locator(":scope > p")).toHaveCount(200);
   await expect(notice).toContainText("A table was too large");
+  // Uneven rows that would, from a page that says it is an editor like this one.
+  const uneven = `<tr>${"<td>a".repeat(1000)}${"<tr><td>b".repeat(299)}`;
+  await paste(body, `<TABLE data-pm-slice="1 1 []">${uneven}</TABLE>`);
+  await expect(body.locator(":scope > p")).toHaveCount(300);
+  await expect(notice).toContainText("A table was too large");
   // A table at the start of the text gets a line above it when someone goes there.
   await paste(body, "<table><tr><td>1</td><td>2</td></tr></table>");
   await body.locator("td").first().click();
