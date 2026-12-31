@@ -72,15 +72,15 @@ async fn media_downloads_stream_every_byte_from_a_folder_store() {
     );
     let cookie = login(&app, "admin", PASSWORD).await.unwrap();
     // Varied bytes, so a dropped, repeated or reordered chunk changes the result.
-    let mut image = PNG.to_vec();
+    let mut image = b"GIF89a".to_vec();
     image.extend((0..3 * 1024 * 1024 + 7).map(|i: u32| (i % 251) as u8));
-    let response = upload(&app, &cookie, "big.png", image.clone()).await;
+    let response = upload(&app, &cookie, "big.gif", image.clone()).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let media: baddiecore::media::Media = read(response).await;
     let uri = format!("/media/{}", media.id.as_str());
     let response = call(&app, "GET", &uri, None, None::<&Value>).await;
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/gif");
     assert_eq!(
         response.headers()[header::CONTENT_LENGTH],
         image.len().to_string()
@@ -147,9 +147,9 @@ async fn media_uploads_are_sniffed_bounded_and_served_immutably() {
     );
 
     // Uploads escape the global 1 MiB request limit but stop at 10 MiB.
-    let mut large = PNG.to_vec();
+    let mut large = b"GIF89a".to_vec();
     large.resize(2 * 1024 * 1024, 0);
-    let response = upload(&app.app, &app.cookie, "large.png", large).await;
+    let response = upload(&app.app, &app.cookie, "large.gif", large).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let large: baddiecore::media::Media = read(response).await;
     assert_eq!(large.size, 2 * 1024 * 1024);
@@ -163,7 +163,10 @@ async fn media_uploads_are_sniffed_bounded_and_served_immutably() {
     .await;
     assert_eq!(response.headers()[header::CONTENT_LENGTH], "2097152");
     let served = body_bytes(response).await;
-    assert_eq!((served.len(), &served[..PNG.len()]), (2 * 1024 * 1024, PNG));
+    assert_eq!(
+        (served.len(), &served[..6]),
+        (2 * 1024 * 1024, &b"GIF89a"[..])
+    );
     let mut huge = PNG.to_vec();
     huge.resize(10 * 1024 * 1024 + 1, 0);
     assert_eq!(
@@ -293,14 +296,47 @@ async fn an_image_that_cannot_be_converted_is_kept_without_metadata() {
             (image, kept)
         }
     };
-    for (name, bytes) in [
-        ("broken.png", PNG),
-        ("moving.gif", b"GIF89a\x02\0\x02\0"),
-        // A part of each claims to be shorter than its own length field.
-        ("profile.jpg", b"\xff\xd8\xff\xe2\0\0rest"),
-        ("camera.jpg", b"\xff\xd8\xff\xe1\0\x01rest"),
-    ] {
+    for (name, bytes) in [("broken.png", PNG), ("moving.gif", b"GIF89a\x02\0\x02\0")] {
         assert!(serve(name, bytes.to_vec()).await.1 == bytes, "{name}");
+    }
+
+    // Browsers show a photo with a stray byte between its parts, or with a part whose length is
+    // too small. What comes after the damage must go too, and the photo must still show turned.
+    for (name, damage) in [
+        ("stray.jpg", &b"\xff\xfe\0\x02\0"[..]),
+        ("length.jpg", b"\xff\xe2\0\0"),
+    ] {
+        let mut photo = [b"\xff\xd8", damage, b"\xff\xe1\0\x08secret"].concat();
+        photo.extend(&TURNED_PHOTO[2..]);
+        let image: baddiecore::media::Media =
+            read(upload(&app.app, &app.cookie, name, photo).await).await;
+        let uri = format!("/media/{}", image.id.as_str());
+        let kept = body_bytes(call(&app.app, "GET", &uri, None, None::<&Value>).await).await;
+        assert_eq!(
+            (image.width, image.height),
+            (Some(1000), Some(500)),
+            "{name}"
+        );
+        assert!(!contains(&kept, b"secret"), "{name}");
+        // It is WebP when the damage does not keep it from being read.
+        let end = &TURNED_PHOTO[TURNED_PHOTO.len() - 3000..];
+        assert!(kept.starts_with(b"RIFF") || contains(&kept, end), "{name}");
+    }
+    // Nothing but damage. It must still be served, because the library lists it.
+    serve("nothing.jpg", b"\xff\xd8\xff\xe1\0\x01rest".to_vec()).await;
+
+    // Parts that claim to be longer than the file, or are cut off, with metadata in or after them.
+    let mut png = PNG.to_vec();
+    png.extend(
+        b"\0\0\0\x01\0\0\0\x01\x08\0\0\0\0\0\0\0\0\0\xff\0\0IDATpicture\0\0\0\x06eXIfsecret",
+    );
+    let webp = b"RIFF\x2c\0\0\0WEBPVP8 \x07\0\0\0picture\0EXIF\x07\0\0\0secret!";
+    for (name, bytes) in [("cut.png", png), ("cut.webp", webp.to_vec())] {
+        let (_, kept) = serve(name, bytes).await;
+        assert!(
+            contains(&kept, b"picture") && !contains(&kept, b"secret"),
+            "{name}"
+        );
     }
 
     // Cut off after its size, so it can be measured but not read. It must still be shown turned.
@@ -312,7 +348,8 @@ async fn an_image_that_cannot_be_converted_is_kept_without_metadata() {
         ("cut.jpg", Some(1000), Some(500))
     );
     assert!(contains(&kept, b"ICC_PROFILE") && !contains(&kept, b"secret"));
-    assert!(kept.ends_with(&TURNED_PHOTO[TURNED_PHOTO.len() - 3000..TURNED_PHOTO.len() - 2000]));
+    let end = &TURNED_PHOTO[TURNED_PHOTO.len() - 3000..TURNED_PHOTO.len() - 2000];
+    assert!(contains(&kept, end));
 
     // The animation chunk makes it one that is not converted.
     let mut moving = b"\x89PNG\r\n\x1a\n".to_vec();

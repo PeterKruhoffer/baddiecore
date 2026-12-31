@@ -120,6 +120,37 @@ fn rgb_profile(profile: &[u8]) -> Vec<u8> {
     }
 }
 
+/// The next part of a JPEG from `at` on: its marker, and all its bytes. Like the decoders in
+/// browsers, it skips what is not a part and reads a length that is too small as empty, so
+/// that no part they get past is missed. None when the file ends before the part does.
+fn next_jpeg_part<'a>(bytes: &'a [u8], at: &mut usize) -> Option<(u8, &'a [u8])> {
+    loop {
+        let start = *at + bytes.get(*at..)?.iter().position(|&byte| byte == 0xff)?;
+        let marker = *bytes.get(start + 1)?;
+        let end = match marker {
+            // Filler before a marker.
+            0xff => {
+                *at = start + 1;
+                continue;
+            }
+            // Not a marker, but 0xff in a picture.
+            0 => {
+                *at = start + 2;
+                continue;
+            }
+            // Markers without a segment.
+            0x01 | 0xd0..=0xd9 => start + 2,
+            _ => {
+                let length = u16::from_be_bytes(*bytes.get(start + 2..)?.first_chunk()?);
+                start + 2 + usize::from(length.max(2))
+            }
+        };
+        let part = bytes.get(start..end)?;
+        *at = end;
+        return Some((marker, part));
+    }
+}
+
 struct JpegHeader {
     width: u32,
     height: u32,
@@ -142,25 +173,9 @@ impl JpegHeader {
         let mut colors = 0;
         let mut at = 2;
         loop {
-            if *bytes.get(at)? != 0xff {
-                return None;
-            }
-            let marker = *bytes.get(at + 1)?;
-            if marker == 0xff {
-                at += 1;
-                continue;
-            }
-            // Markers without a segment.
-            if marker == 0x01 || (0xd0..=0xd8).contains(&marker) {
-                at += 2;
-                continue;
-            }
-            let length = usize::from(u16::from_be_bytes([
-                *bytes.get(at + 2)?,
-                *bytes.get(at + 3)?,
-            ]));
             // The start of a scan can be the last thing a caller has read.
-            let segment = bytes.get(at + 4..at + 2 + length)?;
+            let (marker, part) = next_jpeg_part(bytes, &mut at)?;
+            let segment = part.get(4..).unwrap_or_default();
             match marker {
                 0xe1 if segment.starts_with(b"Exif\0\0") => {
                     header.orientation = orientation(&segment[6..]).unwrap_or(1);
@@ -186,7 +201,6 @@ impl JpegHeader {
                 0xd9 => return None,
                 _ => {}
             }
-            at += 2 + length;
         }
     }
 
@@ -480,7 +494,7 @@ fn webp_chunks(file: &[u8]) -> impl Iterator<Item = (&[u8; 4], &[u8])> {
 }
 
 /// `bytes` without what cameras and editing programs write beside the picture. The picture,
-/// its color profile and its rotation stay. A damaged file is copied as it is from the damage on.
+/// its color profile and its rotation stay. Of a damaged file, only what may be the picture does.
 fn without_metadata(bytes: &[u8]) -> Vec<u8> {
     match bytes {
         [0xff, 0xd8, ..] => jpeg_without_metadata(bytes),
@@ -500,54 +514,57 @@ fn jpeg_without_metadata(bytes: &[u8]) -> Vec<u8> {
         kept.extend([0; 6]);
     }
     let mut at = 2;
-    while let Some(&[0xff, marker]) = bytes.get(at..at + 2) {
-        let end = match marker {
-            // Filler before a marker.
-            0xff => at + 1,
-            0x01 | 0xd0..=0xd8 => at + 2,
-            // Phones put more pictures after the end, with metadata of their own.
-            0xd9 => {
-                kept.extend([0xff, 0xd9]);
-                return kept;
-            }
-            _ => match bytes.get(at + 2..at + 4) {
-                // The length counts its own two bytes, so a smaller one is damage.
-                Some(&[high, low]) if (high, low) >= (0, 2) => {
-                    at + 2 + usize::from(u16::from_be_bytes([high, low]))
-                }
-                _ => break,
-            },
-        };
-        let Some(segment) = bytes.get(at..end) else {
-            break;
-        };
+    while let Some((marker, part)) = next_jpeg_part(bytes, &mut at) {
         let keep = match marker {
-            0xe2 => segment[4..].starts_with(b"ICC_PROFILE\0"),
+            // Phones put more pictures after the end, with metadata of their own.
+            0xd9 => break,
+            // The picture, and how to decode it. Damage can look like the start of such a part,
+            // which then holds what follows.
+            0xc0..=0xdf => !part.windows(6).any(|name| name == b"Exif\0\0"),
+            // Says that this is a JPEG. A longer one also has a small picture.
+            0xe0 => part.len() == 18,
+            0xe2 => part[4..].starts_with(b"ICC_PROFILE\0"),
             // Says how the colors are stored.
             0xee => true,
-            0xe1..=0xef | 0xfe => false,
-            _ => true,
+            _ => false,
         };
         if keep {
-            kept.extend(segment);
+            kept.extend(part);
         }
-        at = end;
         if marker == 0xda {
             // The picture itself goes on to the next marker. In it, 0xff comes before 0 or a
-            // restart marker.
+            // restart marker, and before a number that no marker has where it is damaged.
             let length = bytes[at..]
                 .windows(2)
-                .position(|pair| pair[0] == 0xff && !matches!(pair[1], 0 | 0xd0..=0xd7))
+                .position(|pair| pair[0] == 0xff && !matches!(pair[1], 0..=0xbf | 0xd0..=0xd7))
                 .unwrap_or(bytes.len() - at);
             kept.extend(&bytes[at..at + length]);
             at += length;
         }
     }
-    kept.extend(&bytes[at..]);
+    kept.extend([0xff, 0xd9]);
     kept
 }
 
+/// What to keep of `damaged`, the last part of a file, which is cut off or claims to be: the
+/// picture, up to where the metadata after it starts.
+fn cut_off<'a>(damaged: &'a [u8], metadata: &[&[u8; 4]]) -> &'a [u8] {
+    let end = damaged
+        .windows(4)
+        .position(|name| metadata.iter().any(|metadata| *metadata == name));
+    &damaged[..end.unwrap_or(damaged.len())]
+}
+
 fn png_without_metadata(bytes: &[u8]) -> Vec<u8> {
+    let is_picture = |name: &[u8]| {
+        matches!(
+            name,
+            b"IHDR" | b"PLTE" | b"IDAT" | b"IEND" | b"tRNS" | b"acTL" | b"fcTL" | b"fdAT"
+            // How to show it: colors, brightness, background and pixel shape.
+            | b"iCCP" | b"sRGB" | b"cICP" | b"gAMA" | b"cHRM" | b"sBIT" | b"mDCV" | b"cLLI"
+            | b"bKGD" | b"pHYs"
+        )
+    };
     let (signature, mut rest) = bytes.split_at(8.min(bytes.len()));
     let mut kept = signature.to_vec();
     while let Some(length) = rest.first_chunk() {
@@ -556,10 +573,7 @@ fn png_without_metadata(bytes: &[u8]) -> Vec<u8> {
             break;
         };
         let name = &chunk[4..8];
-        if !matches!(
-            name,
-            b"eXIf" | b"tEXt" | b"zTXt" | b"iTXt" | b"tIME" | b"caBX"
-        ) {
+        if is_picture(name) {
             kept.extend(chunk);
         }
         if name == b"IEND" {
@@ -567,18 +581,32 @@ fn png_without_metadata(bytes: &[u8]) -> Vec<u8> {
         }
         rest = after;
     }
-    kept.extend(rest);
+    if rest.get(4..8).is_some_and(is_picture) {
+        let metadata = [b"eXIf", b"tEXt", b"zTXt", b"iTXt", b"tIME", b"caBX"];
+        kept.extend(cut_off(rest, &metadata));
+    }
     kept
 }
 
 fn webp_without_metadata(bytes: &[u8]) -> Vec<u8> {
     const EXIF_AND_XMP: u8 = 0x08 | 0x04;
-    let is_metadata = |name: &[u8; 4]| matches!(name, b"EXIF" | b"XMP " | b"C2PA");
-    if !webp_chunks(bytes).any(|(name, _)| is_metadata(name)) {
+    let is_picture = |name: &[u8]| {
+        matches!(
+            name,
+            b"VP8X" | b"VP8 " | b"VP8L" | b"ALPH" | b"ANIM" | b"ANMF" | b"ICCP"
+        )
+    };
+    let whole: usize = webp_chunks(bytes).map(|(_, chunk)| chunk.len()).sum();
+    let damaged = bytes.get(12 + whole..).unwrap_or_default();
+    let picture = match damaged.get(..4) {
+        Some(name) if is_picture(name) => cut_off(damaged, &[b"EXIF", b"XMP ", b"C2PA"]),
+        _ => &[],
+    };
+    if picture.len() == damaged.len() && webp_chunks(bytes).all(|(name, _)| is_picture(name)) {
         return bytes.to_vec();
     }
     let mut body = b"WEBP".to_vec();
-    for (name, chunk) in webp_chunks(bytes).filter(|(name, _)| !is_metadata(name)) {
+    for (name, chunk) in webp_chunks(bytes).filter(|(name, _)| is_picture(*name)) {
         let start = body.len();
         body.extend(chunk);
         if name == b"VP8X"
@@ -587,6 +615,7 @@ fn webp_without_metadata(bytes: &[u8]) -> Vec<u8> {
             *flags &= !EXIF_AND_XMP;
         }
     }
+    body.extend(picture);
     let mut kept = b"RIFF".to_vec();
     kept.extend((body.len() as u32).to_le_bytes());
     kept.extend(body);
