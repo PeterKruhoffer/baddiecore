@@ -296,7 +296,7 @@ export function DefinitionEditor(p: Props) {
                       Every shared item also has a name, so a type such as category may need no
                       fields.
                     </p>
-                    <FieldList
+                    <FieldListEditor
                       fields={(draft() as ItemType).fields}
                       itemTypes={p.itemTypes}
                       templates={p.templates}
@@ -326,7 +326,7 @@ export function DefinitionEditor(p: Props) {
                 Fields on the page itself, such as a teaser, date, category or sort order. Headless
                 sites filter and sort listings by them, as <code>field.key</code>.
               </p>
-              <FieldList
+              <FieldListEditor
                 fields={(draft() as Template).fields ?? []}
                 itemTypes={p.itemTypes}
                 templates={p.templates}
@@ -604,7 +604,7 @@ function ComponentTypeFields(p: {
       </Show>
       <fieldset {...stylex.attrs(styles.fieldset)}>
         <legend {...stylex.attrs(styles.legend)}>Fields</legend>
-        <FieldList
+        <FieldListEditor
           fields={p.value.fields}
           itemTypes={p.itemTypes}
           templates={p.templates}
@@ -654,7 +654,7 @@ function newField(label = ""): Field {
 }
 
 /** Edits a list of fields. Group entries use it again for their own fields, without groups. */
-function FieldList(p: {
+function FieldListEditor(p: {
   fields: Field[];
   itemTypes: ItemType[];
   templates: Template[];
@@ -887,7 +887,7 @@ function FieldList(p: {
                   <legend {...stylex.attrs(styles.groupLegend)}>
                     Fields in each {field().label || "group"} entry
                   </legend>
-                  <FieldList
+                  <FieldListEditor
                     fields={field().fields ?? []}
                     itemTypes={p.itemTypes}
                     templates={p.templates}
