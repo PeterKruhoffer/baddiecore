@@ -9,6 +9,7 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 - A section can be moved again when one of the pages placed in it is still live at a shorter address outside it. Before, the move and its preview failed with a server error.
 - A damaged package is refused right away. Some kept the server busy for a long time first.
 - A JPEG with a damaged part can be uploaded. Before, the upload failed with a server error.
+- Addresses with a very long part answer like any other: the page if there is one, otherwise "not found". Before, they answered with a server error.
 
 ## 0.2.0
 

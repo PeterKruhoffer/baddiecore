@@ -8,10 +8,11 @@ use std::{
 use axum::{
     Router,
     extract::{DefaultBodyLimit, Request, State},
+    handler::Handler,
     http::{HeaderMap, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{delete, get, post, put},
+    routing::{MethodRouter, delete, get, post, put},
 };
 use mysql::prelude::Queryable;
 use serde_json::value::RawValue;
@@ -149,15 +150,22 @@ pub fn router(state: AppState, static_dir: &Path) -> Router {
     // Vite names each build's assets by content hash, so they never change; the
     // build also writes .br and .gz copies. Other files, such as index.html, change
     // with each deploy and are always sent in full.
-    let assets = ServeDir::new(static_dir.join("assets"))
-        .precompressed_br()
-        .precompressed_gzip();
+    let assets = Router::new()
+        .fallback_service(
+            ServeDir::new(static_dir.join("assets"))
+                .precompressed_br()
+                .precompressed_gzip(),
+        )
+        .layer(middleware::from_fn_with_state(
+            get(|| async { StatusCode::NOT_FOUND }),
+            miss_long_names,
+        ));
     // Files in the build are served as they are; every other path gets the shell.
     let index = static_dir.join("index.html");
     let shell = get(seo::shell).with_state((state.clone(), index.clone()));
     let site = ServeDir::new(static_dir)
         .append_index_html_on_directories(false)
-        .fallback(shell);
+        .fallback(shell.clone());
     let mcp = if state.mcp {
         agents::public_routes().route("/mcp", post(mcp::handle))
     } else {
@@ -192,6 +200,7 @@ pub fn router(state: AppState, static_dir: &Path) -> Router {
         .fallback_service(
             Router::new()
                 .fallback_service(site)
+                .layer(middleware::from_fn_with_state(shell, miss_long_names))
                 .layer(middleware::from_fn(send_in_full)),
         )
         .with_state(state.clone())
@@ -259,6 +268,20 @@ async fn cache_forever(mut response: Response) -> Response {
         );
     }
     response
+}
+
+/// Lets `miss` answer when an address is longer than the name of any file. The system's error
+/// for such a name is not "not found", so `ServeDir` would answer 500.
+async fn miss_long_names(
+    State(miss): State<MethodRouter>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let path = request.uri().path();
+    if path.len() > 2048 || path.split('/').any(|name| name.len() > 255) {
+        return miss.call(request, ()).await.into_response();
+    }
+    next.run(request).await
 }
 
 /// Sends the current file every time. A deploy or rollback may replace index.html

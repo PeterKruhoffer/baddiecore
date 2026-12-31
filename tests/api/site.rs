@@ -53,6 +53,25 @@ async fn spa_routes_serve_html_with_success_status() {
 }
 
 #[tokio::test]
+async fn addresses_longer_than_a_file_name_are_pages_or_missing_like_any_other() {
+    let app = setup().await;
+    std::fs::write(app._dir.path().join("index.html"), "<html>CMS</html>").unwrap();
+    let long = format!("/{}", "x".repeat(256));
+    for missing in [
+        long.clone(),
+        format!("/{}", "x/".repeat(4000)),
+        format!("/assets{long}"),
+        format!("/assets/a{long}"),
+    ] {
+        let status = send(&app, "GET", &missing, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{} bytes", missing.len());
+    }
+    let page = create_test_page(&app, &long).await;
+    go_live(&app, &page).await;
+    assert_eq!(send(&app, "GET", &long, None).await, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn built_assets_are_precompressed_and_cached_for_good() {
     let db = TestDatabase::new();
     let dir = tempfile::tempdir().unwrap();
