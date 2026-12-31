@@ -8,25 +8,9 @@ async fn moving_a_branch_updates_only_descendant_drafts_and_invalidates_stale_sa
     let child = create_test_page(&app, "/about/team").await;
     let grandchild = create_test_page(&app, "/about/team/history").await;
     let sibling = create_test_page(&app, "/about-us").await;
-    let published = call(
-        &app.app,
-        "POST",
-        &format!("/api/admin/pages/{}/publish", child.id),
-        Some(&app.cookie),
-        Some(&json!({"revision": child.revision})),
-    )
-    .await;
-    assert_eq!(published.status(), StatusCode::OK);
+    go_live(&app, &child).await;
     parent.slug = path("/company");
-    let response = call(
-        &app.app,
-        "PUT",
-        &format!("/api/admin/pages/{}", parent.id),
-        Some(&app.cookie),
-        Some(&parent),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
+    save(&app, json!(parent)).await;
     let pages = bootstrap(&app).await.pages;
     for (id, path, revision) in [
         (&parent.id, "/company", 2),
@@ -71,39 +55,33 @@ async fn moving_a_branch_updates_only_descendant_drafts_and_invalidates_stale_sa
         StatusCode::NOT_FOUND
     );
     assert_eq!(
-        call(
-            &app.app,
+        send(
+            &app,
             "PUT",
             &format!("/api/admin/pages/{}", child.id),
-            Some(&app.cookie),
-            Some(&child)
+            Some(&json!(child))
         )
-        .await
-        .status(),
+        .await,
         StatusCode::CONFLICT
     );
     assert_eq!(
-        call(
-            &app.app,
+        send(
+            &app,
             "DELETE",
             &format!("/api/admin/pages/{}", parent.id),
-            Some(&app.cookie),
-            None::<&Value>
+            None
         )
-        .await
-        .status(),
+        .await,
         StatusCode::CONFLICT
     );
     assert_eq!(
-        call(
-            &app.app,
+        send(
+            &app,
             "DELETE",
             &format!("/api/admin/pages/{}", sibling.id),
-            Some(&app.cookie),
-            None::<&Value>
+            None
         )
-        .await
-        .status(),
+        .await,
         StatusCode::NO_CONTENT
     );
 }
@@ -472,15 +450,16 @@ async fn branch_moves_revalidate_descendant_drafts() {
         )
         .unwrap();
     parent.slug = path("/company");
-    let response = call(
-        &app.app,
-        "PUT",
-        &format!("/api/admin/pages/{}", parent.id),
-        Some(&app.cookie),
-        Some(&parent),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        send(
+            &app,
+            "PUT",
+            &format!("/api/admin/pages/{}", parent.id),
+            Some(&json!(parent))
+        )
+        .await,
+        StatusCode::BAD_REQUEST
+    );
     let pages = bootstrap(&app).await.pages;
     assert!(pages.iter().any(|p| p.slug == "/about/team"));
 }
@@ -500,15 +479,13 @@ async fn branch_moves_reject_cycles_collisions_root_moves_and_long_descendants_a
         let mut moved = serde_json::to_value(&parent).unwrap();
         moved["slug"] = json!(path);
         assert_eq!(
-            call(
-                &app.app,
+            send(
+                &app,
                 "PUT",
                 &format!("/api/admin/pages/{}", parent.id),
-                Some(&app.cookie),
                 Some(&moved)
             )
-            .await
-            .status(),
+            .await,
             status
         );
         assert_eq!(serde_json::to_value(bootstrap(&app).await).unwrap(), before);
@@ -521,33 +498,20 @@ async fn branch_moves_reject_cycles_collisions_root_moves_and_long_descendants_a
         .unwrap();
     home.slug = path("/moved-home");
     assert_eq!(
-        call(
-            &app.app,
+        send(
+            &app,
             "PUT",
             &format!("/api/admin/pages/{}", home.id),
-            Some(&app.cookie),
-            Some(&home)
+            Some(&json!(home))
         )
-        .await
-        .status(),
+        .await,
         StatusCode::BAD_REQUEST
     );
     // Moving to a missing ancestor can overlap old subtree paths without a real collision.
     let mut nested = create_test_page(&app, "/folder/branch").await;
     let nested_child = create_test_page(&app, "/folder/branch/branch").await;
     nested.slug = path("/folder");
-    assert_eq!(
-        call(
-            &app.app,
-            "PUT",
-            &format!("/api/admin/pages/{}", nested.id),
-            Some(&app.cookie),
-            Some(&nested)
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
+    save(&app, json!(nested)).await;
     assert_eq!(
         bootstrap(&app)
             .await

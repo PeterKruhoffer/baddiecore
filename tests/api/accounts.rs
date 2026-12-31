@@ -21,15 +21,16 @@ async fn admin_api_rejects_unauthorized_requests() {
         env!("CARGO_PKG_VERSION")
     );
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-    let response = call(
-        &app.app,
-        "POST",
-        "/api/admin/pages",
-        Some(&app.cookie),
-        Some(&json!({"title":"X","slug":"/x","template_id":"homepage"})),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(
+        send(
+            &app,
+            "POST",
+            "/api/admin/pages",
+            Some(&json!({"title":"X","slug":"/x","template_id":"homepage"}))
+        )
+        .await,
+        StatusCode::CREATED
+    );
     // Admin data belongs to one signed-in member; no cache may keep a copy.
     for path in ["/api/admin/bootstrap", "/api/admin/organization"] {
         let response = call(&app.app, "GET", path, Some(&app.cookie), None::<&Value>).await;
@@ -354,15 +355,10 @@ async fn local_accounts_sign_in_change_passwords_and_end_sessions() {
         Err(StatusCode::UNAUTHORIZED)
     );
 
-    let logout = call(
-        &app.app,
-        "POST",
-        "/api/logout",
-        Some(&app.cookie),
-        None::<&Value>,
-    )
-    .await;
-    assert_eq!(logout.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        send(&app, "POST", "/api/logout", None).await,
+        StatusCode::NO_CONTENT
+    );
     assert_eq!(
         status_as(&app.app, &app.cookie).await,
         StatusCode::UNAUTHORIZED

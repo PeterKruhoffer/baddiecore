@@ -65,6 +65,8 @@ lint() {
     { fail "start the file with a //! line that names its one subject, as src/store.rs does"; status=1; }
   grep -nE '^#\[(tokio::)?test\b' tests/api/main.rs &&
     { fail "move the test to the module for its subject in tests/api/, or add a module; main.rs holds only what several modules use, and all tests in one file grew to 14,000 lines"; status=1; }
+  perl -0777 -ne 'while (/\bcall\(\s*&?(\w+)\.app,[^;]*?Some\(&\1\.cookie\),[^;]*?\)\s*\.await\s*\.status\(\)/g) { print "$ARGV:", 1 + (substr($_, 0, $-[0]) =~ tr/\n//), ": reads only the status of an administrator request\n" }' tests/api/*.rs | grep -v '^tests/api/main.rs:' | grep . &&
+    { fail "get the status with send from tests/api/main.rs, or the status and the JSON with ask; call is for other members, other servers and response headers"; status=1; }
   [ -e web/vite.config.js ] &&
     { fail "delete web/vite.config.js; Vite loads it before vite.config.ts, so the dev server and UI tests run a stale config"; status=1; }
   grep -A2 '^name = "mysql_common"' Cargo.lock | grep -q '^source' &&

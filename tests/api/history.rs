@@ -68,15 +68,16 @@ async fn history_records_every_publication_and_review_and_restores_through_the_d
 
     // Scheduled publication is recorded as the member who scheduled it.
     let publish_at = unix_now() + 2;
-    let scheduled = call(
-        &app.app,
-        "PUT",
-        &format!("{page_url}/schedule"),
-        Some(&app.cookie),
-        Some(&json!({"revision": page.revision, "publish_at": publish_at})),
-    )
-    .await;
-    assert_eq!(scheduled.status(), StatusCode::OK);
+    assert_eq!(
+        send(
+            &app,
+            "PUT",
+            &format!("{page_url}/schedule"),
+            Some(&json!({"revision": page.revision, "publish_at": publish_at}))
+        )
+        .await,
+        StatusCode::OK
+    );
     wait_until(publish_at).await;
     assert_eq!(state.publish_due().await, Ok(1));
 
@@ -204,15 +205,10 @@ async fn history_records_every_publication_and_review_and_restores_through_the_d
         let status = as_editor(method, uri).await.status();
         assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
     }
-    let response = call(
-        &app.app,
-        "DELETE",
-        &page_url,
-        Some(&app.cookie),
-        None::<&Value>,
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        send(&app, "DELETE", &page_url, None).await,
+        StatusCode::NO_CONTENT
+    );
     let purge = page_url.replace("/admin/pages/", "/admin/trash/pages/");
     let (status, _) = ask(&app, "DELETE", &purge, Value::Null).await;
     assert_eq!(status, StatusCode::NO_CONTENT);

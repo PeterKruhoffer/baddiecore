@@ -209,13 +209,8 @@ async fn a_preview_check_reports_what_the_connected_site_answers() {
 #[tokio::test]
 async fn preview_needs_the_content_key() {
     let app = setup().await;
-    let response = call(
-        &app.app,
-        "POST",
-        "/api/admin/pages/home/preview",
-        Some(&app.cookie),
-        None::<&Value>,
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        send(&app, "POST", "/api/admin/pages/home/preview", None).await,
+        StatusCode::CONFLICT
+    );
 }

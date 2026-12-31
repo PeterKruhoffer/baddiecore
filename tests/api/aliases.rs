@@ -7,7 +7,7 @@ async fn aliases_redirect_only_after_publication_and_follow_the_published_path()
     let mut page = create_test_page(&app, "/shop/campaign-2026").await;
     page.aliases = vec![path("/summer-sale"), path("/Sale")];
     let url = format!("/api/admin/pages/{}", page.id);
-    page = read(call(&app.app, "PUT", &url, Some(&app.cookie), Some(&page)).await).await;
+    page = save(&app, json!(page)).await;
     assert_ne!(
         call(&app.app, "GET", "/summer-sale", None, None::<&Value>)
             .await
@@ -77,7 +77,7 @@ async fn aliases_redirect_only_after_publication_and_follow_the_published_path()
     );
     page.slug = path("/shop/autumn");
     page.aliases = vec![path("/summer-sale"), path("/shop/campaign-2026")];
-    page = read(call(&app.app, "PUT", &url, Some(&app.cookie), Some(&page)).await).await;
+    page = save(&app, json!(page)).await;
     assert_eq!(
         call(&app.app, "GET", "/summer-sale", None, None::<&Value>)
             .await
@@ -124,7 +124,7 @@ async fn aliases_redirect_only_after_publication_and_follow_the_published_path()
         StatusCode::MOVED_PERMANENTLY
     );
     page.aliases.clear();
-    page = read(call(&app.app, "PUT", &url, Some(&app.cookie), Some(&page)).await).await;
+    page = save(&app, json!(page)).await;
     assert_eq!(
         call(&app.app, "GET", "/summer-sale", None, None::<&Value>)
             .await
@@ -149,23 +149,19 @@ async fn aliases_redirect_only_after_publication_and_follow_the_published_path()
         StatusCode::MOVED_PERMANENTLY
     );
     page.aliases.push(path("/autumn-sale"));
-    page = read(call(&app.app, "PUT", &url, Some(&app.cookie), Some(&page)).await).await;
+    page = save(&app, json!(page)).await;
     assert_eq!(
-        call(
-            &app.app,
+        send(
+            &app,
             "POST",
             &publish_url,
-            Some(&app.cookie),
             Some(&json!({"revision":page.revision}))
         )
-        .await
-        .status(),
+        .await,
         StatusCode::OK
     );
     assert_eq!(
-        call(&app.app, "DELETE", &url, Some(&app.cookie), None::<&Value>)
-            .await
-            .status(),
+        send(&app, "DELETE", &url, None).await,
         StatusCode::NO_CONTENT
     );
     assert_ne!(
@@ -202,117 +198,64 @@ async fn aliases_reject_unsafe_paths_collisions_and_imports_atomically() {
         let mut invalid = serde_json::to_value(&first).unwrap();
         invalid["aliases"] = json!(aliases);
         assert_eq!(
-            call(
-                &app.app,
-                "PUT",
-                &first_url,
-                Some(&app.cookie),
-                Some(&invalid)
-            )
-            .await
-            .status(),
+            send(&app, "PUT", &first_url, Some(&invalid)).await,
             StatusCode::BAD_REQUEST
         );
     }
     let mut invalid = serde_json::to_value(&first).unwrap();
     invalid["aliases"] = json!([format!("/{}", "a".repeat(2048))]);
     assert_eq!(
-        call(
-            &app.app,
-            "PUT",
-            &first_url,
-            Some(&app.cookie),
-            Some(&invalid)
-        )
-        .await
-        .status(),
+        send(&app, "PUT", &first_url, Some(&invalid)).await,
         StatusCode::BAD_REQUEST
     );
     let mut invalid = first.clone();
     invalid.aliases = vec![path("/second")];
     assert_eq!(
-        call(
-            &app.app,
-            "PUT",
-            &first_url,
-            Some(&app.cookie),
-            Some(&invalid)
-        )
-        .await
-        .status(),
+        send(&app, "PUT", &first_url, Some(&json!(invalid))).await,
         StatusCode::CONFLICT
     );
     first.aliases = vec![path("/offer")];
-    first = read(call(&app.app, "PUT", &first_url, Some(&app.cookie), Some(&first)).await).await;
+    first = save(&app, json!(first)).await;
     second.aliases = vec![path("/offer")];
     assert_eq!(
-        call(
-            &app.app,
-            "PUT",
-            &second_url,
-            Some(&app.cookie),
-            Some(&second)
-        )
-        .await
-        .status(),
+        send(&app, "PUT", &second_url, Some(&json!(second))).await,
         StatusCode::CONFLICT
     );
     second.aliases.clear();
     second.slug = path("/offer");
     assert_eq!(
-        call(
-            &app.app,
-            "PUT",
-            &second_url,
-            Some(&app.cookie),
-            Some(&second)
-        )
-        .await
-        .status(),
+        send(&app, "PUT", &second_url, Some(&json!(second))).await,
         StatusCode::CONFLICT
     );
     assert_eq!(
-        call(
-            &app.app,
+        send(
+            &app,
             "POST",
             "/api/admin/pages",
-            Some(&app.cookie),
             Some(&json!({"title":"Collision","slug":"/offer","template_id":"homepage"}))
         )
-        .await
-        .status(),
+        .await,
         StatusCode::CONFLICT
     );
     assert_eq!(
-        call(
-            &app.app,
+        send(
+            &app,
             "POST",
             &format!("{first_url}/publish"),
-            Some(&app.cookie),
             Some(&json!({"revision":first.revision}))
         )
-        .await
-        .status(),
+        .await,
         StatusCode::OK
     );
     first.slug = path("/renamed");
     first.aliases.clear();
-    let _: Page =
-        read(call(&app.app, "PUT", &first_url, Some(&app.cookie), Some(&first)).await).await;
+    let _: Page = save(&app, json!(first)).await;
     second.slug = path("/second");
     // Neither a live alias nor a live page path can be claimed by another draft alias.
     for path in ["/offer", "/first"] {
         second.aliases = vec![path.parse().unwrap()];
         assert_eq!(
-            call(
-                &app.app,
-                "PUT",
-                &second_url,
-                Some(&app.cookie),
-                Some(&second)
-            )
-            .await
-            .status(),
+            send(&app, "PUT", &second_url, Some(&json!(second))).await,
             StatusCode::CONFLICT
         );
     }
@@ -351,8 +294,7 @@ async fn opening_an_older_database_indexes_existing_draft_aliases() {
     let app = setup().await;
     let mut page = create_test_page(&app, "/first").await;
     page.aliases = vec![path("/offer")];
-    let url = format!("/api/admin/pages/{}", page.id);
-    read::<Page>(call(&app.app, "PUT", &url, Some(&app.cookie), Some(&page)).await).await;
+    save(&app, json!(page)).await;
     // Databases from before the page_paths migration have neither that table, nor
     // any later table or column, nor their versions.
     let mut conn = Pool::new(Opts::from_url(&app.db.url).unwrap())

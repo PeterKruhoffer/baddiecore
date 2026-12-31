@@ -148,15 +148,13 @@ async fn headless_external_component_types_are_editor_definitions_and_delivery_i
         .unwrap()
         .push(json!("app-promo"));
     assert_eq!(
-        call(
-            &app.app,
+        send(
+            &app,
             "PUT",
             "/api/admin/templates/homepage",
-            Some(&app.cookie),
             Some(&template)
         )
-        .await
-        .status(),
+        .await,
         StatusCode::OK
     );
     let mut page =
@@ -165,17 +163,7 @@ async fn headless_external_component_types_are_editor_definitions_and_delivery_i
         json!({"id":"promo-instance", "type_id":"app-promo", "region":"main",
         "fields":{"headline":"Summer offer", "destination":"/shop/summer"}}),
     );
-    let page: Value = read(
-        call(
-            &app.app,
-            "PUT",
-            "/api/admin/pages/home",
-            Some(&app.cookie),
-            Some(&page),
-        )
-        .await,
-    )
-    .await;
+    let page: Value = admin_call(&app, "PUT", "/api/admin/pages/home", Some(page)).await;
     let empty: Value =
         read(key_call(&app.app, "GET", "/api/headless/pages", CONTENT_KEY, None).await).await;
     assert_eq!(empty, json!([]));
@@ -192,15 +180,13 @@ async fn headless_external_component_types_are_editor_definitions_and_delivery_i
         StatusCode::NOT_FOUND
     );
     assert_eq!(
-        call(
-            &app.app,
+        send(
+            &app,
             "POST",
             "/api/admin/pages/home/publish",
-            Some(&app.cookie),
             Some(&json!({"revision":page["revision"]}))
         )
-        .await
-        .status(),
+        .await,
         StatusCode::OK
     );
     let response = key_call(
@@ -234,27 +220,17 @@ async fn headless_external_component_types_are_editor_definitions_and_delivery_i
     draft["title"] = json!("Private title");
     draft["components"][2]["fields"]["headline"] = json!("Private offer");
     assert_eq!(
-        call(
-            &app.app,
-            "PUT",
-            "/api/admin/pages/home",
-            Some(&app.cookie),
-            Some(&draft)
-        )
-        .await
-        .status(),
+        send(&app, "PUT", "/api/admin/pages/home", Some(&draft)).await,
         StatusCode::OK
     );
     assert_eq!(
-        call(
-            &app.app,
+        send(
+            &app,
             "POST",
             "/api/admin/pages",
-            Some(&app.cookie),
             Some(&json!({"title":"Hidden page", "slug":"/hidden", "template_id":"homepage"}))
         )
-        .await
-        .status(),
+        .await,
         StatusCode::CREATED
     );
     component_type["name"] = json!("Draft schema name");
@@ -521,17 +497,7 @@ async fn page_fields_drive_headless_listings() {
         StatusCode::BAD_REQUEST
     );
     article["fields"] = fields;
-    let article: Value = read(
-        call(
-            &app.app,
-            "POST",
-            "/api/admin/templates",
-            Some(&app.cookie),
-            Some(&article),
-        )
-        .await,
-    )
-    .await;
+    let article: Value = admin_call(&app, "POST", "/api/admin/templates", Some(article)).await;
     let template = article["id"].as_str().unwrap();
 
     let create = |slug: &str, fields: Value| json!({"title":format!("Title {slug}"), "slug":slug, "template_id":template, "fields":fields});

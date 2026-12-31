@@ -218,15 +218,16 @@ async fn public_pages_get_seo_head_real_404s_sitemap_and_robots() {
     // A social image must exist in the library.
     let mut bad = page.clone();
     bad.seo.image = baddiecore::media::MediaId::parse("00000000-0000-4000-8000-000000000000");
-    let response = call(
-        &app.app,
-        "PUT",
-        &format!("/api/admin/pages/{}", page.id),
-        Some(&app.cookie),
-        Some(&bad),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        send(
+            &app,
+            "PUT",
+            &format!("/api/admin/pages/{}", page.id),
+            Some(&json!(bad))
+        )
+        .await,
+        StatusCode::BAD_REQUEST
+    );
 
     // Unpublished: the shell with a real 404 and noindex.
     let response = call(&app.app, "GET", "/om", None, None::<&Value>).await;
@@ -248,15 +249,16 @@ async fn public_pages_get_seo_head_real_404s_sitemap_and_robots() {
     .await;
     assert_eq!(published.status(), StatusCode::OK);
     // Media used only as a social image is still a reference.
-    let response = call(
-        &app.app,
-        "DELETE",
-        &format!("/api/admin/media/{}", image.id.as_str()),
-        Some(&app.cookie),
-        None::<&Value>,
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        send(
+            &app,
+            "DELETE",
+            &format!("/api/admin/media/{}", image.id.as_str()),
+            None
+        )
+        .await,
+        StatusCode::CONFLICT
+    );
 
     let response = call(&app.app, "GET", "/om", None, None::<&Value>).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -286,15 +288,7 @@ async fn public_pages_get_seo_head_real_404s_sitemap_and_robots() {
         .into_iter()
         .find(|p| p.slug == "/")
         .unwrap();
-    let response = call(
-        &app.app,
-        "POST",
-        &format!("/api/admin/pages/{}/publish", home.id),
-        Some(&app.cookie),
-        Some(&json!({"revision": home.revision})),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
+    go_live(&app, &home).await;
     let html =
         String::from_utf8(body_bytes(call(&app.app, "GET", "/", None, None::<&Value>).await).await)
             .unwrap();
@@ -345,7 +339,7 @@ async fn pages_of_your_own_app_are_not_also_published_on_the_cms() {
     let mut page = create_test_page(&app, "/about").await;
     page.aliases = vec![path("/om")];
     let url = format!("/api/admin/pages/{}", page.id);
-    page = read(call(&app.app, "PUT", &url, Some(&app.cookie), Some(&page)).await).await;
+    page = save(&app, json!(page)).await;
     let revision = json!({"revision": page.revision});
     admin_call(&app, "POST", &format!("{url}/publish"), Some(revision)).await;
 

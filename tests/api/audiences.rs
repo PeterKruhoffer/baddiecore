@@ -334,13 +334,14 @@ async fn a_visitor_gets_only_their_version_of_a_component() {
     for wrong in [json!({"groups":["nobody"]}), json!({"groups":[]})] {
         let mut page = admin_call(&app, "GET", &url, None).await;
         page["components"][4]["shown_to"] = wrong;
-        let answer = call(&app.app, "PUT", &url, Some(&app.cookie), Some(&page)).await;
-        assert_eq!(answer.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            send(&app, "PUT", &url, Some(&page)).await,
+            StatusCode::BAD_REQUEST
+        );
     }
     let fewer = json!({"revision":1, "groups":names(&["students"])});
-    let answer = call(&app.app, "PUT", groups, Some(&app.cookie), Some(&fewer)).await;
-    assert_eq!(answer.status(), StatusCode::CONFLICT);
-    let refusal: Value = read(answer).await;
+    let (status, refusal) = ask(&app, "PUT", groups, json!(fewer)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
     assert!(refusal["error"].as_str().unwrap().contains("/pay"));
 
     // For a group, the page does not exist for other members, and its versions still differ.
@@ -712,9 +713,8 @@ async fn a_pdf_for_members_leaves_its_public_address_and_opens_for_whom_it_is() 
     admin_call(&app, "PUT", &edit, Some(json!({"folder":"Pay"}))).await;
     assert_eq!(opens_for().await, [false, false, false, true]);
     let fewer = json!({"revision":1, "groups":[{"id":"retired", "name":"Retired"}]});
-    let answer = call(&app.app, "PUT", groups, Some(&app.cookie), Some(&fewer)).await;
-    assert_eq!(answer.status(), StatusCode::CONFLICT);
-    let refusal: Value = read(answer).await;
+    let (status, refusal) = ask(&app, "PUT", groups, json!(fewer)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
     assert!(
         refusal["error"].as_str().unwrap().contains("2026.pdf"),
         "{refusal}"

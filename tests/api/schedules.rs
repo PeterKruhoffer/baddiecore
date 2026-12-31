@@ -15,54 +15,31 @@ async fn scheduled_publication_releases_the_scheduled_version_and_keeps_later_dr
     let schedule = |revision: i64, publish_at: i64| {
         let body = json!({"revision": revision, "publish_at": publish_at});
         let app = &app;
-        async move {
-            call(&app.app, "PUT", url, Some(&app.cookie), Some(&body))
-                .await
-                .status()
-        }
+        async move { send(app, "PUT", url, Some(&body)).await }
     };
     assert_eq!(schedule(1, unix_now() - 1).await, StatusCode::BAD_REQUEST);
     assert_eq!(schedule(2, unix_now() + 60).await, StatusCode::CONFLICT);
     // Publishing immediately replaces a pending schedule.
     assert_eq!(schedule(1, unix_now() + 60).await, StatusCode::OK);
-    let published = call(
-        &app.app,
-        "POST",
-        "/api/admin/pages/home/publish",
-        Some(&app.cookie),
-        Some(&json!({"revision": 1})),
-    )
-    .await;
-    assert_eq!(published.status(), StatusCode::OK);
+    assert_eq!(
+        send(
+            &app,
+            "POST",
+            "/api/admin/pages/home/publish",
+            Some(&json!({"revision": 1}))
+        )
+        .await,
+        StatusCode::OK
+    );
     assert!(bootstrap(&app).await.schedules.is_empty());
 
     home.title = "Scheduled title".into();
-    home = read(
-        call(
-            &app.app,
-            "PUT",
-            "/api/admin/pages/home",
-            Some(&app.cookie),
-            Some(&home),
-        )
-        .await,
-    )
-    .await;
+    home = save(&app, json!(home)).await;
     let publish_at = unix_now() + 2;
     assert_eq!(schedule(home.revision, publish_at).await, StatusCode::OK);
     // Edits after scheduling stay in the draft and do not go live.
     home.title = "Later draft".into();
-    let _: Page = read(
-        call(
-            &app.app,
-            "PUT",
-            "/api/admin/pages/home",
-            Some(&app.cookie),
-            Some(&home),
-        )
-        .await,
-    )
-    .await;
+    let _: Page = save(&app, json!(home)).await;
     let pending = bootstrap(&app).await.schedules;
     assert_eq!(pending.len(), 1);
     assert_eq!(
@@ -143,15 +120,7 @@ async fn scheduled_publication_records_failures_and_review_approval_schedules() 
     moved.aliases.clear();
     save(&app, json!(moved)).await;
     let other = create_test_page(&app, "/news/a").await;
-    let response = call(
-        &app.app,
-        "POST",
-        &format!("/api/admin/pages/{}/publish", other.id),
-        Some(&app.cookie),
-        Some(&json!({"revision": other.revision})),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
+    go_live(&app, &other).await;
     wait_until(publish_at).await;
     assert_eq!(state.publish_due().await, Ok(0));
     let failed = bootstrap(&app).await.schedules;
@@ -189,20 +158,21 @@ async fn scheduled_publication_cannot_take_an_alias_another_draft_has_claimed() 
     let mut page = create_test_page(&app, "/a").await;
     let url = format!("/api/admin/pages/{}", page.id);
     page.aliases = vec![path("/offer")];
-    page = read(call(&app.app, "PUT", &url, Some(&app.cookie), Some(&page)).await).await;
+    page = save(&app, json!(page)).await;
     let publish_at = unix_now() + 2;
-    let response = call(
-        &app.app,
-        "PUT",
-        &format!("{url}/schedule"),
-        Some(&app.cookie),
-        Some(&json!({"revision": page.revision, "publish_at": publish_at})),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        send(
+            &app,
+            "PUT",
+            &format!("{url}/schedule"),
+            Some(&json!({"revision": page.revision, "publish_at": publish_at}))
+        )
+        .await,
+        StatusCode::OK
+    );
     // The draft releases the alias and another unpublished page claims it.
     page.aliases.clear();
-    read::<Page>(call(&app.app, "PUT", &url, Some(&app.cookie), Some(&page)).await).await;
+    save(&app, json!(page)).await;
     let other = create_test_page(&app, "/offer").await;
     wait_until(publish_at).await;
     assert_eq!(state.publish_due().await, Ok(0));
@@ -216,15 +186,7 @@ async fn scheduled_publication_cannot_take_an_alias_another_draft_has_claimed() 
             .status(),
         StatusCode::MOVED_PERMANENTLY
     );
-    let response = call(
-        &app.app,
-        "POST",
-        &format!("/api/admin/pages/{}/publish", other.id),
-        Some(&app.cookie),
-        Some(&json!({"revision": other.revision})),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
+    go_live(&app, &other).await;
 }
 
 /// Expiry requests as `who`: PUT with a time, DELETE without one.

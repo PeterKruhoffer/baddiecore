@@ -844,16 +844,8 @@ async fn media_fields_reference_uploads_and_block_deleting_used_media() {
         page.components[0]
             .fields
             .insert("image".into(), unknown.into());
-        let response = call(
-            &app.app,
-            "PUT",
-            "/api/admin/pages/home",
-            Some(&app.cookie),
-            Some(&page),
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let error: Value = read(response).await;
+        let (status, error) = ask(&app, "PUT", "/api/admin/pages/home", json!(page)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(
             error["error"].as_str().unwrap().contains("image"),
             "{error}"
@@ -862,17 +854,7 @@ async fn media_fields_reference_uploads_and_block_deleting_used_media() {
     page.components[0]
         .fields
         .insert("image".into(), media.id.as_str().into());
-    page = read(
-        call(
-            &app.app,
-            "PUT",
-            "/api/admin/pages/home",
-            Some(&app.cookie),
-            Some(&page),
-        )
-        .await,
-    )
-    .await;
+    page = save(&app, json!(page)).await;
 
     // A package that references media the target installation lacks is refused.
     let package = export_package(&app, "/").await;
@@ -908,30 +890,13 @@ async fn media_fields_reference_uploads_and_block_deleting_used_media() {
     assert_eq!(content.media, vec![media.clone()]);
 
     let uri = format!("/api/admin/media/{}", media.id.as_str());
-    let response = call(&app.app, "DELETE", &uri, Some(&app.cookie), None::<&Value>).await;
-    assert_eq!(response.status(), StatusCode::CONFLICT);
-    let error: Value = read(response).await;
+    let (status, error) = ask(&app, "DELETE", &uri, Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(error["error"], "media is still used by /");
     // The live snapshot still shows the image after the draft drops it.
     page.components[0].fields.remove("image");
-    assert_eq!(
-        call(
-            &app.app,
-            "PUT",
-            "/api/admin/pages/home",
-            Some(&app.cookie),
-            Some(&page)
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        call(&app.app, "DELETE", &uri, Some(&app.cookie), None::<&Value>)
-            .await
-            .status(),
-        StatusCode::CONFLICT
-    );
+    save(&app, json!(page)).await;
+    assert_eq!(send(&app, "DELETE", &uri, None).await, StatusCode::CONFLICT);
 
     // Editors may upload and describe media, but only administrators delete it.
     let members = member_app(&app);

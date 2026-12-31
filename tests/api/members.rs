@@ -232,15 +232,7 @@ async fn membership_scopes_and_admin_routes_cannot_be_bypassed() {
     // Revoking group access takes effect without reauthentication.
     org["groups"][0]["paths"] = json!([]);
     assert_eq!(
-        call(
-            &app.app,
-            "PUT",
-            "/api/admin/organization",
-            Some(&app.cookie),
-            Some(&org)
-        )
-        .await
-        .status(),
+        send(&app, "PUT", "/api/admin/organization", Some(&org)).await,
         StatusCode::OK
     );
     assert_eq!(
@@ -257,15 +249,7 @@ async fn membership_scopes_and_admin_routes_cannot_be_bypassed() {
     );
     // Stale membership writes cannot restore revoked grants.
     assert_eq!(
-        call(
-            &app.app,
-            "PUT",
-            "/api/admin/organization",
-            Some(&app.cookie),
-            Some(&org)
-        )
-        .await
-        .status(),
+        send(&app, "PUT", "/api/admin/organization", Some(&org)).await,
         StatusCode::CONFLICT
     );
 }
@@ -280,28 +264,10 @@ async fn membership_rejects_orphaned_groups_and_last_admin_removal_atomically() 
     no_admin["members"][0]["role"] = json!("reviewer");
     for invalid in [orphaned_group, no_admin] {
         assert_eq!(
-            call(
-                &app.app,
-                "PUT",
-                "/api/admin/organization",
-                Some(&app.cookie),
-                Some(&invalid),
-            )
-            .await
-            .status(),
+            send(&app, "PUT", "/api/admin/organization", Some(&invalid)).await,
             StatusCode::BAD_REQUEST
         );
-        let current: Value = read(
-            call(
-                &app.app,
-                "GET",
-                "/api/admin/organization",
-                Some(&app.cookie),
-                None::<&Value>,
-            )
-            .await,
-        )
-        .await;
+        let current: Value = admin_call(&app, "GET", "/api/admin/organization", None).await;
         assert_eq!(current, org);
     }
 }

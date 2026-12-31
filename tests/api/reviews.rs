@@ -141,15 +141,13 @@ async fn reviews_bind_submission_content_schema_and_transitions() {
     let mut template = bootstrap(&app).await.templates[0].clone();
     template.name = "Changed schema".into();
     assert_eq!(
-        call(
-            &app.app,
+        send(
+            &app,
             "PUT",
             "/api/admin/templates/homepage",
-            Some(&app.cookie),
-            Some(&template)
+            Some(&json!(template))
         )
-        .await
-        .status(),
+        .await,
         StatusCode::OK
     );
     assert_eq!(
@@ -294,26 +292,12 @@ async fn alt_text_and_saves_without_a_change_do_not_invalidate_a_pending_review(
     home.components[0]
         .fields
         .insert("image".into(), media.id.as_str().into());
-    let home: Page = read(
-        call(
-            &app.app,
-            "PUT",
-            "/api/admin/pages/home",
-            Some(&app.cookie),
-            Some(&home),
-        )
-        .await,
-    )
-    .await;
-    let submitted: Value = read(
-        call(
-            &app.app,
-            "POST",
-            "/api/admin/pages/home/submit",
-            Some(&app.cookie),
-            Some(&json!({"revision": home.revision})),
-        )
-        .await,
+    let home: Page = save(&app, json!(home)).await;
+    let submitted: Value = admin_call(
+        &app,
+        "POST",
+        "/api/admin/pages/home/submit",
+        Some(json!({"revision": home.revision})),
     )
     .await;
     let unchanged = serde_json::to_value(&home).unwrap();
@@ -333,15 +317,11 @@ async fn alt_text_and_saves_without_a_change_do_not_invalidate_a_pending_review(
         .await,
         StatusCode::OK
     );
-    let approved = call(
-        &app.app,
-        "POST",
-        "/api/admin/reviews/home",
-        Some(&app.cookie),
-        Some(&json!({"revision": home.revision, "submission_id": submitted["submission_id"], "approve": true, "feedback": ""})),
-    )
-    .await;
-    assert_eq!(approved.status(), StatusCode::OK);
+    let approval = json!({"revision": home.revision, "submission_id": submitted["submission_id"], "approve": true, "feedback": ""});
+    assert_eq!(
+        send(&app, "POST", "/api/admin/reviews/home", Some(&approval)).await,
+        StatusCode::OK
+    );
 }
 
 #[tokio::test]

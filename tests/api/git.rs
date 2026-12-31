@@ -54,15 +54,13 @@ async fn imports_validate_existing_drafts_and_preserve_live_snapshots() {
     let pool = Pool::new(Opts::from_url(&app.db.url).unwrap()).unwrap();
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(
-        call(
-            &app.app,
+        send(
+            &app,
             "POST",
             "/api/admin/pages/home/publish",
-            Some(&app.cookie),
             Some(&json!({"revision": 1}))
         )
-        .await
-        .status(),
+        .await,
         StatusCode::OK
     );
     pull(&pool, dir.path(), false).unwrap();
@@ -223,16 +221,12 @@ async fn deletions_travel_through_git_without_resurrection_or_lost_work() {
     // Pushing requires an export directory that tracks the group.
     assert!(push(&bob_db, dir, false, false).is_err());
 
-    let article: Value = read(
-        call(
-            &alice.app,
-            "POST",
-            "/api/admin/templates",
-            Some(&alice.cookie),
-            Some(&json!({"name":"Article","description":"","regions":[
+    let article: Value = admin_call(
+        &alice,
+        "POST",
+        "/api/admin/templates",
+        Some(json!({"name":"Article","description":"","regions":[
                 {"name":"main","allowed_component_types":["text"],"max_components":5}]})),
-        )
-        .await,
     )
     .await;
     let article = article["id"].as_str().unwrap().to_owned();
@@ -272,16 +266,12 @@ async fn deletions_travel_through_git_without_resurrection_or_lost_work() {
     assert!(status(&bob_db, dir).unwrap().is_empty());
 
     // Work that exists only in Bob's database survives his push, waiting for his pull.
-    let landing: Value = read(
-        call(
-            &bob.app,
-            "POST",
-            "/api/admin/templates",
-            Some(&bob.cookie),
-            Some(&json!({"name":"Landing","description":"","regions":[
+    let landing: Value = admin_call(
+        &bob,
+        "POST",
+        "/api/admin/templates",
+        Some(json!({"name":"Landing","description":"","regions":[
                 {"name":"main","allowed_component_types":["hero"],"max_components":5}]})),
-        )
-        .await,
     )
     .await;
     let landing = landing["id"].as_str().unwrap().to_owned();
@@ -317,16 +307,14 @@ async fn deletions_travel_through_git_without_resurrection_or_lost_work() {
     assert!(template(&prod, &article).await.is_none());
 
     // Component types in use by templates or pages cannot be deleted through the API either.
-    let response = call(
-        &alice.app,
+    let (answer, error) = ask(
+        &alice,
         "DELETE",
         "/api/admin/component-types/cards",
-        Some(&alice.cookie),
-        None::<&Value>,
+        Value::Null,
     )
     .await;
-    assert_eq!(response.status(), StatusCode::CONFLICT);
-    let error: Value = read(response).await;
+    assert_eq!(answer, StatusCode::CONFLICT);
     assert_eq!(
         error["error"],
         "component type cards is still used by template Homepage"

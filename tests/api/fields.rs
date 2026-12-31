@@ -27,15 +27,13 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
     );
     // Existing plain text survives opting in without a data migration.
     assert_eq!(
-        call(
-            &app.app,
+        send(
+            &app,
             "PUT",
             "/api/admin/component-types/hero",
-            Some(&app.cookie),
-            Some(&component_type)
+            Some(&json!(component_type))
         )
-        .await
-        .status(),
+        .await,
         StatusCode::OK
     );
     let mut page = data.pages.into_iter().find(|p| p.id == "home").unwrap();
@@ -48,15 +46,7 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
             .fields
             .insert("body".into(), invalid.to_string().into());
         assert_eq!(
-            call(
-                &app.app,
-                "PUT",
-                "/api/admin/pages/home",
-                Some(&app.cookie),
-                Some(&page)
-            )
-            .await
-            .status(),
+            send(&app, "PUT", "/api/admin/pages/home", Some(&json!(page))).await,
             StatusCode::BAD_REQUEST
         );
     }
@@ -67,28 +57,16 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
     page.components[0]
         .fields
         .insert("body".into(), document.clone().into());
-    let saved: Page = read(
-        call(
-            &app.app,
-            "PUT",
-            "/api/admin/pages/home",
-            Some(&app.cookie),
-            Some(&page),
-        )
-        .await,
-    )
-    .await;
+    let saved: Page = save(&app, json!(page)).await;
     assert_eq!(saved.components[0].fields["body"], document);
     assert_eq!(
-        call(
-            &app.app,
+        send(
+            &app,
             "POST",
             "/api/admin/pages/home/publish",
-            Some(&app.cookie),
             Some(&json!({"revision":saved.revision}))
         )
-        .await
-        .status(),
+        .await,
         StatusCode::OK
     );
     let mut disabled = component_type.clone();
@@ -103,15 +81,13 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
         .features
         .clear();
     assert_eq!(
-        call(
-            &app.app,
+        send(
+            &app,
             "PUT",
             "/api/admin/component-types/hero",
-            Some(&app.cookie),
-            Some(&disabled)
+            Some(&json!(disabled))
         )
-        .await
-        .status(),
+        .await,
         StatusCode::BAD_REQUEST
     );
     let mut missing_icon = component_type.clone();
@@ -126,15 +102,13 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
         .icons
         .clear();
     assert_eq!(
-        call(
-            &app.app,
+        send(
+            &app,
             "PUT",
             "/api/admin/component-types/hero",
-            Some(&app.cookie),
-            Some(&missing_icon)
+            Some(&json!(missing_icon))
         )
-        .await
-        .status(),
+        .await,
         StatusCode::BAD_REQUEST
     );
     component_type
@@ -148,15 +122,13 @@ async fn richtext_validates_settings_required_content_and_preserves_published_ic
         .icons[0]
         .src = "/assets/new-star.svg".into();
     assert_eq!(
-        call(
-            &app.app,
+        send(
+            &app,
             "PUT",
             "/api/admin/component-types/hero",
-            Some(&app.cookie),
-            Some(&component_type)
+            Some(&json!(component_type))
         )
-        .await
-        .status(),
+        .await,
         StatusCode::OK
     );
     let live: Content =
@@ -378,9 +350,8 @@ async fn structured_fields_validate_on_every_write_path_and_page_links_follow_mo
 
     // A linked page cannot be deleted while a draft links to it.
     let uri = format!("/api/admin/pages/{}", about.id.as_str());
-    let response = call(&app.app, "DELETE", &uri, Some(&app.cookie), None::<&Value>).await;
-    assert_eq!(response.status(), StatusCode::CONFLICT);
-    let body: Value = read(response).await;
+    let (status, body) = ask(&app, "DELETE", &uri, Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["error"], "page is still linked from /");
 
     // Removing an option the draft uses is refused like any breaking schema change.
@@ -427,17 +398,8 @@ async fn structured_fields_validate_on_every_write_path_and_page_links_follow_mo
         .find(|p| p.id == about.id)
         .unwrap();
     moved.slug = path("/om-os");
-    let moved: Page = read(
-        call(
-            &app.app,
-            "PUT",
-            &uri,
-            Some(&app.cookie),
-            Some(&serde_json::to_value(&moved).unwrap()),
-        )
-        .await,
-    )
-    .await;
+    let moved = admin_call(&app, "PUT", &uri, Some(json!(moved))).await;
+    let moved: Page = serde_json::from_value(moved).unwrap();
     assert_eq!(links(None).await, link("/about"));
     assert_eq!(
         publish(about.id.to_string(), moved.revision).await,

@@ -4,16 +4,12 @@ use super::*;
 #[tokio::test]
 async fn packages_move_page_branches_between_installations_as_drafts() {
     let source = setup().await;
-    let template: Value = read(
-        call(
-            &source.app,
-            "POST",
-            "/api/admin/templates",
-            Some(&source.cookie),
-            Some(&json!({"name":"Article","description":"","regions":[
+    let template: Value = admin_call(
+        &source,
+        "POST",
+        "/api/admin/templates",
+        Some(json!({"name":"Article","description":"","regions":[
                 {"name":"main","allowed_component_types":["text"],"max_components":5}]})),
-        )
-        .await,
     )
     .await;
     let template_id = template["id"].as_str().unwrap().to_owned();
@@ -37,15 +33,16 @@ async fn packages_move_page_branches_between_installations_as_drafts() {
         .find(|t| t.id == "homepage")
         .unwrap();
     homepage.description = "Changed only on the source".into();
-    let response = call(
-        &source.app,
-        "PUT",
-        "/api/admin/templates/homepage",
-        Some(&source.cookie),
-        Some(&homepage),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        send(
+            &source,
+            "PUT",
+            "/api/admin/templates/homepage",
+            Some(&json!(homepage))
+        )
+        .await,
+        StatusCode::OK
+    );
 
     let package = export_package(&source, "/news").await;
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(package.clone())).unwrap();
@@ -81,15 +78,16 @@ async fn packages_move_page_branches_between_installations_as_drafts() {
         serde_json::to_value(bootstrap(&target).await).unwrap(),
         before
     );
-    let response = call(
-        &target.app,
-        "DELETE",
-        &format!("/api/admin/pages/{}", blocker.id),
-        Some(&target.cookie),
-        None::<&Value>,
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        send(
+            &target,
+            "DELETE",
+            &format!("/api/admin/pages/{}", blocker.id),
+            None
+        )
+        .await,
+        StatusCode::NO_CONTENT
+    );
 
     let response = raw_call(
         &target.app,
@@ -139,15 +137,7 @@ async fn packages_move_page_branches_between_installations_as_drafts() {
     assert_eq!(result["unchanged"], json!(["/news", "/news/story"]));
     let mut renamed = news.clone();
     renamed.title = "Latest news".into();
-    let response = call(
-        &source.app,
-        "PUT",
-        &format!("/api/admin/pages/{}", news.id),
-        Some(&source.cookie),
-        Some(&renamed),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
+    save(&source, json!(renamed)).await;
     let result: Value = read(
         raw_call(
             &target.app,

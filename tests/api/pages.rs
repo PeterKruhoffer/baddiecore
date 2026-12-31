@@ -11,15 +11,10 @@ async fn rejects_invalid_components_urls_and_stale_revisions() {
         .find(|p| p.id == "home")
         .unwrap();
     page.components[0].fields.remove("title");
-    let response = call(
-        &app.app,
-        "PUT",
-        "/api/admin/pages/home",
-        Some(&app.cookie),
-        Some(&page),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        send(&app, "PUT", "/api/admin/pages/home", Some(&json!(page))).await,
+        StatusCode::BAD_REQUEST
+    );
 
     page.components[0]
         .fields
@@ -27,15 +22,10 @@ async fn rejects_invalid_components_urls_and_stale_revisions() {
     page.components[0]
         .fields
         .insert("button_url".into(), "//evil.example/path".into());
-    let response = call(
-        &app.app,
-        "PUT",
-        "/api/admin/pages/home",
-        Some(&app.cookie),
-        Some(&page),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        send(&app, "PUT", "/api/admin/pages/home", Some(&json!(page))).await,
+        StatusCode::BAD_REQUEST
+    );
 
     page.components[0]
         .fields
@@ -46,15 +36,7 @@ async fn rejects_invalid_components_urls_and_stale_revisions() {
     repeated.fields.remove("title");
     page.components.push(repeated);
     assert_eq!(
-        call(
-            &app.app,
-            "PUT",
-            "/api/admin/pages/home",
-            Some(&app.cookie),
-            Some(&page)
-        )
-        .await
-        .status(),
+        send(&app, "PUT", "/api/admin/pages/home", Some(&json!(page))).await,
         StatusCode::BAD_REQUEST
     );
     page.components
@@ -62,31 +44,16 @@ async fn rejects_invalid_components_urls_and_stale_revisions() {
         .unwrap()
         .fields
         .insert("title".into(), "Different second title".into());
-    let saved: Page = read(
-        call(
-            &app.app,
-            "PUT",
-            "/api/admin/pages/home",
-            Some(&app.cookie),
-            Some(&page),
-        )
-        .await,
-    )
-    .await;
+    let saved: Page = save(&app, json!(page)).await;
     assert_eq!(saved.revision, 2);
     assert_eq!(
         saved.components.last().unwrap().fields["title"],
         "Different second title"
     );
-    let response = call(
-        &app.app,
-        "PUT",
-        "/api/admin/pages/home",
-        Some(&app.cookie),
-        Some(&page),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        send(&app, "PUT", "/api/admin/pages/home", Some(&json!(page))).await,
+        StatusCode::CONFLICT
+    );
 }
 
 #[tokio::test]
@@ -112,17 +79,7 @@ async fn published_snapshot_isolated_from_drafts_and_schema_changes() {
     assert_eq!(published.published_revision, Some(1));
 
     page.title = "Draft title".into();
-    let saved: Page = read(
-        call(
-            &app.app,
-            "PUT",
-            "/api/admin/pages/home",
-            Some(&app.cookie),
-            Some(&page),
-        )
-        .await,
-    )
-    .await;
+    let saved: Page = save(&app, json!(page)).await;
     assert_eq!(saved.revision, 2);
     let public: Content = read(
         call(
@@ -199,15 +156,16 @@ async fn rejects_schema_changes_that_break_drafts() {
         display_size: None,
         default: None,
     });
-    let response = call(
-        &app.app,
-        "PUT",
-        "/api/admin/component-types/hero",
-        Some(&app.cookie),
-        Some(&hero),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        send(
+            &app,
+            "PUT",
+            "/api/admin/component-types/hero",
+            Some(&json!(hero))
+        )
+        .await,
+        StatusCode::BAD_REQUEST
+    );
 
     let mut template = bootstrap(&app)
         .await
@@ -216,15 +174,16 @@ async fn rejects_schema_changes_that_break_drafts() {
         .find(|t| t.id == "homepage")
         .unwrap();
     template.regions[0].max_components = 1;
-    let response = call(
-        &app.app,
-        "PUT",
-        "/api/admin/templates/homepage",
-        Some(&app.cookie),
-        Some(&template),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        send(
+            &app,
+            "PUT",
+            "/api/admin/templates/homepage",
+            Some(&json!(template))
+        )
+        .await,
+        StatusCode::BAD_REQUEST
+    );
 }
 
 #[tokio::test]
@@ -316,20 +275,14 @@ async fn slug_and_origin_safety_are_enforced() {
         "/%2e%2e/secret",
         "/nonascii-é",
     ] {
-        let response = call(
-            &app.app,
+        let (status, error) = ask(
+            &app,
             "POST",
             "/api/admin/pages",
-            Some(&app.cookie),
-            Some(&json!({"title":"Unsafe","slug":slug,"template_id":"homepage"})),
+            json!({"title":"Unsafe","slug":slug,"template_id":"homepage"}),
         )
         .await;
-        assert_eq!(
-            response.status(),
-            StatusCode::BAD_REQUEST,
-            "accepted {slug}"
-        );
-        let error: Value = read(response).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "accepted {slug}");
         assert!(error["error"].is_string(), "{slug}: {error}");
     }
     let request = Request::builder()
@@ -367,16 +320,8 @@ async fn url_safety_is_enforced() {
         page.components[0]
             .fields
             .insert("button_url".into(), url.into());
-        let response = call(
-            &app.app,
-            "PUT",
-            "/api/admin/pages/home",
-            Some(&app.cookie),
-            Some(&page),
-        )
-        .await;
         assert_eq!(
-            response.status(),
+            send(&app, "PUT", "/api/admin/pages/home", Some(&json!(page))).await,
             StatusCode::BAD_REQUEST,
             "accepted {url:?}"
         );
@@ -417,15 +362,16 @@ async fn mysql_paths_are_case_sensitive_and_bounded() {
         .await;
         assert_eq!(response.status(), StatusCode::CREATED);
         let page: Page = read(response).await;
-        let response = call(
-            &app.app,
-            "POST",
-            &format!("/api/admin/pages/{}/publish", page.id),
-            Some(&app.cookie),
-            Some(&json!({"revision":1})),
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            send(
+                &app,
+                "POST",
+                &format!("/api/admin/pages/{}/publish", page.id),
+                Some(&json!({"revision":1}))
+            )
+            .await,
+            StatusCode::OK
+        );
         let public: Content = read(
             call(
                 &app.app,
@@ -444,15 +390,16 @@ async fn mysql_paths_are_case_sensitive_and_bounded() {
         ("/About".to_owned(), StatusCode::CONFLICT),
         (format!("{longest}x"), StatusCode::BAD_REQUEST),
     ] {
-        let response = call(
-            &app.app,
-            "POST",
-            "/api/admin/pages",
-            Some(&app.cookie),
-            Some(&json!({"title":"Duplicate", "slug":slug, "template_id":"homepage"})),
-        )
-        .await;
-        assert_eq!(response.status(), expected);
+        assert_eq!(
+            send(
+                &app,
+                "POST",
+                "/api/admin/pages",
+                Some(&json!({"title":"Duplicate", "slug":slug, "template_id":"homepage"}))
+            )
+            .await,
+            expected
+        );
     }
 }
 
@@ -460,15 +407,16 @@ async fn mysql_paths_are_case_sensitive_and_bounded() {
 async fn publish_conflict_rolls_back_and_delete_cascades() {
     let app = setup().await;
     let mut home = create_test_page(&app, "/original").await;
-    let response = call(
-        &app.app,
-        "POST",
-        &format!("/api/admin/pages/{}/publish", home.id),
-        Some(&app.cookie),
-        Some(&json!({"revision":1})),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        send(
+            &app,
+            "POST",
+            &format!("/api/admin/pages/{}/publish", home.id),
+            Some(&json!({"revision":1}))
+        )
+        .await,
+        StatusCode::OK
+    );
     home.slug = path("/moved");
     let response = call(
         &app.app,
@@ -496,40 +444,16 @@ async fn publish_conflict_rolls_back_and_delete_cascades() {
     let publish = format!("/api/admin/pages/{}/publish", replacement.id);
     let edit = format!("/api/admin/pages/{}", replacement.id);
     assert_eq!(
-        call(
-            &app.app,
-            "POST",
-            &publish,
-            Some(&app.cookie),
-            Some(&json!({"revision":1}))
-        )
-        .await
-        .status(),
+        send(&app, "POST", &publish, Some(&json!({"revision":1}))).await,
         StatusCode::OK
     );
     replacement.slug = path("/original");
     assert_eq!(
-        call(
-            &app.app,
-            "PUT",
-            &edit,
-            Some(&app.cookie),
-            Some(&replacement)
-        )
-        .await
-        .status(),
+        send(&app, "PUT", &edit, Some(&json!(replacement))).await,
         StatusCode::OK
     );
     assert_eq!(
-        call(
-            &app.app,
-            "POST",
-            &publish,
-            Some(&app.cookie),
-            Some(&json!({"revision":2}))
-        )
-        .await
-        .status(),
+        send(&app, "POST", &publish, Some(&json!({"revision":2}))).await,
         StatusCode::CONFLICT
     );
     let draft = bootstrap(&app)
@@ -557,28 +481,9 @@ async fn publish_conflict_rolls_back_and_delete_cascades() {
         assert_eq!(public.page.id, id);
     }
     // Moving the old publication releases the slug; the next publish succeeds.
+    go_live(&app, &home).await;
     assert_eq!(
-        call(
-            &app.app,
-            "POST",
-            &format!("/api/admin/pages/{}/publish", home.id),
-            Some(&app.cookie),
-            Some(&json!({"revision":home.revision}))
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        call(
-            &app.app,
-            "POST",
-            &publish,
-            Some(&app.cookie),
-            Some(&json!({"revision":2}))
-        )
-        .await
-        .status(),
+        send(&app, "POST", &publish, Some(&json!({"revision":2}))).await,
         StatusCode::OK
     );
     assert_eq!(
@@ -594,9 +499,7 @@ async fn publish_conflict_rolls_back_and_delete_cascades() {
         StatusCode::NOT_FOUND
     );
     assert_eq!(
-        call(&app.app, "DELETE", &edit, Some(&app.cookie), None::<&Value>)
-            .await
-            .status(),
+        send(&app, "DELETE", &edit, None).await,
         StatusCode::NO_CONTENT
     );
     assert_eq!(
@@ -612,9 +515,7 @@ async fn publish_conflict_rolls_back_and_delete_cascades() {
         StatusCode::NOT_FOUND
     );
     assert_eq!(
-        call(&app.app, "DELETE", &edit, Some(&app.cookie), None::<&Value>)
-            .await
-            .status(),
+        send(&app, "DELETE", &edit, None).await,
         StatusCode::NOT_FOUND
     );
 }
@@ -681,7 +582,7 @@ async fn unpublishing_a_page_takes_it_and_its_aliases_offline_and_keeps_the_draf
             .contains(&page.id.to_string())
     );
     page.aliases = vec![path("/news/offer")];
-    page = read(call(&app.app, "PUT", &url, Some(&app.cookie), Some(&page)).await).await;
+    page = save(&app, json!(page)).await;
     let revision = json!({"revision": page.revision});
     for (method, path) in [("POST", "publish"), ("PUT", "schedule")] {
         let body = if path == "schedule" {
@@ -689,15 +590,10 @@ async fn unpublishing_a_page_takes_it_and_its_aliases_offline_and_keeps_the_draf
         } else {
             revision.clone()
         };
-        let response = call(
-            &app.app,
-            method,
-            &format!("{url}/{path}"),
-            Some(&app.cookie),
-            Some(&body),
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            send(&app, method, &format!("{url}/{path}"), Some(&body)).await,
+            StatusCode::OK
+        );
     }
     let outside = create_test_page(&app, "/elsewhere").await;
     assert_eq!(
@@ -763,15 +659,13 @@ async fn unpublishing_a_component_removes_it_from_the_live_page_and_later_public
     let publish = |revision: i64| {
         let app = &app;
         async move {
-            call(
-                &app.app,
+            send(
+                app,
                 "POST",
                 "/api/admin/pages/home/publish",
-                Some(&app.cookie),
                 Some(&json!({"revision": revision})),
             )
             .await
-            .status()
         }
     };
     let unpublish = |component: &'static str, revision: i64| {
@@ -792,15 +686,16 @@ async fn unpublishing_a_component_removes_it_from_the_live_page_and_later_public
             .await
     };
     assert_eq!(publish(1).await, StatusCode::OK);
-    let scheduled = call(
-        &app.app,
-        "PUT",
-        "/api/admin/pages/home/schedule",
-        Some(&app.cookie),
-        Some(&json!({"revision": 1, "publish_at": unix_now() + 600})),
-    )
-    .await;
-    assert_eq!(scheduled.status(), StatusCode::OK);
+    assert_eq!(
+        send(
+            &app,
+            "PUT",
+            "/api/admin/pages/home/schedule",
+            Some(&json!({"revision": 1, "publish_at": unix_now() + 600}))
+        )
+        .await,
+        StatusCode::OK
+    );
 
     let response = unpublish("welcome-hero", 1).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -854,17 +749,7 @@ async fn unpublishing_a_component_removes_it_from_the_live_page_and_later_public
     );
 
     home.title = "Edited".into();
-    home = read(
-        call(
-            &app.app,
-            "PUT",
-            "/api/admin/pages/home",
-            Some(&app.cookie),
-            Some(&home),
-        )
-        .await,
-    )
-    .await;
+    home = save(&app, json!(home)).await;
     assert_eq!(publish(home.revision).await, StatusCode::OK);
     let content = live().await;
     assert_eq!(content.page.title, "Edited");

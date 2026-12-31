@@ -303,17 +303,7 @@ fn member_app_with(app: &TestApp, configure: impl FnOnce(AppState) -> AppState) 
 }
 
 async fn members(app: &TestApp) -> Value {
-    let current: Value = read(
-        call(
-            &app.app,
-            "GET",
-            "/api/admin/organization",
-            Some(&app.cookie),
-            None::<&Value>,
-        )
-        .await,
-    )
-    .await;
+    let current: Value = admin_call(app, "GET", "/api/admin/organization", None).await;
     let org = json!({"revision":current["revision"],"members":[
         {"id":"admin","name":"Admin","role":"admin","paths":[],"groups":[]},
         {"id":"editor","name":"Editor","role":"editor","paths":["/other"],"groups":["news"]},

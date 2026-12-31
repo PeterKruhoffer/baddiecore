@@ -5,18 +5,7 @@ use super::*;
 async fn public_reads_and_health_do_not_wait_for_editorial_transactions() {
     let app = setup().await;
     let page = bootstrap(&app).await.pages.remove(0);
-    assert_eq!(
-        call(
-            &app.app,
-            "POST",
-            &format!("/api/admin/pages/{}/publish", page.id),
-            Some(&app.cookie),
-            Some(&json!({"revision":page.revision}))
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
+    go_live(&app, &page).await;
     let pool = Pool::new(Opts::from_url(&app.db.url).unwrap()).unwrap();
     let mut conn = pool.get_conn().unwrap();
     let mut tx = conn.start_transaction(mysql::TxOpts::default()).unwrap();
@@ -380,9 +369,7 @@ async fn bursts_of_public_reads_queue_and_a_stalled_database_answers_503() {
     let publish = format!("/api/admin/pages/{}/publish", page.id);
     let body = json!({"revision":page.revision});
     assert_eq!(
-        call(&app.app, "POST", &publish, Some(&app.cookie), Some(&body))
-            .await
-            .status(),
+        send(&app, "POST", &publish, Some(&body)).await,
         StatusCode::OK
     );
     // Each read has its own URL, so none is answered from memory.
@@ -418,8 +405,10 @@ async fn a_client_that_leaves_does_not_fail_the_reads_that_waited_with_it() {
     let page = bootstrap(&app).await.pages.remove(0);
     let publish = format!("/api/admin/pages/{}/publish", page.id);
     let body = json!({"revision":page.revision});
-    let published = call(&app.app, "POST", &publish, Some(&app.cookie), Some(&body)).await;
-    assert_eq!(published.status(), StatusCode::OK);
+    assert_eq!(
+        send(&app, "POST", &publish, Some(&body)).await,
+        StatusCode::OK
+    );
 
     let pool = Pool::new(Opts::from_url(&app.db.url).unwrap()).unwrap();
     let mut conn = pool.get_conn().unwrap();
@@ -455,9 +444,7 @@ async fn stalled_session_writes_leave_public_site_available() {
     let publish = format!("/api/admin/pages/{}/publish", page.id);
     let body = json!({"revision":page.revision});
     assert_eq!(
-        call(&app.app, "POST", &publish, Some(&app.cookie), Some(&body))
-            .await
-            .status(),
+        send(&app, "POST", &publish, Some(&body)).await,
         StatusCode::OK
     );
     let pool = Pool::new(Opts::from_url(&app.db.url).unwrap()).unwrap();
