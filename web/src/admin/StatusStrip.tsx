@@ -20,7 +20,7 @@ const styles = stylex.create({
   feedback: { margin: 0, width: "100%", whiteSpace: "pre-wrap" },
 });
 
-/** A bar above the page editor that says what is under way, such as a review or a schedule. */
+/** A bar above an editor or a setting that says what is under way, such as a review or a schedule. */
 export function StatusStrip(p: {
   /** Whether someone has to do something about it. */
   warning?: boolean;
