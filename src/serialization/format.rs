@@ -5,7 +5,7 @@ use std::{collections::HashSet, path::Path};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
-use super::Error;
+use super::{Error, nesting};
 use crate::{
     Audience, Component, ComponentType, ComponentTypeId, Fields, Item, ItemId, ItemType,
     ItemTypeId, Page, PageId, SitePath, Template, TemplateId,
@@ -479,11 +479,15 @@ impl Items {
     }
 }
 
-/// Rejects a file of another format by its version, before its other keys look wrong.
+/// Rejects a file of another format by its version, before its other keys look wrong. Every
+/// file passes here first, so this also rejects one that takes too long to read in full.
 pub(super) fn check_version(label: &str, bytes: &[u8]) -> Result<(), Error> {
     #[derive(Deserialize)]
     struct Version {
         schema_version: u32,
+    }
+    if nesting::is_too_deep(bytes) {
+        return Err(Error(format!("nested too deeply: {label}")));
     }
     match serde_yaml_ng::from_slice(bytes) {
         Ok(Version { schema_version }) if schema_version != SCHEMA_VERSION => Err(Error(format!(

@@ -201,3 +201,24 @@ async fn packages_are_admin_only() {
     let response = raw_call(&members, "POST", "/api/admin/package", "admin", package).await;
     assert_eq!(response.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn a_file_nested_too_deeply_is_refused_as_an_upload_and_on_the_command_line() {
+    let app = setup().await;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file("pages/about.yaml", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    std::io::Write::write_all(&mut zip, "- ".repeat(200).as_bytes()).unwrap();
+    let package = zip.finish().unwrap().into_inner();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("package.zip");
+    std::fs::write(&file, &package).unwrap();
+
+    let url = "/api/admin/package";
+    let response = raw_call(&app.app, "POST", url, &app.cookie, package).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body: Value = read(response).await;
+    assert_eq!(body["error"], "nested too deeply: pages/about.yaml");
+    let (ok, text) = package_cli(&app, dir.path(), &["import", file.to_str().unwrap()]);
+    assert!(!ok && text.contains("nested too deeply"), "{text}");
+}

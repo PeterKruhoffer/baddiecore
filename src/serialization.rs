@@ -28,6 +28,7 @@ use crate::{
 
 pub(crate) mod format;
 pub(crate) mod merge;
+mod nesting;
 
 use format::{
     File, Items, MAX_FILE_SIZE, canonical, check_version, digest, export_files, export_path,
