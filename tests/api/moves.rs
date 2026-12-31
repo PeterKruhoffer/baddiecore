@@ -397,6 +397,32 @@ async fn a_schedule_still_fires_after_a_move_and_leaves_no_dead_address() {
 }
 
 #[tokio::test]
+async fn a_page_live_elsewhere_stays_there_when_the_section_it_joined_moves() {
+    let app = setup().await;
+    let section = create_test_page(&app, "/magazine").await;
+    go_live(&app, &section).await;
+    // One address is shorter than the section's, the other longer.
+    for elsewhere in ["/tea", "/tea-and-coffee"] {
+        let page = create_test_page(&app, elsewhere).await;
+        go_live(&app, &page).await;
+        let mut joined = json!(draft(&app, &page).await);
+        joined["slug"] = json!(format!("/magazine{elsewhere}"));
+        save(&app, joined).await;
+    }
+    let (status, body) = move_section(&app, &section, "/weekly", true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(visit(&app, "/magazine").await, "/weekly");
+    for elsewhere in ["/tea", "/tea-and-coffee"] {
+        assert_eq!(
+            visit(&app, elsewhere).await,
+            format!("{elsewhere} at {elsewhere}")
+        );
+        let moved = format!("/weekly{elsewhere}");
+        assert!(bootstrap(&app).await.pages.iter().any(|p| p.slug == *moved));
+    }
+}
+
+#[tokio::test]
 async fn moving_back_leaves_an_old_address_with_the_page_that_took_it() {
     let app = setup().await;
     let section = create_test_page(&app, "/career").await;

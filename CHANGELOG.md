@@ -6,6 +6,7 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 
 - Editors see who else has the same page or shared item open, and hear within 15 seconds when someone saved a newer version of it, before they write more that cannot be saved. Nothing is locked. See [Work on the same page](docs/editors.md#work-on-the-same-page).
 - Pasting from a hostile web page can no longer freeze the editor with a huge table. **If you have your own site, copy `kit/paste.js` again.**
+- A section can be moved again when one of the pages placed in it is still live at a shorter address outside it. Before, the move and its preview failed with a server error.
 
 ## 0.2.0
 

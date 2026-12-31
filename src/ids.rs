@@ -214,9 +214,11 @@ impl SitePath {
     /// Moves this path from below `from` to the same place below `to`.
     /// Returns `None` when it is not below `from` or the result is not a valid path.
     pub fn rebase(&self, from: &SitePath, to: &SitePath) -> Option<Self> {
-        let rest = &self.0[from.0.len()..];
         self.is_descendant_of(from)
-            .then(|| format!("{}{rest}", to.0.trim_end_matches('/')))
+            .then(|| {
+                let rest = &self.0[from.0.len()..];
+                format!("{}{rest}", to.0.trim_end_matches('/'))
+            })
             .and_then(|path| Self::parse(&path))
     }
 
@@ -328,7 +330,9 @@ mod tests {
             p("/news/a").rebase(&p("/news"), &SitePath::root()),
             Some(p("/a"))
         );
-        assert_eq!(p("/newspaper").rebase(&p("/news"), &p("/blog")), None);
+        for elsewhere in ["/newspaper", "/tea", "/"] {
+            assert_eq!(p(elsewhere).rebase(&p("/news"), &p("/blog")), None);
+        }
     }
 
     #[test]
