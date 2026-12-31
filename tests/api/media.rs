@@ -293,7 +293,13 @@ async fn an_image_that_cannot_be_converted_is_kept_without_metadata() {
             (image, kept)
         }
     };
-    for (name, bytes) in [("broken.png", PNG), ("moving.gif", b"GIF89a\x02\0\x02\0")] {
+    for (name, bytes) in [
+        ("broken.png", PNG),
+        ("moving.gif", b"GIF89a\x02\0\x02\0"),
+        // A part of each claims to be shorter than its own length field.
+        ("profile.jpg", b"\xff\xd8\xff\xe2\0\0rest"),
+        ("camera.jpg", b"\xff\xd8\xff\xe1\0\x01rest"),
+    ] {
         assert!(serve(name, bytes.to_vec()).await.1 == bytes, "{name}");
     }
 

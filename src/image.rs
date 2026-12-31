@@ -511,7 +511,10 @@ fn jpeg_without_metadata(bytes: &[u8]) -> Vec<u8> {
                 return kept;
             }
             _ => match bytes.get(at + 2..at + 4) {
-                Some(&[high, low]) => at + 2 + usize::from(u16::from_be_bytes([high, low])),
+                // The length counts its own two bytes, so a smaller one is damage.
+                Some(&[high, low]) if (high, low) >= (0, 2) => {
+                    at + 2 + usize::from(u16::from_be_bytes([high, low]))
+                }
                 _ => break,
             },
         };

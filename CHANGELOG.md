@@ -8,6 +8,7 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 - Pasting from a hostile web page can no longer freeze the editor with a huge table. **If you have your own site, copy `kit/paste.js` again.**
 - A section can be moved again when one of the pages placed in it is still live at a shorter address outside it. Before, the move and its preview failed with a server error.
 - A damaged package is refused right away. Some kept the server busy for a long time first.
+- A JPEG with a damaged part can be uploaded. Before, the upload failed with a server error.
 
 ## 0.2.0
 
