@@ -5,15 +5,10 @@ import { api } from "../lib/api";
 import { formatTime } from "../lib/time";
 import { common } from "../common.stylex";
 import { Key } from "./Key";
-import { About, Consequence } from "./ReviewAbout";
-import {
-  compare,
-  type Comparison,
-  firstPage,
-  liveContent,
-  type Opened,
-  showOn,
-} from "./reviewComparison";
+import { createOpenedReviews } from "./openedReviews";
+import { About } from "./ReviewAbout";
+import { liveContent } from "./reviewComparison";
+import { Decision } from "./ReviewDecision";
 import { reviews } from "./reviews.stylex";
 import { Submission, Unopened, type View } from "./ReviewSubmission";
 import { ErrorAlert } from "./ErrorAlert";
@@ -30,7 +25,7 @@ import {
   submitted,
 } from "../lib/reviews";
 import { outdated } from "../lib/queue";
-import { createAction, errorMessage } from "../lib/resource";
+import { createAction } from "../lib/resource";
 import { PreviewWidths } from "./PreviewWidths";
 import type { FrameCommand } from "./SiteFrame";
 import { VisitorChoice } from "./VisitorChoice";
@@ -136,16 +131,6 @@ const styles = stylex.create({
   },
   goOn: { marginTop: 12, width: "100%", textAlign: "left" },
   last: { margin: "6px 0 0", fontWeight: 400, color: "var(--muted)", outlineStyle: "none" },
-  decision: {
-    padding: 18,
-    borderTopWidth: 1,
-    borderTopStyle: "solid",
-    borderTopColor: "var(--line)",
-  },
-  undecided: { margin: 0, lineHeight: 1.5 },
-  feedback: { minHeight: 64, marginBottom: 10 },
-  actions: { display: "flex", gap: 8, flexWrap: "wrap" },
-  grow: { flex: 1 },
 });
 
 const filters = [
@@ -171,10 +156,6 @@ export function Reviews(p: {
 }) {
   const [filter, setFilter] = createSignal<Review["status"] | "all">("submitted");
   const [view, setView] = createSignal<View>("page");
-  /** All that each opened submission holds, by submission. Lists have only its heading. */
-  const [contents, setContents] = createSignal<Record<string, Opened>>({});
-  /** What each opened submission changes, by submission. */
-  const [compared, setCompared] = createSignal<Record<string, Comparison>>({});
   /** The change that the reviewer is at, from the top. */
   const [at, setAt] = createSignal<number>();
   const [width, setWidth] = createSignal(0);
@@ -183,11 +164,11 @@ export function Reviews(p: {
   const live = createMemo(() => liveAudiences(p.data));
   /** Whom a submission shows its page as, or nobody when all visitors get the same. */
   function visitorOf(review: FullReview): Visitor | undefined {
-    const on = itemPage(review.submission_id);
+    const on = submissions.itemPage(review.submission_id);
     if (isItemReview(review) && !on) return;
     const pages = isItemReview(review)
       ? [on?.live?.page]
-      : [review.content.page, liveContent(compared()[review.submission_id])?.page];
+      : [review.content.page, liveContent(submissions.comparison(review.submission_id))?.page];
     const audience = pages[0]?.audience ?? live()[on?.id ?? ""] ?? "public";
     const differs =
       p.data.member_groups.groups.length > 0 ||
@@ -200,7 +181,7 @@ export function Reviews(p: {
     return chosen() ?? withItem ?? reader;
   }
   const visitor = () => {
-    const review = content(current()?.submission_id ?? "");
+    const review = submissions.content(current()?.submission_id ?? "");
     return review && visitorOf(review);
   };
   const { busy, setBusy, error, setError, run } = createAction();
@@ -252,6 +233,7 @@ export function Reviews(p: {
   const loaded = createMemo(() =>
     [current(), following()].flatMap((review) => (review ? [review.submission_id] : [])),
   );
+  const submissions = createOpenedReviews(() => p.data, all);
   /** A submission that has replaced the open one since. */
   const newer = () => {
     const open = current();
@@ -259,56 +241,7 @@ export function Reviews(p: {
       ? all().find((r) => reviewKey(r) === reviewKey(open))
       : undefined;
   };
-  async function load(review: AnyReview) {
-    const id = review.submission_id;
-    const open = (opened: Opened) => setContents((others) => ({ ...others, [id]: opened }));
-    const settle = (comparison: Comparison) =>
-      setCompared((others) => ({ ...others, [id]: comparison }));
-    open({ state: "loading" });
-    settle({ state: "loading" });
-    let full: FullReview;
-    try {
-      full = isItemReview(review) ? review : await api.submission(review.id);
-      if (full.submission_id !== id) throw new Error("someone submitted a newer version of this");
-    } catch (e) {
-      return open({ state: "failed", message: errorMessage(e) });
-    }
-    // The page decides whom to show it as, so it comes first.
-    const on = isItemReview(full) && p.data.app_preview ? await firstPage(full.id) : undefined;
-    open({ state: "open", review: full, on });
-    try {
-      settle(await compare(full, p.data));
-    } catch (e) {
-      settle({ state: "failed", message: errorMessage(e) });
-    }
-  }
-  /** Loads a submission, unless that is under way or done. */
-  function prepare(id: string) {
-    const review = all().find((r) => r.submission_id === id);
-    const failed = [contents()[id], compared()[id]].some(
-      (known) => !known || known.state === "failed",
-    );
-    if (review && failed) void load(review);
-  }
-  const content = (id: string) => {
-    const opened = contents()[id];
-    return opened?.state === "open" ? opened.review : undefined;
-  };
-  /** The page that a submitted shared item shows on, if there is one. */
-  const itemPage = (id: string) => {
-    const opened = contents()[id];
-    return opened?.state === "open" ? opened.on : undefined;
-  };
-  let asked = "";
-  /** Shows a submitted shared item on another page. */
-  async function changePage(review: FullReview, page: string) {
-    const { pages } = itemPage(review.submission_id)!;
-    asked = page;
-    const on = await showOn(review.id, pages, page);
-    if (asked !== page) return;
-    setContents((all) => ({ ...all, [review.submission_id]: { state: "open", review, on } }));
-  }
-  const comparison = () => compared()[current()?.submission_id ?? ""];
+  const comparison = () => submissions.comparison(current()?.submission_id ?? "");
   const changes = () => {
     const found = comparison();
     return found?.state === "compared" ? found.entries : [];
@@ -321,8 +254,8 @@ export function Reviews(p: {
     flush();
     panel?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
     const id = current()!.submission_id;
-    const review = content(id);
-    const on = itemPage(id);
+    const review = submissions.content(id);
+    const on = submissions.itemPage(id);
     // A change can be in a version for others, which the page shows only to them.
     const inside = entry.component ? [entry.component] : (on?.components ?? []);
     const page =
@@ -361,11 +294,11 @@ export function Reviews(p: {
     !newer() &&
     !undecided() &&
     current()?.status === "submitted" &&
-    !!content(current()!.submission_id);
+    !!submissions.content(current()!.submission_id);
 
   function open(review: AnyReview | undefined) {
     if (!review || busy()) return;
-    prepare(review.submission_id);
+    submissions.prepare(review.submission_id);
     setOpened(review);
     setAt(undefined);
     setCommand(undefined);
@@ -567,13 +500,16 @@ export function Reviews(p: {
             >
               <For each={loaded()}>
                 {(id) => {
-                  onSettled(() => prepare(id));
+                  onSettled(() => submissions.prepare(id));
                   return (
                     <Show
-                      when={content(id)}
+                      when={submissions.content(id)}
                       fallback={
                         <Show when={current()?.submission_id === id}>
-                          <Unopened opened={contents()[id]} onRetry={() => void load(current()!)} />
+                          <Unopened
+                            opened={submissions.state(id)}
+                            onRetry={() => void submissions.load(current()!)}
+                          />
                         </Show>
                       }
                     >
@@ -583,10 +519,10 @@ export function Reviews(p: {
                           review={review()}
                           shown={current()?.submission_id === id}
                           view={view()}
-                          comparison={compared()[id]}
+                          comparison={submissions.comparison(id)}
                           visitor={visitorOf(review())}
-                          on={itemPage(id)}
-                          onPage={(page) => void changePage(review(), page)}
+                          on={submissions.itemPage(id)}
+                          onPage={(page) => void submissions.changePage(review(), page)}
                           live={live()}
                           command={command()}
                           onKey={press}
@@ -664,9 +600,9 @@ export function Reviews(p: {
                   </div>
                   <About
                     review={review()}
-                    submission={content(id)}
+                    submission={submissions.content(id)}
                     data={p.data}
-                    comparison={compared()[id]}
+                    comparison={submissions.comparison(id)}
                     at={at()}
                     onShow={showChange}
                     headingRef={(element) => {
@@ -684,62 +620,22 @@ export function Reviews(p: {
                       <Key name="E" />
                     </button>
                   </About>
-                  <Show when={undecided()}>
-                    <p {...stylex.attrs(styles.decision, styles.undecided)}>{undecided()}</p>
-                  </Show>
-                  <Show when={canDecide()}>
-                    <form
-                      {...stylex.attrs(styles.decision)}
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const approve = (e.submitter as HTMLButtonElement)?.value !== "changes";
-                        void decide(review(), approve);
-                      }}
-                    >
-                      <Consequence review={review()} data={p.data} />
-                      <textarea
-                        ref={(element) => {
-                          feedbackInput = element;
-                        }}
-                        aria-label="Feedback"
-                        placeholder="Feedback. Needed when you ask for changes."
-                        {...stylex.attrs(common.control, common.textarea, styles.feedback)}
-                        value={feedback()[id] ?? ""}
-                        disabled={busy()}
-                        onInput={(e) => setFeedback({ ...feedback(), [id]: e.currentTarget.value })}
-                        onKeyDown={(e) => {
-                          if (e.key === "Escape") e.currentTarget.blur();
-                          if (e.key === "Enter" && (e.metaKey || e.ctrlKey))
-                            void decide(review(), false);
-                        }}
-                      />
-                      <div {...stylex.attrs(styles.actions)}>
-                        <button
-                          {...stylex.attrs(common.button)}
-                          value="changes"
-                          disabled={busy() || !(feedback()[id] ?? "").trim()}
-                          title="Ctrl+Enter or ⌘+Enter in the feedback"
-                        >
-                          Request changes
-                          <Key name="R" />
-                        </button>
-                        <button
-                          ref={(element) => {
-                            approveButton = element;
-                          }}
-                          {...stylex.attrs(common.button, common.primary, styles.grow)}
-                          value="approve"
-                          disabled={busy()}
-                          title="A, then Enter"
-                        >
-                          {(publishAt(review()) ?? 0) > Date.now() / 1000
-                            ? "Approve and schedule"
-                            : "Approve and publish"}
-                          <Key name="A" />
-                        </button>
-                      </div>
-                    </form>
-                  </Show>
+                  <Decision
+                    review={review()}
+                    data={p.data}
+                    undecided={undecided()}
+                    canDecide={canDecide()}
+                    feedback={feedback()[id] ?? ""}
+                    busy={busy()}
+                    onFeedback={(text) => setFeedback({ ...feedback(), [id]: text })}
+                    onDecide={(approve) => void decide(review(), approve)}
+                    feedbackRef={(element) => {
+                      feedbackInput = element;
+                    }}
+                    approveRef={(element) => {
+                      approveButton = element;
+                    }}
+                  />
                 </aside>
               );
             }}

@@ -11,13 +11,8 @@ import * as stylex from "@stylexjs/stylex";
 import type { Audience, Bootstrap, Content, ItemReview, PreviewLink } from "../types";
 import { api } from "../lib/api";
 import { common } from "../common.stylex";
-import {
-  type Comparison,
-  type ItemPage,
-  liveContent,
-  marked,
-  type Opened,
-} from "./reviewComparison";
+import type { Opened } from "./openedReviews";
+import { type Comparison, type ItemPage, liveContent, marked } from "./reviewComparison";
 import { reviews } from "./reviews.stylex";
 import { ErrorAlert } from "./ErrorAlert";
 import { FieldList } from "./FieldList";

@@ -14,12 +14,6 @@ export type Comparison =
   | { state: "failed"; message: string }
   | { state: "compared"; entries: ChangeEntry[]; names: Names; live: Content | ItemContent };
 
-/** What is known of a submission once someone opens it. */
-export type Opened =
-  | { state: "loading" }
-  | { state: "failed"; message: string }
-  | { state: "open"; review: FullReview; on?: ItemPage };
-
 /** The live page that shows a submitted shared item, and the others that could. */
 export type ItemPage = {
   pages: ItemUses["pages"];
