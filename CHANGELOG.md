@@ -13,11 +13,11 @@ The upgrade adds one small table to the database. You can go back to 0.2.0 witho
 **After you upgrade**
 
 - **If you have your own site, copy [`kit/paste.js`](kit/paste.js) again.** Your site has its own copy, so upgrading the CMS does not fix pasting there.
-- **If you uploaded photos to 0.2.0 that may be damaged, upload them again.** 0.2.0 could leave the place they were taken in a damaged PNG, JPEG or WebP, even one that looks fine. Images that are already in the library do not change: [upload such a photo again](docs/images-and-pdfs.md#what-happens-to-an-uploaded-image), choose the new file and delete the old one.
+- **If you uploaded photos to 0.2.0 that may be damaged, replace them.** 0.2.0 could leave the place they were taken in a damaged PNG, JPEG or WebP, even one that looks fine. Images that are already in the library do not change. Upload [an undamaged copy, or one without the place](docs/images-and-pdfs.md#what-happens-to-an-uploaded-image), choose the new file and delete the old one.
 
 **Security**
 
-- Damaged photos lose the place they were taken when you upload them, as other photos do.
+- Nearly all damaged photos now lose the place they were taken when you upload them. **A badly damaged one could still keep it**, so remove the place before you upload such a photo, or upload an undamaged copy.
 - A hostile JPEG can no longer keep the server busy for a long time when a member uploads it.
 - Pasting from a hostile web page can no longer freeze the editor with a huge table.
 - A damaged package is refused right away. Some kept the server busy for a long time first. Only administrators can upload packages.

@@ -63,7 +63,9 @@ Uploading also removes what cameras and editing programs write into a file, such
 
 Some images keep their format: GIF, WebP and AVIF, animated PNG, CMYK JPEG, progressive JPEG over 25 megapixels, damaged files, and any PNG or JPEG that would be larger as WebP. They lose the same information, **except GIF and AVIF, which are stored exactly as uploaded**.
 
-**Version 0.2.0 could leave the place in a damaged photo**, even one that looks fine, and it does not say so. Version 0.2.1 removes it from new uploads, but does not change photos that are already in the library. If you uploaded one to 0.2.0 that may be damaged, upload it again after you upgrade, choose the new file, and delete the old one.
+**A badly damaged photo could keep the place**, even one that looks fine, and the CMS does not say so. Version 0.2.1 removes it from nearly all damaged photos, but cannot promise it for every one. If a photo may be damaged, upload an undamaged copy, or remove the place on your own computer first.
+
+Version 0.2.0 left the place in more of them, and upgrading does not change photos that are already in the library. If you uploaded one to 0.2.0 that may be damaged, replace it in the same way and delete the old one.
 
 Images uploaded to version 0.1.0 do not change, and neither do files that come with an imported package or Sitecore export. To convert one and remove its information, upload it again and choose the new file.
 

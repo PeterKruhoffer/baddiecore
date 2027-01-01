@@ -559,9 +559,7 @@ fn jpeg_without_metadata(bytes: &[u8]) -> Vec<u8> {
             0xee => true,
             _ => false,
         };
-        if keep && metadata_inside(part).is_none() {
-            kept.extend(part);
-        }
+        let start = at - part.len();
         if marker == 0xda {
             // The picture itself goes on to the next marker. In it, 0xff comes before 0 or a
             // restart marker, and before a number that no marker has where it is damaged.
@@ -569,8 +567,14 @@ fn jpeg_without_metadata(bytes: &[u8]) -> Vec<u8> {
                 .windows(2)
                 .position(|pair| pair[0] == 0xff && !matches!(pair[1], 0..=0xbf | 0xd0..=0xd7))
                 .unwrap_or(bytes.len() - at);
-            kept.extend(&bytes[at..at + length]);
             at += length;
+        }
+        let part = &bytes[start..at];
+        match metadata_inside(part) {
+            None if keep => kept.extend(part),
+            // The picture up to there can still be shown.
+            Some(end) if marker == 0xda => kept.extend(&part[..end]),
+            _ => {}
         }
     }
     kept.extend([0xff, 0xd9]);

@@ -335,6 +335,10 @@ async fn an_image_that_cannot_be_converted_is_kept_without_metadata() {
     let xmp = b"http://ns.adobe.com/xap/1.0/\0<x:xmpmeta>secret";
     let mut jpeg = b"\xff\xd8\xff\xee\0\x09picture\xff\xdb\0\x35\0\xff\xe1\0\0".to_vec();
     jpeg.extend(xmp);
+    // Metadata after the picture, with a marker that is damaged.
+    let mut scan = b"\xff\xd8\xff\xda\0\x08\x01\x01\0\0\x3f\0picture\xff\x05\0\x31".to_vec();
+    scan.extend(xmp);
+    scan.extend(b"\xff\xd9");
     let mut long_png = PNG.to_vec();
     long_png.extend(b"\0\0\0\x01\0\0\0\x01\x08\0\0\0\0\0\0\0\0\0\0\0\x38IDATpicture");
     long_png.extend(
@@ -345,6 +349,7 @@ async fn an_image_that_cannot_be_converted_is_kept_without_metadata() {
         ("cut.png", png),
         ("cut.webp", webp.to_vec()),
         ("long.jpg", jpeg),
+        ("scan.jpg", scan),
         ("long.png", long_png),
         ("long.webp", long_webp.to_vec()),
     ] {
