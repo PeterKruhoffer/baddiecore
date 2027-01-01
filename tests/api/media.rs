@@ -331,7 +331,23 @@ async fn an_image_that_cannot_be_converted_is_kept_without_metadata() {
         b"\0\0\0\x01\0\0\0\x01\x08\0\0\0\0\0\0\0\0\0\xff\0\0IDATpicture\0\0\0\x06eXIfsecret",
     );
     let webp = b"RIFF\x2c\0\0\0WEBPVP8 \x07\0\0\0picture\0EXIF\x07\0\0\0secret!";
-    for (name, bytes) in [("cut.png", png), ("cut.webp", webp.to_vec())] {
+    // Parts of a picture with a length that takes in the metadata after them.
+    let xmp = b"http://ns.adobe.com/xap/1.0/\0<x:xmpmeta>secret";
+    let mut jpeg = b"\xff\xd8\xff\xee\0\x09picture\xff\xdb\0\x35\0\xff\xe1\0\0".to_vec();
+    jpeg.extend(xmp);
+    let mut long_png = PNG.to_vec();
+    long_png.extend(b"\0\0\0\x01\0\0\0\x01\x08\0\0\0\0\0\0\0\0\0\0\0\x38IDATpicture");
+    long_png.extend(
+        b"\0\0\0\0iTXtXML:com.adobe.xmp\0\0\0\0\0secret\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
+    );
+    let long_webp = b"RIFF\x30\0\0\0WEBPVP8 \x24\0\0\0picture\0XMP \x14\0\0\0<x:xmpmeta>secret!!!";
+    for (name, bytes) in [
+        ("cut.png", png),
+        ("cut.webp", webp.to_vec()),
+        ("long.jpg", jpeg),
+        ("long.png", long_png),
+        ("long.webp", long_webp.to_vec()),
+    ] {
         let (_, kept) = serve(name, bytes).await;
         assert!(
             contains(&kept, b"picture") && !contains(&kept, b"secret"),

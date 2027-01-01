@@ -181,7 +181,9 @@ impl JpegHeader {
                     header.orientation = orientation(&segment[6..]).unwrap_or(1);
                 }
                 // Profiles over 64 KB come in numbered parts, which writers put in order.
-                0xe2 if segment.starts_with(b"ICC_PROFILE\0") => {
+                0xe2 if segment.starts_with(b"ICC_PROFILE\0")
+                    && metadata_inside(segment).is_none() =>
+                {
                     header.profile.extend_from_slice(segment.get(14..)?);
                 }
                 0xc0..=0xcf if !matches!(marker, 0xc4 | 0xc8 | 0xcc) => {
@@ -506,6 +508,34 @@ fn without_metadata(bytes: &[u8]) -> Vec<u8> {
     }
 }
 
+/// Where metadata starts inside `part`, which should have none. A part with a damaged length
+/// or type can hold the parts after it, and with them the place that a photo was taken.
+fn metadata_inside(part: &[u8]) -> Option<usize> {
+    const STARTS: [&[u8]; 11] = [
+        // EXIF, in either byte order.
+        b"Exif\0\0",
+        b"MM\0\x2a\0\0\0\x08",
+        b"II\x2a\0\x08\0\0\0",
+        // XMP: its headers in a JPEG and a PNG, and the text itself.
+        b"http://ns.adobe.com/",
+        b"XML:com.adobe.xmp",
+        b"<?xpacket",
+        b"<x:xmpmeta",
+        b"<rdf:RDF",
+        b"Photoshop 3.0",
+        b"Raw profile type ",
+        b"c2pa.assertions",
+    ];
+    // Most bytes cannot start any of them, so the search skips those quickly.
+    let mut first = [false; 256];
+    for start in STARTS {
+        first[usize::from(start[0])] = true;
+    }
+    (0..part.len()).find(|&at| {
+        first[usize::from(part[at])] && STARTS.iter().any(|start| part[at..].starts_with(start))
+    })
+}
+
 fn jpeg_without_metadata(bytes: &[u8]) -> Vec<u8> {
     let mut kept = bytes[..2].to_vec();
     let orientation = JpegHeader::parse(bytes).map_or(1, |header| header.orientation);
@@ -520,9 +550,8 @@ fn jpeg_without_metadata(bytes: &[u8]) -> Vec<u8> {
         let keep = match marker {
             // Phones put more pictures after the end, with metadata of their own.
             0xd9 => break,
-            // The picture, and how to decode it. Damage can look like the start of such a part,
-            // which then holds what follows.
-            0xc0..=0xdf => !part.windows(6).any(|name| name == b"Exif\0\0"),
+            // The picture, and how to decode it.
+            0xc0..=0xdf => true,
             // Says that this is a JPEG. A longer one also has a small picture.
             0xe0 => part.len() == 18,
             0xe2 => part[4..].starts_with(b"ICC_PROFILE\0"),
@@ -530,7 +559,7 @@ fn jpeg_without_metadata(bytes: &[u8]) -> Vec<u8> {
             0xee => true,
             _ => false,
         };
-        if keep {
+        if keep && metadata_inside(part).is_none() {
             kept.extend(part);
         }
         if marker == 0xda {
@@ -576,7 +605,7 @@ fn png_without_metadata(bytes: &[u8]) -> Vec<u8> {
         };
         let name = &chunk[4..8];
         if is_picture(name) {
-            kept.extend(chunk);
+            kept.extend(&chunk[..metadata_inside(chunk).unwrap_or(chunk.len())]);
         }
         if name == b"IEND" {
             return kept;
@@ -604,13 +633,22 @@ fn webp_without_metadata(bytes: &[u8]) -> Vec<u8> {
         Some(name) if is_picture(name) => cut_off(damaged, &[b"EXIF", b"XMP ", b"C2PA"]),
         _ => &[],
     };
-    if picture.len() == damaged.len() && webp_chunks(bytes).all(|(name, _)| is_picture(name)) {
+    if picture.len() == damaged.len()
+        && webp_chunks(bytes)
+            .all(|(name, chunk)| is_picture(name) && metadata_inside(chunk).is_none())
+    {
         return bytes.to_vec();
     }
     let mut body = b"WEBP".to_vec();
     for (name, chunk) in webp_chunks(bytes).filter(|(name, _)| is_picture(*name)) {
         let start = body.len();
         body.extend(chunk);
+        if let Some(end) = metadata_inside(chunk) {
+            // Without the header of that metadata, and with a length that fits again.
+            let end = (end.max(16) - 8) / 2 * 2;
+            body.truncate(start + end);
+            body[start + 4..start + 8].copy_from_slice(&(end as u32 - 8).to_le_bytes());
+        }
         if name == b"VP8X"
             && let Some(flags) = body.get_mut(start + 8)
         {
