@@ -4,12 +4,31 @@ What changes for the people who run Baddiecore, newest first. Add a line under *
 
 ## Unreleased
 
-- Editors see who else has the same page or shared item open, and hear within 15 seconds when someone saved a newer version of it, before they write more that cannot be saved. Nothing is locked. See [Work on the same page](docs/editors.md#work-on-the-same-page).
-- Pasting from a hostile web page can no longer freeze the editor with a huge table. **If you have your own site, copy `kit/paste.js` again.**
-- A section can be moved again when one of the pages placed in it is still live at a shorter address outside it. Before, the move and its preview failed with a server error.
-- A damaged package is refused right away. Some kept the server busy for a long time first.
-- **Damaged photos lose the place they were taken too.** 0.2.0 could leave it in a damaged PNG, JPEG or WebP, even one that looks fine. Images that are already in the library do not change: [upload such a photo again](docs/images-and-pdfs.md#what-happens-to-an-uploaded-image) and delete the old one.
+## 0.2.1
+
+Security fixes for uploads, pasted tables and packages, and editors see who else is working on the same page. We recommend that everyone on 0.2.0 upgrades. The [upgrade guide](docs/backup.md#upgrade) starts with a backup.
+
+The upgrade adds one small table to the database. You can go back to 0.2.0 without restoring the backup, but 0.2.0 has the security problems below. To go back to 0.1.0, [restore a backup](docs/backup.md#go-back-after-a-failed-upgrade) from that version.
+
+**After you upgrade**
+
+- **If you have your own site, copy [`kit/paste.js`](kit/paste.js) again.** Your site has its own copy, so upgrading the CMS does not fix pasting there.
+- **If you uploaded photos to 0.2.0 that may be damaged, upload them again.** 0.2.0 could leave the place they were taken in a damaged PNG, JPEG or WebP, even one that looks fine. Images that are already in the library do not change: [upload such a photo again](docs/images-and-pdfs.md#what-happens-to-an-uploaded-image), choose the new file and delete the old one.
+
+**Security**
+
+- Damaged photos lose the place they were taken when you upload them, as other photos do.
 - A hostile JPEG can no longer keep the server busy for a long time when a member uploads it.
+- Pasting from a hostile web page can no longer freeze the editor with a huge table.
+- A damaged package is refused right away. Some kept the server busy for a long time first. Only administrators can upload packages.
+
+**New for editors**
+
+- Editors see who else has the same page or shared item open, and hear within 15 seconds when someone saved a newer version of it, before they write more that cannot be saved. Nothing is locked. See [Work on the same page](docs/editors.md#work-on-the-same-page).
+
+**Fixed**
+
+- A section can be moved again when one of the pages placed in it is still live at a shorter address outside it. Before, the move and its preview failed with a server error.
 - A JPEG with a damaged part can be uploaded. Before, the upload failed with a server error.
 - Addresses with a very long part answer like any other: the page if there is one, otherwise "not found". Before, they answered with a server error.
 
