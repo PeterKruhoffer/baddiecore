@@ -240,6 +240,8 @@ fn orientation(tiff: &[u8]) -> Option<u16> {
     };
     (0..usize::from(short(directory)?))
         .map(|entry| directory + 2 + entry * 12)
+        // The count can claim far more entries than there are, in each part of a file.
+        .take_while(|&at| at < tiff.len())
         .find(|&at| short(at) == Some(0x0112))
         .and_then(|at| short(at + 8))
         .filter(|value| (1..=8).contains(value))
