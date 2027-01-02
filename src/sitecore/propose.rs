@@ -6,10 +6,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
 
 use super::{
-    data_source, data_source_by_name,
     export::{Export, Item, TEMPLATE, parse_id, parse_ids},
-    is_within, layout,
+    layout,
     mapping::Kind,
+    paths::{data_source, data_source_by_name, is_within},
+    values::local_date,
 };
 use crate::{ids, serialization::Error};
 
@@ -480,9 +481,7 @@ impl<'a> Proposal<'a> {
                     one()
                 } else if all(&|v| parse_ids(v).len() == v.split(['|', '\n']).count()) {
                     many()
-                } else if all(&|v| {
-                    v.len() >= 15 && super::local_date(v, Default::default()).is_some()
-                }) {
+                } else if all(&|v| v.len() >= 15 && local_date(v, Default::default()).is_some()) {
                     Kind::Date
                 } else if values.iter().any(|v| v.contains("</") || v.contains("/>")) {
                     Kind::Richtext
@@ -541,7 +540,7 @@ impl<'a> Proposal<'a> {
         for item in self.by_template.values().flatten() {
             for name in self.export.filled(item) {
                 let value = self.export.value(item, name).unwrap_or_default().trim();
-                if value.len() != 16 || super::local_date(value, Default::default()).is_none() {
+                if value.len() != 16 || local_date(value, Default::default()).is_none() {
                     continue;
                 }
                 local += usize::from(value.ends_with("T220000Z") || value.ends_with("T230000Z"));
