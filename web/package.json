@@ -8,7 +8,7 @@
     "dev": "vp dev",
     "build": "tsc -b && vp build && node scripts/precompress.mjs",
     "typecheck": "tsc -b --pretty false",
-    "check": "vp check",
+    "check": "vp check --deny-warnings",
     "lint": "vp lint",
     "fmt": "vp fmt",
     "test:ui": "playwright test"

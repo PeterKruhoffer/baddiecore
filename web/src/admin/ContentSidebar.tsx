@@ -109,6 +109,7 @@ export function ContentSidebar(props: ContentSidebarProps) {
   const search = createDeferred((last?: Search): Search | Promise<Search> => {
     const text = query().trim();
     // Searches again when the workspace reloads, because a save can change the matches.
+    // oxlint-disable-next-line typescript/no-meaningless-void-operator -- reading it is the point
     void props.pages;
     if (!text) return {};
     let current = true;
